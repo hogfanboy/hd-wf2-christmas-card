@@ -1,7 +1,7 @@
 # PROGRESS
 
-## Working state (2026-11-28: 1.1.4-beta1 = skip re-sending pictures; 1.1.3 = first show adds a countdown to the next holiday; 1.1.2 = both panel headers (75EX1 + 75EX2); 1.1.1 released; 2026-11-24: 1.1.0; card 2 = 1.1.0, auto-update on; card 1 = dev card)
-- **1.1.4-beta1 skip re-send (branch claude/project-thread-auxywj):** Send names pictures by a 56-bit hash of their
+## Working state (2026-11-28: 1.1.4 = skip re-sending pictures, every add scrolls into view; 1.1.3 = first show adds a countdown to the next holiday; 1.1.2 = both panel headers (75EX1 + 75EX2); 1.1.1 released; 2026-11-24: 1.1.0; card 2 = 1.1.0, auto-update on; card 1 = dev card)
+- **1.1.4 skip re-send (branch claude/project-thread-auxywj):** Send names pictures by a 56-bit hash of their
   bytes (`<14 hex>.gif|pjm`) and calls `POST /api/clear?keep=name:size,...`; the card keeps matching files and answers
   `kept:[...]`, the app uploads only the rest (older cards: no `kept`, everything is sent). Pictures read from the card
   keep their bytes (no re-encode) and are cached in the browser (IndexedDB `pj-pictures`, content names only), so
