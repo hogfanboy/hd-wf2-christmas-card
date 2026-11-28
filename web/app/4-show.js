@@ -4,10 +4,16 @@
 async function build(it) {
   const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit), delay: s.delay }));
   it.fi = -1; it.next = 0;
-  const full = it.format === 'full' || (it.format === 'auto' && !gifFits(frames));
+  let full;
+  if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
+    full = /\.pjm$/i.test(it.cardFile.name);
+    it.blob = it.cardFile; it.frames = frames;
+  } else {
+    full = it.format === 'full' || (it.format === 'auto' && !gifFits(frames));
+    const r = full ? await encodePjm(frames) : encodeGif(frames);
+    it.blob = r.blob; it.frames = r.shown;
+  }
   it.ext = full ? 'pjm' : 'gif';
-  const r = full ? await encodePjm(frames) : encodeGif(frames);
-  it.blob = r.blob; it.frames = r.shown;
   it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
@@ -158,8 +164,8 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button></span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; marks(it); await build(it); select(it); });
-  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => { it.format = b.dataset.fmt; marks(it); await build(it); select(it); });
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it); await build(it); select(it); });
+  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); });
   try {
     it.src = await decode(file, it);
     if (it.vDur) {                                 // a video: pick which part to show
@@ -178,8 +184,8 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
     it.fit = set.fit || (fromCard || r >= 1.6 ? 'fill' : 'fit');
+    if (fromCard) { it.format = /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file; }
     await build(it);
-    if (fromCard) { it.format = it.ext === 'pjm' ? 'full' : 'gif'; }
     marks(it);
     if (!selected) select(it);
   } catch (err) {
