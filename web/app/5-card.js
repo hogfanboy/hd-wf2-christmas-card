@@ -82,6 +82,49 @@ function setShuffle(v) {
   $('ordHelp').textContent = v ? 'Items play in a random order, a new one every time through (never the same one twice in a row).'
     : 'Items play top to bottom, then start over.';
 }
+// ---------- Pictures by content ----------
+// Send names each picture by a hash of its bytes, so the screen can keep pictures it already has (POST
+// /api/clear?keep=name:size,...; older screens ignore it and get everything). The page also keeps pictures it
+// read from this screen in the browser (IndexedDB, by that name), so opening the page again doesn't pull them
+// over WiFi again. Only content names are cached: an older name like 01.gif can hold a different picture later.
+function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex digits (crypto.subtle needs https)
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 2654435761); h2 = Math.imul(h2 ^ b[i], 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm)$/;
+async function picName(it) {
+  if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
+  return it.picName;
+}
+let picDbP;
+const picDb = () => picDbP ??= new Promise((res) => {
+  try { const r = indexedDB.open('pj-pictures', 1); r.onupgradeneeded = () => r.result.createObjectStore('pics'); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); }
+  catch { res(null); }
+});
+async function picStore(mode, fn) {      // never throws: no cache (private window, old browser) = read from the screen
+  const db = await picDb(); if (!db) return null;
+  return new Promise((res) => {
+    try { const t = db.transaction('pics', mode), r = fn(t.objectStore('pics')); t.oncomplete = () => res(r?.result ?? null); t.onerror = t.onabort = () => res(null); }
+    catch { res(null); }
+  });
+}
+const cacheGet = (name) => picStore('readonly', (s) => s.get(name));
+const cachePut = async (name, blob) => { try { const buf = await blob.arrayBuffer(); await picStore('readwrite', (s) => s.put(buf, name)); } catch {} };
+const cacheOnly = (names) => picStore('readwrite', (s) => {          // forget pictures no longer on the screen
+  const r = s.openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return; if (!names.has(c.key)) c.delete(); c.continue(); };
+});
+async function cardPicture(name) {       // a picture on the screen: from the browser's copy if it has one
+  if (CONTENT_NAME.test(name)) { const buf = await cacheGet(name); if (buf) return new File([buf], name); }
+  const r = await fetch('/api/file?name=' + encodeURIComponent(name));
+  if (!r.ok) return null;
+  const f = new File([await r.blob()], name);
+  if (CONTENT_NAME.test(name)) cachePut(name, f);
+  return f;
+}
+
 $('ordIn').onclick = () => setShuffle(false);
 $('ordShuf').onclick = () => setShuffle(true);
 $('loadShow').onclick = () => {
@@ -105,8 +148,8 @@ async function loadShow(auto) {
       const op = f.length > 3 && f[f.length - 1].startsWith('@') ? parseOpts(f.pop()) : parseOpts('@');
       const before = items.length;
       if (f[0] === 'pic') {
-        const r = await fetch('/api/file?name=' + encodeURIComponent(f[2]));
-        if (r.ok) await addFile(new File([await r.blob()], f[2]), secs, true);
+        const file = await cardPicture(f[2]);
+        if (file) await addFile(file, secs, true);
       } else {
         const o = { lead: op.lead, alerts: op.alerts, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
@@ -161,26 +204,35 @@ $('send').onclick = async () => {
   const st = $('sendStatus'); st.className = 'status';
   $('send').disabled = true;
   try {
+    const pics = list.filter(i => i.kind === 'pic');
+    for (const it of pics) await picName(it);
+    const sizes = new Map(pics.map(i => [i.picName, i.blob.size]));     // a picture used twice goes over once
     st.textContent = 'Clearing old pictures…';
+    let have;
     for (let tries = 0; ; tries++) {          // the screen finishes its current frame first (503 = busy)
-      const r = await fetch('/api/clear', { method: 'POST' });
-      if (r.ok) break;
+      const r = await fetch('/api/clear?keep=' + encodeURIComponent([...sizes].map(([k, v]) => k + ':' + v).join(',')), { method: 'POST' });
+      if (r.ok) { have = new Set((await r.json().catch(() => ({}))).kept || []); break; }   // older screens keep nothing
       if (r.status !== 503 || tries > 30) throw new Error(await r.text());
       await new Promise(res => setTimeout(res, 300));
     }
+    const already = have.size, toSend = [...sizes.keys()].filter(k => !have.has(k)).length;
     const lines = shuffle ? ['order\tshuffle'] : [];
     let n = 0;
-    const pics = list.filter(i => i.kind === 'pic');
     for (const it of list) {
       if (it.kind !== 'pic') { lines.push(showLine(it)); continue; }
-      n++;
-      st.textContent = `Sending picture ${n} of ${pics.length}…`;
-      const name = String(n).padStart(2, '0') + '.' + it.ext;
-      const fd = new FormData();
-      fd.append('file', it.blob, name);
-      await api('/api/upload', { method: 'POST', body: fd });
+      const name = it.picName;
+      if (!have.has(name)) {
+        n++;
+        st.textContent = `Sending picture ${n} of ${toSend}…`;
+        const fd = new FormData();
+        fd.append('file', it.blob, name);
+        await api('/api/upload', { method: 'POST', body: fd });
+        have.add(name);
+        cachePut(name, it.blob);
+      }
       lines.push(showLine(it, name));
     }
+    cacheOnly(new Set(sizes.keys()));
     // radar maps (one per town with the radar screen ticked, up to 3), for screens with radar software
     const radarTowns = [...new Map(list.filter(i => i.kind === 'weather' && i.radar && i.lat && i.lat !== 'auto' && !isNaN(+i.lat))
       .map(i => [radarKey(i.lat, i.lon, rdZoom(i)), i])).values()].slice(0, 3);
@@ -201,7 +253,8 @@ $('send').onclick = async () => {
     }
     await api('/api/show', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lines.join('\n') + '\n' });
     await api('/api/play', { method: 'POST' });
-    st.className = 'status ok'; st.textContent = `Done! ${list.length} item${list.length > 1 ? 's are' : ' is'} now playing.`;
+    st.className = 'status ok'; st.textContent = `Done! ${list.length} item${list.length > 1 ? 's are' : ' is'} now playing.`
+      + (already ? ` ${already} picture${already > 1 ? 's were' : ' was'} already on the screen, so ${already > 1 ? 'they weren’t' : 'it wasn’t'} sent again.` : '');
     if (card.fw && !newer(card.fw, '1.1.0') && list.some(i => i.kind === 'countdown' && isBaby(i.date)))   // older screens skip it
       st.textContent += ' The baby countdown needs the newest screen software: update the screen to see it.';
   } catch (err) {

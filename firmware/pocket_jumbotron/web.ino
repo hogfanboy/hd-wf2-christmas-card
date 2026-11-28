@@ -67,13 +67,20 @@ static void handleInfo() {
 
 // "Replace everything": stop playing, then wipe all pictures. While a GIF is still open the phone is
 // told to retry in a moment (the player closes it within one frame).
+// ?keep=name:size,name:size keeps those pictures (the app names them by their content), and the answer lists
+// the ones kept, so the phone sends only new pictures. Older cards ignore keep and the phone sends everything.
 static void handleClear() {
   if (!touch()) return;
   holdPlayback = true;
   if (playing) { web->send(503, "text/plain", "busy"); return; }
   std::vector<String> names;
+  String keep = String(",") + web->arg("keep") + ",", kept;
   File dir = LittleFS.open("/gifs");
-  if (dir && dir.isDirectory()) for (File f = dir.openNextFile(); f; f = dir.openNextFile()) names.push_back(String("/gifs/") + f.name());
+  if (dir && dir.isDirectory()) for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+    String n = f.name();
+    if (keep.indexOf(String(",") + n + ":" + String((unsigned)f.size()) + ",") >= 0) { kept += kept.length() ? ",\"" : "\""; kept += n; kept += '"'; }
+    else names.push_back(String("/gifs/") + n);
+  }
   dir.close();
   for (auto &n : names) LittleFS.remove(n);
   LittleFS.remove("/show.txt");
@@ -85,7 +92,7 @@ static void handleClear() {
   panel->clearScreen();
   text(28, "Receiving pictures", C(78, 224, 138));
   if (doubleBuffered) panel->flipDMABuffer();
-  sendJson("{\"ok\":true}");
+  sendJson("{\"ok\":true,\"kept\":[" + kept + "]}");
 }
 
 static String upPath;                              // file being received (removed again if it fails)
