@@ -67,6 +67,8 @@ function baseEl(it) {
   $('items').appendChild(el);
   items.push(it);
   loadingShow ? setMini(it, true) : openItem(it);
+  if (!loadingShow) requestAnimationFrame(() =>     // bring every new item (pictures, packs, drawn items) into view (a tall one: its top)
+    el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > innerHeight * 0.9 ? 'start' : 'center' }));
   return el;
 }
 // Only one item is open for editing at a time; the rest are compact rows, so a long list of reminders stays short.
@@ -371,8 +373,6 @@ function addDrawn(kind, o = {}) {
   }
   select(it);
   updateSpace();
-  if (!loadingShow) requestAnimationFrame(() =>     // bring the new item's editor into view (a tall one: its top)
-    el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > innerHeight * 0.9 ? 'start' : 'center' }));
   return it;
 }
 $('addText').onclick = () => addDrawn('text');
