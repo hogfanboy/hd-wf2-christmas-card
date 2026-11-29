@@ -144,7 +144,6 @@ static void playCountdown(const ShowItem &item) {
   if (it.effect == FX_AUTO) it.effect = baby ? FX_BABY : hol >= 0 ? HOLIDAYS[hol].fx : FX_SPARKLE;   // "match the holiday"
   if (days == 0 && it.lead >= 0 && !baby) it.effect = FX_FIREWORKS;   // a reminder's big day
   String name = item.extra == "next" && hol >= 0 ? String(HOLIDAYS[hol].name) : it.text.length() ? it.text : hol >= 0 ? String(HOLIDAYS[hol].name) : String(baby ? "BABY" : "");
-  fxParty = baby && bd <= 0;                                     // due day and after: the stork flies behind the words
   effectInit(it); FxGuard fxg;
   String big = days == 0 ? "TODAY!" : String(days);
   String l1 = days == 0 ? "" : days == 1 ? "DAY UNTIL" : "DAYS UNTIL";

@@ -236,7 +236,7 @@ function addDrawn(kind, o = {}) {
     ${kind === 'countdown' ? `<label>Holiday <select class="hol"><option value="">My own date</option><option value="next">The next holiday (whichever comes next)</option><option value="baby">👶 Baby due date</option>
         ${HOLIDAYS.map(h => `<option value="${h[0]}">${h[1]}</option>`).join('')}</select></label>
       <label class="owndate"><span class="dlbl">Date</span> <input type="date" data-k="date"></label>
-      <div class="muted babynote" style="font-size:13px">Counts down the days with a stork, baby footprints and rattles. On the due day the stork flies in, and after it the screen says "any day now" for 3 weeks. Type a name above if you like, e.g. Baby Emma.</div>
+      <div class="muted babynote" style="font-size:13px">Counts down the days while a stork flies across, with baby footprints and rattles. After the due day the screen says "any day now" for 3 weeks. Type a name above if you like, e.g. Baby Emma.</div>
       <label>Start showing <input class="s" type="number" min="0" max="365" data-k="lead" placeholder="any" style="width:70px"> days before (blank = all year)</label>` : ''}
     ${kind === 'dates' ? `<div class="dlist"></div>
       <div class="flex"><input type="text" class="dname" maxlength="30" placeholder="Name, e.g. Kevin" style="flex:1;min-width:0"></div>
