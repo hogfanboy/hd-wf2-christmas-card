@@ -343,14 +343,13 @@ function fxHoliday(s, frame, px, add, spr, behind) {
         if (v > 150) { const v3 = tr(v / 3); add(x + 1, y, g, v3); add(x - 1, y, g, v3); add(x, y + 1, g, v3); add(x, y - 1, g, v3); }
       }
       return;
-    case 'baby': {                       // same as fxBaby: footprints, rattles, hearts; the stork full screen or on the due day
+    case 'baby': {                       // same as fxBaby: footprints, rattles, hearts and the stork (small behind words)
       for (let i = 0; i < (behind ? 8 : 14); i++) {
         const f = s.flakes[i]; f.y -= tr(f.spd / 4) + 1;
         if (f.y < -14 * 16) { f.y = H * 16 + rand(320); f.x = rand(W - 12) * 16; }
         const k = i % 3;
         spr(k === 0 ? 'FEET' : k === 1 ? 'RATTLE' : 'HEART_S', tr(f.x / 16) + tr((sin8(frame * 2 + i * 45) - 128) / 50), tr(f.y / 16), false, hx(BABYC[(tr(i / 3) + k) & 3]));
       }
-      if (behind && !s.party) return;
       if (s.sleighWait) { s.sleighWait--; return; }
       if ((s.sleighX += behind ? 10 : 12) > (W + 2) * 16) { s.sleighX = -36 * 16; s.sleighWait = 30 + rand(50); s.bundle++; return; }
       const up = tr(frame / 6) & 1;
@@ -395,7 +394,6 @@ function paintBg(it, t) {
   const per = it.kind === 'text' ? 25 : it.kind === 'fx' ? 30 : 40, behind = it.kind !== 'fx';
   if (!it.fx || it.fx.t0 !== it.t0 || it.fx.effect !== effect) { it.fx = fxNew(effect, behind); it.fx.t0 = it.t0; }
   it.fx.dark = /^#0{6}$/i.test(it.bg);
-  it.fx.party = it.kind === 'countdown' && isBaby(it.date) && countdownDays(it.date).late <= 0;   // due day: the stork flies behind the words
   const n = Math.max(1, Math.min(4, Math.floor(t / per) + 1 - it.fx.frame));
   for (let i = 1; i < n; i++) fxStep(it.fx, null, behind);
   const img = tctx.getImageData(0, 0, W, H);

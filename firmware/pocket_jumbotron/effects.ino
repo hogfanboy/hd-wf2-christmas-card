@@ -26,8 +26,7 @@ static void effectInit(const ShowItem &it) {
   sleighX = it.effect == FX_SLEIGH && it.type == 'f' ? -94 * 16 : it.effect == FX_TURKEY ? -36 * 16 : it.effect == FX_BUNNY ? -32 * 16 : it.effect == FX_BABY ? -36 * 16 : -50 * 16;
   sleighWait = 0;
 }
-static bool fxParty = false;                     // baby: the due day (the stork flies even behind the words)
-static void effectEnd() { free(heat); heat = nullptr; fxParty = false; }
+static void effectEnd() { free(heat); heat = nullptr; }
 struct FxGuard { ~FxGuard() { effectEnd(); } };    // frees the fire heat map however the item ends
 
 static void fxFireworks(uint32_t frame) {
@@ -412,8 +411,8 @@ static void fxFlag(uint32_t frame, bool behind) {
   }
 }
 
-// Baby on the way: pastel footprints, rattles and little hearts drifting up; full screen (and behind the words on
-// the due day) a stork flies across with the bundle, its cloth a different pastel each trip.
+// Baby on the way: pastel footprints, rattles and little hearts drifting up, and a stork flying across with the bundle
+// (small along the top behind words, like the sleigh), its cloth a different pastel each trip.
 static const uint32_t BABYC[4] = {0xFF8CC0, 0x7CC0FF, 0xFFD870, 0x8CE8A8};   // pink, blue, yellow, mint
 static void fxBaby(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 8 : 14); i++) {
@@ -423,7 +422,6 @@ static void fxBaby(uint32_t frame, bool behind) {
     int x = f.x / 16 + ((int)sin8(frame * 2 + i * 45) - 128) / 50, y = f.y / 16, k = i % 3;
     fxSpr(k == 0 ? FXS_FEET : k == 1 ? FXS_RATTLE : FXS_HEART_S, x, y, false, BABYC[(i / 3 + k) & 3]);
   }
-  if (behind && !fxParty) return;
   if (sleighWait) { sleighWait--; return; }
   if ((sleighX += behind ? 10 : 12) > (W + 2) * 16) { sleighX = -36 * 16; sleighWait = 30 + rnd(50); sleighBundle++; return; }
   int y = (behind ? 1 : 12) + ((int)sin8(frame * 4) - 128) / 40;
