@@ -25,6 +25,7 @@
 
 - **1.1.2:** same picture on 75EX1 and 75EX2 (Kim, card ad04, blue top half: try 75EX2). Test versions by code
   (About this screen > Install a software update file > Test code = `docs/test/<code>.bin`; "Go back" button).
+- **PR #1 (app Panel type + Color tune "Wiring test" screen):** compiled, on card 1 since 11-25; not judged by eye yet.
 
 ## Verified pins (HD-WF2)
 - HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17.
