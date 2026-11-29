@@ -1,6 +1,6 @@
 # PROGRESS
 
-## Working state (2026-11-28: 1.1.4 = skip re-sending pictures, every add scrolls into view; 1.1.3 = first show adds a countdown to the next holiday; 1.1.2 = both panel headers (75EX1 + 75EX2); 1.1.1 released; 2026-11-24: 1.1.0; card 2 = 1.1.0, auto-update on; card 1 = dev card)
+## Working state (2026-11-29: 1.1.5 = stork flies all through a baby countdown; 1.1.4 = skip re-sending pictures, every add scrolls into view; 1.1.3 = first show adds a countdown to the next holiday; 1.1.2 = both panel headers (75EX1 + 75EX2); 1.1.1 released; 2026-11-24: 1.1.0; card 2 = 1.1.0, auto-update on; card 1 = dev card)
 - **1.1.4 skip re-send (branch claude/project-thread-auxywj):** Send names pictures by a 56-bit hash of their
   bytes (`<14 hex>.gif|pjm`) and calls `POST /api/clear?keep=name:size,...`; the card keeps matching files and answers
   `kept:[...]`, the app uploads only the rest (older cards: no `kept`, everything is sent). Pictures read from the card
@@ -41,7 +41,7 @@
 - Test uploads with curl: `-H "Content-Type: text/plain"` for /api/show, then POST /api/play.
 
 ## Next (the user can answer with one of these commands)
-00000. **1.1.1 released 11-28**: baby due date countdown (Holiday > 👶 Baby due date; date `baby:YYYY-MM-DD`, once;
+00000. **1.1.1 released 11-28 (1.1.5: stork flies the whole countdown)**: baby due date countdown (Holiday > 👶 Baby due date; date `baby:YYYY-MM-DD`, once;
    effect `baby`: stork, footprints, rattles; due day stork behind "TODAY!", then "SOON! ANY DAY NOW" 21 days), names up
    to 40 letters (label slides), new items scroll into view, clock "match the weather". OK'd on card 1. tools/baby-probe.ps1.
 0000. **1.1.0 released 11-24 (main = radar branch)**: radar ranges, birthdays & dates, night Off/10/25%, new cards 50%,
