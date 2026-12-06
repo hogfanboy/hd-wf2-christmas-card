@@ -440,6 +440,22 @@ navigator.serial?.addEventListener('connect', (e) => {
   if (armed && !busy) { log('\n[screen plugged in again]\n'); install(e.target); }
 });
 
+// After a reset the screen's USB port may disappear for a moment and come back as a new connection. Wait up to
+// `ms` for an Espressif port that is free to open (the same one or a fresh one); null if none shows up.
+async function waitForPort(old, ms) {
+  const end = Date.now() + ms;
+  await sleep(600);
+  while (Date.now() < end) {
+    try {
+      const ports = (await navigator.serial.getPorts()).filter(p => p.getInfo().usbVendorId === ESPRESSIF_VID && !p.readable);
+      const fresh = ports.find(p => p !== old) || ports[0];
+      if (fresh) return fresh;
+    } catch {}
+    await sleep(300);
+  }
+  return null;
+}
+
 async function install(port) {
   if (busy || !image) return;
   busy = true;
@@ -449,9 +465,35 @@ async function install(port) {
   try {
     status('Connecting to the screen…'); $('copylog').hidden = true;
     $('status').scrollIntoView({ behavior: 'smooth', block: 'center' });
-    transport = new Transport(port, false);
-    const loader = new ESPLoader({ transport, baudrate: 921600, terminal, debugLogging: false });
-    const chip = await loader.main();                 // resets the chip into install mode (USB reset)
+    // The screen's USB-JTAG port can vanish and come back (re-enumerate) when the chip resets, which drops the
+    // connection right at the start. So connect in up to 3 ways and, when the port went away, wait for it to return:
+    //   1) the normal way (reset into install mode, fast), 2) no reset at all (the held button already did it),
+    //   3) reset with the slow, gentle speed.
+    const ways = [
+      { mode: 'default_reset', baud: 921600, label: 'normal' },
+      { mode: 'no_reset', baud: 921600, label: 'without a reset' },
+      { mode: 'usb_reset', baud: 115200, label: 'slow' },
+    ];
+    let loader, chip, lastErr;
+    for (let i = 0; i < ways.length && !chip; i++) {
+      const w = ways[i];
+      if (i > 0) {
+        log(`\n[trying again, ${w.label}]\n`);
+        status(`Connecting to the screen… (try ${i + 1} of ${ways.length})`);
+        const back = await waitForPort(port, 8000);
+        if (back) port = back;
+      }
+      try {
+        transport = new Transport(port, false);
+        loader = new ESPLoader({ transport, baudrate: w.baud, terminal, debugLogging: false });
+        chip = await loader.main(w.mode);
+      } catch (e) {
+        lastErr = e; chip = null;
+        log(`\n[connect (${w.label}) failed: ${e && e.message || e}]\n`);
+        try { await transport.disconnect(); } catch {}
+      }
+    }
+    if (!chip) throw lastErr || new Error('could not connect');
     log(`\nChip: ${chip}\n`);
     if (!/ESP32-S3/i.test(chip)) throw new Error(`this doesn't look like a Pocket Jumbotron (found ${chip})`);
     status('Installing… you can let go of the button now. Don\'t unplug anything.');
@@ -506,7 +548,7 @@ async function install(port) {
     try { await transport?.disconnect(); } catch {}
     if (/md5/i.test(e && e.message || '')) {            // damaged WRITE_TRIES times in a row: the screen is still in install mode
       status(`The install didn't check out after ${WRITE_TRIES} tries, so it wasn't finished. Try another USB cable or another USB port on the computer, then click Try again.`, 'bad');
-    } else status('Lost the connection to the screen before it finished. The screen is fine: unplug the cable from the computer, hold the button and plug it back in to start over.', 'bad');
+    } else status('Couldn\'t stay connected to the screen. Nothing was changed and the screen is fine. Unplug the cable from the computer, hold the screen\'s button, and plug the cable back in: the install starts by itself. (Still stuck? Try another USB port, then tap the copy button below and send us the text.)', 'bad');
     $('retry').hidden = false;
     $('go').disabled = false;
     $('go').textContent = 'Try again';
