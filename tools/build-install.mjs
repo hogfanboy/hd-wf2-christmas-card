@@ -50,13 +50,14 @@ run(arduinoCli, ['compile', '-b', FQBN, '--build-property', 'upload.maximum_size
 const version = /FW_VERSION = "([^"]+)"/.exec(fs.readFileSync(path.join(sketch, 'pocket_jumbotron.ino'), 'utf8'))[1];
 
 // 2. The first show -> LittleFS image (must match partitions.csv: spiffs @0x390000, 0x460000):
-//    clock + weather where the screen is (found by its internet address; alerts, 24 hours, 10 days) + a countdown to the
+//    clock + a countdown to the
 //    next holiday (Match the holiday, no dates: all year), all in the theme color and Jumbo huge, then the pictures from
 //    the content folders: loose pictures, then every pack whose pack.json has "install": true (pack list order,
 //    then play order). Per picture, pack.json "pictures": { "<file>": { "install": false } } leaves it off new
 //    cards and { "dates": "1115-0106" } shows it only between those days. All set in the pack builder; the
 //    "Holiday Starter" pack holds our own greetings. No install pack at all (a local build without the content
-//    repo): the generated greetings from make-starter.mjs.
+//    repo): the generated greetings from make-starter.mjs. Last comes the weather (alerts, rain on the way, 12 hours,
+//    10 days), found by internet address, Naperville, IL when the card can't tell.
 const fsDir = path.join(build, 'install-fs'), gifs = path.join(fsDir, 'gifs'), stage = path.join(build, 'install-stage');
 fs.rmSync(fsDir, { recursive: true, force: true }); fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(gifs, { recursive: true }); fs.mkdirSync(stage, { recursive: true });
@@ -96,9 +97,10 @@ picked.forEach((p, i) => {
 const L = (...f) => f.join('\t');
 const show = [
   L('clock', 0, 'theme', '000000', 12, 'auto', 12),                          // theme color (Soft gold on a new card), Jumbo huge, match the weather
-  L('weather', 0, 'theme', '000000', 12, 'auto', 'A', 'auto', 'auto', '', '@alerts chart days10'),   // + alerts, 24 hours, 10 days, match the weather
   L('countdown', 0, 'theme', '000000', 12, 'auto', 'next', ''),                // next holiday, Match the holiday, Jumbo huge, no start date (all year)
   ...showPics.map(p => p.dates ? L('pic', 0, p.file, '@dates=' + p.dates) : L('pic', 0, p.file)),
+  // weather here (by internet address; Naperville, IL if the card can't tell) + alerts, rain on the way, 12 hours, 10 days
+  L('weather', 0, 'theme', '000000', 12, 'auto', 'A', 'auto', 'auto', '', '@alerts rainsoon hourly days10'),
 ];
 fs.writeFileSync(path.join(fsDir, 'show.txt'), show.join('\n') + '\n');
 const fsBytes = fs.readdirSync(gifs).reduce((s, f) => s + fs.statSync(path.join(gifs, f)).size, 0);
