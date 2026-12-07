@@ -671,9 +671,9 @@ void alertsBetweenItems() {
 static void playWeather(const ShowItem &item) {
   ShowItem it = item;
   if (it.extra.indexOf("auto") > 0) {            // "weather here": the card's own location (online.ino)
-    if (!geoOk) return;
-    it.extra = String(it.extra[0]) + "," + String(geoLat, 3) + "," + String(geoLon, 3);
-    if (it.text.isEmpty()) it.text = geoCity;
+    // No location found (no internet lookup answer): Naperville, IL, so a fresh card still shows weather.
+    it.extra = String(geoOk ? it.extra[0] : 'F') + "," + (geoOk ? String(geoLat, 3) + "," + String(geoLon, 3) : String("41.786,-88.148"));
+    if (it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
   }
   if (it.extra[0] == 'A') it.extra[0] = geoUsesF() ? 'F' : 'C';
   if (it.alerts) {                                // alerts first, so a warning is seen even if the forecast fails

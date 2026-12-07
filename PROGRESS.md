@@ -6,6 +6,7 @@
   `kept:[...]`, the app uploads only the rest (older cards: no `kept`, everything is sent). Pictures read from the card
   keep their bytes (no re-encode) and are cached in the browser (IndexedDB `pj-pictures`, content names only), so
   reopening the page reads nothing over WiFi. Verified on fake-card (`OLD=1` = older card). On card 1 (app 1.73 MB, 94%); phone Send test pending.
+- **First show order (2026-12-07, PR pending, not flashed):** clock, holiday countdown, install-pack pictures, then weather (alerts, rain on the way, 12 hours, 10 days). Weather "here" falls back to Naperville, IL when the IP lookup fails (weather.ino playWeather); cards with a saved city are untouched.
 - **1.1.3 first show:** clock, weather, countdown to the next holiday (Match the holiday, Jumbo huge, all year), starter pictures; new page countdowns default to next holiday + Match the holiday. Only the installer image changes: saved shows are untouched. Not flashed to a card yet.
 - **beta20 (better effect art + card report), on card 1:** sleigh scene, turkey, bunny + eggs, bats + pumpkins +
   moon, shamrocks, balloons, fish, hearts use shaded sprites from `tools/make-fxsprites.mjs` (1 byte/pixel + palette
