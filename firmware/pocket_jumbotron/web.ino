@@ -104,10 +104,9 @@ static void upProgress(uint32_t got) {
   upDrawn = millis();
   int pc = got >= upTotal ? 100 : (int)(got * 100ULL / upTotal);
   char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
-  panel->fillRect(0, 34, 128, 12, 0);
+  panel->fillRect(0, 34, 128, 30, 0);                       // percent and bar strip: empty all of it (to the bottom edge) before drawing
   text(36, b, C(255, 255, 255));
   panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
-  panel->fillRect(14, 49, 100, 4, 0);                       // empty the bar first: whatever is left from before can't show as full
   panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
   if (doubleBuffered) panel->flipDMABuffer();
 }
