@@ -59,7 +59,7 @@ static const int W = 128, H = 64;
 static const char *FW_VERSION = "1.1.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
-static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
+static const bool USE_DOUBLE_BUFFER = false;  // H.264 test: single buffer like the WF2 (frees ~66 KB of internal RAM for the decoder's IRAM code)
 #else
 static const bool USE_DOUBLE_BUFFER = false;
 #endif
@@ -100,8 +100,9 @@ void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mo
 void soundStopPcm();
 // Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
 // time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
-struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; };
+struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; uint8_t mode; };
 extern VidStats vidStats;
+extern uint8_t h264Mode;                         // H.264 test (POST /api/h264?mode=): 0 normal, 1 dual-task decoder, 2 decoder memory all PSRAM, 3 all internal
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;

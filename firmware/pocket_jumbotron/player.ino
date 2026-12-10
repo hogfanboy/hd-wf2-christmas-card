@@ -275,6 +275,30 @@ static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjv
 VidStats vidStats;
 #include <tinyh264.h>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
+#include <stdarg.h>
+DRAM_ATTR uint8_t h264Mode = 0;
+static volatile DRAM_ATTR bool h264InDec = false;               // set around decoder calls: the allocation test modes only touch the decoder's memory
+// The decoder asks for memory with heap_caps_*_prefer (tools/build-waveshare.sh links with --wrap): same behaviour
+// (first caps list entry that works), except test modes 2/3 put the decoder's own buffers all in PSRAM / all internal.
+extern "C" IRAM_ATTR void *__wrap_heap_caps_malloc_prefer(size_t size, size_t num, ...) {
+  uint32_t caps[4] = {0}; size_t n = num > 4 ? 4 : num;
+  va_list ap; va_start(ap, num); for (size_t i = 0; i < n; i++) caps[i] = va_arg(ap, uint32_t); va_end(ap);
+  void *p = nullptr;
+  if (h264InDec && h264Mode == 2) p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (h264InDec && h264Mode == 3) p = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  for (size_t i = 0; !p && i < n; i++) p = heap_caps_malloc(size, caps[i]);
+  return p;
+}
+extern "C" IRAM_ATTR void *__wrap_heap_caps_calloc_prefer(size_t cnt, size_t size, size_t num, ...) {
+  uint32_t caps[4] = {0}; size_t n = num > 4 ? 4 : num;
+  va_list ap; va_start(ap, num); for (size_t i = 0; i < n; i++) caps[i] = va_arg(ap, uint32_t); va_end(ap);
+  void *p = nullptr;
+  if (h264InDec && h264Mode == 2) p = heap_caps_calloc(cnt, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (h264InDec && h264Mode == 3) p = heap_caps_calloc(cnt, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  for (size_t i = 0; !p && i < n; i++) p = heap_caps_calloc(cnt, size, caps[i]);
+  return p;
+}
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 static void yuvToCanvas(const uint8_t *pic, int vw, int vh) {
   const uint8_t *Y = pic, *U = pic + vw * vh, *V = U + (vw / 2) * (vh / 2);
@@ -394,7 +418,10 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   }
   size_t intBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), psBefore = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   h264bsd_cfg_t cfg = H264BSD_CFG_DEFAULT();
+  if (h264Mode == 1) { cfg.dualTaskEnable = 1; cfg.dualTaskCore = 0; cfg.dualTaskPriority = 10; }   // deblocking on the other core
+  h264InDec = true;
   h264bsd_hd_t dec = h264bsdAlloc(&cfg);
+  h264InDec = false;
   if (!dec) { free(strm); free(aud); Serial.println("  pjv3: no decoder"); return; }
   uint32_t decInt = 0, decPs = 0;                        // memory the decoder took (measured after the first picture)
   playing = true;
@@ -416,7 +443,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     uint8_t *pic = nullptr; bool got = false;
     while (left && !got) {                               // one NAL per call until a picture is complete
       u32 rem = left, pw = 0, ph = 0;
+      h264InDec = true;
       u32 r = h264bsdDecode(dec, p, &rem, &pic, &pw, &ph);
+      h264InDec = false;
       uint32_t used = left - rem; p += used; left = rem;
       if (r == H264BSD_PIC_RDY && pic) { if ((int)pw == vw && (int)ph == vh) { yuvToCanvas(pic, vw, vh); got = true; } }
       else if (r == H264BSD_ERROR || r == H264BSD_PARAM_SET_ERROR || r == H264BSD_MEMALLOC_ERROR) { errs++; if (!used) { left = 0; break; } }
@@ -445,7 +474,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   vidStats = { vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, decInt, decPs };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
-  vidStats.errs = errs;
+  vidStats.errs = errs; vidStats.mode = h264Mode;
   if (aud) soundStopPcm();
   h264bsdShutdown(dec);
   h264bsdFree(dec);

@@ -87,9 +87,10 @@ static void handleInfo() {
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs);
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
     if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
-      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
+      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"mode\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
       (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
-      (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs); }
+      (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.mode, (unsigned)getCpuFrequencyMhz(),
+      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
 #endif
   sendJson(buf);
 }
@@ -592,6 +593,7 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_GET, handleSensors);
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
+  web->on("/api/h264", HTTP_POST, []() { if (!touch()) return; h264Mode = (uint8_t)web->arg("mode").toInt() & 3; char b[32]; snprintf(b, sizeof(b), "{\"mode\":%u}", h264Mode); sendJson(b); });   // H.264 test modes
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
