@@ -365,6 +365,20 @@ static void handleRestart() {
   restartRequested = true;
 }
 
+#ifdef BOARD_WAVESHARE
+// GET /api/sensors (IMU + sound state), POST /api/sensors?chime=1|0, POST /api/sound-test: sensors.ino
+static void handleSensors() {
+  if (!touch()) return;
+  if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
+  char b[320]; sensorsJson(b, sizeof(b)); sendJson(b);
+}
+static void handleSoundTest() {
+  if (!touch()) return;
+  soundChime();
+  sendJson(soundOk ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"no sound hardware\"}");
+}
+#endif
+
 static void handleForgetWifi() {
   if (!touch()) return;
   prefs.remove("ssid"); prefs.remove("pass");
@@ -411,6 +425,11 @@ static void startHomeWeb() {
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; web->send(400, "application/json", "{\"ok\":false,\"error\":\"no website updates for this board yet\"}"); });
 #else
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself
+#endif
+#ifdef BOARD_WAVESHARE
+  web->on("/api/sensors", HTTP_GET, handleSensors);
+  web->on("/api/sensors", HTTP_POST, handleSensors);
+  web->on("/api/sound-test", HTTP_POST, handleSoundTest);
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
