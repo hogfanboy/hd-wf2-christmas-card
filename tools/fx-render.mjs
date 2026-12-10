@@ -16,7 +16,7 @@ const ctx = { W: 128, H: 64, Math, console, window: {}, Image: class { set src(v
 vm.createContext(ctx);
 vm.runInContext(fxs.replace(/FXS\.img\.(onload|src) = [^\n]*\n/g, ''), ctx);
 ctx.window.FXS.px = data; ctx.window.FXS.sw = info.width; ctx.FXS = ctx.window.FXS;
-vm.runInContext(fs.readFileSync(path.join(root, 'web/app/2-effects.js'), 'utf8') + '\nthis.fxNew = fxNew; this.fxStep = fxStep; this.FX = FX;', ctx);
+vm.runInContext(fs.readFileSync(path.join(root, 'web/app/2-effects.js'), 'utf8') + fs.readFileSync(path.join(root, 'web/app/2-snowglobe.js'), 'utf8').replace(/\n\$\('big'\)[^\n]*/, '') + '\nthis.fxNew = fxNew; this.fxStep = fxStep; this.FX = FX;', ctx);
 const list = only ? only.split(',') : Object.keys(ctx.FX).filter((k) => k !== 'none' && k !== 'auto');
 const SC = 4, cols = 2, rows = Math.ceil(list.length * 2 / cols), PW = 128 * SC * cols, PH = 64 * SC * rows;
 const img = Buffer.alloc(PW * PH * 3, 30);

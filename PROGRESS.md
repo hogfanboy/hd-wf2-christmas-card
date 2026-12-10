@@ -29,6 +29,7 @@
   (About this screen > Install a software update file > Test code = `docs/test/<code>.bin`; "Go back" button).
 
 ## Waveshare track (2026-12-10)
+- **Snow globe (2026-12-10, branch claude/project-thread-yflmz1, PR into PR 12's branch, compiled on CI for Waveshare + WF2, NOT flashed):** effect `snowglobe` (full screen only, Waveshare; WF2 plays it as plain snow). Scene painted once (dome, moon, cottage, snowman, pines, wood base); 200 flakes; shake strength = `imuAgit` (sensors.ino); settles in ~8 s; soft tinkle on a shake (`soundTinkle`), show line column 6 `quiet` = silent. Phone preview in web/app/2-snowglobe.js (click = shake). Tune by eye after flashing: shake threshold, flake count, fall speed.
 - **Pin map verified by eye** (probe test card perfect on the 128x64 P2.5 panel): HUB75 R1 4 G1 5 B1 6 R2 7 G2 15 B2 16 A 18 B 8 C 3 D 42 E 9 LAT 40 OE 2 CLK 41; BOOT button GPIO0; SD 17/44/1; I2C 47/48; I2S 43/38/21/12, amp enable 11.
 - Board: MAC 80:45:6b:61:c8:14, 32 MB flash (needs the flash-mode fix in tools/build-waveshare.sh), 16 MB PSRAM. Factory image backed up in firmware-backup/waveshare-8045-6b61c814-factory.bin.
 - **Full firmware flashed and boots** (2026-12-10): `tools/build-waveshare.sh <arduino-cli>` (-DBOARD_WAVESHARE, 6 MB slots from firmware/partitions_waveshare_32mb.csv, 1.74 MB used), flash the .merged.bin at 0x0. Serial: panel ok, LittleFS 20 MB, free heap 223 KB, no WiFi saved yet. WF2 build unchanged.

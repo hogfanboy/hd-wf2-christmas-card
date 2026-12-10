@@ -233,7 +233,8 @@ function addDrawn(kind, o = {}) {
   const dateKinds = Object.entries(DATE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   ed.innerHTML = kind === 'fx'
     ? `<label>Effect <select data-k="effect">${fxOptions().replace('<option value="none">None</option>', '')}</select></label>
-       <label>Background <input type="color" data-k="bg"></label>`
+       <label>Background <input type="color" data-k="bg"></label>
+       ${card.board === 'waveshare' ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
     : `
     ${kind === 'text' || kind === 'countdown' ? `<input type="text" maxlength="${kind === 'text' ? 120 : 40}" data-k="text" placeholder="${kind === 'text' ? 'Your message' : 'What for, e.g. Christmas'}">` : ''}
     ${kind === 'countdown' ? `<label>Holiday <select class="hol"><option value="">My own date</option><option value="next">The next holiday (whichever comes next)</option><option value="baby">👶 Baby due date</option>

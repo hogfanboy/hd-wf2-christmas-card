@@ -15,6 +15,7 @@ static const uint32_t SND_RATE = 48000;
 volatile uint32_t sensorShakeCount = 0;          // shakes seen since boot
 volatile uint32_t sensorShakeMs = 0;             // millis() of the last shake
 volatile float sensorShakeG = 0;                 // strength of the last shake (g above or below 1 g)
+volatile float imuAgit = 0;                      // how hard it is being shaken right now: peak of |g - 1|, fading ~0.92 per 20 ms
 volatile float imuAx = 0, imuAy = 0, imuAz = 0;  // latest acceleration in g
 bool imuOk = false, soundOk = false;
 uint8_t imuAddr = 0;
@@ -88,6 +89,8 @@ static void soundTask(void *) {
     if (!r) { vTaskDelay(20); continue; }
     sndReq = 0;
     digitalWrite(PIN_AMP, HIGH); delay(30);
+    if (r == 4) { sndNote(2093.0f, 90, 0.22f); sndNote(2637.0f, 90, 0.22f); sndNote(3136.0f, 90, 0.22f); sndNote(4186.0f, 260, 0.2f); }   // soft music-box tinkle (snow globe)
+    else
     if (r == 3) {                                  // video sound, doubled to 48 kHz stereo (linear), in short chunks so Stop is quick
       const int16_t *d = pcmData; uint32_t n = pcmN;
       int16_t out[256 * 2];
@@ -117,6 +120,7 @@ void soundPlayPcm(const int16_t *d, uint32_t n) {
 }
 void soundChime() { if (soundOk) sndReq = 1; }
 void soundBeep() { if (soundOk) sndReq = 2; }
+void soundTinkle() { if (soundOk) sndReq = 4; }       // the snow globe's shake sound
 
 // QMI8658: WHO_AM_I (reg 0) = 0x05. Accelerometer only, +-4 g (8192 LSB/g), 125 Hz.
 static bool imuInit() {
@@ -149,6 +153,7 @@ static void imuTask(void *) {
     if (imuRead(x, y, z)) {
       imuAx = x; imuAy = y; imuAz = z;
       float d = sqrtf(x * x + y * y + z * z) - 1.0f, a = fabsf(d);
+      imuAgit = std::max(a, imuAgit * 0.92f);
       uint32_t now = millis();
       if (a > 0.7f && now - sensorShakeMs > 500) {
         sensorShakeMs = now; sensorShakeG = a; sensorShakeCount++;
