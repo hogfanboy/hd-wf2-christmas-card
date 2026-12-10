@@ -96,6 +96,20 @@ static void handleClear() {
 }
 
 static String upPath;                              // file being received (removed again if it fails)
+static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // size announced by the page (?size=), last bar redraw, start, ms spent writing flash
+static char upTitle[24];
+// Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second, only the changing part, so no flicker).
+static void upProgress(uint32_t got) {
+  if (!upTotal || millis() - upDrawn < 250) return;
+  upDrawn = millis();
+  int pc = got >= upTotal ? 100 : (int)(got * 100ULL / upTotal);
+  char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
+  panel->fillRect(0, 34, 128, 12, 0);
+  text(36, b, C(255, 255, 255));
+  panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
+  if (doubleBuffered) panel->flipDMABuffer();
+}
 static void handleUploadData() {
   lastActivity = millis();
   HTTPUpload &up = web->upload();
@@ -111,19 +125,23 @@ static void handleUploadData() {
     upPath = "/gifs/" + name;
     upFile = LittleFS.open(upPath, "w");
     if (!upFile) upError = "can't create file";
-    char st[24]; snprintf(st, sizeof(st), "Receiving #%d", ++upCount);
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
     panel->clearScreen();
-    text(28, st, C(78, 224, 138));
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
     if (doubleBuffered) panel->flipDMABuffer();
   } else if (up.status == UPLOAD_FILE_WRITE && upFile) {
     if (up.totalSize + up.currentSize + 16384 > upFree) { upError = "screen is full"; upFile.close(); }
-    else if (upFile.write(up.buf, up.currentSize) != up.currentSize) { upError = "write failed"; upFile.close(); }
+    else { uint32_t w0 = millis(); size_t wr = upFile.write(up.buf, up.currentSize); upWrite += millis() - w0;
+      if (wr != up.currentSize) { upError = "write failed"; upFile.close(); } else upProgress(up.totalSize + up.currentSize); }
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
     if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
     upPath = "";
-    Serial.printf("Upload %s: %u bytes %s\n", up.filename.c_str(), (unsigned)up.totalSize, upError.c_str());
+    uint32_t ms = millis() - upT0;
+    Serial.printf("Upload %s: %u bytes in %u ms (%u KB/s, %u ms of it writing flash) %s\n", up.filename.c_str(), (unsigned)up.totalSize, (unsigned)ms,
+                  (unsigned)(up.totalSize / (ms ? ms : 1)), (unsigned)upWrite, upError.c_str());
   }
 }
 static void handleUploadDone() {

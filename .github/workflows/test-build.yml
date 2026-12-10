@@ -4,7 +4,7 @@ name: Test build (firmware only)
 
 on:
   push:
-    branches: ['claude/test-*']
+    branches: ['claude/test-*', 'claude/project-thread-*']
 
 permissions:
   contents: read
