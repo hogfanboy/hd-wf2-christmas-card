@@ -11,11 +11,11 @@ async function build(it) {
   } else {
     raw = it.format === 'raw' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
-    const r = raw ? encodePjv(frames) : full ? await encodePjm(frames) : encodeGif(frames);
+    const r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? 'Raw video' : full ? 'Full color' : 'GIF'}</span>`;
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 

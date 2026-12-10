@@ -261,6 +261,19 @@ void playPjv(const ShowItem &it) {
   uint32_t n = h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24;
   size_t fb = (size_t)vw * vh * 3;
   if (vw != W || vh != H || !n || delayMs < 10) { Serial.println("  pjv: wrong size"); f.close(); return; }
+  // Optional sound after the frames: "AUD1", u32 sample count, u32 rate (24000), then 16-bit mono PCM.
+  int16_t *aud = nullptr; uint32_t audN = 0;
+  if (soundOk && f.seek(16 + fb * n)) {
+    uint8_t ah[12];
+    if (f.read(ah, 12) == 12 && !memcmp(ah, "AUD1", 4)) {
+      audN = ah[4] | ah[5] << 8 | ah[6] << 16 | (uint32_t)ah[7] << 24;
+      uint32_t rate = ah[8] | ah[9] << 8 | ah[10] << 16 | (uint32_t)ah[11] << 24;
+      if (rate != 24000 || !audN || audN > 24000UL * 60) audN = 0;
+      if (audN && (aud = (int16_t *)ps_malloc(audN * 2)) && f.read((uint8_t *)aud, audN * 2) != (int)(audN * 2)) { free(aud); aud = nullptr; }
+      Serial.printf("  pjv sound %u samples %s\n", (unsigned)audN, aud ? "loaded" : "NOT loaded");
+    }
+  }
+  f.seek(16);
   uint8_t *all = nullptr;
   if (fb * n <= PJV_PRELOAD) {
     all = (uint8_t *)ps_malloc(fb * n);
@@ -270,6 +283,7 @@ void playPjv(const ShowItem &it) {
   shownValid = false;
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, tNext = start;
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
+  if (aud) soundPlayPcm(aud, audN);
   for (uint32_t i = 0;; i++) {
     if (i >= n) {
       loops++;
@@ -277,6 +291,7 @@ void playPjv(const ShowItem &it) {
       if (limit ? el >= limit : el >= MIN_SHOW_MS) break;
       i = 0;
       if (!all) f.seek(16);
+      if (aud) soundPlayPcm(aud, audN);                 // loop the sound with the picture
     }
     if (all) memcpy(canvas, all + fb * i, fb);
     else if (f.read((uint8_t *)canvas, fb) != (int)fb) break;
@@ -294,6 +309,8 @@ void playPjv(const ShowItem &it) {
   uint32_t ms = millis() - start;
   Serial.printf("  %-36s pjv %4u frames %2u loops %5.1f fps (target %.1f), %u late\n", it.file.c_str(), (unsigned)frames, (unsigned)loops,
                 frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late);
+  if (aud) soundStopPcm();
+  free(aud);
   free(all);
   f.close();
   playing = false;
