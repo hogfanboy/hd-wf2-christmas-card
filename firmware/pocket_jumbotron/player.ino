@@ -449,8 +449,10 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   int32_t decInt = 0, decPs = 0;                         // memory the decoder took (measured after the first picture)
   playing = true;
   shownValid = false;
-  uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0, tNext = start;
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0;
   uint64_t decSum = 0; uint32_t decMax = 0, changed = 0, noPic = 0, lastCrc = 0;
+  int64_t tNextUs = esp_timer_get_time();                // when the next picture goes on the panel (us)
+  uint64_t jitSum = 0; uint32_t jitMax = 0;              // how far each push landed from its tick
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
   if (aud) soundPlayPcm(aud, audN);
   for (uint32_t k = 0;; k++) {
@@ -474,18 +476,24 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     uint32_t du = esp_timer_get_time() - t0;
     decSum += du; if (du > decMax) decMax = du;
     if (!frames) { decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); decPs = psBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
+    // Decode first, then wait for the tick and push: every picture reaches the panel exactly on time, however long
+    // its decode took (2-60 ms). Pushing straight after the decode made the frame spacing jump around (choppy).
+    int64_t now = esp_timer_get_time();
+    if (now > tNextUs + delayMs * 1000LL) { late++; tNextUs = now; }
+    int32_t waitMsLeft = (int32_t)((tNextUs - now) / 1000) - 3;
+    if (waitMsLeft > 0 && waitMs(waitMsLeft)) break;
+    while (esp_timer_get_time() < tNextUs) { }           // last few ms: spin for an exact tick
+    uint32_t jit = (uint32_t)(esp_timer_get_time() - tNextUs); jitSum += jit; if (jit > jitMax) jitMax = jit;
     pushCanvas();
     frames++;
     uint32_t el = millis() - start;
     if (limit && el >= limit) break;
     if (!limit && el > MAX_SHOW_MS && loops > 0) break;
-    tNext += delayMs;
-    int32_t wait = (int32_t)(tNext - millis());
-    if (wait < -(int32_t)delayMs) { late++; tNext = millis(); }
-    if (waitMs(wait > 0 ? wait : 0)) break;
+    tNextUs += delayMs * 1000LL;
     if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
   }
   uint32_t ms = millis() - start;
+  Serial.printf("  h264 push timing: avg %u us, max %u us after the tick\n", frames ? (unsigned)(jitSum / frames) : 0, (unsigned)jitMax);
   Serial.printf("  %-36s h264 %dx%d %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, decoder RAM %d int + %d psram\n",
                 it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late, (unsigned)errs,
                 frames ? (unsigned)(decSum / frames) : 0, (unsigned)decMax, (int)decInt, (int)decPs);
