@@ -8,10 +8,8 @@
 #ifdef BOARD_WAVESHARE
 #include <Preferences.h>
 #include "sdkconfig.h"
-#if __has_include("ESP_SR.h")
-#include "ESP_SR.h"
-#endif
-#if defined(CONFIG_MODEL_IN_FLASH) && __has_include("ESP_SR.h")
+#include <ESP_SR.h>       // plain include (no __has_include): the Arduino library finder only links libraries it sees included
+#if defined(CONFIG_MODEL_IN_FLASH)
 #define VOICE_AVAILABLE 1
 #endif
 

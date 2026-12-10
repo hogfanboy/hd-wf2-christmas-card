@@ -32,13 +32,13 @@ jobs:
       - name: Web app
         run: node tools/build-web.mjs
       - name: Compile Waveshare
-        run: bash tools/build-waveshare.sh arduino-cli
+        run: bash tools/build-waveshare.sh arduino-cli 2>&1 | tee compile.log; grep -E "ESP_SR" compile.log | head -3; test ${PIPESTATUS[0]} -eq 0
       - name: Collect voice models
         run: |
           find ~/.arduino15 firmware/build -name srmodels.bin | head
           mkdir -p out
           cp firmware/build/waveshare/pocket_jumbotron.ino.bin out/ 2>/dev/null || true
-          f=$(find ~/.arduino15 firmware/build -name srmodels.bin | head -1); [ -n "$f" ] && cp "$f" out/ && ls -l out
+          f=$(find ~/.arduino15/packages/esp32/tools/esp32s3-libs -name srmodels.bin | head -1); [ -n "$f" ] && cp "$f" out/ && ls -l out
       - uses: actions/upload-artifact@v4
         with:
           name: waveshare-${{ github.sha }}
