@@ -48,6 +48,17 @@ static int countPictures() {
 #else
 #define BOARD_JSON ""
 #endif
+// Storage helpers: videos live on the SD card when there is one.
+#ifdef BOARD_WAVESHARE
+uint32_t sdUsedByUs() { uint32_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
+uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0); }
+uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0); }
+bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)); }
+#else
+uint32_t spaceTotal() { return LittleFS.totalBytes(); }
+uint32_t spaceUsed() { return LittleFS.usedBytes(); }
+bool pictureExists(const String &p) { return LittleFS.exists(p); }
+#endif
 static void handleInfo() {
   if (!touch()) return;
   char buf[1400], cardId[8];
@@ -58,7 +69,7 @@ static void handleInfo() {
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
-           FW_VERSION, hostName.c_str(), (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes(), countPictures(),
+           FW_VERSION, hostName.c_str(), (unsigned)spaceTotal(), (unsigned)spaceUsed(), countPictures(),
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
            (unsigned)rtcQuietN, (unsigned)rtcCrashN, jsonEsc(tzString).c_str(), nightFrom, nightTo, nightLevel, (unsigned)hwMin,
@@ -88,6 +99,20 @@ static void handleClear() {
   }
   dir.close();
   for (auto &n : names) LittleFS.remove(n);
+#ifdef BOARD_WAVESHARE
+  if (sdOk) {                                        // same rule for the videos on the SD card
+    std::vector<String> sdNames;
+    File sd = SD_MMC.open("/gifs");
+    if (sd && sd.isDirectory()) for (File f = sd.openNextFile(); f; f = sd.openNextFile()) {
+      String n = f.name();
+      if (keep.indexOf(String(",") + n + ":" + String((unsigned)f.size()) + ",") >= 0) { kept += kept.length() ? ",\"" : "\""; kept += n; kept += '"'; }
+      else sdNames.push_back(String("/gifs/") + n);
+    }
+    sd.close();
+    for (auto &n : sdNames) SD_MMC.remove(n);
+    names.insert(names.end(), sdNames.begin(), sdNames.end());
+  }
+#endif
   LittleFS.remove("/show.txt");
   LittleFS.mkdir("/gifs");
   playlist.clear();
@@ -101,6 +126,7 @@ static void handleClear() {
 }
 
 static String upPath;
+static bool upOnSd = false;
 static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // upWrite: ms spent writing to flash          // size announced by the page (?size=), last progress redraw
 static char upTitle[24];
 // "Receiving #n" plus a thin bar and percent while a picture/video comes in (redrawn at most 4 times a second).
@@ -129,7 +155,11 @@ static void handleUploadData() {
     if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".pjv") && !low.endsWith(".map")) name += ".gif";   // .map = radar map
     upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
     upPath = "/gifs/" + name;
-    upFile = LittleFS.open(upPath, "w");
+    upOnSd = false;
+#ifdef BOARD_WAVESHARE
+    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
+#endif
+    upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
     if (!upFile) upError = "can't create file";
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
@@ -143,10 +173,10 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
-    if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
+    if (upError.length() && upPath.length()) { if (upOnSd) { SD_MMC.remove(upPath); } else LittleFS.remove(upPath); }   // no half pictures left taking up space
     upPath = "";
     uint32_t ms = millis() - upT0;
-    Serial.printf("Upload %s: %u bytes in %u ms (%u KB/s, %u ms of it writing flash) %s\n", up.filename.c_str(), (unsigned)up.totalSize, (unsigned)ms,
+    Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
                   (unsigned)(up.totalSize / (ms ? ms : 1)), (unsigned)upWrite, upError.c_str());
   }
 }
@@ -185,6 +215,9 @@ static void handleFileGet() {
   String n = web->arg("name");
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
   File f = LittleFS.open("/gifs/" + n, "r");
+#ifdef BOARD_WAVESHARE
+  if (!f && sdOk) f = SD_MMC.open("/gifs/" + n, "r");
+#endif
   if (!f) { web->send(404, "text/plain", "not found"); return; }
   web->streamFile(f, "application/octet-stream");
   f.close();

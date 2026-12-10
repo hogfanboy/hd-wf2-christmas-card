@@ -84,6 +84,15 @@ uint32_t addrUntil = 0;                        // showing the web address on the
 size_t playIdx = 0;
 MatrixPanel_I2S_DMA *panel = nullptr;
 bool doubleBuffered = false;
+#ifdef BOARD_WAVESHARE
+// microSD = extra room for videos (1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's DMA
+// starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
+// stored in /gifs on the card when one is mounted, everything else stays in flash. Insert the card before power-on.
+#include <SD_MMC.h>
+static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
+bool sdOk = false;
+uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
+#endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
 #define gif (*gifp)
@@ -226,6 +235,14 @@ void setup() {
   Serial.println("\nPocket Jumbotron - GIF player");
   for (int i = 0; i < 256; i++) gammaLutR[i] = gammaLutG[i] = gammaLutB[i] = gammaLut[i] = (uint8_t)(powf(i / 255.0f, GAMMA) * 255.0f + 0.5f);
 
+#ifdef BOARD_WAVESHARE
+  if (SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0) && SD_MMC.begin("/sdcard", true)) {
+    sdOk = true;
+    uint64_t t = SD_MMC.totalBytes(); sdTotal = t > 2000000000ULL ? 2000000000UL : (uint32_t)t;
+    if (!SD_MMC.exists("/gifs")) SD_MMC.mkdir("/gifs");
+    Serial.printf("SD card: %llu MB\n", SD_MMC.cardSize() / (1024 * 1024));
+  } else Serial.println("SD card: none");
+#endif
   if (!startPanel(USE_DOUBLE_BUFFER) && !startPanel(false)) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
