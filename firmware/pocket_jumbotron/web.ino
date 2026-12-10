@@ -43,6 +43,11 @@ static int countPictures() {
   if (dir && dir.isDirectory()) for (File f = dir.openNextFile(); f; f = dir.openNextFile()) n++;
   return n;
 }
+#ifdef BOARD_WAVESHARE
+#define BOARD_JSON ",\"board\":\"waveshare\""
+#else
+#define BOARD_JSON ""
+#endif
 static void handleInfo() {
   if (!touch()) return;
   char buf[1400], cardId[8];
@@ -52,7 +57,7 @@ static void handleInfo() {
   snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%u,\"used\":%u,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
-           "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"}",
+           "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
            FW_VERSION, hostName.c_str(), (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes(), countPictures(),
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
@@ -205,7 +210,9 @@ static void handleSettings() {
   if (web->hasArg("wx") && web->arg("wx").length() < 90) {   // the page remembers the last weather town here
     wxHome = web->arg("wx"); wxHome.replace("\t", " "); prefs.putString("wxhome", wxHome);
   }
+#ifndef BOARD_WAVESHARE
   if (web->hasArg("au")) { autoUpdate = web->arg("au") != "0"; prefs.putBool("aupd", autoUpdate); }
+#endif
   if (web->hasArg("hwmin")) { hwMin = constrain((int)web->arg("hwmin").toInt(), 1, 64); prefs.putUChar("hwmin", hwMin); }
   if (web->hasArg("nl")) { nightLevel = constrain((int)web->arg("nl").toInt(), 0, 25); if (nightLevel && nightLevel < 10) nightLevel = 10; prefs.putUChar("nlevel", nightLevel); }
   forceNightCheck();
@@ -275,6 +282,10 @@ static void handleUpdateData() {
   if (up.status == UPLOAD_FILE_START) {
     upError = "";
     if (!fromOwnPage()) { upError = "refused"; return; }
+#ifdef BOARD_WAVESHARE
+    // The page's "Update" buttons send the WF2 app: only take a file that says it is for this board.
+    if (up.filename.indexOf("waveshare") < 0) { upError = "this is a Waveshare screen; that update is for a different board"; return; }
+#endif
     holdPlayback = true;
     Serial.printf("Firmware update: %s\n", up.filename.c_str());
     if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) upError = Update.errorString();
@@ -344,7 +355,11 @@ static void startHomeWeb() {
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
+#ifdef BOARD_WAVESHARE
+  web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; web->send(400, "application/json", "{\"ok\":false,\"error\":\"no website updates for this board yet\"}"); });
+#else
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself
+#endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
   web->on("/api/show", HTTP_POST, handleShowPost);

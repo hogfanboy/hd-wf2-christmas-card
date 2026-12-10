@@ -56,6 +56,9 @@ void settingsLoad() {
   if (nightLevel > 25) nightLevel = 25;            // night levels are 10 and 25 (old 50 -> 25, old 5 -> 10)
   else if (nightLevel && nightLevel < 10) nightLevel = 10;
   autoUpdate = prefs.getBool("aupd", true);
+#ifdef BOARD_WAVESHARE
+  autoUpdate = false;                              // no website builds for this board yet
+#endif
   themeIx = prefs.getUChar("theme", 2);
   wxHome = prefs.getString("wxhome", "");
   if (apPass.length() != 8) {                      // first boot: make this card's own hotspot password
