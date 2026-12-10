@@ -11,7 +11,7 @@ function uploadFile(blob, name, onp) {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(), fd = new FormData();
     fd.append('file', blob, name);
-    x.open('POST', '/api/upload');
+    x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
     x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));
     x.onerror = () => bad(new Error('the screen stopped answering'));

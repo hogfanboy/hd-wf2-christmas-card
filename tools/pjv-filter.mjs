@@ -1,18 +1,48 @@
-// Re-filter an existing .pjv (e.g. one made by the phone) with the steady-background filter, to try settings.
-// Usage: node tools/pjv-filter.mjs in.pjv out.pjv [stab=8]   (stab 0 = off; compares by flicker: node tools/video-flicker.mjs f.pjv pjv)
+// Re-filter an existing .pjv (e.g. one made by the phone) to try noise settings.
+// Usage: node tools/pjv-filter.mjs in.pjv out.pjv [--stab=8] [--blur=0] [--tavg=0] [--frames=N]
+//   stab  steady background: a pixel that moved <= stab (all channels) keeps last frame's value, up to 3x stab blends in
+//   blur  0..1 mix of a 3x3 smoothing into every pixel BEFORE the temporal filter (soft, kills VHS dots; loses detail)
+//   tavg  1 = average each pixel with the previous and next frame where they all agree within 3x stab (static areas only)
+//   frames  keep only the first N frames
+// Compare by flicker: node tools/video-flicker.mjs f.pjv pjv
 import fs from 'node:fs';
-const src = fs.readFileSync(process.argv[2]), stab = +(process.argv[4] ?? 8);
-const n = src.readUInt32LE(12), FB = 128 * 64 * 3, frames = [];
-for (let i = 0; i < n; i++) frames.push(Uint8Array.from(src.subarray(16 + i * FB, 16 + (i + 1) * FB)));
-// same math as make-video.mjs stabilise() (copied: that file runs a conversion when imported)
+const a = process.argv.slice(2), opt = (k, d) => +((a.find(x => x.startsWith(`--${k}=`)) || `--${k}=${d}`).split('=')[1]);
+const [inp, out] = a.filter(x => !x.startsWith('--'));
+const stab = opt('stab', 8), blur = opt('blur', 0), tavg = opt('tavg', 0), keep = opt('frames', 1e9);
+const src = fs.readFileSync(inp), W = 128, H = 64, FB = W * H * 3;
+const n = Math.min(keep, src.readUInt32LE(12)); let frames = [];
+for (let i = 0; i < n; i++) frames.push(Float32Array.from(src.subarray(16 + i * FB, 16 + (i + 1) * FB)));
+if (blur > 0) frames = frames.map(f => {
+  const o = new Float32Array(f.length);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {
+    let s = 0, w = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= H || xx < 0 || xx >= W) continue;
+      const wt = (dx ? 1 : 2) * (dy ? 1 : 2); s += f[(yy * W + xx) * 3 + c] * wt; w += wt;
+    }
+    const q = (y * W + x) * 3 + c; o[q] = f[q] + blur * (s / w - f[q]);
+  }
+  return o;
+});
+if (tavg) frames = frames.map((f, i) => {
+  if (!i || i === n - 1) return f;
+  const p = frames[i - 1], q = frames[i + 1], o = Float32Array.from(f);
+  for (let k = 0; k < f.length; k += 3) {
+    const d = Math.max(...[0, 1, 2].map(c => Math.max(Math.abs(f[k + c] - p[k + c]), Math.abs(f[k + c] - q[k + c]))));
+    if (d < 3 * stab) for (let c = 0; c < 3; c++) o[k + c] = (p[k + c] + 2 * f[k + c] + q[k + c]) / 4;
+  }
+  return o;
+});
+const res = frames.map(f => Uint8Array.from(f, v => Math.round(v)));
 for (let i = 1; i < n; i++) {
-  const a = frames[i - 1], b = frames[i];
+  const p = res[i - 1], b = res[i];
   for (let q = 0; q < b.length; q += 3) {
-    const d = Math.max(Math.abs(b[q] - a[q]), Math.abs(b[q + 1] - a[q + 1]), Math.abs(b[q + 2] - a[q + 2]));
+    const d = Math.max(Math.abs(b[q] - p[q]), Math.abs(b[q + 1] - p[q + 1]), Math.abs(b[q + 2] - p[q + 2]));
     if (stab <= 0 || d >= 3 * stab) continue;
     const k = d <= stab ? 0 : (d - stab) / (2 * stab);
-    for (let c = 0; c < 3; c++) b[q + c] = Math.round(a[q + c] + (b[q + c] - a[q + c]) * k);
+    for (let c = 0; c < 3; c++) b[q + c] = Math.round(p[q + c] + (b[q + c] - p[q + c]) * k);
   }
 }
-fs.writeFileSync(process.argv[3], Buffer.concat([src.subarray(0, 16), ...frames.map(f => Buffer.from(f))]));
-console.log('filtered', n, 'frames, stab', stab);
+const h = Buffer.from(src.subarray(0, 16)); h.writeUInt32LE(n, 12);
+fs.writeFileSync(out, Buffer.concat([h, ...res.map(f => Buffer.from(f))]));
+console.log(`filtered ${n} frames: stab ${stab}, blur ${blur}, tavg ${tavg}`);
