@@ -30,6 +30,7 @@ function setConn(ok, name) {
 async function loadInfo() {
   try {
     card = await api('/api/info');
+    if (card.board === 'waveshare') loadSd();
     $('diag').textContent = cardReport(card);
     setConn(true, card.name || 'your screen');
     const n = card.items ?? card.files;
@@ -107,6 +108,33 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
   return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
+// Videos on the Waveshare's SD card: copy .pjv files onto the card with a PC; they are listed here and play from the card
+// (nothing is sent over WiFi). An item is a picture row with it.sd = file name and a black 1-frame stand-in.
+let sdList = [];
+async function loadSd() {
+  const box = $('sdBox');
+  try {
+    const r = await api('/api/sd');
+    sdList = r.files || [];
+    if (!r.ok) box.innerHTML = 'No SD card found. Put a card in the slot, then restart the screen.';
+    else if (!sdList.length) box.innerHTML = 'SD card found, but no .pjv videos on it yet.';
+    else box.innerHTML = '<b>Videos on the SD card</b><br>' + sdList.map((f, i) => `<button class="chip" data-sd="${i}">+ ${esc(f.n)} · ${kb(f.s)}</button>`).join(' ');
+    box.hidden = false;
+    box.querySelectorAll('[data-sd]').forEach(b => b.onclick = () => addSdItem(sdList[+b.dataset.sd].n, sdList[+b.dataset.sd].s));
+  } catch { box.hidden = true; }
+}
+async function addSdItem(name, size, secs = 0) {
+  const hdr = new Uint8Array(16 + W * H * 3);               // one black frame: "PJV1", 128, 64, 42 ms, 1 frame
+  hdr.set([80, 74, 86, 49, 128, 0, 64, 0, 42, 0, 0, 0, 1, 0, 0, 0]);
+  await addFile(new File([hdr], name), secs, true);
+  const it = items[items.length - 1];
+  if (!it || it.kind !== 'pic') return;
+  it.sd = name; it.name = name; it.blob = new Blob([]);
+  it.metaEl.innerHTML = `SD card video · ${size ? kb(size) : ''}<span class="tag">From SD card</span>`;
+  it.el.querySelector('.name').textContent = name;
+  it.el.querySelectorAll('.edit .lrow').forEach(r => r.hidden = true);
+  updateSpace();
+}
 async function picName(it) {
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
@@ -160,8 +188,8 @@ async function loadShow(auto) {
       const op = f.length > 3 && f[f.length - 1].startsWith('@') ? parseOpts(f.pop()) : parseOpts('@');
       const before = items.length;
       if (f[0] === 'pic') {
-        const file = await cardPicture(f[2]);
-        if (file) await addFile(file, secs, true);
+        if (f[2].startsWith('sd:')) { const n = f[2].slice(3); await addSdItem(n, (sdList.find(x => x.n === n) || {}).s, secs); }
+        else { const file = await cardPicture(f[2]); if (file) await addFile(file, secs, true); }
       } else {
         const o = { lead: op.lead, alerts: op.alerts, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
@@ -216,7 +244,7 @@ $('send').onclick = async () => {
   const st = $('sendStatus'); st.className = 'status';
   $('send').disabled = true;
   try {
-    const pics = list.filter(i => i.kind === 'pic');
+    const pics = list.filter(i => i.kind === 'pic' && !i.sd);
     for (const it of pics) await picName(it);
     const sizes = new Map(pics.map(i => [i.picName, i.blob.size]));     // a picture used twice goes over once
     st.textContent = 'Clearing old pictures…';
@@ -232,8 +260,8 @@ $('send').onclick = async () => {
     let n = 0;
     for (const it of list) {
       if (it.kind !== 'pic') { lines.push(showLine(it)); continue; }
-      const name = it.picName;
-      if (!have.has(name)) {
+      const name = it.sd ? 'sd:' + it.sd : it.picName;
+      if (!it.sd && !have.has(name)) {
         n++;
         st.textContent = `Sending picture ${n} of ${toSend}…`;
         const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
