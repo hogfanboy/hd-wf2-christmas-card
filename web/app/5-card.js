@@ -213,13 +213,14 @@ function showLineBase(it, fileName) {
 
 $('send').onclick = async () => {
   const list = ready();
+  if (working || items.some(i => i.busy)) { alert('Still getting a picture or video ready. Send starts when it\'s done.'); return; }
   if (showState === 'loading') { alert('Still reading what\'s on the screen. Try again in a moment.'); return; }
   if (showState === 'failed' && !confirm('This page couldn\'t read what the screen is playing, so Send will erase it. Send anyway?')) return;
   const noTown = items.filter(i => i.kind === 'weather' && !i.lat).length;
   if (noTown && !confirm(`${noTown === 1 ? 'A weather item has' : noTown + ' weather items have'} no town and won't be sent. Send the rest?`)) return;
   if (!confirm(`Replace everything on the screen with these ${list.length} item${list.length > 1 ? 's' : ''}?`)) return;
   const st = $('sendStatus'); st.className = 'status';
-  $('send').disabled = true;
+  sending = true; $('send').disabled = true; $('send').textContent = 'Sending…';
   try {
     const pics = list.filter(i => i.kind === 'pic');
     for (const it of pics) await picName(it);
@@ -279,7 +280,7 @@ $('send').onclick = async () => {
   } catch (err) {
     st.className = 'status err'; st.textContent = 'Something went wrong: ' + err.message + '. Try again.';
   }
-  $('send').disabled = false;
+  sending = false; updateSpace();
   loadInfo();
 };
 
