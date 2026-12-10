@@ -7,6 +7,7 @@
 // API: GET /api/voice, POST /api/voice?mode=0-3&mask=<bit per command>&test=<id> (web.ino).
 #ifdef BOARD_WAVESHARE
 #include <Preferences.h>
+#include "sdkconfig.h"
 #if __has_include("ESP_SR.h")
 #include "ESP_SR.h"
 #endif
@@ -31,6 +32,16 @@ static uint32_t voiceHeardMs = 0;
 static uint32_t voiceCount = 0;
 static Preferences vprefs;
 
+static const char *voiceName(int id) { for (int i = 0; i < VOICE_N; i++) if (VOICE_CMDS[i].id == id) return VOICE_CMDS[i].name; return "?"; }
+
+// Called by the recognizer's task: keep it short, only set flags.
+static void voiceAccept(int id) {
+  if (id < 1 || id > 8 || !(voiceMask & (1 << (id - 1)))) return;
+  strlcpy(voiceHeard, voiceName(id), sizeof(voiceHeard)); voiceHeardMs = millis(); voiceCount++;
+  voiceReq = id;
+  soundBeep();
+}
+
 #ifdef VOICE_AVAILABLE
 static const sr_cmd_t SR_PHRASES[] = {
   {VC_WEATHER, "weather"}, {VC_WEATHER, "show the weather"},
@@ -41,16 +52,6 @@ static const sr_cmd_t SR_PHRASES[] = {
   {VC_PLAY, "play"}, {VC_PLAY, "resume"},
   {VC_JUMBO, "ok jumbo"},
 };
-
-static const char *voiceName(int id) { for (int i = 0; i < VOICE_N; i++) if (VOICE_CMDS[i].id == id) return VOICE_CMDS[i].name; return "?"; }
-
-// Called by the recognizer's task: keep it short, only set flags.
-static void voiceAccept(int id) {
-  if (id < 1 || id > 8 || !(voiceMask & (1 << (id - 1)))) return;
-  strlcpy(voiceHeard, voiceName(id), sizeof(voiceHeard)); voiceHeardMs = millis(); voiceCount++;
-  voiceReq = id;
-  soundBeep();
-}
 
 static void onSrEvent(sr_event_t event, int command_id, int phrase_id) {
   uint32_t now = millis();
