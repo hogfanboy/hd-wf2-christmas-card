@@ -69,15 +69,19 @@ void pushCanvas() {
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
     if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
+    pushDrawn = W * H;
     return;
   }
+  uint32_t drawn = 0;
   for (int y = 0; y < H; y++)
     for (int x = 0; x < W; x++) {
       uint8_t *c = canvas[y][x], *o = shown[y][x];
       if (c[0] == o[0] && c[1] == o[1] && c[2] == o[2]) continue;
       panel->drawPixelRGB888(x, y, gammaLutR[c[0]], gammaLutG[c[1]], gammaLutB[c[2]]);
       o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
+      drawn++;
     }
+  pushDrawn = drawn;
 }
 
 void showMessage(const char *line1, const char *line2) {
@@ -333,6 +337,7 @@ void playPjv(const ShowItem &it) {
   shownValid = false;
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, tNext = start;
   uint64_t decSum = 0; uint32_t decMax = 0;
+  uint64_t rawPix = 0; uint32_t rawZero = 0;           // same panel counters as the H.264 path, for comparison
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
   if (aud) soundPlayPcm(aud, audN);
   for (uint32_t i = 0;; i++) {
@@ -350,6 +355,7 @@ void playPjv(const ShowItem &it) {
     else if (pjvRead(canvas, fb) != fb) break;
     uint32_t du = esp_timer_get_time() - t0; decSum += du; if (du > decMax) decMax = du;
     pushCanvas();
+    rawPix += pushDrawn; if (!pushDrawn) rawZero++;
     frames++;
     uint32_t el = millis() - start;
     if (limit && el >= limit) break;
@@ -366,6 +372,8 @@ void playPjv(const ShowItem &it) {
   vidStats = { c565 ? "raw565" : "raw888", (uint32_t)(16 + fb * n), frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, 0, 0 };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
+  vidStats.zeroPush = rawZero; vidStats.pushPixAvg = frames ? (uint32_t)(rawPix / frames) : 0;
+  Serial.printf("  pjv check: %u pushes changed nothing, %u pixels per push\n", (unsigned)rawZero, (unsigned)vidStats.pushPixAvg);
   if (aud) soundStopPcm();
   free(aud);
   free(all);
@@ -451,6 +459,11 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   shownValid = false;
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0;
   uint64_t decSum = 0; uint32_t decMax = 0, changed = 0, noPic = 0, lastCrc = 0;
+  // Build 7 checks (what reaches the panel): loop 1's picture CRCs are kept, and every later loop must give the
+  // same picture for the same frame (loopDiff counts the ones that don't). sizeSkip = a picture that never reached
+  // the canvas (size mismatch). zeroPush = pushes that changed no panel pixel. pushPix = pixels drawn per push.
+  uint32_t *crc1 = (uint32_t *)ps_calloc(nau, 4);
+  uint32_t loopDiff = 0, firstDiff = 0, sizeSkip = 0, zeroPush = 0; uint64_t pushPix = 0;
   int64_t tNextUs = esp_timer_get_time();                // when the next picture goes on the panel (us)
   uint64_t jitSum = 0; uint32_t jitMax = 0;              // how far each push landed from its tick
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
@@ -467,10 +480,15 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     u32 pw = 0, ph = 0;
     uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
     if (pic && (int)pw == vw && (int)ph == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
+    else if (pic) { sizeSkip++; if (sizeSkip <= 5) Serial.printf("  h264 frame %u: picture %ux%u, canvas NOT updated\n", (unsigned)k, (unsigned)pw, (unsigned)ph); }
     if (pic) {                                           // diagnostics: is every frame a new picture, and the right one?
       uint32_t c = esp_rom_crc32_le(0, pic, (uint32_t)vw * vh);
       if (c != lastCrc) changed++;
       lastCrc = c;
+      if (crc1) {
+        if (!loops) crc1[k] = c;
+        else if (crc1[k] != c) { if (!loopDiff++) firstDiff = loops * 100000 + k; if (loopDiff <= 5) Serial.printf("  h264 loop %u frame %u crc %08x, loop 1 had %08x\n", (unsigned)loops + 1, (unsigned)k, (unsigned)c, (unsigned)crc1[k]); }
+      }
       if (!loops && k < 12) Serial.printf("  h264 frame %u crc %08x\n", (unsigned)k, (unsigned)c);
     } else noPic++;
     uint32_t du = esp_timer_get_time() - t0;
@@ -485,6 +503,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     while (esp_timer_get_time() < tNextUs) { }           // last few ms: spin for an exact tick
     uint32_t jit = (uint32_t)(esp_timer_get_time() - tNextUs); jitSum += jit; if (jit > jitMax) jitMax = jit;
     pushCanvas();
+    pushPix += pushDrawn; if (!pushDrawn) zeroPush++;
     frames++;
     uint32_t el = millis() - start;
     if (limit && el >= limit) break;
@@ -502,6 +521,11 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
   vidStats.errs = errs; vidStats.mode = h264Mode; vidStats.changed = changed; vidStats.noPic = noPic;
   Serial.printf("  h264 %u of %u frames were a new picture, %u without a picture\n", (unsigned)changed, (unsigned)frames, (unsigned)noPic);
+  vidStats.loopDiff = loopDiff; vidStats.firstDiff = firstDiff; vidStats.sizeSkip = sizeSkip; vidStats.zeroPush = zeroPush;
+  vidStats.pushPixAvg = frames ? (uint32_t)(pushPix / frames) : 0;
+  Serial.printf("  h264 check: %u loops, %u frames differ from loop 1 (first: loop %u frame %u), %u pictures not drawn, %u pushes changed nothing, %u pixels per push\n",
+                (unsigned)loops, (unsigned)loopDiff, (unsigned)(firstDiff / 100000 + 1), (unsigned)(firstDiff % 100000), (unsigned)sizeSkip, (unsigned)zeroPush, (unsigned)vidStats.pushPixAvg);
+  free(crc1);
   if (aud) soundStopPcm();
   h264Close(dec);
   free(aud);
@@ -512,7 +536,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
 // Bench (POST /api/h264bench?name=): decodes a stored PJV3 once from start to end with nothing else running (the web
 // handler runs on the player's own task, so the show is paused), to separate decode speed from display and pacing.
 // Also times a fixed integer loop (cpuUs, expect ~8300 us at 240 MHz) to show whether something else steals the CPU.
-String h264Bench(const String &name) {
+// crcs=1: decodes the clip twice in one decoder (as the player loops it) and adds "crc": the luma CRC32 of every
+// picture of pass 1, and "pass2Diff": how many pictures of pass 2 differ (tools/h264-crc.mjs compares with ffmpeg).
+String h264Bench(const String &name, int crcs) {
   int vi = vsReady() ? vsFind(name) : -1;
   if (vi < 0) return "{\"error\":\"not in the video store\"}";
   uint8_t hd[20];
@@ -523,13 +549,23 @@ String h264Bench(const String &name) {
   if (!strm) return "{\"error\":\"no memory\"}";
   vsRead(vi, 20, strm, sb);
   uint32_t nau = 0, *au = h264Index(strm, sb, nau);
+  int vw = hd[4] | hd[5] << 8, vh = hd[6] | hd[7] << 8;
+  uint32_t *crc = crcs && nau ? (uint32_t *)ps_calloc(nau, 4) : nullptr;
+  uint32_t pass2Diff = 0, sizeBad = 0;
   h264bsd_hd_t dec = h264Open();
   uint32_t errs = 0, pics = 0, maxUs = 0; uint64_t sum = 0, firstUs = 0;
+  for (int pass = 0; pass < (crc ? 2 : 1); pass++)
   for (uint32_t k = 0; dec && au && k < nau; k++) {
     int64_t t0 = esp_timer_get_time();
     u32 pw = 0, ph = 0;
-    if (h264Frame(dec, strm, au, k, errs, pw, ph)) pics++;
-    uint32_t du = esp_timer_get_time() - t0; sum += du; if (du > maxUs) maxUs = du; if (!k) firstUs = du;
+    uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
+    uint32_t du = esp_timer_get_time() - t0;
+    if (!pass) { if (pic) pics++; sum += du; if (du > maxUs) maxUs = du; if (!k) firstUs = du; }
+    if (crc) {
+      uint32_t c = pic ? esp_rom_crc32_le(0, pic, (uint32_t)vw * vh) : 0;
+      if (pic && ((int)pw != vw || (int)ph != vh)) sizeBad++;
+      if (!pass) crc[k] = c; else if (crc[k] != c) pass2Diff++;
+    }
     if ((k & 7) == 7) vTaskDelay(1);                    // let the idle task feed the watchdog
   }
   h264Close(dec);
@@ -541,6 +577,13 @@ String h264Bench(const String &name) {
            name.c_str(), (unsigned)nau, (unsigned)pics, (unsigned)errs, nau ? (unsigned)(sum / nau) : 0, (unsigned)maxUs, (unsigned)firstUs, (unsigned)cpuUs, h264Mode,
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   free(au); free(strm);
-  return b;
+  if (!crc) return b;
+  String r = b; r.remove(r.length() - 1);
+  r.reserve(r.length() + nau * 9 + 60);
+  char t[48]; snprintf(t, sizeof(t), ",\"pass2Diff\":%u,\"sizeBad\":%u,\"crc\":[", (unsigned)pass2Diff, (unsigned)sizeBad); r += t;
+  for (uint32_t k = 0; k < nau; k++) { snprintf(t, sizeof(t), "%s\"%08x\"", k ? "," : "", (unsigned)crc[k]); r += t; }
+  r += "]}";
+  free(crc);
+  return r;
 }
 #endif
