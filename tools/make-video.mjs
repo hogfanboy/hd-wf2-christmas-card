@@ -17,7 +17,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => (args.find(a => a.startsWith(`--${k}=`)) || `--${k}=${d}`).split('=')[1];
 const [inp, out] = args.filter(a => !a.startsWith('--'));
 const mode = opt('mode', 'pjv'), start = +opt('start', 0), len = +opt('len', 10), fit = opt('fit', 'cover');
-const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.15), stab = +opt('stab', 6), floor = +opt('floor', 0), sim = opt('sim', '');
+const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.15), stab = +opt('stab', 8), floor = +opt('floor', 0), sim = opt('sim', '');
 if (!inp || !out) { console.error('usage: node make-video.mjs in.mp4 out.pjv [--mode= --fps= --start= --len= --fit= --sharp= --floor=]'); process.exit(1); }
 
 // ffmpeg: fixed-fps raw RGB at the intermediate size, aspect handled here (cover = crop, contain = black bars).
@@ -71,11 +71,7 @@ if (mode === 'pjv') {
     frames.push(rgba);
   }
 }
-if (stab && mode === 'pjv') for (let i = 1; i < frames.length; i++) {   // steady background: small changes keep last frame's pixel
-  const a = frames[i - 1], b = frames[i];
-  for (let q = 0; q < b.length; q += 3)
-    if (Math.abs(b[q] - a[q]) <= stab && Math.abs(b[q + 1] - a[q + 1]) <= stab && Math.abs(b[q + 2] - a[q + 2]) <= stab) { b[q] = a[q]; b[q + 1] = a[q + 1]; b[q + 2] = a[q + 2]; }
-}
+if (stab && mode === 'pjv') stabilise(frames, stab);
 if (floor) for (const f of frames) { const s = mode === 'pjv' ? 3 : 4; for (let i = 0; i < f.length; i += s) if (f[i] < floor && f[i + 1] < floor && f[i + 2] < floor) f[i] = f[i + 1] = f[i + 2] = 0; }
 
 let bytes;
@@ -102,4 +98,18 @@ if (sim) {
     .removeAlpha().resize(W * 3, H * 3, { kernel: 'nearest' }).png().toBuffer()));
   await sharp({ create: { width: W * 6 + 6, height: H * 6 + 6, channels: 3, background: '#222' } })
     .composite(tiles.map((t, i) => ({ input: t, left: (i % 2) * (W * 3 + 6), top: Math.floor(i / 2) * (H * 3 + 6) }))).png().toFile(sim);
+}
+
+// Steady background (same math as web/convert.js decodeVideoHq): a pixel that moved <= stab on every channel keeps
+// last frame's value, up to 3x stab it blends in, more passes straight through.
+function stabilise(frames, stab) {
+  for (let i = 1; i < frames.length; i++) {
+    const a = frames[i - 1], b = frames[i];
+    for (let q = 0; q < b.length; q += 3) {
+      const d = Math.max(Math.abs(b[q] - a[q]), Math.abs(b[q + 1] - a[q + 1]), Math.abs(b[q + 2] - a[q + 2]));
+      if (d >= 3 * stab) continue;
+      const k = d <= stab ? 0 : (d - stab) / (2 * stab);
+      for (let c = 0; c < 3; c++) b[q + c] = Math.round(a[q + c] + (b[q + c] - a[q + c]) * k);
+    }
+  }
 }
