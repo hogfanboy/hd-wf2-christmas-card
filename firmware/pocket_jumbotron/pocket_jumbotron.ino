@@ -93,6 +93,9 @@ bool doubleBuffered = false;
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
+extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
+void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
+void soundStopPcm();
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
