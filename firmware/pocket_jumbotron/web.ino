@@ -138,6 +138,10 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+    if (!upError.length() && upTotal) {            // done: replace the bar at once, so no old bar waits on screen for the next file
+      panel->clearScreen(); text(28, "Saved", C(78, 224, 138));
+      if (doubleBuffered) panel->flipDMABuffer();
+    }
     if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
     if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
     upPath = "";
