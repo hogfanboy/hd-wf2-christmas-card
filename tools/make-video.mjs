@@ -17,7 +17,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => (args.find(a => a.startsWith(`--${k}=`)) || `--${k}=${d}`).split('=')[1];
 const [inp, out] = args.filter(a => !a.startsWith('--'));
 const mode = opt('mode', 'pjv'), start = +opt('start', 0), len = +opt('len', 10), fit = opt('fit', 'cover');
-const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.3), floor = +opt('floor', 0), sim = opt('sim', '');
+const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.15), stab = +opt('stab', 6), floor = +opt('floor', 0), sim = opt('sim', '');
 if (!inp || !out) { console.error('usage: node make-video.mjs in.mp4 out.pjv [--mode= --fps= --start= --len= --fit= --sharp= --floor=]'); process.exit(1); }
 
 // ffmpeg: fixed-fps raw RGB at the intermediate size, aspect handled here (cover = crop, contain = black bars).
@@ -70,6 +70,11 @@ if (mode === 'pjv') {
       .resize(W, H, { kernel: 'cubic' }).ensureAlpha().raw().toBuffer();
     frames.push(rgba);
   }
+}
+if (stab && mode === 'pjv') for (let i = 1; i < frames.length; i++) {   // steady background: small changes keep last frame's pixel
+  const a = frames[i - 1], b = frames[i];
+  for (let q = 0; q < b.length; q += 3)
+    if (Math.abs(b[q] - a[q]) <= stab && Math.abs(b[q + 1] - a[q + 1]) <= stab && Math.abs(b[q + 2] - a[q + 2]) <= stab) { b[q] = a[q]; b[q + 1] = a[q + 1]; b[q + 2] = a[q + 2]; }
 }
 if (floor) for (const f of frames) { const s = mode === 'pjv' ? 3 : 4; for (let i = 0; i < f.length; i += s) if (f[i] < floor && f[i + 1] < floor && f[i + 2] < floor) f[i] = f[i + 1] = f[i + 2] = 0; }
 

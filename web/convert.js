@@ -69,7 +69,7 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). No sound: the screen has no speaker.
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
-const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
+const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 6, HQ_SHARP = 0.15;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -115,7 +115,7 @@ async function decodeVideoHq(v, it, start, len, once) {
   const big = document.createElement('canvas'); big.width = IW; big.height = IH;
   const bg = big.getContext('2d', { willReadFrequently: true });
   bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = 'high';
-  const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3), out = [];
+  const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3), out = [], prev = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < n; i++) {
     const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
     bg.fillStyle = '#000'; bg.fillRect(0, 0, IW, IH); bg.drawImage(v, (IW - dw) / 2, (IH - dh) / 2, dw, dh);
@@ -135,9 +135,14 @@ async function decodeVideoHq(v, it, start, len, once) {
     }
     const img = new ImageData(W, H), p = img.data;
     for (let q = 0, o = 0; q < lin.length; q += 3, o += 4) {
-      for (let c = 0; c < 3; c++) { const v2 = lin[q + c] + 0.3 * (lin[q + c] - blur[q + c]); p[o + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))]; }
+      for (let c = 0; c < 3; c++) { const v2 = lin[q + c] + HQ_SHARP * (lin[q + c] - blur[q + c]); p[o + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))]; }
       p[o + 3] = 255;
     }
+    // Steady background: video noise (compression, grain) moves every pixel a few levels each frame, which on LEDs
+    // is a shimmer. A pixel that changed by no more than STAB on every channel keeps last frame's value.
+    if (i) for (let o = 0; o < p.length; o += 4)
+      if (Math.abs(p[o] - prev[o]) <= STAB && Math.abs(p[o + 1] - prev[o + 1]) <= STAB && Math.abs(p[o + 2] - prev[o + 2]) <= STAB) { p[o] = prev[o]; p[o + 1] = prev[o + 1]; p[o + 2] = prev[o + 2]; }
+    prev.set(p);
     const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0);
     out.push({ canvas: c, delay });
     if (it.metaEl && i % 5 === 0) it.metaEl.textContent = `Reading the video… ${Math.round(i * 100 / n)}%`;
