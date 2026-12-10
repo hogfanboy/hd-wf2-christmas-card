@@ -27,6 +27,10 @@
 - **1.1.2:** same picture on 75EX1 and 75EX2 (Kim, card ad04, blue top half: try 75EX2). Test versions by code
   (About this screen > Install a software update file > Test code = `docs/test/<code>.bin`; "Go back" button).
 
+## Waveshare track (2026-12-10)
+- Pin map from Waveshare examples (not meter-verified): HUB75 R1 4 G1 5 B1 6 R2 7 G2 15 B2 16 A 18 B 8 C 3 D 42 E 9 LAT 40 OE 2 CLK 41; button GPIO0; SD 17/44/1; I2C 47/48.
+- Probe `firmware/probes/waveshare_colortest` written, not compiled or flashed. Panel = same 128x64 P2.5 as WF2. No wiring until pin 1 + power checked.
+
 ## Verified pins (HD-WF2)
 - HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17.
 
