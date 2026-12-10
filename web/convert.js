@@ -12,6 +12,7 @@ function sniffType(buf, fallback) {
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
   if (buf[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
   if (s(0, 4) === 'PJM1') return 'pjm';
+  if (s(0, 4) === 'PJV1') return 'pjv';
   return fallback || 'image/jpeg';
 }
 function keepFrames(n, delayOf, grab) {
@@ -34,6 +35,7 @@ async function decodeRaw(file, it) {
   const type = sniffType(buf, file.type);
   if (type === 'image/gif') return decodeGif(buf);
   if (type === 'pjm') return decodePjm(buf);
+  if (type === 'pjv') return decodePjv(buf);
   // Animated WEBP/PNG: ImageDecoder gives fully composited frames (Chrome, Edge, Android). Elsewhere: a still.
   if ('ImageDecoder' in window && (type === 'image/webp' || type === 'image/png')) {
     try {
@@ -67,6 +69,7 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). No sound: the screen has no speaker.
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
+const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3, HQ_DARK = 0;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -83,6 +86,7 @@ async function decodeVideo(file, it = {}) {
     it.vDur = dur;
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
     const len = Math.max(0.2, Math.min(it.vLen || 10, VIDEO_MAX_S, dur - start));
+    if (it.hq) return await decodeVideoHq(v, it, start, len, once);
     const fps = Math.min(VIDEO_FPS, MAX_FRAMES / len), n = Math.max(1, Math.floor(len * fps)), delay = Math.round(1000 / fps);
     const k = Math.min(1, 320 / Math.max(v.videoWidth, v.videoHeight));
     const w = Math.max(1, Math.round(v.videoWidth * k)), h = Math.max(1, Math.round(v.videoHeight * k));
@@ -96,6 +100,65 @@ async function decodeVideo(file, it = {}) {
     }
     return out;
   } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); }
+}
+// Best-quality video: every frame is drawn at 4x the screen size (512x256, fit/fill as chosen), then averaged down
+// 4x4 in LINEAR light (an sRGB average greys and darkens fine detail) and sharpened a touch (LED pixels read soft).
+// Returns 128x64 canvases, already fitted. Same math as tools/make-video.mjs.
+const toLin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+const fromLinTab = new Uint8Array(4096).map((_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
+async function decodeVideoHq(v, it, start, len, once) {
+  const vr = v.videoWidth / v.videoHeight;
+  if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
+  const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
+  const IW = W * SS, IH = H * SS, k = (it.fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
+  const dw = v.videoWidth * k, dh = v.videoHeight * k;
+  const big = document.createElement('canvas'); big.width = IW; big.height = IH;
+  const bg = big.getContext('2d', { willReadFrequently: true });
+  bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = 'high';
+  const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3), out = [], prev = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < n; i++) {
+    const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
+    bg.fillStyle = '#000'; bg.fillRect(0, 0, IW, IH); bg.drawImage(v, (IW - dw) / 2, (IH - dh) / 2, dw, dh);
+    const d = bg.getImageData(0, 0, IW, IH).data;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let dy = 0; dy < SS; dy++) { let o = ((y * SS + dy) * IW + x * SS) * 4; for (let dx = 0; dx < SS; dx++, o += 4) { r += toLin[d[o]]; g += toLin[d[o + 1]]; b += toLin[d[o + 2]]; } }
+      const j = (y * W + x) * 3; lin[j] = r / 16; lin[j + 1] = g / 16; lin[j + 2] = b / 16;
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {   // 3x3 blur (1-2-1) for the unsharp mask
+      let s = 0, w = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= H || xx < 0 || xx >= W) continue;
+        const wt = (dx ? 1 : 2) * (dy ? 1 : 2); s += lin[(yy * W + xx) * 3 + c] * wt; w += wt;
+      }
+      blur[(y * W + x) * 3 + c] = s / w;
+    }
+    const img = new ImageData(W, H), p = img.data;
+    for (let q = 0, o = 0; q < lin.length; q += 3, o += 4) {
+      for (let c = 0; c < 3; c++) { const v2 = lin[q + c] + HQ_SHARP * (lin[q + c] - blur[q + c]); p[o + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))]; }
+      p[o + 3] = 255;
+    }
+    // Steady background: video noise (VHS, grain, compression) moves every pixel several levels each frame, which on
+    // LEDs is a shimmer. A pixel that moved by no more than STAB on every channel keeps last frame's value; up to
+    // 3x STAB it blends in gradually; bigger changes (real motion) pass straight through.
+    if (i && STAB) for (let o = 0; o < p.length; o += 4) {
+      const d = Math.max(Math.abs(p[o] - prev[o]), Math.abs(p[o + 1] - prev[o + 1]), Math.abs(p[o + 2] - prev[o + 2]));
+      if (d >= 3 * STAB) continue;
+      const a = d <= STAB ? 0 : (d - STAB) / (2 * STAB);
+      for (let c = 0; c < 3; c++) p[o + c] = prev[o + c] + (p[o + c] - prev[o + c]) * a;
+    }
+    prev.set(p);
+    if (HQ_DARK) for (let o = 0; o < p.length; o += 4) {   // dark areas lose their colour (VHS colour speckle on black cloth)
+      const g = 0.299 * p[o] + 0.587 * p[o + 1] + 0.114 * p[o + 2];
+      if (g >= HQ_DARK) continue;
+      const k = Math.max(0, (g - 8) / (HQ_DARK - 8));
+      for (let c = 0; c < 3; c++) p[o + c] = g + (p[o + c] - g) * k;
+    }
+    const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0);
+    out.push({ canvas: c, delay });
+    if (it.metaEl && i % 5 === 0) it.metaEl.textContent = `Reading the video… ${Math.round(i * 100 / n)}%`;
+  }
+  return out;
 }
 // Animated WEBP without ImageDecoder: each ANMF frame is wrapped as its own still WEBP, decoded by the
 // browser, then composited (blend + dispose) onto a canvas the size of the animation.
@@ -164,6 +227,17 @@ function decodeGif(buf) {
     return { canvas: c, delay: d };
   });
 }
+async function decodePjv(buf) {           // raw RGB888 video (Waveshare): frames for the preview, no re-encoding
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const w = dv.getUint16(4, true), h = dv.getUint16(6, true), delay = dv.getUint16(8, true), n = dv.getUint32(12, true), out = [];
+  for (let i = 0; i < n && 16 + (i + 1) * w * h * 3 <= buf.length; i++) {
+    const img = new ImageData(w, h), p = img.data, o = 16 + i * w * h * 3;
+    for (let q = 0, r = 0; q < w * h * 3; q += 3, r += 4) { p[r] = buf[o + q]; p[r + 1] = buf[o + q + 1]; p[r + 2] = buf[o + q + 2]; p[r + 3] = 255; }
+    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(img, 0, 0);
+    out.push({ canvas: c, delay });
+  }
+  return out;
+}
 async function decodePjm(buf) {           // our own full-color format, read back from the screen
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), out = [];
   for (let p = 4; p + 8 <= buf.length;) {
@@ -214,14 +288,16 @@ function clearRect(rgba, w, f) {
 // Scale one source frame into a 128x64 ImageData (fill = crop to cover, fit = letterbox on black).
 const work = document.createElement('canvas'); work.width = W; work.height = H;
 const wctx = work.getContext('2d', { willReadFrequently: true });
-function scale(src, fit) {
+function scale(src, fit, raw) {
   const sw = src.width, sh = src.height;
   const k = fit === 'fill' ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
   const dw = sw * k, dh = sh * k;
   wctx.fillStyle = '#000'; wctx.fillRect(0, 0, W, H);
   wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
-  const img = wctx.getImageData(0, 0, W, H), d = img.data;     // near-black = black (no faint glow, GIF too)
+  const img = wctx.getImageData(0, 0, W, H), d = img.data;
+  if (raw) return img;                                         // raw video: nothing is floored
+  // near-black = black (no faint glow, GIF too)
   for (let i = 0; i < d.length; i += 4) if (d[i] < BLACK_FLOOR && d[i + 1] < BLACK_FLOOR && d[i + 2] < BLACK_FLOOR) d[i] = d[i + 1] = d[i + 2] = 0;
   return img;
 }
@@ -291,4 +367,18 @@ async function encodePjm(frames) {
     out.push({ img, delay: f.delay });
   }
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: out };
+}
+
+// Raw video (.pjv, Waveshare): "PJV1", u16 width, u16 height, u16 frame ms, u16 0, u32 frames, then RGB888 frames.
+function encodePjv(frames) {
+  const parts = [], h = new DataView(new ArrayBuffer(16));
+  new TextEncoder().encodeInto('PJV1', new Uint8Array(h.buffer));
+  h.setUint16(4, W, true); h.setUint16(6, H, true); h.setUint16(8, Math.round(frames[0].delay), true); h.setUint32(12, frames.length, true);
+  parts.push(new Uint8Array(h.buffer));
+  for (const f of frames) {
+    const d = f.img.data, o = new Uint8Array(W * H * 3);
+    for (let i = 0, q = 0; i < d.length; i += 4, q += 3) { o[q] = d[i]; o[q + 1] = d[i + 1]; o[q + 2] = d[i + 2]; }
+    parts.push(o);
+  }
+  return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }

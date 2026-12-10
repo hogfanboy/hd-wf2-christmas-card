@@ -6,6 +6,18 @@ async function api(path, opts) {
   if (!r.ok) throw new Error((await r.text()) || r.status);
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
+// Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
+function uploadFile(blob, name, onp) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest(), fd = new FormData();
+    fd.append('file', blob, name);
+    x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
+    x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));
+    x.onerror = () => bad(new Error('the screen stopped answering'));
+    x.send(fd);
+  });
+}
 // "1.0.0-beta2" < "1.0.0" (a release beats its betas); same rule as the card's verNum (online.ino).
 const verKey = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)(-[a-z]*(\d*))?/i.exec(String(s)) || [];
   return [+m[1] || 0, +m[2] || 0, +m[3] || 0, m[4] ? +(m[5] || 0) : 99]; };
@@ -94,7 +106,7 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
-const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm)$/;
+const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
 async function picName(it) {
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
@@ -224,9 +236,11 @@ $('send').onclick = async () => {
       if (!have.has(name)) {
         n++;
         st.textContent = `Sending picture ${n} of ${toSend}…`;
-        const fd = new FormData();
-        fd.append('file', it.blob, name);
-        await api('/api/upload', { method: 'POST', body: fd });
+        const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
+        bar.max = 100; bar.value = 0; bar.style.cssText = 'display:block;width:100%;margin-top:6px';
+        const label = `Sending picture ${n} of ${toSend}…`;
+        await uploadFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
+        bar.remove();
         have.add(name);
         cachePut(name, it.blob);
       }
