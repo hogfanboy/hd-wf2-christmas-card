@@ -6,7 +6,7 @@ A="${1:-arduino-cli}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$ROOT/firmware/build/ws_sketch/pocket_jumbotron"
 rm -rf "$ROOT/firmware/build/ws_sketch"; mkdir -p "$T"
-cp "$ROOT"/firmware/pocket_jumbotron/* "$T"/
+find "$ROOT/firmware/pocket_jumbotron" -maxdepth 1 -type f -exec cp {} "$T"/ \;   # files only: skip any local build/ folder
 cp "$ROOT/firmware/partitions_waveshare_32mb.csv" "$T/partitions.csv"
 "$A" compile -b "esp32:esp32:esp32s3:FlashMode=qio,FlashSize=32M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=opi" \
   --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE" --build-property upload.maximum_size=6291456 \
