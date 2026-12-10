@@ -155,12 +155,17 @@ async function loadShow(auto) {
     if (!auto) items.slice().forEach(remove);
     if (!lines.length) { showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
     loadingShow = true;
+    // Fetch the pictures one after another in the background while the page decodes the previous one
+    // (the screen answers one request at a time, so this overlaps phone work with the screen's work).
+    const fetched = new Map();
+    (async () => { for (const ln of lines) { const f = ln.split('\t'); if (f[0] === 'pic') { const pr = cardPicture(f[2]); fetched.set(ln, pr); try { await pr; } catch {} } } })();
     for (const ln of lines) {
       const f = ln.split('\t'), secs = +f[1] || 0;
       const op = f.length > 3 && f[f.length - 1].startsWith('@') ? parseOpts(f.pop()) : parseOpts('@');
       const before = items.length;
       if (f[0] === 'pic') {
-        const file = await cardPicture(f[2]);
+        while (!fetched.has(ln)) await new Promise(r => setTimeout(r, 20));
+        const file = await fetched.get(ln);
         if (file) await addFile(file, secs, true);
       } else {
         const o = { lead: op.lead, alerts: op.alerts, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
