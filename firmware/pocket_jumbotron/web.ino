@@ -118,6 +118,11 @@ static void handleUploadData() {
     upError = ""; holdIdleMs = HOLD_IDLE_MS;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
+    panel->clearScreen();
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+    if (doubleBuffered) panel->flipDMABuffer();
     String name = up.filename;
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
@@ -126,11 +131,6 @@ static void handleUploadData() {
     upPath = "/gifs/" + name;
     upFile = LittleFS.open(upPath, "w");
     if (!upFile) upError = "can't create file";
-    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
-    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
-    panel->clearScreen();
-    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
-    if (doubleBuffered) panel->flipDMABuffer();
   } else if (up.status == UPLOAD_FILE_WRITE && upFile) {
     if (up.totalSize + up.currentSize + 16384 > upFree) { upError = "screen is full"; upFile.close(); }
     else { uint32_t w0 = millis(); size_t wr = upFile.write(up.buf, up.currentSize); upWrite += millis() - w0;
