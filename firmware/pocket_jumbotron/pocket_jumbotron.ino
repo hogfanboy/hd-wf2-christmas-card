@@ -10,6 +10,7 @@
 //   player.ino    GIF and full-color .pjm players, canvas push
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
+//   sensors.ino   Waveshare only: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
@@ -253,6 +254,9 @@ void setup() {
   Serial.printf("Panel ok, %d-bit color, double buffer: %s, free heap %u\n", PIXEL_COLOR_DEPTH_BITS,
                 doubleBuffered ? "yes" : "no", (unsigned)ESP.getFreeHeap());
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+#ifdef BOARD_WAVESHARE
+  sensorsBegin();                  // sound + motion sensor (sensors.ino); never blocks the show if they are missing
+#endif
 
   if (!LittleFS.begin(true)) {   // formats an empty/blank storage area on first boot
     Serial.println("LittleFS mount failed");

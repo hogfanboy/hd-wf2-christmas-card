@@ -159,7 +159,11 @@ static void handleUploadData() {
 #ifdef BOARD_WAVESHARE
     if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
 #endif
+#ifdef BOARD_WAVESHARE
     upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+#else
+    upFile = LittleFS.open(upPath, "w");
+#endif
     if (!upFile) upError = "can't create file";
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
@@ -173,7 +177,11 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+#ifdef BOARD_WAVESHARE
     if (upError.length() && upPath.length()) { if (upOnSd) { SD_MMC.remove(upPath); } else LittleFS.remove(upPath); }   // no half pictures left taking up space
+#else
+    if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
+#endif
     upPath = "";
     uint32_t ms = millis() - upT0;
     Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
@@ -365,6 +373,20 @@ static void handleRestart() {
   restartRequested = true;
 }
 
+#ifdef BOARD_WAVESHARE
+// GET /api/sensors (IMU + sound state), POST /api/sensors?chime=1|0, POST /api/sound-test: sensors.ino
+static void handleSensors() {
+  if (!touch()) return;
+  if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
+  char b[320]; sensorsJson(b, sizeof(b)); sendJson(b);
+}
+static void handleSoundTest() {
+  if (!touch()) return;
+  soundChime();
+  sendJson(soundOk ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"no sound hardware\"}");
+}
+#endif
+
 static void handleForgetWifi() {
   if (!touch()) return;
   prefs.remove("ssid"); prefs.remove("pass");
@@ -411,6 +433,11 @@ static void startHomeWeb() {
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; web->send(400, "application/json", "{\"ok\":false,\"error\":\"no website updates for this board yet\"}"); });
 #else
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself
+#endif
+#ifdef BOARD_WAVESHARE
+  web->on("/api/sensors", HTTP_GET, handleSensors);
+  web->on("/api/sensors", HTTP_POST, handleSensors);
+  web->on("/api/sound-test", HTTP_POST, handleSoundTest);
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
