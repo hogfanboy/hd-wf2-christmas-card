@@ -102,7 +102,8 @@ static char upTitle[24];
 static void upProgress(uint32_t got) {
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
-  int pc = got >= upTotal ? 100 : (int)(got * 100ULL / upTotal);
+  if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
+  int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
   char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
   panel->fillRect(0, 34, 128, 30, 0);                       // percent and bar strip: empty all of it (to the bottom edge) before drawing
   text(36, b, C(255, 255, 255));
