@@ -9,13 +9,13 @@ async function api(path, opts) {
 // Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
 function uploadFile(blob, name, onp) {
   return new Promise((ok, bad) => {
-    const x = new XMLHttpRequest(), fd = new FormData();
-    fd.append('file', blob, name);
-    x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
+    const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
+    if (fast) { x.open('POST', '/api/put?size=' + blob.size + '&name=' + encodeURIComponent(name)); x.setRequestHeader('Content-Type', 'application/octet-stream'); }
+    else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
     x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));
     x.onerror = () => bad(new Error('the screen stopped answering'));
-    x.send(fd);
+    if (fast) x.send(blob); else { const fd = new FormData(); fd.append('file', blob, name); x.send(fd); }
   });
 }
 // "1.0.0-beta2" < "1.0.0" (a release beats its betas); same rule as the card's verNum (online.ino).

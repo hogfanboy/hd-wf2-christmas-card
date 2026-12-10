@@ -78,6 +78,11 @@ static void handleInfo() {
            cardId, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0, ESP.getChipModel(), (unsigned)ESP.getChipRevision(),
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast);
+#ifdef BOARD_WAVESHARE
+  { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u}}",
+                                             (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs); }
+#endif
   sendJson(buf);
 }
 
@@ -184,6 +189,7 @@ static void handleUploadData() {
 #endif
     upPath = "";
     uint32_t ms = millis() - upT0;
+    lastUpBytes = up.totalSize; lastUpMs = ms; lastUpWriteMs = upWrite;
     Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
                   (unsigned)(up.totalSize / (ms ? ms : 1)), (unsigned)upWrite, upError.c_str());
   }
@@ -193,6 +199,99 @@ static void handleUploadDone() {
   if (upError.length()) web->send(500, "text/plain", upError);
   else sendJson("{\"ok\":true}");
 }
+
+#ifdef BOARD_WAVESHARE
+// Fast upload (Waveshare): POST /api/put?name=..&size=.. with the file as the plain body (no multipart). The stock
+// multipart parser hands out 1436-byte pieces and stalls 2 ms whenever the socket runs dry; this reads 16 KB at a
+// time (-DHTTP_RAW_BUFLEN) and a second task on the other core writes to flash while the next piece arrives.
+#define PUT_BUFS 6
+#define PUT_BUFLEN HTTP_RAW_BUFLEN
+struct PutChunk { uint8_t idx; uint16_t len; };
+static uint8_t *putBuf[PUT_BUFS];
+static QueueHandle_t putFree = nullptr, putFull = nullptr;
+static SemaphoreHandle_t putDone = nullptr;
+static volatile bool putWriterFailed = false;
+static volatile uint32_t putWriteMs = 0;
+static bool putActive = false;
+static void putWriterTask(void *) {
+  PutChunk c;
+  for (;;) {
+    xQueueReceive(putFull, &c, portMAX_DELAY);
+    if (c.len == 0) break;                           // end marker
+    if (!putWriterFailed) {
+      uint32_t w0 = millis();
+      if (upFile.write(putBuf[c.idx], c.len) != c.len) putWriterFailed = true;
+      putWriteMs = putWriteMs + (millis() - w0);
+    }
+    xQueueSend(putFree, &c.idx, portMAX_DELAY);
+  }
+  xSemaphoreGive(putDone);
+  vTaskDelete(nullptr);
+}
+static void putStop() {                              // flush what is queued, stop the writer, free the buffers
+  if (!putActive) return;
+  PutChunk end = {0, 0};
+  xQueueSend(putFull, &end, portMAX_DELAY);
+  xSemaphoreTake(putDone, portMAX_DELAY);
+  for (int i = 0; i < PUT_BUFS; i++) { free(putBuf[i]); putBuf[i] = nullptr; }
+  vQueueDelete(putFree); vQueueDelete(putFull); vSemaphoreDelete(putDone);
+  putFree = putFull = nullptr; putDone = nullptr;
+  putActive = false;
+}
+static void handlePutData() {
+  lastActivity = millis();
+  HTTPRaw &raw = web->raw();
+  if (raw.status == RAW_START) {
+    upError = ""; putActive = false;
+    if (!fromOwnPage()) { upError = "refused"; return; }
+    if (!holdPlayback || playing) { upError = "not ready"; return; }
+    String name = web->arg("name");
+    name.replace("/", ""); name.replace("\\", "");
+    String low = name; low.toLowerCase();
+    if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".pjv") && !low.endsWith(".map")) name += ".gif";
+    upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
+    upPath = "/gifs/" + name;
+    upOnSd = false;
+    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
+    upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+    if (!upFile) { upError = "can't create file"; return; }
+    for (int i = 0; i < PUT_BUFS; i++) { putBuf[i] = (uint8_t *)ps_malloc(PUT_BUFLEN); if (!putBuf[i]) putBuf[i] = (uint8_t *)malloc(PUT_BUFLEN); }
+    for (int i = 0; i < PUT_BUFS; i++) if (!putBuf[i]) { upError = "out of memory"; for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; } upFile.close(); return; }
+    putFree = xQueueCreate(PUT_BUFS, sizeof(uint8_t));
+    putFull = xQueueCreate(PUT_BUFS + 1, sizeof(PutChunk));
+    putDone = xSemaphoreCreateBinary();
+    for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
+    putWriterFailed = false; putWriteMs = 0; putActive = true;
+    xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
+    panel->clearScreen();
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+    if (doubleBuffered) panel->flipDMABuffer();
+  } else if (raw.status == RAW_WRITE) {
+    if (!putActive || upError.length()) return;
+    if (putWriterFailed) { upError = "write failed"; return; }
+    if (raw.totalSize + HTTP_RAW_BUFLEN > upFree) { upError = "screen is full"; return; }
+    PutChunk c; uint8_t idx;
+    xQueueReceive(putFree, &idx, portMAX_DELAY);
+    memcpy(putBuf[idx], raw.buf, raw.currentSize);
+    c.idx = idx; c.len = raw.currentSize;
+    xQueueSend(putFull, &c, portMAX_DELAY);
+    upProgress(raw.totalSize);
+  } else if (raw.status == RAW_END || raw.status == RAW_ABORTED) {
+    putStop();
+    if (upFile) upFile.close();
+    if (putWriterFailed && !upError.length()) upError = "write failed";
+    if (raw.status == RAW_ABORTED) upError = "upload interrupted";
+    if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
+    upPath = "";
+    uint32_t ms = millis() - upT0;
+    lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
+    Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
+                  (unsigned)(raw.totalSize / (ms ? ms : 1)), (unsigned)putWriteMs, upError.c_str());
+  }
+}
+#endif
 
 static void handlePlay() {
   if (!touch()) return;
@@ -426,6 +525,9 @@ static void startHomeWeb() {
   web->on("/api/restart", HTTP_POST, handleRestart);
   web->on("/api/clear", HTTP_POST, handleClear);
   web->on("/api/upload", HTTP_POST, handleUploadDone, handleUploadData);
+#ifdef BOARD_WAVESHARE
+  web->on("/api/put", HTTP_POST, handleUploadDone, handlePutData);   // fast raw-body upload (see handlePutData)
+#endif
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
