@@ -57,7 +57,11 @@ static const int W = 128, H = 64;
 // ---- Tuning ----
 static const char *FW_VERSION = "1.1.5";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
+#ifdef BOARD_WAVESHARE
+static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
+#else
 static const bool USE_DOUBLE_BUFFER = false;
+#endif
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
