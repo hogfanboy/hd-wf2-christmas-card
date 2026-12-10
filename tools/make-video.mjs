@@ -17,7 +17,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => (args.find(a => a.startsWith(`--${k}=`)) || `--${k}=${d}`).split('=')[1];
 const [inp, out] = args.filter(a => !a.startsWith('--'));
 const mode = opt('mode', 'pjv'), start = +opt('start', 0), len = +opt('len', 10), fit = opt('fit', 'cover');
-const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.15), stab = +opt('stab', 8), floor = +opt('floor', 0), sim = opt('sim', '');
+const fps = +opt('fps', mode === 'pjv' ? 24 : 12), sharp_ = +opt('sharp', 0.3), stab = +opt('stab', 0), floor = +opt('floor', 0), sim = opt('sim', '');
 if (!inp || !out) { console.error('usage: node make-video.mjs in.mp4 out.pjv [--mode= --fps= --start= --len= --fit= --sharp= --floor=]'); process.exit(1); }
 
 // ffmpeg: fixed-fps raw RGB at the intermediate size, aspect handled here (cover = crop, contain = black bars).

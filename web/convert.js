@@ -69,7 +69,7 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). No sound: the screen has no speaker.
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
-const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 8, HQ_SHARP = 0.15;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
+const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -141,7 +141,7 @@ async function decodeVideoHq(v, it, start, len, once) {
     // Steady background: video noise (VHS, grain, compression) moves every pixel several levels each frame, which on
     // LEDs is a shimmer. A pixel that moved by no more than STAB on every channel keeps last frame's value; up to
     // 3x STAB it blends in gradually; bigger changes (real motion) pass straight through.
-    if (i) for (let o = 0; o < p.length; o += 4) {
+    if (i && STAB) for (let o = 0; o < p.length; o += 4) {
       const d = Math.max(Math.abs(p[o] - prev[o]), Math.abs(p[o + 1] - prev[o + 1]), Math.abs(p[o + 2] - prev[o + 2]));
       if (d >= 3 * STAB) continue;
       const a = d <= STAB ? 0 : (d - STAB) / (2 * STAB);
