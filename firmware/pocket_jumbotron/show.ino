@@ -137,12 +137,7 @@ void loadPlaylist() {
       if (f.size() > 3 && f.back().startsWith("@")) { parseOptions(it, f.back().substring(1)); f.pop_back(); }
       if (f.size() < 3) continue;
       it.sec = f[1].toInt();
-      if (f[0] == "pic") { it.type = 'p';
-#ifdef BOARD_WAVESHARE
-        if (f[2].startsWith("sd:")) { it.file = f[2]; if (!sdOk || !SD_MMC.exists("/" + f[2].substring(3))) continue; }   // video on the SD card
-        else
-#endif
-        { it.file = "/gifs/" + f[2]; if (!LittleFS.exists(it.file)) continue; } }
+      if (f[0] == "pic") { it.type = 'p'; it.file = "/gifs/" + f[2]; if (!LittleFS.exists(it.file)) continue; }
       else {
         if (f.size() < 6) continue;
         it.type = f[0] == "text" ? 't' : f[0] == "clock" ? 'c' : f[0] == "countdown" ? 'd' : f[0] == "fx" ? 'f' : f[0] == "weather" ? 'w' :

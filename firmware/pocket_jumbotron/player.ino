@@ -254,8 +254,7 @@ void playPjm(const ShowItem &it) {
 #ifdef BOARD_WAVESHARE
 static const size_t PJV_PRELOAD = 9u * 1024 * 1024;
 void playPjv(const ShowItem &it) {
-  bool onSd = it.file.startsWith("sd:");                 // "sd:name.pjv" = a file in the SD card's top folder
-  File f = onSd ? SD_MMC.open("/" + it.file.substring(3), "r") : LittleFS.open(it.file, "r");
+  File f = LittleFS.open(it.file, "r");
   uint8_t h[16];
   if (!f || f.read(h, 16) != 16 || memcmp(h, "PJV1", 4)) { Serial.printf("  bad pjv %s\n", it.file.c_str()); return; }
   int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8, delayMs = h[8] | h[9] << 8;

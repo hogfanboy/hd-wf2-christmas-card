@@ -528,7 +528,7 @@ function datesShown(it, t) {
 }
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
-  const need = pics.reduce((s, i) => s + (i.sd ? 0 : i.blob.size + 4096), 0);
+  const need = pics.reduce((s, i) => s + i.blob.size + 4096, 0);
   const cap = Math.max(1, card.total - 64 * 1024);
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';

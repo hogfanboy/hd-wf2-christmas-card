@@ -180,24 +180,6 @@ static void handleShowGet() {
   f.close();
 }
 // One stored picture, so the page can load the current show back for editing.
-#ifdef BOARD_WAVESHARE
-// Videos (.pjv) in the top folder of the SD card: {"ok":true,"files":[{"n":"name.pjv","s":bytes}]}
-static void handleSdGet() {
-  if (!touch()) return;
-  String j = String("{\"ok\":") + (sdOk ? "true" : "false") + ",\"files\":[";
-  if (sdOk) {
-    File d = SD_MMC.open("/");
-    bool first = true;
-    for (File f = d.openNextFile(); f; f = d.openNextFile()) {
-      String n = f.name(), l = n; l.toLowerCase();
-      if (f.isDirectory() || !l.endsWith(".pjv") || n.startsWith(".") || n.indexOf('"') >= 0 || n.indexOf('\\') >= 0) continue;
-      if (!first) j += ","; first = false;
-      j += "{\"n\":\"" + n + "\",\"s\":" + String((uint32_t)f.size()) + "}";
-    }
-  }
-  sendJson(j + "]}");
-}
-#endif
 static void handleFileGet() {
   if (!touch()) return;
   String n = web->arg("name");
@@ -406,9 +388,6 @@ static void startHomeWeb() {
   web->on("/api/cal", HTTP_GET, handleCalGet);
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
-#ifdef BOARD_WAVESHARE
-  web->on("/api/sd", HTTP_GET, handleSdGet);
-#endif
   web->onNotFound([]() { web->send(404, "text/plain", "not found"); });
   static const char *HDRS[] = {"Origin"};
   web->collectHeaders(HDRS, 1);                           // for fromOwnPage()
