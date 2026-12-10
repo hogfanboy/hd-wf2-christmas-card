@@ -104,7 +104,8 @@ static void upProgress(uint32_t got) {
   upDrawn = millis();
   int pc = got >= upTotal ? 100 : (int)(got * 100ULL / upTotal);
   char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
-  panel->fillRect(0, 34, 128, 12, 0);
+  if (doubleBuffered) { panel->clearScreen(); text(22, upTitle, C(78, 224, 138)); }   // the back buffer holds an older frame: redraw all of it
+  else panel->fillRect(0, 34, 128, 12, 0);                                       // one buffer: redraw only the changing part (no flicker)
   text(36, b, C(255, 255, 255));
   panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
   panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
