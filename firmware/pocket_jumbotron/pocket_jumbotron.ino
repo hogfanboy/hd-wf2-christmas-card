@@ -56,7 +56,7 @@ static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LO
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.5";
+static const char *FW_VERSION = "1.1.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
 static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
