@@ -101,7 +101,7 @@ static void handleClear() {
 }
 
 static String upPath;
-static uint32_t upTotal = 0, upDrawn = 0;          // size announced by the page (?size=), last progress redraw
+static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // upWrite: ms spent writing to flash          // size announced by the page (?size=), last progress redraw
 static char upTitle[24];
 // "Receiving #n" plus a thin bar and percent while a picture/video comes in (redrawn at most 4 times a second).
 static void upProgress(uint32_t got) {
@@ -132,20 +132,22 @@ static void handleUploadData() {
     upFile = LittleFS.open(upPath, "w");
     if (!upFile) upError = "can't create file";
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
-    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0;
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
     panel->clearScreen();
     text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
     if (doubleBuffered) panel->flipDMABuffer();
   } else if (up.status == UPLOAD_FILE_WRITE && upFile) {
     if (up.totalSize + up.currentSize + 16384 > upFree) { upError = "screen is full"; upFile.close(); }
-    else if (upFile.write(up.buf, up.currentSize) != up.currentSize) { upError = "write failed"; upFile.close(); }
-    else upProgress(up.totalSize + up.currentSize);
+    else { uint32_t w0 = millis(); size_t wr = upFile.write(up.buf, up.currentSize); upWrite += millis() - w0;
+      if (wr != up.currentSize) { upError = "write failed"; upFile.close(); } else upProgress(up.totalSize + up.currentSize); }
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
     if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
     upPath = "";
-    Serial.printf("Upload %s: %u bytes %s\n", up.filename.c_str(), (unsigned)up.totalSize, upError.c_str());
+    uint32_t ms = millis() - upT0;
+    Serial.printf("Upload %s: %u bytes in %u ms (%u KB/s, %u ms of it writing flash) %s\n", up.filename.c_str(), (unsigned)up.totalSize, (unsigned)ms,
+                  (unsigned)(up.totalSize / (ms ? ms : 1)), (unsigned)upWrite, upError.c_str());
   }
 }
 static void handleUploadDone() {
