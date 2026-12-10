@@ -114,7 +114,7 @@ static void handleUploadData() {
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
-    upError = "";
+    upError = ""; holdIdleMs = HOLD_IDLE_MS;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
     String name = up.filename;
@@ -137,6 +137,7 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+    if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
     if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
     upPath = "";
     uint32_t ms = millis() - upT0;

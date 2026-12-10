@@ -65,6 +65,7 @@ static const uint32_t MAX_SHOW_MS = 20000;    // long GIFs get cut off here (at 
 enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG };
 volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
+uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
