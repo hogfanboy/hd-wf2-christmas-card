@@ -154,9 +154,18 @@ function parseOpts(field) {
   return o;
 }
 
+// Reading a video (and recording its sound, which plays it in real time) and Send both need the phone's full
+// attention: doing both at once slows each other down and could send a half-made picture. So Send waits until
+// nothing is being prepared (its button says so), and anything added during a Send waits for the Send to end.
+let working = 0, sending = false;
+async function prepWork(fn, it = null) {
+  while (sending) { if (it && it.metaEl) it.metaEl.textContent = 'Waiting for Send to finish…'; await new Promise(r => setTimeout(r, 300)); }
+  working++; if (it) it.busy = true; updateSpace();
+  try { return await fn(); } finally { working--; if (it) it.busy = false; updateSpace(); }
+}
 $('files').addEventListener('change', async (e) => {
-  for (const file of e.target.files) await addFile(file);
-  e.target.value = '';
+  const files = [...e.target.files]; e.target.value = '';
+  await prepWork(async () => { for (const file of files) await addFile(file); });
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
@@ -167,11 +176,11 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Raw video</button>' : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
     if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
-    await build(it); select(it); });
-  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); });
-  try {
+    await build(it); select(it); }, it));
+  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => prepWork(async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); }, it));
+  await prepWork(async () => { try {
     it.src = await decode(file, it);
     if (it.vDur) {                                 // a video: pick which part to show
       it.file = file;
@@ -180,12 +189,12 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
         <label>Length <input class="secs" type="number" min="0.5" max="${VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(10, it.vDur).toFixed(1)}"> s</label>
         <span class="muted" style="font-size:12px">of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)</span>`;
       el.insertBefore(vr, el.querySelector('.foot'));
-      vr.querySelectorAll('[data-v]').forEach(inp => inp.onchange = async () => {
+      vr.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => prepWork(async () => {
         it[inp.dataset.v] = Math.max(0, +inp.value || 0);
         it.metaEl.textContent = 'Reading the video…';
         try { it.src = await decode(it.file, it); await build(it); select(it); }
         catch (err) { console.warn(err); it.metaEl.innerHTML = '<span class="err">Couldn’t read this video</span>'; }
-      });
+      }, it));
     }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
     it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
@@ -197,7 +206,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     console.warn(err);
     it.metaEl.innerHTML = '<span class="err">Couldn\'t read this ' + (/^video\//.test(file.type) ? 'video (try a shorter MP4)' : 'picture') + '</span>';
     it.failed = true; updateSpace();
-  }
+  } }, it);
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
@@ -538,6 +547,8 @@ function updateSpace() {
   $('bar').querySelector('i').style.width = pct + '%';
   $('bar').classList.toggle('over', need > cap || vBad);
   $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
-  $('send').disabled = !ready().length || need > cap || vBad || items.some(i => i.kind === 'pic' && !i.blob && !i.failed);
+  const prep = working > 0 || items.some(i => i.busy || (i.kind === 'pic' && !i.blob && !i.failed));
+  $('send').disabled = sending || prep || !ready().length || need > cap || vBad;
+  if (!sending) $('send').textContent = prep ? 'Wait: getting the pictures ready…' : 'Send to screen';
 }
 
