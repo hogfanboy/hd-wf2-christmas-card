@@ -275,6 +275,7 @@ static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjv
 VidStats vidStats;
 #include <tinyh264.h>
 #include <esp_timer.h>
+#include <esp_rom_crc.h>
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 static void yuvToCanvas(const uint8_t *pic, int vw, int vh) {
   const uint8_t *Y = pic, *U = pic + vw * vh, *V = U + (vw / 2) * (vh / 2);
@@ -449,7 +450,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   playing = true;
   shownValid = false;
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0, tNext = start;
-  uint64_t decSum = 0; uint32_t decMax = 0;
+  uint64_t decSum = 0; uint32_t decMax = 0, changed = 0, noPic = 0, lastCrc = 0;
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
   if (aud) soundPlayPcm(aud, audN);
   for (uint32_t k = 0;; k++) {
@@ -464,6 +465,12 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     u32 pw = 0, ph = 0;
     uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
     if (pic && (int)pw == vw && (int)ph == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
+    if (pic) {                                           // diagnostics: is every frame a new picture, and the right one?
+      uint32_t c = esp_rom_crc32_le(0, pic, (uint32_t)vw * vh);
+      if (c != lastCrc) changed++;
+      lastCrc = c;
+      if (!loops && k < 12) Serial.printf("  h264 frame %u crc %08x\n", (unsigned)k, (unsigned)c);
+    } else noPic++;
     uint32_t du = esp_timer_get_time() - t0;
     decSum += du; if (du > decMax) decMax = du;
     if (!frames) { decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); decPs = psBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
@@ -485,7 +492,8 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   vidStats = { vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), (uint32_t)(decPs > 0 ? decPs : 0) };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
-  vidStats.errs = errs; vidStats.mode = h264Mode;
+  vidStats.errs = errs; vidStats.mode = h264Mode; vidStats.changed = changed; vidStats.noPic = noPic;
+  Serial.printf("  h264 %u of %u frames were a new picture, %u without a picture\n", (unsigned)changed, (unsigned)frames, (unsigned)noPic);
   if (aud) soundStopPcm();
   h264Close(dec);
   free(aud);
