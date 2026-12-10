@@ -30,8 +30,8 @@
 ## Waveshare track (2026-12-10)
 - **Pin map verified by eye** (probe test card perfect on the 128x64 P2.5 panel): HUB75 R1 4 G1 5 B1 6 R2 7 G2 15 B2 16 A 18 B 8 C 3 D 42 E 9 LAT 40 OE 2 CLK 41; BOOT button GPIO0; SD 17/44/1; I2C 47/48; I2S 43/38/21/12, amp enable 11.
 - Board: MAC 80:45:6b:61:c8:14, 32 MB flash (needs the flash-mode fix in tools/build-waveshare.sh), 16 MB PSRAM. Factory image backed up in firmware-backup/waveshare-8045-6b61c814-factory.bin.
-- Main firmware builds for it with `tools/build-waveshare.sh <arduino-cli>` (-DBOARD_WAVESHARE, 6 MB slots from firmware/partitions_waveshare_32mb.csv, 1.74 MB used). WF2 build unchanged. Not yet flashed to the board.
-- Next: flash the full firmware (USB), see clock/weather/pictures on it; then PSRAM, SD, audio, IMU, character.
+- **Full firmware flashed and boots** (2026-12-10): `tools/build-waveshare.sh <arduino-cli>` (-DBOARD_WAVESHARE, 6 MB slots from firmware/partitions_waveshare_32mb.csv, 1.74 MB used), flash the .merged.bin at 0x0. Serial: panel ok, LittleFS 20 MB, free heap 223 KB, no WiFi saved yet. WF2 build unchanged.
+- Next: WiFi setup (hold BOOT 2 s while running), see clock/weather/pictures; then PSRAM, SD, audio, IMU, character. Check OTA updates don't offer the WF2 build to this board.
 
 ## Verified pins (HD-WF2)
 - HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17.
