@@ -464,6 +464,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   // the canvas (size mismatch). zeroPush = pushes that changed no panel pixel. pushPix = pixels drawn per push.
   uint32_t *crc1 = (uint32_t *)ps_calloc(nau, 4);
   uint32_t loopDiff = 0, firstDiff = 0, sizeSkip = 0, zeroPush = 0; uint64_t pushPix = 0;
+  u32 picW = 0, picH = 0;                               // picture size the decoder last reported
   int64_t tNextUs = esp_timer_get_time();                // when the next picture goes on the panel (us)
   uint64_t jitSum = 0; uint32_t jitMax = 0;              // how far each push landed from its tick
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
@@ -479,8 +480,11 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     int64_t t0 = esp_timer_get_time();
     u32 pw = 0, ph = 0;
     uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
-    if (pic && (int)pw == vw && (int)ph == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
-    else if (pic) { sizeSkip++; if (sizeSkip <= 5) Serial.printf("  h264 frame %u: picture %ux%u, canvas NOT updated\n", (unsigned)k, (unsigned)pw, (unsigned)ph); }
+    // The decoder reports the picture size only with a key frame (every 48th frame) and 0x0 otherwise, so the size
+    // is remembered. Build 7 proved this: 470 of 480 good pictures were never drawn (the choppy look).
+    if (pw && ph) { picW = pw; picH = ph; }
+    if (pic && (int)picW == vw && (int)picH == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
+    else if (pic) { sizeSkip++; if (sizeSkip <= 5) Serial.printf("  h264 frame %u: picture %ux%u, canvas NOT updated\n", (unsigned)k, (unsigned)picW, (unsigned)picH); }
     if (pic) {                                           // diagnostics: is every frame a new picture, and the right one?
       uint32_t c = esp_rom_crc32_le(0, pic, (uint32_t)vw * vh);
       if (c != lastCrc) changed++;
@@ -551,7 +555,7 @@ String h264Bench(const String &name, int crcs) {
   uint32_t nau = 0, *au = h264Index(strm, sb, nau);
   int vw = hd[4] | hd[5] << 8, vh = hd[6] | hd[7] << 8;
   uint32_t *crc = crcs && nau ? (uint32_t *)ps_calloc(nau, 4) : nullptr;
-  uint32_t pass2Diff = 0, sizeBad = 0;
+  uint32_t pass2Diff = 0, sizeBad = 0; u32 picW = 0, picH = 0;
   h264bsd_hd_t dec = h264Open();
   uint32_t errs = 0, pics = 0, maxUs = 0; uint64_t sum = 0, firstUs = 0;
   for (int pass = 0; pass < (crc ? 2 : 1); pass++)
@@ -563,7 +567,8 @@ String h264Bench(const String &name, int crcs) {
     if (!pass) { if (pic) pics++; sum += du; if (du > maxUs) maxUs = du; if (!k) firstUs = du; }
     if (crc) {
       uint32_t c = pic ? esp_rom_crc32_le(0, pic, (uint32_t)vw * vh) : 0;
-      if (pic && ((int)pw != vw || (int)ph != vh)) sizeBad++;
+      if (pw && ph) { picW = pw; picH = ph; }
+      if (pic && ((int)picW != vw || (int)picH != vh)) sizeBad++;
       if (!pass) crc[k] = c; else if (crc[k] != c) pass2Diff++;
     }
     if ((k & 7) == 7) vTaskDelay(1);                    // let the idle task feed the watchdog
