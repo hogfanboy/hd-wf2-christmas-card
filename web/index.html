@@ -222,6 +222,22 @@
       <div class="status" id="tuneStatus"></div>
       </div>
     </details>
+    <div class="setting stack" id="voiceBox" hidden>
+      <h3>Voice commands</h3>
+      <div class="muted">Say a short command and the screen jumps to it, even in the middle of a long video. Everything is understood on the screen itself: nothing is sent to the internet.</div>
+      <div class="flex">
+        <span class="muted">Listen for</span>
+        <select class="s" id="voiceMode">
+          <option value="0">Off</option>
+          <option value="1">Wake word "Hi ESP", then a command (most reliable)</option>
+          <option value="2">"OK Jumbo", then a command (experimental)</option>
+          <option value="3">Commands only, always listening</option>
+        </select>
+      </div>
+      <div class="muted">Turn commands on or off. Say them after the wake word, for example "Hi ESP ... weather".</div>
+      <div class="stack" id="voiceCmds"></div>
+      <div class="status" id="voiceStatus"></div>
+    </div>
     <div class="setting stack" id="auBox" hidden>
       <h3>Software updates</h3>
       <label class="flex"><input type="checkbox" id="au" style="width:auto"> <span>Update by itself (checks the website at 3 am)</span></label>

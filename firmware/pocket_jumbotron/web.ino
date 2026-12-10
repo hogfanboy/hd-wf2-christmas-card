@@ -385,6 +385,14 @@ static void handleSoundTest() {
   soundChime();
   sendJson(soundOk ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"no sound hardware\"}");
 }
+// GET /api/voice (state + command list), POST /api/voice?mode=0-3&mask=N&test=ID: voice.ino
+static void handleVoice() {
+  if (!touch()) return;
+  if (web->hasArg("mask")) voiceSetMask((uint8_t)web->arg("mask").toInt());
+  if (web->hasArg("mode")) voiceSetMode((uint8_t)web->arg("mode").toInt());
+  if (web->hasArg("test")) voiceTest(web->arg("test").toInt());
+  char b[900]; voiceJson(b, sizeof(b)); sendJson(b);
+}
 #endif
 
 static void handleForgetWifi() {
@@ -438,6 +446,8 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_GET, handleSensors);
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
+  web->on("/api/voice", HTTP_GET, handleVoice);
+  web->on("/api/voice", HTTP_POST, handleVoice);
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);

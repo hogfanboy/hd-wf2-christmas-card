@@ -1,0 +1,45 @@
+# Compile-only check of the Waveshare ESP32-S3-RGB-Matrix build on thread branches. Publishes nothing.
+# Keeps the .bin and the voice models (srmodels.bin) as a run artifact so they can be flashed by hand.
+name: Test build (Waveshare)
+
+on:
+  push:
+    branches: ['claude/project-thread-*']
+    paths: ['firmware/**', 'web/**', 'tools/build-waveshare.sh', '.github/workflows/test-waveshare.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Node tools
+        run: npm ci
+        working-directory: tools
+      - uses: arduino/setup-arduino-cli@v2
+      - name: ESP32 core and libraries (pinned)
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config set board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.13
+          arduino-cli lib install "ESP32 HUB75 LED MATRIX PANEL DMA Display@3.1.0" "Adafruit GFX Library@1.13.0" "Adafruit BusIO@1.17.4" "AnimatedGIF@2.2.0" "JPEGDEC@1.8.5" "PNGdec@1.1.6"
+      - name: Web app
+        run: node tools/build-web.mjs
+      - name: Compile Waveshare
+        run: bash tools/build-waveshare.sh arduino-cli
+      - name: Collect voice models
+        run: |
+          find ~/.arduino15 firmware/build -name srmodels.bin | head
+          mkdir -p out
+          cp firmware/build/waveshare/pocket_jumbotron.ino.bin out/ 2>/dev/null || true
+          f=$(find ~/.arduino15 firmware/build -name srmodels.bin | head -1); [ -n "$f" ] && cp "$f" out/ && ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waveshare-${{ github.sha }}
+          path: out/

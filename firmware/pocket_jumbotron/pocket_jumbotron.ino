@@ -83,6 +83,10 @@ bool holdPlayback = false;                     // phone is replacing pictures: s
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
+// Voice commands (voice.ino, Waveshare only): the recognizer sets voiceReq to one of these; loop() acts on it.
+enum { VC_WEATHER = 1, VC_CLOCK = 2, VC_NEXT = 3, VC_PREV = 4, VC_STOP = 5, VC_PLAY = 6, VC_JUMBO = 100 };
+volatile uint8_t voiceReq = 0;
+bool voicePaused = false;                      // "stop": the show waits until "play" or the phone
 MatrixPanel_I2S_DMA *panel = nullptr;
 bool doubleBuffered = false;
 #ifdef BOARD_WAVESHARE
@@ -256,6 +260,7 @@ void setup() {
   pinMode(BUTTON_PIN, INPUT_PULLUP);
 #ifdef BOARD_WAVESHARE
   sensorsBegin();                  // sound + motion sensor (sensors.ino); never blocks the show if they are missing
+  voiceBegin();                    // voice commands (voice.ino): starts only if switched on in the app
 #endif
 
   if (!LittleFS.begin(true)) {   // formats an empty/blank storage area on first boot
@@ -292,10 +297,30 @@ bool waitMs(uint32_t ms) {
     pollButton();
     netService();
     checkNight();
-    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil || voiceReq) return true;
     if ((int32_t)(end - millis()) > 0) delay(3);
   } while ((int32_t)(end - millis()) > 0);
   return false;
+}
+
+// Act on a heard voice command between show items (the item that was playing has just been interrupted).
+static void voiceApply() {
+  uint8_t r = voiceReq; voiceReq = 0;
+  if (r == VC_STOP) { voicePaused = true; return; }
+  voicePaused = false;
+  size_t n = playlist.size();
+  if (!n) return;
+  if (playOrder.size() != n) shuffleOrder();
+  if (r == VC_PREV) { playIdx = (playIdx % n + 2 * n - 2) % n; return; }        // playIdx already points past the one interrupted
+  if (r == VC_WEATHER || r == VC_CLOCK) {
+    char want = r == VC_WEATHER ? 'w' : 'c';
+    for (size_t k = 0; k < n; k++) {                                              // first matching item that is on right now
+      size_t i = (playIdx + k) % n;
+      const ShowItem &it = playlist[playOrder[i]];
+      if (it.type == want && itemActive(it)) { playIdx = i; return; }
+    }
+  }
+  // VC_NEXT, VC_PLAY, or nothing of that kind in the show: just carry on with the next item
 }
 
 void loop() {
@@ -317,6 +342,8 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+  if (voiceReq) voiceApply();
+  if (voicePaused) { delay(20); return; }
   if (holdPlayback || playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
