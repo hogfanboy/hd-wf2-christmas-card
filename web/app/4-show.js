@@ -15,7 +15,7 @@ async function build(it) {
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video') : full ? 'Full color' : 'GIF'}</span>`;
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 

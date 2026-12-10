@@ -88,7 +88,7 @@ async function decodeVideo(file, it = {}) {
     const len = Math.max(0.2, Math.min(it.vLen || 10, VIDEO_MAX_S, dur - start));
     if (it.hq) {
       const frames = await decodeVideoHq(v, it, start, len, once);
-      it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000);   // sound for the Waveshare speaker (or null)
+      it.audioWhy = ''; it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000, it);   // sound for the Waveshare speaker (or null)
       return frames;
     }
     const fps = Math.min(VIDEO_FPS, MAX_FRAMES / len), n = Math.max(1, Math.floor(len * fps)), delay = Math.round(1000 / fps);
@@ -108,27 +108,27 @@ async function decodeVideo(file, it = {}) {
 // Sound track of a video: decoded by the browser, mixed to mono, resampled to 24 kHz, 16-bit. null when the video
 // has no sound, is too big to read into memory, or this browser cannot decode it (the picture still plays, silent).
 const AUDIO_RATE = 24000;
-async function extractAudio(file, start, len) {
+async function extractAudio(file, start, len, it = {}) {
   let ac = null;
   try {
-    if (file.size > 300 * 1048576) return null;
+    if (file.size > 300 * 1048576) { it.audioWhy = 'file too big for sound'; return null; }
     const Ctx = window.AudioContext || window.webkitAudioContext, OCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    if (!Ctx || !OCtx) return null;
+    if (!Ctx || !OCtx) { it.audioWhy = 'browser has no audio decoder'; return null; }
     ac = new Ctx();
     const src = await new Promise(async (ok, bad) => {
       try { const ab = await file.arrayBuffer(); const p = ac.decodeAudioData(ab, ok, bad); if (p && p.catch) p.catch(bad); } catch (e) { bad(e); }
     });
-    if (!src.length || start >= src.duration) return null;
+    if (!src.length || start >= src.duration) { it.audioWhy = 'no sound track'; return null; }
     const n = Math.max(1, Math.floor(Math.min(len, src.duration - start) * AUDIO_RATE));
     const oc = new OCtx(1, n, AUDIO_RATE), node = oc.createBufferSource();   // the offline context mixes down to mono and resamples
     node.buffer = src; node.connect(oc.destination); node.start(0, start, n / AUDIO_RATE);
     const f = (await oc.startRendering()).getChannelData(0);
     let peak = 0; for (let i = 0; i < f.length; i++) { const a = Math.abs(f[i]); if (a > peak) peak = a; }
-    if (peak < 0.003) return null;                                  // silent track
+    if (peak < 0.003) { it.audioWhy = 'sound track is silent here'; return null; }                                  // silent track
     const g = Math.min(4, 0.9 / peak), out = new Int16Array(f.length);   // lift quiet recordings (VHS), never past 4x
     for (let i = 0; i < f.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(f[i] * g * 32767)));
     return out;
-  } catch (e) { return null; }
+  } catch (e) { it.audioWhy = 'browser could not read the sound (' + ((e && (e.name || e.message)) || 'error') + ')'; return null; }
   finally { if (ac) try { ac.close(); } catch (e) {} }
 }
 // Best-quality video: every frame is drawn at 4x the screen size (512x256, fit/fill as chosen), then averaged down
