@@ -141,30 +141,37 @@ static void handleClear() {
   sendJson("{\"ok\":true,\"kept\":[" + kept + "]}");
 }
 
-static String upPath;
+static String upPath;                              // file being received (removed again if it fails)
 static bool upOnSd = false;
-static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // upWrite: ms spent writing to flash          // size announced by the page (?size=), last progress redraw
+static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // size announced by the page (?size=), last bar redraw, start, ms spent writing flash
 static char upTitle[24];
-// "Receiving #n" plus a thin bar and percent while a picture/video comes in (redrawn at most 4 times a second).
+// Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second, only the changing part, so no flicker).
 static void upProgress(uint32_t got) {
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
-  int pc = got >= upTotal ? 100 : (int)(got * 100ULL / upTotal), w = pc * 100 / 100;
-  panel->clearScreen();
-  text(22, upTitle, C(78, 224, 138));
+  if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
+  int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
   char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
+  panel->fillRect(0, 34, 128, 30, 0);                       // percent and bar strip: empty all of it (to the bottom edge) before drawing
   text(36, b, C(255, 255, 255));
   panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
-  panel->fillRect(14, 49, w, 4, C(78, 224, 138));
+  // Never fillRect with width 0: library 3.1.0's fillRectDMA then wraps around and paints the whole row,
+  // x 0..127 (the "long green bar" big files showed at 0%). Width 1 or more is drawn correctly.
+  if (pc > 0) panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
   if (doubleBuffered) panel->flipDMABuffer();
-}                              // file being received (removed again if it fails)
+}
 static void handleUploadData() {
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
-    upError = "";
+    upError = ""; holdIdleMs = HOLD_IDLE_MS;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
+    panel->clearScreen();
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+    if (doubleBuffered) panel->flipDMABuffer();
     String name = up.filename;
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
@@ -181,11 +188,6 @@ static void handleUploadData() {
     upFile = LittleFS.open(upPath, "w");
 #endif
     if (!upFile) upError = "can't create file";
-    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
-    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
-    panel->clearScreen();
-    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
-    if (doubleBuffered) panel->flipDMABuffer();
   } else if (up.status == UPLOAD_FILE_WRITE && upFile) {
     if (up.totalSize + up.currentSize + 16384 > upFree) { upError = "screen is full"; upFile.close(); }
     else { uint32_t w0 = millis(); size_t wr = upFile.write(up.buf, up.currentSize); upWrite += millis() - w0;
@@ -193,6 +195,11 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+    if (!upError.length() && upTotal) {            // done: replace the bar at once, so no old bar waits on screen for the next file
+      panel->clearScreen(); text(28, "Saved", C(78, 224, 138));
+      if (doubleBuffered) panel->flipDMABuffer();
+    }
+    if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
 #ifdef BOARD_WAVESHARE
     if (upError.length() && upPath.length()) { if (upOnSd) { SD_MMC.remove(upPath); } else LittleFS.remove(upPath); }   // no half pictures left taking up space
 #else
@@ -306,6 +313,8 @@ static void handlePutData() {
       if (upFile) upFile.close();
       if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
     }
+    if (!upError.length() && upTotal) { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
+    if (upError.length()) holdIdleMs = 10000;
     upPath = "";
     uint32_t ms = millis() - upT0;
     lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;

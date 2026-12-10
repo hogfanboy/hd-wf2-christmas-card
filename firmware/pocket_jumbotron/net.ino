@@ -359,8 +359,8 @@ void netService() {
   if (webStarted) {
     web->handleClient();
     if (restartRequested) { delay(800); ESP.restart(); }
-    if (holdPlayback && millis() - lastActivity > HOLD_IDLE_MS) {   // phone went away mid-upload
-      holdPlayback = false;
+    if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
+      holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
       loadPlaylist();
       playIdx = 0;
     }
