@@ -159,7 +159,11 @@ static void handleUploadData() {
 #ifdef BOARD_WAVESHARE
     if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
 #endif
+#ifdef BOARD_WAVESHARE
     upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+#else
+    upFile = LittleFS.open(upPath, "w");
+#endif
     if (!upFile) upError = "can't create file";
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
@@ -173,7 +177,11 @@ static void handleUploadData() {
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+#ifdef BOARD_WAVESHARE
     if (upError.length() && upPath.length()) { if (upOnSd) { SD_MMC.remove(upPath); } else LittleFS.remove(upPath); }   // no half pictures left taking up space
+#else
+    if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
+#endif
     upPath = "";
     uint32_t ms = millis() - upT0;
     Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
