@@ -9,13 +9,19 @@ async function build(it) {
     full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name);
     it.blob = it.cardFile; it.frames = frames;
   } else {
-    raw = it.format === 'raw' || (it.format === 'auto' && it.hq);
+    raw = it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
-    const r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
+    it.h264 = false; it.h264Why = '';
+    let r = it.format === 'h264' ? await encodeH264(frames, it.audio, it) : null;   // H.264 test; null = this browser can't, send raw
+    if (r) it.h264 = true;
+    else r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
+  const snd = it.audio && !it.cardFile ? ' + sound' : it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '';
+  const vidTag = it.h264 ? `H.264 test (${esc(it.h264Mode)})${snd} · read ${(it.readMs / 1000).toFixed(1)} s, H.264 ${(it.h264Ms / 1000).toFixed(1)} s`
+    : 'Raw video' + snd + (it.h264Why ? ' (no H.264: ' + esc(it.h264Why) + ')' : '');
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 
@@ -165,7 +171,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Raw video</button>' : ''}</span></div>`;
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Raw video</button><button class="chip" data-fmt="h264">H.264 test</button>' : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
     if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
