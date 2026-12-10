@@ -1,0 +1,10 @@
+# Pocket Jumbotron, Waveshare ESP32-S3-RGB-Matrix (N32R16: 32 MB flash, 16 MB PSRAM). Draft, not built yet.
+# Separate from the WF2 8 MB layout (pocket_jumbotron/partitions.csv): do not share or merge.
+# Two 6 MB OTA slots (rollback), about 19.8 MB LittleFS for pictures/video/clips (SD card is extra).
+# Name,    Type, SubType,  Offset,    Size
+nvs,       data, nvs,      0x9000,    0x10000
+otadata,   data, ota,      0x19000,   0x2000
+app0,      app,  ota_0,    0x20000,   0x600000
+app1,      app,  ota_1,    0x620000,  0x600000
+coredump,  data, coredump, 0xC20000,  0x10000
+spiffs,    data, spiffs,   0xC30000,  0x13D0000
