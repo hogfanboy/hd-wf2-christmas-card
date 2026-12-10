@@ -465,6 +465,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   uint32_t *crc1 = (uint32_t *)ps_calloc(nau, 4);
   uint32_t loopDiff = 0, firstDiff = 0, sizeSkip = 0, zeroPush = 0; uint64_t pushPix = 0;
   u32 picW = 0, picH = 0;                               // picture size the decoder last reported
+  uint64_t tDec = 0, tYuv = 0, tCrc = 0, tPush = 0; uint32_t lastYield = millis();   // where each frame's time goes
   int64_t tNextUs = esp_timer_get_time();                // when the next picture goes on the panel (us)
   uint64_t jitSum = 0; uint32_t jitMax = 0;              // how far each push landed from its tick
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
@@ -480,11 +481,13 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     int64_t t0 = esp_timer_get_time();
     u32 pw = 0, ph = 0;
     uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
+    int64_t t1 = esp_timer_get_time(); tDec += t1 - t0;
     // The decoder reports the picture size only with a key frame (every 48th frame) and 0x0 otherwise, so the size
     // is remembered. Build 7 proved this: 470 of 480 good pictures were never drawn (the choppy look).
     if (pw && ph) { picW = pw; picH = ph; }
     if (pic && (int)picW == vw && (int)picH == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
     else if (pic) { sizeSkip++; if (sizeSkip <= 5) Serial.printf("  h264 frame %u: picture %ux%u, canvas NOT updated\n", (unsigned)k, (unsigned)picW, (unsigned)picH); }
+    int64_t t2 = esp_timer_get_time(); tYuv += t2 - t1;
     if (pic) {                                           // diagnostics: is every frame a new picture, and the right one?
       uint32_t c = esp_rom_crc32_le(0, pic, (uint32_t)vw * vh);
       if (c != lastCrc) changed++;
@@ -495,7 +498,8 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
       }
       if (!loops && k < 12) Serial.printf("  h264 frame %u crc %08x\n", (unsigned)k, (unsigned)c);
     } else noPic++;
-    uint32_t du = esp_timer_get_time() - t0;
+    int64_t t3 = esp_timer_get_time(); tCrc += t3 - t2;
+    uint32_t du = t3 - t0;
     decSum += du; if (du > decMax) decMax = du;
     if (!frames) { decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); decPs = psBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
     // Decode first, then wait for the tick and push: every picture reaches the panel exactly on time, however long
@@ -503,10 +507,16 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     int64_t now = esp_timer_get_time();
     if (now > tNextUs + delayMs * 1000LL) { late++; tNextUs = now; }
     int32_t waitMsLeft = (int32_t)((tNextUs - now) / 1000) - 3;
-    if (waitMsLeft > 0 && waitMs(waitMsLeft)) break;
+    if (waitMsLeft > 0) { if (waitMs(waitMsLeft)) break; lastYield = millis(); }
+    else {                                               // running late: still serve the web page and the button, and let
+      if (waitMs(0)) break;                              // the idle task run now and then (a busy loop with no pause
+      if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // tripped the watchdog in build 8)
+    }
     while (esp_timer_get_time() < tNextUs) { }           // last few ms: spin for an exact tick
     uint32_t jit = (uint32_t)(esp_timer_get_time() - tNextUs); jitSum += jit; if (jit > jitMax) jitMax = jit;
+    int64_t t4 = esp_timer_get_time();
     pushCanvas();
+    tPush += esp_timer_get_time() - t4;
     pushPix += pushDrawn; if (!pushDrawn) zeroPush++;
     frames++;
     uint32_t el = millis() - start;
@@ -517,6 +527,8 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   }
   uint32_t ms = millis() - start;
   Serial.printf("  h264 push timing: avg %u us, max %u us after the tick\n", frames ? (unsigned)(jitSum / frames) : 0, (unsigned)jitMax);
+  if (frames) Serial.printf("  h264 time per frame: decode %u us, colour %u us, crc %u us, push %u us (sound %s)\n", (unsigned)(tDec / frames),
+                            (unsigned)(tYuv / frames), (unsigned)(tCrc / frames), (unsigned)(tPush / frames), aud ? "on" : "off");
   Serial.printf("  %-36s h264 %dx%d %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, decoder RAM %d int + %d psram\n",
                 it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late, (unsigned)errs,
                 frames ? (unsigned)(decSum / frames) : 0, (unsigned)decMax, (int)decInt, (int)decPs);
