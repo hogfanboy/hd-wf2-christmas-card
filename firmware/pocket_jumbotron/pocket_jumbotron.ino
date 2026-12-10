@@ -38,17 +38,30 @@
 #include "wx_icons.h"
 #include "fx_sprites.h"
 
-// ---- Hardware (confirmed on WF2 V7.2, see PROJECT-NOTES.md) ----
+// ---- Hardware ----
+// Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
+// Waveshare ESP32-S3-RGB-Matrix (pins from Waveshare's examples, NOT yet meter-verified; see PROGRESS.md).
+#ifdef BOARD_WAVESHARE
+static const HUB75_I2S_CFG::i2s_pins PINS = {
+  /*R1*/ 4, /*G1*/ 5, /*B1*/ 6, /*R2*/ 7, /*G2*/ 15, /*B2*/ 16,
+  /*A*/ 18, /*B*/ 8, /*C*/ 3, /*D*/ 42, /*E*/ 9, /*LAT*/ 40, /*OE*/ 2, /*CLK*/ 41};
+static const uint8_t BUTTON_PIN = 0;           // BOOT button, active LOW
+#else
 static const HUB75_I2S_CFG::i2s_pins PINS = {
   /*R1*/ 2, /*G1*/ 6, /*B1*/ 10, /*R2*/ 3, /*G2*/ 7, /*B2*/ 11,
   /*A*/ 39, /*B*/ 38, /*C*/ 37, /*D*/ 36, /*E*/ 21, /*LAT*/ 33, /*OE*/ 35, /*CLK*/ 34};
-static const int W = 128, H = 64;
 static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LOW (found by pin scan)
+#endif
+static const int W = 128, H = 64;
 
 // ---- Tuning ----
 static const char *FW_VERSION = "1.1.5";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
+#ifdef BOARD_WAVESHARE
+static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
+#else
 static const bool USE_DOUBLE_BUFFER = false;
+#endif
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
