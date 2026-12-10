@@ -98,6 +98,10 @@ uint32_t sdTotal = 0;                                  // card size in bytes, ca
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
+// Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
+// time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
+struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; };
+extern VidStats vidStats;
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
