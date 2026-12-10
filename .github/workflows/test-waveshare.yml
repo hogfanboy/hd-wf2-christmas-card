@@ -32,7 +32,10 @@ jobs:
       - name: Web app
         run: node tools/build-web.mjs
       - name: Compile Waveshare
-        run: bash tools/build-waveshare.sh arduino-cli 2>&1 | tee compile.log; grep -E "ESP_SR" compile.log | head -3; test ${PIPESTATUS[0]} -eq 0
+        run: |
+          set -o pipefail
+          grep -rhn "MODEL_IN\|define CONFIG_IDF_TARGET_ESP32S3 \|SR_" ~/.arduino15/packages/esp32/tools/esp32s3-libs/3.3.13/*/include/sdkconfig.h | head -20 || true
+          bash tools/build-waveshare.sh arduino-cli 2>&1 | tee compile.log
       - name: Collect voice models
         run: |
           find ~/.arduino15 firmware/build -name srmodels.bin | head
