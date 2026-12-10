@@ -1,0 +1,13 @@
+#!/bin/bash
+# Compile-only build of the Waveshare ESP32-S3-RGB-Matrix target (32 MB flash, OPI PSRAM, 6 MB app slots).
+# Uses a scratch copy of the sketch so the WF2 partitions.csv is untouched. Usage: tools/build-waveshare.sh <arduino-cli>
+set -e
+A="${1:-arduino-cli}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+T="$ROOT/firmware/build/ws_sketch/pocket_jumbotron"
+rm -rf "$ROOT/firmware/build/ws_sketch"; mkdir -p "$T"
+cp "$ROOT"/firmware/pocket_jumbotron/* "$T"/
+cp "$ROOT/firmware/partitions_waveshare_32mb.csv" "$T/partitions.csv"
+"$A" compile -b "esp32:esp32:esp32s3:FlashMode=qio,FlashSize=32M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=opi" \
+  --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE" --build-property upload.maximum_size=6291456 \
+  --output-dir "$ROOT/firmware/build/waveshare" "$T"
