@@ -38,6 +38,13 @@
 #include "pj_font.h"
 #include "wx_icons.h"
 #include "fx_sprites.h"
+#ifdef BOARD_WAVESHARE
+#include "sdkconfig.h"
+#include <ESP_SR.h>                           // voice commands (voice.ino). Here, not in voice.ino: Arduino puts auto-generated
+#if defined(CONFIG_MODEL_IN_FLASH)            // prototypes above that file's includes, and only links libraries it sees included
+#define VOICE_AVAILABLE 1
+#endif
+#endif
 
 // ---- Hardware ----
 // Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
@@ -84,7 +91,7 @@ bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
 // Voice commands (voice.ino, Waveshare only): the recognizer sets voiceReq to one of these; loop() acts on it.
-enum { VC_WEATHER = 1, VC_CLOCK = 2, VC_NEXT = 3, VC_PREV = 4, VC_STOP = 5, VC_PLAY = 6, VC_JUMBO = 100 };
+enum { VC_WEATHER = 1, VC_CLOCK = 2, VC_NEXT = 3, VC_PREV = 4, VC_STOP = 5, VC_PLAY = 6, VC_MUTE = 7, VC_UNMUTE = 8, VC_JUMBO = 100 };
 volatile uint8_t voiceReq = 0;
 bool voicePaused = false;                      // "stop": the show waits until "play" or the phone
 MatrixPanel_I2S_DMA *panel = nullptr;

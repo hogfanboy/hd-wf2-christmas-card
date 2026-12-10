@@ -9,9 +9,9 @@ function voiceShow(v) {
     `<label class="flex"><input type="checkbox" class="voiceCk" data-id="${c.id}" style="width:auto"${v.mask & (1 << (c.id - 1)) ? ' checked' : ''}> <span><b>${esc(c.name)}</b> <span class="muted">say "${esc(c.say)}"</span></span> <button class="secondary voiceTest" data-id="${c.id}" style="margin-left:auto">Try</button></label>`).join('');
   $('voiceCmds').querySelectorAll('.voiceCk').forEach(cb => cb.onchange = () => voiceSend('mask=' + [...$('voiceCmds').querySelectorAll('.voiceCk')].reduce((m, c) => m | (c.checked ? 1 << (c.dataset.id - 1) : 0), 0)));
   $('voiceCmds').querySelectorAll('.voiceTest').forEach(b => b.onclick = (e) => { e.preventDefault(); voiceSend('test=' + b.dataset.id); });
-  st.textContent = !v.mic ? 'No microphone found on this screen.' :
+  st.textContent = (v.muted ? 'Sound is muted. ' : '') + (!v.mic ? 'No microphone found on this screen.' :
     v.mode && !v.running ? 'The voice recognizer did not start (see the card report).' :
-    v.count ? `Last heard: ${v.heard} (${Math.round(v.heardAgoMs / 1000)} s ago).` : (v.mode ? 'Listening.' : 'Off.');
+    v.count ? `Last heard: ${v.heard} (${Math.round(v.heardAgoMs / 1000)} s ago).` : (v.mode ? 'Listening.' : 'Off.'));
 }
 async function voiceSend(q) {
   const st = $('voiceStatus'); st.className = 'status';

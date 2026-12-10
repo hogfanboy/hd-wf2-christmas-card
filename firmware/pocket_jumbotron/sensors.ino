@@ -7,6 +7,7 @@
 #ifdef BOARD_WAVESHARE
 #include <Wire.h>
 #include <ESP_I2S.h>
+#include <Preferences.h>
 
 static const int PIN_SDA = 47, PIN_SCL = 48;
 static const int PIN_BCLK = 43, PIN_LRC = 38, PIN_DOUT = 21, PIN_DIN = 39, PIN_MCLK = 12, PIN_AMP = 11;
@@ -20,6 +21,7 @@ volatile float imuAx = 0, imuAy = 0, imuAz = 0;  // latest acceleration in g
 bool imuOk = false, soundOk = false, micOk = false;
 uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
+bool soundMuted = false;                         // "mute" (voice or phone): chimes and beeps stay silent; saved in NVS
 static volatile uint8_t sndReq = 0;              // 1 = chime, 2 = beep, set by anyone, played by the sound task
 static I2SClass i2s;
 
@@ -129,8 +131,9 @@ static void soundTask(void *) {
   }
 }
 
-void soundChime() { if (soundOk) sndReq = 1; }
-void soundBeep() { if (soundOk) sndReq = 2; }
+void soundChime() { if (soundOk && !soundMuted) sndReq = 1; }
+void soundBeep() { if (soundOk && !soundMuted) sndReq = 2; }
+void soundSetMuted(bool m) { soundMuted = m; Preferences p; p.begin("pjvoice", false); p.putBool("mute", m); p.end(); }
 
 // QMI8658: WHO_AM_I (reg 0) = 0x05. Accelerometer only, +-4 g (8192 LSB/g), 125 Hz.
 static bool imuInit() {
@@ -176,6 +179,7 @@ static void imuTask(void *) {
 
 void sensorsBegin() {
   pinMode(PIN_AMP, OUTPUT); digitalWrite(PIN_AMP, LOW);
+  { Preferences p; p.begin("pjvoice", true); soundMuted = p.getBool("mute", false); p.end(); }
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   imuOk = imuInit();
   Serial.printf("IMU QMI8658: %s\n", imuOk ? (imuAddr == 0x6B ? "ok at 0x6B" : "ok at 0x6A") : "not found");

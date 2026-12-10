@@ -7,22 +7,18 @@
 // API: GET /api/voice, POST /api/voice?mode=0-3&mask=<bit per command>&test=<id> (web.ino).
 #ifdef BOARD_WAVESHARE
 #include <Preferences.h>
-#include "sdkconfig.h"
-#include <ESP_SR.h>       // plain include (no __has_include): the Arduino library finder only links libraries it sees included
-#if defined(CONFIG_MODEL_IN_FLASH)
-#define VOICE_AVAILABLE 1
-#endif
 
 // VC_* ids are declared in pocket_jumbotron.ino (the main loop acts on them).
 struct VoiceCmdInfo { uint8_t id; const char *name; const char *say; };
 static const VoiceCmdInfo VOICE_CMDS[] = {
   {VC_WEATHER, "Weather", "weather"}, {VC_CLOCK, "Clock", "clock"}, {VC_NEXT, "Next", "next"},
   {VC_PREV, "Previous", "go back"}, {VC_STOP, "Stop (pause)", "stop"}, {VC_PLAY, "Play (resume)", "play"},
+  {VC_MUTE, "Mute sound", "mute"}, {VC_UNMUTE, "Sound on", "unmute"},
 };
 static const int VOICE_N = sizeof(VOICE_CMDS) / sizeof(VOICE_CMDS[0]);
 
 uint8_t voiceMode = 0;                      // see the top of the file
-uint8_t voiceMask = 0x3F;                   // bit (id-1) set = that command is on
+uint8_t voiceMask = 0xFF;                   // bit (id-1) set = that command is on
 static bool voiceRunning = false;
 static uint32_t voiceArmedUntil = 0;        // mode 2: commands are accepted until then
 static char voiceHeard[24] = "";
@@ -36,6 +32,11 @@ static const char *voiceName(int id) { for (int i = 0; i < VOICE_N; i++) if (VOI
 static void voiceAccept(int id) {
   if (id < 1 || id > 8 || !(voiceMask & (1 << (id - 1)))) return;
   strlcpy(voiceHeard, voiceName(id), sizeof(voiceHeard)); voiceHeardMs = millis(); voiceCount++;
+  if (id == VC_MUTE || id == VC_UNMUTE) {                // sound on/off: nothing to do with the show, so no interrupt
+    soundSetMuted(id == VC_MUTE);
+    if (id == VC_UNMUTE) soundBeep();
+    return;
+  }
   voiceReq = id;
   soundBeep();
 }
@@ -48,6 +49,7 @@ static const sr_cmd_t SR_PHRASES[] = {
   {VC_PREV, "go back"}, {VC_PREV, "previous"},
   {VC_STOP, "stop"}, {VC_STOP, "pause"},
   {VC_PLAY, "play"}, {VC_PLAY, "resume"},
+  {VC_MUTE, "mute"}, {VC_MUTE, "be quiet"}, {VC_UNMUTE, "unmute"}, {VC_UNMUTE, "sound on"},
   {VC_JUMBO, "ok jumbo"},
 };
 
@@ -111,7 +113,7 @@ void voiceSetMask(uint8_t mask) { voiceMask = mask; vprefs.putUChar("mask", voic
 void voiceBegin() {
   vprefs.begin("pjvoice", false);
   voiceMode = vprefs.getUChar("mode", 0);
-  voiceMask = vprefs.getUChar("mask", 0x3F);
+  voiceMask = vprefs.getUChar("mask", 0xFF);
   if (voiceMode > 3) voiceMode = 0;
   if (voiceMode) voiceStart();
 }
@@ -120,13 +122,13 @@ void voiceBegin() {
 void voiceTest(int id) { voiceAccept(id); }
 
 void voiceJson(char *b, size_t n) {
-  int k = snprintf(b, n, "{\"available\":%s,\"mic\":%s,\"running\":%s,\"mode\":%u,\"mask\":%u,\"count\":%u,\"heard\":\"%s\",\"heardAgoMs\":%u,\"cmds\":[",
+  int k = snprintf(b, n, "{\"available\":%s,\"mic\":%s,\"running\":%s,\"muted\":%s,\"mode\":%u,\"mask\":%u,\"count\":%u,\"heard\":\"%s\",\"heardAgoMs\":%u,\"cmds\":[",
 #ifdef VOICE_AVAILABLE
                    "true",
 #else
                    "false",
 #endif
-                   micOk ? "true" : "false", voiceRunning ? "true" : "false", voiceMode, voiceMask, (unsigned)voiceCount, voiceHeard,
+                   micOk ? "true" : "false", voiceRunning ? "true" : "false", soundMuted ? "true" : "false", voiceMode, voiceMask, (unsigned)voiceCount, voiceHeard,
                    voiceCount ? (unsigned)(millis() - voiceHeardMs) : 0u);
   for (int i = 0; i < VOICE_N && k < (int)n - 80; i++)
     k += snprintf(b + k, n - k, "%s{\"id\":%u,\"name\":\"%s\",\"say\":\"%s\"}", i ? "," : "", VOICE_CMDS[i].id, VOICE_CMDS[i].name, VOICE_CMDS[i].say);
