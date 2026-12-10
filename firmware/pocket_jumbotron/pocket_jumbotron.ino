@@ -143,10 +143,16 @@ bool shuffleShow = false;                      // show.txt "order shuffle" line 
 struct Flake { int16_t x, y; uint8_t spd, bri; };   // effect particles (show.ino)
 // Effect names in show lines (show.ino); index = ShowItem.effect.
 const char *const FX_NAMES[] = {"none", "snow", "sparkle", "hearts", "confetti", "fireworks", "stars", "fire", "matrix",
-                               "sleigh", "balloons", "fish", "rain", "auto", "lights", "turkey", "bunny", "bats", "shamrocks", "flag", "baby"};
+                               "sleigh", "balloons", "fish", "rain", "auto", "lights", "turkey", "bunny", "bats", "shamrocks", "flag", "baby", "snowglobe"};
+                               // snowglobe: full screen only, Waveshare (shake it); elsewhere plays as snow
                                // auto: weather items snow or rain to match; countdowns the holiday's own effect (baby: the stork)
 enum { FX_NONE, FX_SNOW, FX_SPARKLE, FX_HEARTS, FX_CONFETTI, FX_FIREWORKS, FX_STARS, FX_FIRE, FX_MATRIX,
-       FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_COUNT };
+       FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_SNOWGLOBE, FX_COUNT };
+#ifdef BOARD_WAVESHARE                         // sensors.ino, read by the snow globe (effects.ino)
+extern volatile float imuAgit;
+extern bool imuOk;
+void soundTinkle();
+#endif
 // ---------- Settings: time zone + night mode (NVS, see net.ino settingsLoad) ----------
 String tzString = "UTC0";
 String geoTz;                                  // the time zone that goes with the card's location (online.ino)

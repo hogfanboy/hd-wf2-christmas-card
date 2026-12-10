@@ -4,11 +4,11 @@
 const FX = { none: 'None', snow: 'Snow', sparkle: 'Sparkle', hearts: 'Hearts', confetti: 'Confetti', fireworks: 'Fireworks',
   stars: 'Starfield', fire: 'Fire', matrix: 'Code rain', sleigh: "Santa's sleigh", balloons: 'Balloons', fish: 'Aquarium', rain: 'Rain',
   lights: 'Christmas lights', turkey: 'Turkey & leaves', bunny: 'Easter bunny', bats: 'Bats & pumpkins', shamrocks: 'Shamrocks',
-  flag: 'US flag', baby: 'Baby & stork',
+  flag: 'US flag', baby: 'Baby & stork', snowglobe: 'Snow globe (shake it)',
   auto: 'Match the weather' };
 // "Match the weather" (snow or rain when it does) on a weather item or a clock (the clock uses the weather the screen
 // fetched last, or the weather where the screen is). On a countdown it means "match the holiday" (turkey for Thanksgiving...).
-const fxOptions = (kind) => Object.entries(FX).filter(([k]) => k !== 'auto' || kind === 'weather' || kind === 'clock' || kind === 'countdown')
+const fxOptions = (kind) => Object.entries(FX).filter(([k]) => (k !== 'snowglobe' || (kind === undefined && card.board === 'waveshare')) && (k !== 'auto' || kind === 'weather' || kind === 'clock' || kind === 'countdown'))
   .map(([k, v]) => `<option value="${k}">${k === 'auto' && kind === 'countdown' ? 'Match the holiday' : v}</option>`).join('');
 const rand = (n) => Math.floor(Math.random() * n);
 const sin8 = (a) => 128 + Math.trunc(127 * Math.sin((a & 255) * 6.2832 / 256));
@@ -23,6 +23,7 @@ function fxNew(effect, behind) {
   const s = { effect, frame: 0, sparks: [], rockets: [{}, {}, {}], glyphs: [], sleighWait: 0,
     sleighX: (effect === 'sleigh' && !behind ? -94 : effect === 'turkey' ? -36 : effect === 'bunny' ? -32 : effect === 'baby' ? -36 : -50) * 16, bundle: 0,
     flakes: Array.from({ length: 48 }, () => ({ x: rand(W * 16), y: rand(H * 16), spd: 4 + rand(10), bri: 90 + rand(166) })),
+    sg: effect === 'snowglobe' ? sgNew() : null,
     heat: effect === 'fire' ? new Uint8Array(W * H) : null,
     cols: Array.from({ length: 21 }, () => ({ head: rand(40), len: 3 + rand(5), spd: 1 + rand(3), g: Array.from({ length: 8 }, () => GLYPHS[rand(GLYPHS.length)]) })) };
   if (effect === 'stars') s.flakes.forEach(f => { starReset(f); f.bri = 30 + rand(225); });
@@ -40,6 +41,7 @@ function fxStep(s, d, behind) {
   const spr = (n, x, y, flip, col) => fxSpr(d, n, x, y, flip, col);
   s.glyphs = [];
   switch (s.effect) {
+    case 'snowglobe': sgLive = s.sg; sgStep(s.sg, d); break;
     case 'snow':
       for (const f of s.flakes) {
         f.y += f.spd; f.x = (f.x + (((frame + f.spd) % 16 < 8) ? 1 : -1) + W * 16) % (W * 16);
