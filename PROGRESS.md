@@ -74,3 +74,9 @@
 1. **"Fonts/icons look good" / "change X"** - weather + forecast and a Jumbo text item ("use the straight rays").
 2. **"Re-add the Christmas pack"** - on the phone page, ★ Get the latest pictures, add Christmas 2026, Send; they
    should now come in as GIF and look like the originals. Try Shuffle at the same time.
+
+## Waveshare voice commands (PR on top of the sound/IMU PR) - compiled on CI only, NOT flashed
+- Mics: ES7210 @0x40 on I2C 47/48, data GPIO39, shares the I2S bus (MCLK12/BCLK43/LRC38) with the ES8311 speaker, now 16 kHz.
+- Recognizer: Arduino ESP_SR (WakeNet "Hi ESP", MultiNet7 English). Needs the new partition table (16 MB LittleFS + 3.9 MB `model`
+  at 0x1C20000) = one USB reinstall incl. srmodels.bin; LittleFS content is lost. Modes in app: off / Hi ESP / "OK Jumbo" (experimental phrase) / always.
+- Commands: weather, clock, next, go back, stop, play, mute, unmute. `/api/voice`. Next: flash, judge by ear, check video does not stutter.
