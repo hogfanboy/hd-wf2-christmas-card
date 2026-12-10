@@ -246,3 +246,56 @@ void playPjm(const ShowItem &it) {
   f.close();
   playing = false;
 }
+
+// ---------- Raw full-color video (.pjv, Waveshare only) ----------
+// "PJV1", u16 width, u16 height, u16 frame delay ms, u16 0, u32 frame count, then raw RGB888 frames (no
+// compression, so no codec noise). A file up to PJV_PRELOAD bytes is loaded into PSRAM first (smoothest);
+// bigger ones stream from LittleFS one frame at a time.
+#ifdef BOARD_WAVESHARE
+static const size_t PJV_PRELOAD = 9u * 1024 * 1024;
+void playPjv(const ShowItem &it) {
+  File f = LittleFS.open(it.file, "r");
+  uint8_t h[16];
+  if (!f || f.read(h, 16) != 16 || memcmp(h, "PJV1", 4)) { Serial.printf("  bad pjv %s\n", it.file.c_str()); return; }
+  int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8, delayMs = h[8] | h[9] << 8;
+  uint32_t n = h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24;
+  size_t fb = (size_t)vw * vh * 3;
+  if (vw != W || vh != H || !n || delayMs < 10) { Serial.println("  pjv: wrong size"); f.close(); return; }
+  uint8_t *all = nullptr;
+  if (fb * n <= PJV_PRELOAD) {
+    all = (uint8_t *)ps_malloc(fb * n);
+    if (all) { uint32_t t = millis(); size_t got = f.read(all, fb * n); if (got != fb * n) n = got / fb; Serial.printf("  pjv preload %u KB in %u ms\n", (unsigned)(got / 1024), (unsigned)(millis() - t)); }
+  }
+  playing = true;
+  shownValid = false;
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0, tNext = start;
+  uint32_t limit = it.sec ? it.sec * 1000UL : 0;
+  for (uint32_t i = 0;; i++) {
+    if (i >= n) {
+      loops++;
+      uint32_t el = millis() - start;
+      if (limit ? el >= limit : el >= MIN_SHOW_MS) break;
+      i = 0;
+      if (!all) f.seek(16);
+    }
+    if (all) memcpy(canvas, all + fb * i, fb);
+    else if (f.read((uint8_t *)canvas, fb) != (int)fb) break;
+    pushCanvas();
+    frames++;
+    uint32_t el = millis() - start;
+    if (limit && el >= limit) break;
+    if (!limit && el > MAX_SHOW_MS && loops > 0) break;
+    tNext += delayMs;                                   // fixed timeline: no drift
+    int32_t wait = (int32_t)(tNext - millis());
+    if (wait < -(int32_t)delayMs) { late++; tNext = millis(); }
+    if (waitMs(wait > 0 ? wait : 0)) break;
+    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+  }
+  uint32_t ms = millis() - start;
+  Serial.printf("  %-36s pjv %4u frames %2u loops %5.1f fps (target %.1f), %u late\n", it.file.c_str(), (unsigned)frames, (unsigned)loops,
+                frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late);
+  free(all);
+  f.close();
+  playing = false;
+}
+#endif

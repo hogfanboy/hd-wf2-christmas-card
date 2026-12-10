@@ -57,7 +57,7 @@ void checkNight() {
 // ---------- Show list ----------
 static uint8_t fxByName(const String &s) { for (int i = 0; i < FX_COUNT; i++) if (s == FX_NAMES[i]) return i; return FX_NONE; }
 
-static bool isPicture(const String &n) { String l = n; l.toLowerCase(); return l.endsWith(".gif") || l.endsWith(".pjm"); }
+static bool isPicture(const String &n) { String l = n; l.toLowerCase(); return l.endsWith(".gif") || l.endsWith(".pjm") || l.endsWith(".pjv"); }
 static uint32_t hex(const String &s) { return strtoul(s.c_str(), nullptr, 16) & 0xFFFFFF; }
 
 static void parseOptions(ShowItem &it, const String &opts) {
@@ -187,6 +187,9 @@ void playItem(const ShowItem &item) {
     case 'b': playDates(it); break;
     default: {
       String l = it.file; l.toLowerCase();
+#ifdef BOARD_WAVESHARE
+      if (l.endsWith(".pjv")) playPjv(it); else
+#endif
       if (l.endsWith(".pjm")) playPjm(it); else playOne(it.file, it.sec);
     }
   }
