@@ -3,6 +3,7 @@
 //   node tools/make-h264.mjs <in.pjv> <out.pjv> [--qp=22] [--x2] [--gop=48] [--label=B] [--raw] [--audio=<any audio file>]
 // --qp     constant quantizer (lower = better, bigger). --x2: encode at 256x128 (each pixel doubled) so the decoder's
 //          half-size colour planes are one per panel pixel (no 4:2:0 colour smear); the board averages luma back down.
+// --fast   cheaper to decode: 1 reference frame, no deblocking filter (decoder speed test).
 // --label  burns a letter into the top-left corner (blind A/B tests). --raw writes a labelled raw PJV2 instead.
 // --from=F --frames=N  use only frames F..F+N-1 (short A/B clips fit the video store together).
 // --audio  appends a 24 kHz mono sound track (AUD1), cut to the clip length (only to test decoding with sound on).
@@ -16,7 +17,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const a = args.find(a => a === `--${k}` || a.startsWith(`--${k}=`)); return a ? (a.includes('=') ? a.split('=')[1] : true) : d; };
 const [inp, out] = args.filter(a => !a.startsWith('--'));
 if (!inp || !out) { console.error('usage: node make-h264.mjs in.pjv out.pjv [--qp=22] [--x2] [--gop=48] [--label=B] [--raw] [--from=0 --frames=N] [--audio=f]'); process.exit(1); }
-const from = +opt('from', 0), take = +opt('frames', 0), qp = +opt('qp', 22), x2 = !!opt('x2', false), gop = +opt('gop', 48), label = opt('label', ''), raw = !!opt('raw', false), audio = opt('audio', '');
+const fast = !!opt('fast', false), from = +opt('from', 0), take = +opt('frames', 0), qp = +opt('qp', 22), x2 = !!opt('x2', false), gop = +opt('gop', 48), label = opt('label', ''), raw = !!opt('raw', false), audio = opt('audio', '');
 
 // ---- read the raw .pjv ----
 const b = fs.readFileSync(inp);
@@ -86,10 +87,10 @@ frames.forEach((f, i) => {
 const t0 = Date.now();
 const r = spawnSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'yuvj420p', '-s', `${EW}x${EH}`, '-r', String(1000 / delay), '-i', '-',
   '-c:v', 'libx264', '-profile:v', 'baseline', '-qp', String(qp), '-g', String(gop), '-keyint_min', String(gop), '-sc_threshold', '0', '-bf', '0',
-  '-x264-params', 'slices=1:aud=0:repeat-headers=1', '-color_range', 'pc', '-f', 'h264', '-'], { input: yuv, maxBuffer: 1 << 28 });
+  '-x264-params', 'slices=1:aud=0:repeat-headers=1' + (fast ? ':ref=1:no-deblock=1' : ''), '-color_range', 'pc', '-f', 'h264', '-'], { input: yuv, maxBuffer: 1 << 28 });
 if (r.status) { console.error(String(r.stderr)); process.exit(1); }
 const strm = r.stdout;
 const h = Buffer.alloc(20); h.write('PJV3'); h.writeUInt16LE(EW, 4); h.writeUInt16LE(EH, 6); h.writeUInt16LE(delay, 8); h.writeUInt32LE(n, 12); h.writeUInt32LE(strm.length, 16);
 const bytes = Buffer.concat([h, strm, ...audPart()]);
 fs.writeFileSync(out, bytes);
-console.log(`h264 ${x2 ? '2x ' : ''}qp${qp} ${label}: ${n} frames, ${(bytes.length / 1024).toFixed(0)} KB (raw565 ${(n * W * H * 2 / 1024).toFixed(0)} KB), encode ${Date.now() - t0} ms -> ${out}`);
+console.log(`h264 ${x2 ? '2x ' : ''}${fast ? 'fast ' : ''}qp${qp} ${label}: ${n} frames, ${(bytes.length / 1024).toFixed(0)} KB (raw565 ${(n * W * H * 2 / 1024).toFixed(0)} KB), encode ${Date.now() - t0} ms -> ${out}`);
