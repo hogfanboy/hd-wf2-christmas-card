@@ -1,5 +1,5 @@
 // Pocket Jumbotron - Waveshare color/pin test.
-// Build: arduino-cli compile -b esp32:esp32:esp32s3:FlashSize=32M,PSRAM=opi,CDCOnBoot=cdc,USBMode=hwcdc firmware/probes/waveshare_colortest (not compiled yet). Flash only after pin 1 and power are checked.
+// Build: arduino-cli compile -b esp32:esp32:esp32s3:FlashMode=opi,FlashSize=32M,PSRAM=opi,CDCOnBoot=cdc,USBMode=hwcdc firmware/probes/waveshare_colortest (this board has octal flash). Flash only after pin 1 and power are checked.
 // Cycles through test screens so we can check pin mapping, orientation and color depth.
 // Board: Waveshare ESP32-S3-RGB-Matrix (ESP32-S3 N32R16, octal PSRAM), panel 128x64 1/32 scan HUB75E on the board HUB75 plug.
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
