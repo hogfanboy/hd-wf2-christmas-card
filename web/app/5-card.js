@@ -94,7 +94,7 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
-const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm)$/;
+const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
 async function picName(it) {
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
