@@ -69,7 +69,7 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). No sound: the screen has no speaker.
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
-const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
+const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3, HQ_DARK = 0;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -148,6 +148,12 @@ async function decodeVideoHq(v, it, start, len, once) {
       for (let c = 0; c < 3; c++) p[o + c] = prev[o + c] + (p[o + c] - prev[o + c]) * a;
     }
     prev.set(p);
+    if (HQ_DARK) for (let o = 0; o < p.length; o += 4) {   // dark areas lose their colour (VHS colour speckle on black cloth)
+      const g = 0.299 * p[o] + 0.587 * p[o + 1] + 0.114 * p[o + 2];
+      if (g >= HQ_DARK) continue;
+      const k = Math.max(0, (g - 8) / (HQ_DARK - 8));
+      for (let c = 0; c < 3; c++) p[o + c] = g + (p[o + c] - g) * k;
+    }
     const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0);
     out.push({ canvas: c, delay });
     if (it.metaEl && i % 5 === 0) it.metaEl.textContent = `Reading the video… ${Math.round(i * 100 / n)}%`;

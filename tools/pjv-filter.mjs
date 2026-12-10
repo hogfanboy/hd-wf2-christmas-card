@@ -3,6 +3,8 @@
 //   stab  steady background: a pixel that moved <= stab (all channels) keeps last frame's value, up to 3x stab blends in
 //   blur  0..1 mix of a 3x3 smoothing into every pixel BEFORE the temporal filter (soft, kills VHS dots; loses detail)
 //   tavg  1 = average each pixel with the previous and next frame where they all agree within 3x stab (static areas only)
+//   dark  N: colour noise in dark areas (red/green speckle on black cloth): pixels darker than N lose their colour,
+//         fully grey at luma 8, full colour from luma N (skin and bright colours untouched). 0 = off
 //   label  A-F: burn that letter into the top-left corner for the first 2 s (so a viewer can tell versions apart)
 //   frames  keep only the first N frames
 // Compare by flicker: node tools/video-flicker.mjs f.pjv pjv
@@ -45,9 +47,16 @@ for (let i = 1; i < n; i++) {
     for (let c = 0; c < 3; c++) b[q + c] = Math.round(p[q + c] + (b[q + c] - p[q + c]) * k);
   }
 }
+const dark = opt('dark', 0);
+if (dark > 0) for (const f of res) for (let q = 0; q < f.length; q += 3) {
+  const g = 0.299 * f[q] + 0.587 * f[q + 1] + 0.114 * f[q + 2];
+  if (g >= dark) continue;
+  const k = Math.max(0, (g - 8) / (dark - 8));
+  for (let c = 0; c < 3; c++) f[q + c] = Math.round(g + (f[q + c] - g) * k);
+}
 const G = { A: ['01110','10001','10001','11111','10001','10001','10001'], B: ['11110','10001','10001','11110','10001','10001','11110'],
   C: ['01111','10000','10000','10000','10000','10000','01111'], D: ['11110','10001','10001','10001','10001','10001','11110'],
-  E: ['11111','10000','10000','11110','10000','10000','11111'], F: ['11111','10000','10000','11110','10000','10000','10000'] };
+  G: ['01111','10000','10000','10011','10001','10001','01111'], E: ['11111','10000','10000','11110','10000','10000','11111'], F: ['11111','10000','10000','11110','10000','10000','10000'] };
 if (label && G[label]) for (let i = 0; i < Math.min(n, 48); i++) {          // 2x scaled glyph, white on a black box
   for (let y = 0; y < 18; y++) for (let x = 0; x < 14; x++) {
     const on = x >= 2 && x < 12 && y >= 2 && y < 16 && G[label][(y - 2) >> 1][(x - 2) >> 1] === '1', q = ((y + 1) * W + x + 1) * 3;
