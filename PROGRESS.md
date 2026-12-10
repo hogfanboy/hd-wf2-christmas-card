@@ -1,7 +1,7 @@
 # PROGRESS
 
 ## Working state (2026-11-29: 1.1.5 = stork flies all through a baby countdown; 1.1.4 = skip re-sending pictures, every add scrolls into view; 1.1.3 = first show adds a countdown to the next holiday; 1.1.2 = both panel headers (75EX1 + 75EX2); 1.1.1 released; 2026-11-24: 1.1.0; card 2 = 1.1.0, auto-update on; card 1 = dev card)
-- **Upload progress bar (2026-12-10, branch claude/project-thread-7b4qhc, ported from Waveshare PR 11, compiled on CI only, not flashed):** page sends `?size=` and shows a % bar (XHR); card draws "Receiving #n" + bar + % on the panel (no flicker: only the bar area is redrawn, 4x/s); serial log prints KB/s and ms spent writing flash, to decide if overlapping write/receive (dual core) is worth it.
+- **Upload progress bar (2026-12-10, PR 16, branch claude/project-thread-7b4qhc):** page sends `?size=` and shows a % bar (XHR); card draws "Receiving #n" + % + bar, "Saved" at the end. Long green bar flash on big files FIXED: the bar at 0% called fillRect with width 0, which the library turns into a full-width row fill (see PROJECT-NOTES gotchas). Fix on CI, card 2 test pending.
 - **1.1.4 skip re-send (branch claude/project-thread-auxywj):** Send names pictures by a 56-bit hash of their
   bytes (`<14 hex>.gif|pjm`) and calls `POST /api/clear?keep=name:size,...`; the card keeps matching files and answers
   `kept:[...]`, the app uploads only the rest (older cards: no `kept`, everything is sent). Pictures read from the card
