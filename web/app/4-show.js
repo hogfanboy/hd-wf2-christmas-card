@@ -529,12 +529,15 @@ function datesShown(it, t) {
 }
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
-  const need = pics.reduce((s, i) => s + i.blob.size + 4096, 0);
+  const isVid = (i) => card.vtotal && i.ext === 'pjv';        // Waveshare: videos have their own store; the rest share the rest
+  const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil(i.blob.size / 65536) * 65536, 0);
+  const vcap = card.vtotal || 0, vBad = vneed > vcap;
+  const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + i.blob.size + 4096, 0) + vneed;
   const cap = Math.max(1, card.total - 64 * 1024);
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
-  $('bar').classList.toggle('over', need > cap);
-  $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap ? ': too much, remove some' : ''}` : '';
-  $('send').disabled = !ready().length || need > cap || items.some(i => i.kind === 'pic' && !i.blob && !i.failed);
+  $('bar').classList.toggle('over', need > cap || vBad);
+  $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
+  $('send').disabled = !ready().length || need > cap || vBad || items.some(i => i.kind === 'pic' && !i.blob && !i.failed);
 }
 

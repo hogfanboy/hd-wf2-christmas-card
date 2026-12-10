@@ -12,7 +12,7 @@ function sniffType(buf, fallback) {
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
   if (buf[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
   if (s(0, 4) === 'PJM1') return 'pjm';
-  if (s(0, 4) === 'PJV1') return 'pjv';
+  if (s(0, 4) === 'PJV1' || s(0, 4) === 'PJV2') return 'pjv';
   return fallback || 'image/jpeg';
 }
 function keepFrames(n, delayOf, grab) {
@@ -285,12 +285,16 @@ function decodeGif(buf) {
     return { canvas: c, delay: d };
   });
 }
-async function decodePjv(buf) {           // raw RGB888 video (Waveshare): frames for the preview, no re-encoding
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+async function decodePjv(buf) {           // raw video (Waveshare, RGB888 "PJV1" or RGB565 "PJV2"): frames for the preview, no re-encoding
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), c565 = buf[3] === 0x32, bpp = c565 ? 2 : 3;
   const w = dv.getUint16(4, true), h = dv.getUint16(6, true), delay = dv.getUint16(8, true), n = dv.getUint32(12, true), out = [];
-  for (let i = 0; i < n && 16 + (i + 1) * w * h * 3 <= buf.length; i++) {
-    const img = new ImageData(w, h), p = img.data, o = 16 + i * w * h * 3;
-    for (let q = 0, r = 0; q < w * h * 3; q += 3, r += 4) { p[r] = buf[o + q]; p[r + 1] = buf[o + q + 1]; p[r + 2] = buf[o + q + 2]; p[r + 3] = 255; }
+  for (let i = 0; i < n && 16 + (i + 1) * w * h * bpp <= buf.length; i++) {
+    const img = new ImageData(w, h), p = img.data, o = 16 + i * w * h * bpp;
+    if (c565) for (let q = 0, r = 0; q < w * h; q++, r += 4) {
+      const v = buf[o + q * 2] | buf[o + q * 2 + 1] << 8, R = v >> 11, G = (v >> 5) & 63, B = v & 31;
+      p[r] = R << 3 | R >> 2; p[r + 1] = G << 2 | G >> 4; p[r + 2] = B << 3 | B >> 2; p[r + 3] = 255;
+    }
+    else for (let q = 0, r = 0; q < w * h * 3; q += 3, r += 4) { p[r] = buf[o + q]; p[r + 1] = buf[o + q + 1]; p[r + 2] = buf[o + q + 2]; p[r + 3] = 255; }
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(img, 0, 0);
     out.push({ canvas: c, delay });
   }
@@ -427,15 +431,16 @@ async function encodePjm(frames) {
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: out };
 }
 
-// Raw video (.pjv, Waveshare): "PJV1", u16 width, u16 height, u16 frame ms, u16 0, u32 frames, then RGB888 frames.
+// Raw video (.pjv, Waveshare): "PJV2", u16 width, u16 height, u16 frame ms, u16 0, u32 frames, then RGB565 frames (little-endian,
+// a third smaller than the older "PJV1" RGB888 files, which the card still plays).
 function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono, appended as "AUD1", u32 samples, u32 rate, PCM
   const parts = [], h = new DataView(new ArrayBuffer(16));
-  new TextEncoder().encodeInto('PJV1', new Uint8Array(h.buffer));
+  new TextEncoder().encodeInto('PJV2', new Uint8Array(h.buffer));
   h.setUint16(4, W, true); h.setUint16(6, H, true); h.setUint16(8, Math.round(frames[0].delay), true); h.setUint32(12, frames.length, true);
   parts.push(new Uint8Array(h.buffer));
   for (const f of frames) {
-    const d = f.img.data, o = new Uint8Array(W * H * 3);
-    for (let i = 0, q = 0; i < d.length; i += 4, q += 3) { o[q] = d[i]; o[q + 1] = d[i + 1]; o[q + 2] = d[i + 2]; }
+    const d = f.img.data, o = new Uint16Array(W * H);   // typed array = the phone's byte order, little-endian on every phone/PC
+    for (let i = 0, q = 0; i < d.length; i += 4, q++) o[q] = (Math.round(d[i] * 31 / 255) << 11) | (Math.round(d[i + 1] * 63 / 255) << 5) | Math.round(d[i + 2] * 31 / 255);
     parts.push(o);
   }
   if (audio && audio.length) {

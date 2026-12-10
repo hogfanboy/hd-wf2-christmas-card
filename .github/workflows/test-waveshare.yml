@@ -34,7 +34,7 @@ jobs:
       - name: Compile Waveshare
         run: bash tools/build-waveshare.sh arduino-cli 2>&1 | tee compile.log
       - name: Collect
-        run: mkdir -p out && cp firmware/build/waveshare/pocket_jumbotron.ino.bin out/
+        run: mkdir -p out && cp firmware/build/waveshare/pocket_jumbotron.ino.bin firmware/build/waveshare/pocket_jumbotron.ino.merged.bin out/
       - uses: actions/upload-artifact@v4
         with:
           name: waveshare-${{ github.sha }}

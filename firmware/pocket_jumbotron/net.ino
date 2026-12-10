@@ -28,7 +28,8 @@ static bool webStarted = false, restartRequested = false, staFailShown = false;
 static File upFile;
 static String upError;
 static int upCount = 0;
-static size_t upFree = 0;   // free space measured once per file (usedBytes() walks the whole FS: slow)
+static uint32_t lastUpBytes = 0, lastUpMs = 0, lastUpWriteMs = 0;   // timing of the last upload (shown by /api/info)
+static size_t upFree = 0;  // free space measured once per file (usedBytes() walks the whole FS: slow)
 
 // ---------- Settings (NVS) ----------
 void settingsLoad() {
@@ -326,6 +327,9 @@ void netBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(hostName.c_str());
   WiFi.setAutoReconnect(true);
+#ifdef BOARD_WAVESHARE
+  WiFi.setSleep(false);                          // mains powered: modem sleep only adds latency to big uploads
+#endif
   WiFi.begin(staSsid.c_str(), staPass.c_str());
   staBeganAt = millis();
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());
