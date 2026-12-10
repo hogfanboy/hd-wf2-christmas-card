@@ -594,7 +594,8 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
   web->on("/api/h264bench", HTTP_POST, []() { if (!touch()) return; sendJson(h264Bench(web->arg("name"))); });
-  web->on("/api/h264", HTTP_POST, []() { if (!touch()) return; h264Mode = (uint8_t)web->arg("mode").toInt() & 3; char b[32]; snprintf(b, sizeof(b), "{\"mode\":%u}", h264Mode); sendJson(b); });   // H.264 test modes
+  web->on("/api/h264", HTTP_POST, []() { if (!touch()) return; if (web->hasArg("mode")) h264Mode = (uint8_t)web->arg("mode").toInt() & 3; if (web->hasArg("pipe")) h264Pipe = web->arg("pipe").toInt() ? 1 : 0;
+    char b[40]; snprintf(b, sizeof(b), "{\"mode\":%u,\"pipe\":%u}", h264Mode, h264Pipe); sendJson(b); });   // H.264 test modes
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);

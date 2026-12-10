@@ -276,9 +276,8 @@ VidStats vidStats;
 #include <tinyh264.h>
 #include <esp_timer.h>
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-static void yuvToCanvas(const uint8_t *pic, int vw, int vh) {
+static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
   const uint8_t *Y = pic, *U = pic + vw * vh, *V = U + (vw / 2) * (vh / 2);
-  uint8_t *d = (uint8_t *)canvas;
   bool twice = vw == 2 * W;
   for (int y = 0; y < H; y++) for (int x = 0; x < W; x++, d += 3) {
     int yy, u, v;
@@ -410,9 +409,38 @@ static uint8_t *h264Frame(h264bsd_hd_t dec, uint8_t *strm, const uint32_t *au, u
   }
   return last;
 }
+static void yuvToCanvas(const uint8_t *pic, int vw, int vh) { yuvToRgb(pic, vw, vh, (uint8_t *)canvas); }
+// Decode-ahead (h264Pipe, POST /api/h264?pipe=1): a task on core 0 decodes frames into a ring of 3 RGB pictures
+// while the player on core 1 only copies, draws and keeps time, so decoding gets a whole core to itself.
+struct H264Pipe {
+  h264bsd_hd_t dec; uint8_t *strm; uint32_t *au; uint32_t nau; int vw, vh;
+  uint8_t *ring[3]; volatile uint32_t wr, rd; volatile bool stop, done;
+  uint32_t errs, decMax; uint64_t decSum;
+};
+static void h264PipeTask(void *arg) {
+  H264Pipe &P = *(H264Pipe *)arg;
+  uint32_t k = 0;
+  while (!P.stop) {
+    if (P.wr - P.rd >= 3) { vTaskDelay(1); continue; }   // ring full: the player is behind (or paused)
+    int64_t t0 = esp_timer_get_time();
+    u32 pw = 0, ph = 0;
+    uint8_t *pic = h264Frame(P.dec, P.strm, P.au, k, P.errs, pw, ph);
+    uint8_t *slot = P.ring[P.wr % 3];
+    if (pic && (int)pw == P.vw && (int)ph == P.vh) yuvToRgb(pic, P.vw, P.vh, slot);
+    else if (P.wr) memcpy(slot, P.ring[(P.wr - 1) % 3], CANVAS_BYTES);
+    uint32_t du = esp_timer_get_time() - t0; P.decSum += du; if (du > P.decMax) P.decMax = du;
+    __sync_synchronize();
+    P.wr++;
+    if (++k >= P.nau) k = 0;                             // the stream starts with SPS + PPS + IDR: it simply restarts
+    if ((P.wr & 3) == 0) vTaskDelay(1);                   // let core 0's idle task run (task watchdog)
+  }
+  P.done = true;
+  vTaskDelete(nullptr);
+}
+uint8_t h264Pipe = 0;
 static h264bsd_hd_t h264Open() {
   h264bsd_cfg_t cfg = H264BSD_CFG_DEFAULT();
-  if (h264Mode == 1) { cfg.dualTaskEnable = 1; cfg.dualTaskCore = 0; cfg.dualTaskPriority = 10; }   // deblocking on the other core
+  if (h264Mode == 1) { cfg.dualTaskEnable = 1; cfg.dualTaskCore = h264Pipe ? 1 : 0; cfg.dualTaskPriority = h264Pipe ? 2 : 10; }   // deblocking on the other core
   h264InDec = true;
   h264bsd_hd_t dec = h264bsdAlloc(&cfg);
   h264InDec = false;
@@ -451,7 +479,49 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0, tNext = start;
   uint64_t decSum = 0; uint32_t decMax = 0;
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
+  H264Pipe *P = nullptr;
+  if (h264Pipe) {
+    P = (H264Pipe *)calloc(1, sizeof(H264Pipe));
+    if (P) { P->dec = dec; P->strm = strm; P->au = au; P->nau = nau; P->vw = vw; P->vh = vh;
+             for (int i = 0; i < 3; i++) P->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES);
+             if (!P->ring[0] || !P->ring[1] || !P->ring[2] || xTaskCreatePinnedToCore(h264PipeTask, "h264", 8192, P, 5, nullptr, 0) != pdPASS) {
+               for (int i = 0; i < 3; i++) free(P->ring[i]); free(P); P = nullptr; } }
+  }
   if (aud) soundPlayPcm(aud, audN);
+  if (P) {                                               // decode-ahead: wait for each picture, copy, draw, keep time
+    for (uint32_t k = 0;; k++) {
+      if (k >= nau) {
+        loops++;
+        uint32_t el = millis() - start;
+        if (limit ? el >= limit : el >= MIN_SHOW_MS) break;
+        k = 0;
+        if (aud) soundPlayPcm(aud, audN);
+      }
+      bool quit = false;
+      while (P->wr == P->rd) { if (waitMs(1) || buttonAction || holdPlayback || addrUntil || tuneUntil) { quit = true; break; } }
+      if (quit) break;
+      memcpy(canvas, P->ring[P->rd % 3], CANVAS_BYTES);
+      __sync_synchronize();
+      P->rd++;
+      pushCanvas();
+      frames++;
+      uint32_t el = millis() - start;
+      if (limit && el >= limit) break;
+      if (!limit && el > MAX_SHOW_MS && loops > 0) break;
+      tNext += delayMs;
+      int32_t wait = (int32_t)(tNext - millis());
+      if (wait < -(int32_t)delayMs) { late++; tNext = millis(); }
+      if (waitMs(wait > 0 ? wait : 0)) break;
+      if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    }
+    P->stop = true;
+    while (!P->done) delay(2);
+    errs = P->errs; decMax = P->decMax; decSum = P->decSum; uint32_t made = P->wr;
+    decSum = made ? decSum * frames / made : 0;          // per shown frame, so the averages below stay comparable
+    for (int i = 0; i < 3; i++) free(P->ring[i]);
+    free(P);
+    decInt = 0; decPs = 0;
+  } else
   for (uint32_t k = 0;; k++) {
     if (k >= nau) {                                      // end of the clip: loop or stop
       loops++;
@@ -485,7 +555,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   vidStats = { vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), (uint32_t)(decPs > 0 ? decPs : 0) };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
-  vidStats.errs = errs; vidStats.mode = h264Mode;
+  vidStats.errs = errs; vidStats.mode = h264Mode | (h264Pipe ? 4 : 0);
   if (aud) soundStopPcm();
   h264Close(dec);
   free(aud);

@@ -104,7 +104,8 @@ void soundStopPcm();
 struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; uint8_t mode; };
 extern VidStats vidStats;
 extern uint8_t h264Mode; extern volatile bool h264InDec;
-String h264Bench(const String &name);   // player.ino                         // H.264 test (POST /api/h264?mode=): 0 normal, 1 dual-task decoder, 2 decoder memory all PSRAM, 3 all internal
+String h264Bench(const String &name);   // player.ino
+extern uint8_t h264Pipe;                // 1 = decode ahead on core 0 (POST /api/h264?pipe=1)                         // H.264 test (POST /api/h264?mode=): 0 normal, 1 dual-task decoder, 2 decoder memory all PSRAM, 3 all internal
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
