@@ -7,7 +7,7 @@ const [ip, ...inputs] = process.argv.slice(2);
 if (!ip || !inputs.length) { console.error('usage: node upload-to-card.mjs <card-ip> <folder-or-gif>...'); process.exit(1); }
 const base = `http://${ip}`;
 const files = inputs.flatMap(p => fs.statSync(p).isDirectory()
-  ? fs.readdirSync(p).filter(f => f.endsWith('.gif')).sort().map(f => path.join(p, f)) : [p]);
+  ? fs.readdirSync(p).filter(f => /\.(gif|pjm|pjv)$/.test(f)).sort().map(f => path.join(p, f)) : [p]);
 
 const info = await (await fetch(`${base}/api/info`)).json();
 console.log(`Card fw ${info.fw}, ${info.files} pictures, heap ${info.heap}`);

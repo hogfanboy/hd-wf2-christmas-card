@@ -246,3 +246,94 @@ void playPjm(const ShowItem &it) {
   f.close();
   playing = false;
 }
+
+// ---------- Raw full-color video (.pjv, Waveshare only) ----------
+// "PJV1" (RGB888 frames) or "PJV2" (RGB565 frames, little-endian), u16 width, u16 height, u16 frame delay ms, u16 0,
+// u32 frame count, then raw frames (no compression, so no codec noise). A file up to PJV_PRELOAD bytes is loaded into PSRAM first (smoothest);
+// bigger ones stream from LittleFS one frame at a time.
+#ifdef BOARD_WAVESHARE
+static const size_t PJV_PRELOAD = 9u * 1024 * 1024;
+// RGB565 little-endian -> RGB888 (PJV2 videos are a third smaller on flash and in transit).
+static void expand565(const uint8_t *s, uint8_t *d, int px) {
+  for (int i = 0; i < px; i++, s += 2, d += 3) {
+    uint16_t v = s[0] | s[1] << 8; uint8_t r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+    d[0] = r << 3 | r >> 2; d[1] = g << 2 | g >> 4; d[2] = b << 3 | b >> 2;
+  }
+}
+// A video is a file (LittleFS / SD) or an entry of the raw video store; these read either one.
+static File pjvFile; static int pjvVs = -1; static uint32_t pjvPos = 0;
+static size_t pjvRead(void *dst, size_t n) {
+  size_t got = pjvVs >= 0 ? vsRead(pjvVs, pjvPos, dst, n) : pjvFile.read((uint8_t *)dst, n);
+  pjvPos += got; return got;
+}
+static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjvFile.seek(pos); }
+void playPjv(const ShowItem &it) {
+  pjvVs = vsReady() ? vsFind(it.file.substring(6)) : -1;           // it.file = "/gifs/<name>"
+  pjvPos = 0;
+  if (pjvVs < 0) pjvFile = (sdOk && SD_MMC.exists(it.file)) ? SD_MMC.open(it.file, "r") : LittleFS.open(it.file, "r");   // videos sit on the SD card when there is one
+  uint8_t h[16];
+  if ((pjvVs < 0 && !pjvFile) || pjvRead(h, 16) != 16 || (memcmp(h, "PJV1", 4) && memcmp(h, "PJV2", 4))) { Serial.printf("  bad pjv %s\n", it.file.c_str()); if (pjvFile) pjvFile.close(); return; }
+  bool c565 = h[3] == '2';
+  int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8, delayMs = h[8] | h[9] << 8;
+  uint32_t n = h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24;
+  size_t fb = (size_t)vw * vh * (c565 ? 2 : 3);   // fb: bytes per frame in the file
+  if (vw != W || vh != H || !n || delayMs < 10) { Serial.println("  pjv: wrong size"); if (pjvFile) pjvFile.close(); return; }
+  // Optional sound after the frames: "AUD1", u32 sample count, u32 rate (24000), then 16-bit mono PCM.
+  int16_t *aud = nullptr; uint32_t audN = 0;
+  if (soundOk && pjvSeek(16 + fb * n)) {
+    uint8_t ah[12];
+    if (pjvRead(ah, 12) == 12 && !memcmp(ah, "AUD1", 4)) {
+      audN = ah[4] | ah[5] << 8 | ah[6] << 16 | (uint32_t)ah[7] << 24;
+      uint32_t rate = ah[8] | ah[9] << 8 | ah[10] << 16 | (uint32_t)ah[11] << 24;
+      if (rate != 24000 || !audN || audN > 24000UL * 60) audN = 0;
+      if (audN && (aud = (int16_t *)ps_malloc(audN * 2)) && pjvRead((uint8_t *)aud, audN * 2) != (size_t)(audN * 2)) { free(aud); aud = nullptr; }
+      Serial.printf("  pjv sound %u samples %s\n", (unsigned)audN, aud ? "loaded" : "NOT loaded");
+    }
+  }
+  pjvSeek(16);
+  uint8_t *all = nullptr, *one = nullptr;
+  if (fb * n <= PJV_PRELOAD) {
+    all = (uint8_t *)ps_malloc(fb * n);
+    if (all) { uint32_t t = millis(); size_t got = pjvRead(all, fb * n); if (got != fb * n) n = got / fb; Serial.printf("  pjv preload %u KB in %u ms\n", (unsigned)(got / 1024), (unsigned)(millis() - t)); }
+  }
+  if (c565 && !all) one = (uint8_t *)ps_malloc(fb);        // streaming 565: one frame buffer
+  if (!all && c565 && !one) { if (pjvFile) pjvFile.close(); free(aud); return; }
+  playing = true;
+  shownValid = false;
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0, tNext = start;
+  uint32_t limit = it.sec ? it.sec * 1000UL : 0;
+  if (aud) soundPlayPcm(aud, audN);
+  for (uint32_t i = 0;; i++) {
+    if (i >= n) {
+      loops++;
+      uint32_t el = millis() - start;
+      if (limit ? el >= limit : el >= MIN_SHOW_MS) break;
+      i = 0;
+      if (!all) pjvSeek(16);
+      if (aud) soundPlayPcm(aud, audN);                 // loop the sound with the picture
+    }
+    if (all) { if (c565) expand565(all + fb * i, (uint8_t *)canvas, W * H); else memcpy(canvas, all + fb * i, fb); }
+    else if (c565) { if (pjvRead(one, fb) != fb) break; expand565(one, (uint8_t *)canvas, W * H); }
+    else if (pjvRead(canvas, fb) != fb) break;
+    pushCanvas();
+    frames++;
+    uint32_t el = millis() - start;
+    if (limit && el >= limit) break;
+    if (!limit && el > MAX_SHOW_MS && loops > 0) break;
+    tNext += delayMs;                                   // fixed timeline: no drift
+    int32_t wait = (int32_t)(tNext - millis());
+    if (wait < -(int32_t)delayMs) { late++; tNext = millis(); }
+    if (waitMs(wait > 0 ? wait : 0)) break;
+    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+  }
+  uint32_t ms = millis() - start;
+  Serial.printf("  %-36s pjv %4u frames %2u loops %5.1f fps (target %.1f), %u late\n", it.file.c_str(), (unsigned)frames, (unsigned)loops,
+                frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late);
+  if (aud) soundStopPcm();
+  free(aud);
+  free(all);
+  free(one);
+  if (pjvFile) pjvFile.close();
+  playing = false;
+}
+#endif

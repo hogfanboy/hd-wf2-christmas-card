@@ -435,6 +435,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
   for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { canvas[y][x][0] = br; canvas[y][x][1] = bgg; canvas[y][x][2] = bb; }
   switch (it.effect) {
     case FX_SNOW:
+    case FX_SNOWGLOBE:                           // WF2 and behind text: plain snow (the globe itself is Waveshare + full screen)
       for (auto &f : flakes) {
         f.y += f.spd; f.x = (f.x + (((frame + f.spd) % 16 < 8) ? 1 : -1) + W * 16) % (W * 16);
         if (f.y >= H * 16) { f.y = 0; f.x = random(W * 16); }
@@ -504,8 +505,212 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
   }
 }
 
+#ifdef BOARD_WAVESHARE
+// ---------- Snow globe (Waveshare: the IMU shakes it) ----------
+// The scene (night sky, moon, cottage, snowman, pines, glass dome, wooden base) is painted once into a 24 KB picture;
+// each frame copies it and moves ~200 flakes on top. A shake (sensors.ino imuAgit) lifts the resting flakes and
+// stirs them; they drift down, pile up on the snow and settle after ~8 s. A JS copy of this is web/app/2-snowglobe.js.
+struct GFlake { float x, y, vx, vy, fs; uint8_t bri; bool big, rest; };
+static const int GN = 200, G_CY = 41;
+static const float G_RX = 61.0f, G_RY = 40.5f;
+static uint8_t *gbg = nullptr;
+static int16_t gL[H], gR[H], gTop[W];
+static uint8_t gph[W];
+static GFlake gfl[GN];
+static int gHouseBy = 0;
+static int gGround(int x) { return (int)(45 + 2.0f * sinf(x * 0.055f + 0.6f) + 1.4f * sinf(x * 0.16f + 2.1f)); }
+static int gBack(int x) { return (int)(40 + 3 * sinf(x * 0.04f + 2.3f) + 1.5f * sinf(x * 0.11f)); }
+static inline bool gIn(int x, int y) { return y >= 0 && y < H && x >= gL[y] && x <= gR[y]; }
+static inline uint8_t gB(float v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
+static inline void gSet(int x, int y, float r, float g, float b) {
+  if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
+  uint8_t *p = gbg + (y * W + x) * 3; p[0] = gB(r); p[1] = gB(g); p[2] = gB(b);
+}
+static inline void gAdd(int x, int y, float r, float g, float b, float v) {
+  if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
+  uint8_t *p = gbg + (y * W + x) * 3; p[0] = gB(p[0] + r * v / 255); p[1] = gB(p[1] + g * v / 255); p[2] = gB(p[2] + b * v / 255);
+}
+static void gFill(int x0, int x1, int y, float r, float g, float b) { for (int x = x0; x <= x1; x++) if (gIn(x, y)) gSet(x, y, r, g, b); }
+static void gTree(int cx, int by, int h) {
+  for (int k = 0; k < 4; k++) gSet(cx + (k & 1), by - (k >> 1), 84, 50, 30);
+  for (int k = 0; k < 3; k++) {
+    int yt = by - 1 - h + (int)(k * h * 0.27f), th = (int)(h * 0.42f); float wk = h * 0.15f * (k + 1.5f);
+    for (int r = 0; r < th; r++) {
+      int hw = (int)((r + 1) / (float)th * wk), y = yt + r;
+      for (int x = cx - hw; x <= cx + 1 + hw; x++) { if (!gIn(x, y)) continue; bool lit = x > cx; gSet(x, y, lit ? 26 : 12, lit ? 104 : 60, lit ? 62 : 40); }
+      if (r < 2) gFill(cx - hw, cx + 1 + hw, y, 236, 245, 255);
+      else if (r == th - 1) for (int x = cx - hw; x <= cx + 1 + hw; x += 3) if (gIn(x, y)) gSet(x, y, 236, 245, 255);
+    }
+  }
+}
+static void gHouse(int x0, int by) {
+  for (int y = by - 10; y < by; y++) { if (y & 1) gFill(x0, x0 + 23, y, 150, 88, 52); else gFill(x0, x0 + 23, y, 128, 72, 42); }
+  for (int r = 0; r < 9; r++) {
+    int hw = 3 + (int)(12 * (r + 1) / 9), y = by - 19 + r;
+    if (r == 8) gFill(x0 + 12 - hw, x0 + 11 + hw, y, 70, 44, 40); else { gFill(x0 + 12 - hw, x0 + 11 + hw, y, 238, 245, 255); gFill(x0 + 12 - hw, x0 + 13 - hw, y, 196, 212, 240); }
+  }
+  for (int x = x0 - 2; x <= x0 + 25; x += 3) gSet(x, by - 10, 236, 245, 255);
+  for (int y = by - 17; y < by - 11; y++) gFill(x0 + 17, x0 + 19, y, 122, 62, 48);
+  gFill(x0 + 16, x0 + 20, by - 18, 240, 246, 255);
+  for (int wi = 0; wi < 2; wi++) {
+    int wx = x0 + (wi ? 16 : 3);
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { bool fr = x == 1 || y == 1; gSet(wx + x, by - 8 + y, fr ? 120 : 255, fr ? 70 : 208, fr ? 30 : 100); }
+    for (int dy = -6; dy <= 6; dy++) for (int dx = -7; dx <= 7; dx++) { float d = sqrtf(dx * dx + dy * dy); if (d < 7 && gIn(wx + 2 + dx, by - 6 + dy)) gAdd(wx + 2 + dx, by - 6 + dy, 255, 150, 40, 70 * (1 - d / 7) * (1 - d / 7)); }
+    for (int dy = 0; dy < 5; dy++) for (int dx = -2; dx <= 5; dx++) gAdd(wx + dx, by + dy, 255, 170, 60, std::max(0.0f, 55 - dy * 11 - fabsf(dx - 1.5f) * 6));
+  }
+  for (int y = by - 6; y < by; y++) gFill(x0 + 10, x0 + 12, y, 86, 48, 30);
+  gSet(x0 + 12, by - 3, 230, 190, 80);
+}
+static void gBall(int bx, int by, float r) {
+  int n = (int)r + 1;
+  for (int dy = -n; dy <= n; dy++) for (int dx = -n; dx <= n; dx++) if (sqrtf(dx * dx + dy * dy) <= r) { float s = (dx < -r * 0.3f || dy > r * 0.5f) ? 0.78f : 1.0f; gSet(bx + dx, by + dy, 246 * s, 250 * s, 255 * s); }
+}
+static void gSnowman(int cx, int by) {
+  gBall(cx, by - 4, 4.5f); gBall(cx, by - 10, 3.4f); gBall(cx, by - 15, 2.6f);
+  gSet(cx - 1, by - 16, 20, 20, 30); gSet(cx + 1, by - 16, 20, 20, 30); gSet(cx + 1, by - 15, 255, 130, 20); gSet(cx + 2, by - 15, 255, 130, 20);
+  for (int x = cx - 3; x <= cx + 3; x++) gSet(x, by - 12, 220, 30, 40);
+  gSet(cx + 2, by - 11, 220, 30, 40); gSet(cx + 2, by - 10, 220, 30, 40);
+  for (int x = cx - 2; x <= cx + 2; x++) gSet(x, by - 18, 24, 24, 32);
+  for (int x = cx - 1; x <= cx + 1; x++) { gSet(x, by - 19, 24, 24, 32); gSet(x, by - 20, 24, 24, 32); }
+  gSet(cx, by - 10, 20, 20, 30); gSet(cx, by - 8, 20, 20, 30);
+  for (int i = 1; i <= 4; i++) { gSet(cx - 3 - i, by - 10 - i, 96, 60, 30); gSet(cx + 3 + i, by - 10 - i, 96, 60, 30); }
+}
+static bool gScene() {                       // paint the globe into gbg; false if there is no memory for it
+  if (!gbg) gbg = (uint8_t *)heap_caps_malloc(W * H * 3, MALLOC_CAP_SPIRAM);
+  if (!gbg) gbg = (uint8_t *)malloc(W * H * 3);
+  if (!gbg) return false;
+  memset(gbg, 0, W * H * 3);
+  for (int y = 0; y < H; y++) {
+    float hw = -1;
+    if (y <= G_CY) { float dy = (y + 0.5f - G_CY) / G_RY; hw = G_RX * sqrtf(1 - dy * dy); } else if (y <= 52) hw = G_RX;
+    gL[y] = hw < 0 ? 1 : (int)ceilf(64 - hw); gR[y] = hw < 0 ? 0 : (int)floorf(64 + hw) - 1;
+  }
+  for (int x = 0; x < W; x++) { gTop[x] = 99; for (int y = 0; y <= 52; y++) if (x >= gL[y] && x <= gR[y]) { gTop[x] = y; break; } }
+  uint32_t seed = 12345;
+  auto lcg = [&](int n) { seed = (seed * 1103515245u + 12345u) & 0x7fffffffu; return (int)((seed >> 8) % n); };
+  for (int y = 0; y <= 52; y++) for (int x = gL[y]; x <= gR[y]; x++) {            // night sky
+    float t = powf(std::min(1.0f, y / 46.0f), 1.4f);
+    gSet(x, y, 8 + 50 * t, 12 + 64 * t, 44 + 80 * t);
+  }
+  for (int i = 0; i < 38; i++) {
+    int x = lcg(W), y = lcg(34), v = 110 + lcg(146);
+    if (!gIn(x, y)) continue;
+    gAdd(x, y, 220, 230, 255, v);
+    if (i < 4) { gAdd(x - 1, y, 200, 220, 255, v / 3.0f); gAdd(x + 1, y, 200, 220, 255, v / 3.0f); gAdd(x, y - 1, 200, 220, 255, v / 3.0f); gAdd(x, y + 1, 200, 220, 255, v / 3.0f); }
+  }
+  for (int dy = -12; dy <= 12; dy++) for (int dx = -12; dx <= 12; dx++) {          // moon
+    float d = sqrtf(dx * dx + dy * dy); int x = 92 + dx, y = 14 + dy;
+    if (!gIn(x, y)) continue;
+    if (d <= 4.6f) {
+      float k = dx + dy > 3 ? 0.9f : 1.0f;
+      if (hypotf(dx + 1.4f, dy + 1.2f) < 1.2f || hypotf(dx - 1.6f, dy - 1.4f) < 1.0f) k *= 0.88f;
+      gSet(x, y, 252 * k, 248 * k, 226 * k);
+    } else if (d < 12) gAdd(x, y, 90, 120, 190, 120 * (1 - d / 12) * (1 - d / 12));
+  }
+  for (int x = 0; x < W; x++) for (int y = gBack(x); y <= 52; y++) if (gIn(x, y)) { float t = std::min(1.0f, (y - gBack(x)) / 8.0f); gSet(x, y, 122 - 14 * t, 144 - 14 * t, 200 - 10 * t); }   // far hill
+  for (int x = 0; x < W; x++) for (int y = gGround(x); y <= 52; y++) if (gIn(x, y)) {                                                   // snow in front
+    float t = (y - gGround(x)) / 9.0f; gSet(x, y, 232 - 82 * t, 240 - 70 * t, 255 - 33 * t);
+    if (lcg(22) == 0) gSet(x, y, 255, 255, 255);
+  }
+  gHouseBy = gGround(34) + 3;
+  gTree(10, gGround(10) + 2, 11); gHouse(22, gHouseBy); gTree(56, gGround(56) + 2, 9);
+  gSnowman(70, gGround(70) + 1); gTree(88, gGround(88) + 3, 22); gTree(101, gGround(101) + 3, 17); gTree(112, gGround(112) + 3, 12);
+  for (int y = 0; y <= 52; y++) for (int x = gL[y]; x <= gR[y]; x++) {            // glass: darker, bluer rim, shadow at the foot
+    float xr = (x + 0.5f - 64) / G_RX, yr = y <= G_CY ? (y + 0.5f - G_CY) / G_RY : 0, r2 = xr * xr + yr * yr;
+    uint8_t *p = gbg + (y * W + x) * 3;
+    float k = r2 > 0.8f ? std::min(1.0f, (r2 - 0.8f) / 0.2f) * 0.6f : 0; if (y >= 50) k = std::max(k, (y - 49) * 0.12f);
+    p[0] = gB(p[0] + (16 - p[0]) * k); p[1] = gB(p[1] + (30 - p[1]) * k); p[2] = gB(p[2] + (64 - p[2]) * k);
+    if ((r2 > 0.93f && y <= G_CY) || ((x == gL[y] || x == gR[y]) && y > G_CY)) gAdd(x, y, 60, 100, 170, 120);
+  }
+  const float RAD = 3.14159265f / 180;
+  for (float a = 195; a <= 258; a += 1.5f) for (float f : {0.84f, 0.865f}) gAdd((int)(64 + f * G_RX * cosf(a * RAD)), (int)(G_CY + f * G_RY * sinf(a * RAD)), 255, 255, 255, 75 - fabsf(a - 226) * 0.9f);
+  for (int a = 20; a <= 48; a += 2) gAdd((int)(64 + 0.86f * G_RX * cosf(a * RAD)), (int)(G_CY + 0.86f * G_RY * sinf(a * RAD)), 200, 225, 255, 45);
+  for (int x = 2; x < 126; x++) gSet(x, 53, 205, 160, 66);                         // brass collar
+  static const uint8_t WOOD[10][3] = {{196,128,60},{150,92,44},{126,76,36},{120,72,34},{116,68,32},{112,66,30},{108,62,28},{96,56,26},{66,38,18},{40,22,10}};
+  for (int y = 54; y < H; y++) for (int x = 0; x < W; x++) {
+    float hw = 62 + (y - 54) * 0.2f; if (fabsf(x - 63.5f) > hw) continue;
+    float e = fabsf(x - 63.5f) / 64, n = sinf(x * 0.9f + y * 3.1f) * 6 + ((x * 7 + y * 13) & 7), k = 1 - 0.3f * e * e * e; const uint8_t *c = WOOD[y - 54];
+    gSet(x, y, (c[0] + n) * k, (c[1] + n * 0.7f) * k, (c[2] + n * 0.4f) * k);
+  }
+  for (int y = 57; y <= 60; y++) for (int x = 51; x <= 76; x++) { bool e = y == 57 || y == 60 || x == 51 || x == 76; gSet(x, y, e ? 150 : 214, e ? 106 : 170, e ? 34 : 74); }
+  for (int x = 53; x <= 74; x++) { if (lcg(3)) gSet(x, 58, 140, 98, 30); if (lcg(3)) gSet(x, 59, 140, 98, 30); }
+  return true;
+}
+static void gReset() {                       // flakes start settled on the snow
+  memset(gph, 0, sizeof(gph));
+  for (int i = 0; i < GN; i++) {
+    GFlake &f = gfl[i]; bool big = i % 7 == 0;
+    f.x = rnd(W); f.fs = big ? 0.40f : 0.16f + rnd(16) / 100.0f; f.bri = big ? 255 : 130 + rnd(110); f.big = big;
+    f.vx = f.vy = 0; f.rest = true; f.y = gGround((int)f.x) - 1;
+  }
+}
+static inline float gRand() { return rnd(1000) / 1000.0f; }
+static void gStep(uint32_t f0, float a) {
+  float s = std::min(1.0f, std::max(0.0f, (a - 0.3f) / 2.5f));
+  static float turb = 0;
+  if (f0 == 0) turb = 0;
+  if (a > 0.45f) turb = std::max(turb, std::min(1.6f, 0.35f + 0.6f * a));
+  turb *= 0.985f;
+  float sway = sinf(f0 * 0.045f);
+  for (int i = 0; i < GN; i++) {
+    GFlake &f = gfl[i];
+    if (f.rest) {
+      if (s > 0 && gRand() < s * 0.6f) { f.rest = false; int x = (int)f.x; if (gph[x]) gph[x]--; f.vy = -(0.4f + 1.2f * s) * (0.3f + 0.7f * gRand()); f.vx = (gRand() - 0.5f) * 1.6f * s; }
+      continue;
+    }
+    if (s > 0) { f.vy -= s * 0.35f * gRand(); f.vx += (gRand() - 0.5f) * s * 0.8f; }
+    f.vy += (f.fs - f.vy) * 0.05f; f.vx -= f.vx * 0.05f;
+    if (turb > 0.02f) { f.vx += turb * (gRand() - 0.5f) * 0.35f; f.vy += turb * (gRand() - 0.5f) * 0.25f; if (turb > 0.4f) f.vy -= (turb - 0.4f) * 0.05f; }
+    f.vx += sway * 0.012f * (f.fs + 0.5f);
+    f.x += f.vx; f.y += f.vy;
+    int yi = std::min(52, std::max(0, (int)f.y));
+    if (f.x < gL[yi]) { f.x = gL[yi]; f.vx = fabsf(f.vx) * 0.5f; } else if (f.x > gR[yi] + 0.99f) { f.x = gR[yi] + 0.99f; f.vx = -fabsf(f.vx) * 0.5f; }
+    int xi = std::min(W - 1, std::max(0, (int)f.x));
+    if (f.y < gTop[xi]) { f.y = gTop[xi]; f.vy = fabsf(f.vy) * 0.4f; }
+    int gl = gGround(xi) - 1 - gph[xi] / 3;
+    if (f.y >= gl) { f.y = gl; f.rest = true; f.vx = f.vy = 0; if (gph[xi] < 24) gph[xi]++; }
+  }
+}
+static void gDraw(uint32_t f0) {
+  memcpy(canvas, gbg, W * H * 3);
+  float wv = 24 + 16 * sinf(f0 * 0.11f) + 8 * sinf(f0 * 0.37f);                    // flickering window light, rising smoke
+  for (int wx : {25, 38}) for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) if (x != 1 && y != 1) pxAdd(wx + x, gHouseBy - 8 + y, 0xFF9628, (uint8_t)wv);
+  for (int k = 0; k < 4; k++) { float t = fmodf(f0 * 0.35f + k * 12, 48); pxAdd((int)(40 + sinf(t * 0.15f + k) * t * 0.1f), (int)(gHouseBy - 19 - t * 0.35f), 0xAAB4CD, (uint8_t)(70 * (1 - t / 48))); }
+  for (int i = 0; i < GN; i++) {
+    const GFlake &f = gfl[i]; int x = (int)f.x, y = (int)f.y;
+    pxAdd(x, y, 0xEBF2FF, f.bri);
+    if (f.big) { pxAdd(x + 1, y, 0xEBF2FF, f.bri * 35 / 100); pxAdd(x, y + 1, 0xEBF2FF, f.bri * 35 / 100); }
+  }
+}
+static void playSnowGlobe(const ShowItem &it) {
+  if (!gScene()) { Serial.println("Snow globe: no memory"); return; }
+  gReset();
+  uint32_t total = (it.sec ? it.sec : 20) * 1000UL, start = millis(), f0 = 0, lastChime = 0;
+  float intro = 0, prev = 0;
+  bool quiet = it.extra == "quiet";
+  shownValid = false;
+  while (millis() - start < total) {
+    uint32_t t0 = millis();
+    if (f0 == 15 || (!imuOk && f0 > 15 && f0 % 420 == 0)) intro = 2.2f;           // wakes up by itself; without an IMU it stirs now and then
+    intro *= 0.88f;
+    float a = imuOk ? std::max(intro, (float)imuAgit) : intro;
+    if (imuOk && imuAgit > 1.0f && prev <= 1.0f && !quiet && millis() - lastChime > 2500) { soundTinkle(); lastChime = millis(); }
+    prev = imuOk ? imuAgit : 0;
+    gStep(f0, a);
+    gDraw(f0++);
+    pushCanvas();
+    int32_t wait = 30 - (int32_t)(millis() - t0);
+    if (waitMs(wait > 0 ? wait : 1)) break;
+  }
+  free(gbg); gbg = nullptr;
+}
+#endif
+
 // ---------- Effect on its own ----------
 static void playFx(const ShowItem &it) {
+#ifdef BOARD_WAVESHARE
+  if (it.effect == FX_SNOWGLOBE) { playSnowGlobe(it); return; }
+#endif
   effectInit(it); FxGuard fxg;
   uint32_t total = (it.sec ? it.sec : 10) * 1000UL, start = millis(), frame = 0;
   shownValid = false;

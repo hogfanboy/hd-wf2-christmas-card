@@ -77,6 +77,7 @@ Custom firmware + website for ~15 LED "Christmas cards" already mailed out last 
 - Stored format is 128x64 GIF. Each frame has 254 quantized colors + exact black + 1 transparent slot, and only pixels that changed are stored. The converter trims plain borders and fills letterbox bars with the image's own edge color when the edge is plain, otherwise black.
 
 ## Gotchas (learned the hard way)
+- **panel->fillRect with width or height 0 paints a whole band** (HUB75 DMA 3.1.0 fillRectDMA: `--w`/`--h` wraps past -32768 and draws every column/row in range). Guard it: draw only when w > 0 and h > 0. This was the long green bar flash on big uploads (bar at 0%).
 - **Fast scan colors**: the HUB75 library builds its color table for 8-bit at compile time; restarted at 2-bit it uses only the table's 2 lowest bits, so most colors come out wrong (white looked green). Use `CF()` (channel 0 or 224). The library also never frees its GDMA channel on delete; `panelStop()` frees it.
 - **An https page can't talk to the card** (mixed content; a bridge tab and Chrome's local-network fetch both failed in testing). An http page loading https code works, hence the starter page.
 - **First flash of a Huidu card**: the USB port exists only briefly at power-up (Huidu then switches USB to host mode), or for as long as S1 is held. A watcher must be running *before* plugging in. `esptool --before usb-reset` then forces ROM download mode (`tools/backup-watch.ps1`, `tools/flash-watch.ps1`). With our firmware on, USB stays up, so no trick is needed.

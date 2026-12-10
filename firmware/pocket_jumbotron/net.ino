@@ -28,7 +28,8 @@ static bool webStarted = false, restartRequested = false, staFailShown = false;
 static File upFile;
 static String upError;
 static int upCount = 0;
-static size_t upFree = 0;   // free space measured once per file (usedBytes() walks the whole FS: slow)
+static uint32_t lastUpBytes = 0, lastUpMs = 0, lastUpWriteMs = 0;   // timing of the last upload (shown by /api/info)
+static size_t upFree = 0;  // free space measured once per file (usedBytes() walks the whole FS: slow)
 
 // ---------- Settings (NVS) ----------
 void settingsLoad() {
@@ -56,6 +57,9 @@ void settingsLoad() {
   if (nightLevel > 25) nightLevel = 25;            // night levels are 10 and 25 (old 50 -> 25, old 5 -> 10)
   else if (nightLevel && nightLevel < 10) nightLevel = 10;
   autoUpdate = prefs.getBool("aupd", true);
+#ifdef BOARD_WAVESHARE
+  autoUpdate = false;                              // no website builds for this board yet
+#endif
   themeIx = prefs.getUChar("theme", 2);
   wxHome = prefs.getString("wxhome", "");
   if (apPass.length() != 8) {                      // first boot: make this card's own hotspot password
@@ -323,6 +327,9 @@ void netBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(hostName.c_str());
   WiFi.setAutoReconnect(true);
+#ifdef BOARD_WAVESHARE
+  WiFi.setSleep(false);                          // mains powered: modem sleep only adds latency to big uploads
+#endif
   WiFi.begin(staSsid.c_str(), staPass.c_str());
   staBeganAt = millis();
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());
@@ -352,8 +359,8 @@ void netService() {
   if (webStarted) {
     web->handleClient();
     if (restartRequested) { delay(800); ESP.restart(); }
-    if (holdPlayback && millis() - lastActivity > HOLD_IDLE_MS) {   // phone went away mid-upload
-      holdPlayback = false;
+    if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
+      holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
       loadPlaylist();
       playIdx = 0;
     }

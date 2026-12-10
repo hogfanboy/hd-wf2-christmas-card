@@ -1,0 +1,14 @@
+# Pocket Jumbotron, Waveshare ESP32-S3-RGB-Matrix (N32R16: 32 MB flash, 16 MB PSRAM). App at 0x10000, where Arduino's merged image puts it.
+# Separate from the WF2 8 MB layout (pocket_jumbotron/partitions.csv): do not share or merge.
+# Two 6 MB OTA slots (rollback), 5 MB LittleFS (pictures, show, weather), an 11 MB raw "video" store for .pjv videos
+# (vstore.ino: 64 KB erases, much faster than LittleFS), and a 3.9 MB "model" partition reserved for the voice
+# recognizer's models (ESP-SR srmodels.bin at 0x1C20000; unused until voice commands are merged).
+# Name,    Type, SubType,  Offset,    Size
+nvs,       data, nvs,      0x9000,    0x5000
+otadata,   data, ota,      0xe000,    0x2000
+app0,      app,  ota_0,    0x10000,   0x600000
+app1,      app,  ota_1,    0x610000,  0x600000
+coredump,  data, coredump, 0xC10000,  0x10000
+spiffs,    data, spiffs,   0xC20000,  0x500000
+video,     data, 0x40,     0x1120000, 0xB00000
+model,     data, spiffs,   0x1C20000, 0x3E0000

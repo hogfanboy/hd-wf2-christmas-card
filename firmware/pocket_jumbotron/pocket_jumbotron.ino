@@ -10,6 +10,7 @@
 //   player.ino    GIF and full-color .pjm players, canvas push
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
+//   sensors.ino   Waveshare only: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
@@ -38,17 +39,30 @@
 #include "wx_icons.h"
 #include "fx_sprites.h"
 
-// ---- Hardware (confirmed on WF2 V7.2, see PROJECT-NOTES.md) ----
+// ---- Hardware ----
+// Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
+// Waveshare ESP32-S3-RGB-Matrix (pins from Waveshare's examples, NOT yet meter-verified; see PROGRESS.md).
+#ifdef BOARD_WAVESHARE
+static const HUB75_I2S_CFG::i2s_pins PINS = {
+  /*R1*/ 4, /*G1*/ 5, /*B1*/ 6, /*R2*/ 7, /*G2*/ 15, /*B2*/ 16,
+  /*A*/ 18, /*B*/ 8, /*C*/ 3, /*D*/ 42, /*E*/ 9, /*LAT*/ 40, /*OE*/ 2, /*CLK*/ 41};
+static const uint8_t BUTTON_PIN = 0;           // BOOT button, active LOW
+#else
 static const HUB75_I2S_CFG::i2s_pins PINS = {
   /*R1*/ 2, /*G1*/ 6, /*B1*/ 10, /*R2*/ 3, /*G2*/ 7, /*B2*/ 11,
   /*A*/ 39, /*B*/ 38, /*C*/ 37, /*D*/ 36, /*E*/ 21, /*LAT*/ 33, /*OE*/ 35, /*CLK*/ 34};
-static const int W = 128, H = 64;
 static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LOW (found by pin scan)
+#endif
+static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.5";
+static const char *FW_VERSION = "1.1.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
+#ifdef BOARD_WAVESHARE
+static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
+#else
 static const bool USE_DOUBLE_BUFFER = false;
+#endif
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
@@ -65,12 +79,26 @@ static const uint32_t MAX_SHOW_MS = 20000;    // long GIFs get cut off here (at 
 enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG };
 volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
+uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
 MatrixPanel_I2S_DMA *panel = nullptr;
 bool doubleBuffered = false;
+#ifdef BOARD_WAVESHARE
+// microSD = extra room for videos (1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's DMA
+// starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
+// stored in /gifs on the card when one is mounted, everything else stays in flash. Insert the card before power-on.
+#include <SD_MMC.h>
+#include <esp_partition.h>                      // vstore.ino: raw "video" partition
+static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
+bool sdOk = false;
+uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
+extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
+void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
+void soundStopPcm();
+#endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
 #define gif (*gifp)
@@ -120,10 +148,16 @@ bool shuffleShow = false;                      // show.txt "order shuffle" line 
 struct Flake { int16_t x, y; uint8_t spd, bri; };   // effect particles (show.ino)
 // Effect names in show lines (show.ino); index = ShowItem.effect.
 const char *const FX_NAMES[] = {"none", "snow", "sparkle", "hearts", "confetti", "fireworks", "stars", "fire", "matrix",
-                               "sleigh", "balloons", "fish", "rain", "auto", "lights", "turkey", "bunny", "bats", "shamrocks", "flag", "baby"};
+                               "sleigh", "balloons", "fish", "rain", "auto", "lights", "turkey", "bunny", "bats", "shamrocks", "flag", "baby", "snowglobe"};
+                               // snowglobe: full screen only, Waveshare (shake it); elsewhere plays as snow
                                // auto: weather items snow or rain to match; countdowns the holiday's own effect (baby: the stork)
 enum { FX_NONE, FX_SNOW, FX_SPARKLE, FX_HEARTS, FX_CONFETTI, FX_FIREWORKS, FX_STARS, FX_FIRE, FX_MATRIX,
-       FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_COUNT };
+       FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_SNOWGLOBE, FX_COUNT };
+#ifdef BOARD_WAVESHARE                         // sensors.ino, read by the snow globe (effects.ino)
+extern volatile float imuAgit;
+extern bool imuOk;
+void soundTinkle();
+#endif
 // ---------- Settings: time zone + night mode (NVS, see net.ino settingsLoad) ----------
 String tzString = "UTC0";
 String geoTz;                                  // the time zone that goes with the card's location (online.ino)
@@ -213,6 +247,14 @@ void setup() {
   Serial.println("\nPocket Jumbotron - GIF player");
   for (int i = 0; i < 256; i++) gammaLutR[i] = gammaLutG[i] = gammaLutB[i] = gammaLut[i] = (uint8_t)(powf(i / 255.0f, GAMMA) * 255.0f + 0.5f);
 
+#ifdef BOARD_WAVESHARE
+  if (SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0) && SD_MMC.begin("/sdcard", true)) {
+    sdOk = true;
+    uint64_t t = SD_MMC.totalBytes(); sdTotal = t > 2000000000ULL ? 2000000000UL : (uint32_t)t;
+    if (!SD_MMC.exists("/gifs")) SD_MMC.mkdir("/gifs");
+    Serial.printf("SD card: %llu MB\n", SD_MMC.cardSize() / (1024 * 1024));
+  } else Serial.println("SD card: none");
+#endif
   if (!startPanel(USE_DOUBLE_BUFFER) && !startPanel(false)) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
@@ -223,12 +265,18 @@ void setup() {
   Serial.printf("Panel ok, %d-bit color, double buffer: %s, free heap %u\n", PIXEL_COLOR_DEPTH_BITS,
                 doubleBuffered ? "yes" : "no", (unsigned)ESP.getFreeHeap());
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+#ifdef BOARD_WAVESHARE
+  sensorsBegin();                  // sound + motion sensor (sensors.ino); never blocks the show if they are missing
+#endif
 
   if (!LittleFS.begin(true)) {   // formats an empty/blank storage area on first boot
     Serial.println("LittleFS mount failed");
     showMessage("NO STORAGE", "flash media");
     for (;;) delay(1000);
   }
+#ifdef BOARD_WAVESHARE
+  vsBegin();
+#endif
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
   playerAlloc();
   loadPlaylist();

@@ -41,8 +41,27 @@ static int countPictures() {
   int n = 0;
   File dir = LittleFS.open("/gifs");
   if (dir && dir.isDirectory()) for (File f = dir.openNextFile(); f; f = dir.openNextFile()) n++;
+#ifdef BOARD_WAVESHARE
+  n += vsN;
+#endif
   return n;
 }
+#ifdef BOARD_WAVESHARE
+#define BOARD_JSON ",\"board\":\"waveshare\""
+#else
+#define BOARD_JSON ""
+#endif
+// Storage helpers: videos live on the SD card when there is one.
+#ifdef BOARD_WAVESHARE
+uint32_t sdUsedByUs() { uint32_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
+uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
+uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
+bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
+#else
+uint32_t spaceTotal() { return LittleFS.totalBytes(); }
+uint32_t spaceUsed() { return LittleFS.usedBytes(); }
+bool pictureExists(const String &p) { return LittleFS.exists(p); }
+#endif
 static void handleInfo() {
   if (!touch()) return;
   char buf[1400], cardId[8];
@@ -52,8 +71,8 @@ static void handleInfo() {
   snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%u,\"used\":%u,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
-           "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"}",
-           FW_VERSION, hostName.c_str(), (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes(), countPictures(),
+           "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
+           FW_VERSION, hostName.c_str(), (unsigned)spaceTotal(), (unsigned)spaceUsed(), countPictures(),
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
            (unsigned)rtcQuietN, (unsigned)rtcCrashN, jsonEsc(tzString).c_str(), nightFrom, nightTo, nightLevel, (unsigned)hwMin,
@@ -62,6 +81,11 @@ static void handleInfo() {
            cardId, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0, ESP.getChipModel(), (unsigned)ESP.getChipRevision(),
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast);
+#ifdef BOARD_WAVESHARE
+  { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
+#endif
   sendJson(buf);
 }
 
@@ -83,6 +107,28 @@ static void handleClear() {
   }
   dir.close();
   for (auto &n : names) LittleFS.remove(n);
+#ifdef BOARD_WAVESHARE
+  if (vsReady()) {                                   // same rule for the raw video store
+    for (int i = vsN - 1; i >= 0; i--) {
+      String n = vsDir[i].name;
+      if (keep.indexOf(String(",") + n + ":" + String((unsigned)vsDir[i].size) + ",") >= 0) { kept += kept.length() ? ",\"" : "\""; kept += n; kept += '"'; }
+      else { vsRemoveAt(i); names.push_back(String()); }
+    }
+    vsSaveDir();
+  }
+  if (sdOk) {                                        // same rule for the videos on the SD card
+    std::vector<String> sdNames;
+    File sd = SD_MMC.open("/gifs");
+    if (sd && sd.isDirectory()) for (File f = sd.openNextFile(); f; f = sd.openNextFile()) {
+      String n = f.name();
+      if (keep.indexOf(String(",") + n + ":" + String((unsigned)f.size()) + ",") >= 0) { kept += kept.length() ? ",\"" : "\""; kept += n; kept += '"'; }
+      else sdNames.push_back(String("/gifs/") + n);
+    }
+    sd.close();
+    for (auto &n : sdNames) SD_MMC.remove(n);
+    names.insert(names.end(), sdNames.begin(), sdNames.end());
+  }
+#endif
   LittleFS.remove("/show.txt");
   LittleFS.mkdir("/gifs");
   playlist.clear();
@@ -96,34 +142,74 @@ static void handleClear() {
 }
 
 static String upPath;                              // file being received (removed again if it fails)
+static bool upOnSd = false;
+static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // size announced by the page (?size=), last bar redraw, start, ms spent writing flash
+static char upTitle[24];
+// Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second, only the changing part, so no flicker).
+static void upProgress(uint32_t got) {
+  if (!upTotal || millis() - upDrawn < 250) return;
+  upDrawn = millis();
+  if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
+  int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
+  char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
+  panel->fillRect(0, 34, 128, 30, 0);                       // percent and bar strip: empty all of it (to the bottom edge) before drawing
+  text(36, b, C(255, 255, 255));
+  panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  // Never fillRect with width 0: library 3.1.0's fillRectDMA then wraps around and paints the whole row,
+  // x 0..127 (the "long green bar" big files showed at 0%). Width 1 or more is drawn correctly.
+  if (pc > 0) panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
+  if (doubleBuffered) panel->flipDMABuffer();
+}
 static void handleUploadData() {
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
-    upError = "";
+    upError = ""; holdIdleMs = HOLD_IDLE_MS;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
+    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
+    panel->clearScreen();
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+    if (doubleBuffered) panel->flipDMABuffer();
     String name = up.filename;
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
-    if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".map")) name += ".gif";   // .map = radar map
+    if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".pjv") && !low.endsWith(".map")) name += ".gif";   // .map = radar map
     upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
     upPath = "/gifs/" + name;
+    upOnSd = false;
+#ifdef BOARD_WAVESHARE
+    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
+#endif
+#ifdef BOARD_WAVESHARE
+    upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+#else
     upFile = LittleFS.open(upPath, "w");
+#endif
     if (!upFile) upError = "can't create file";
-    char st[24]; snprintf(st, sizeof(st), "Receiving #%d", ++upCount);
-    panel->clearScreen();
-    text(28, st, C(78, 224, 138));
-    if (doubleBuffered) panel->flipDMABuffer();
   } else if (up.status == UPLOAD_FILE_WRITE && upFile) {
     if (up.totalSize + up.currentSize + 16384 > upFree) { upError = "screen is full"; upFile.close(); }
-    else if (upFile.write(up.buf, up.currentSize) != up.currentSize) { upError = "write failed"; upFile.close(); }
+    else { uint32_t w0 = millis(); size_t wr = upFile.write(up.buf, up.currentSize); upWrite += millis() - w0;
+      if (wr != up.currentSize) { upError = "write failed"; upFile.close(); } else upProgress(up.totalSize + up.currentSize); }
   } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
+    if (!upError.length() && upTotal) {            // done: replace the bar at once, so no old bar waits on screen for the next file
+      panel->clearScreen(); text(28, "Saved", C(78, 224, 138));
+      if (doubleBuffered) panel->flipDMABuffer();
+    }
+    if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
+#ifdef BOARD_WAVESHARE
+    if (upError.length() && upPath.length()) { if (upOnSd) { SD_MMC.remove(upPath); } else LittleFS.remove(upPath); }   // no half pictures left taking up space
+#else
     if (upError.length() && upPath.length()) LittleFS.remove(upPath);   // no half pictures left taking up space
+#endif
     upPath = "";
-    Serial.printf("Upload %s: %u bytes %s\n", up.filename.c_str(), (unsigned)up.totalSize, upError.c_str());
+    uint32_t ms = millis() - upT0;
+    lastUpBytes = up.totalSize; lastUpMs = ms; lastUpWriteMs = upWrite;
+    Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
+                  (unsigned)(up.totalSize / (ms ? ms : 1)), (unsigned)upWrite, upError.c_str());
   }
 }
 static void handleUploadDone() {
@@ -131,6 +217,112 @@ static void handleUploadDone() {
   if (upError.length()) web->send(500, "text/plain", upError);
   else sendJson("{\"ok\":true}");
 }
+
+#ifdef BOARD_WAVESHARE
+// Fast upload (Waveshare): POST /api/put?name=..&size=.. with the file as the plain body (no multipart). The stock
+// multipart parser hands out 1436-byte pieces and stalls 2 ms whenever the socket runs dry; this reads 16 KB at a
+// time (-DHTTP_RAW_BUFLEN) and a second task on the other core writes to flash while the next piece arrives.
+#define PUT_BUFS 6
+#define PUT_BUFLEN HTTP_RAW_BUFLEN
+struct PutChunk { uint8_t idx; uint16_t len; };
+static uint8_t *putBuf[PUT_BUFS];
+static QueueHandle_t putFree = nullptr, putFull = nullptr;
+static SemaphoreHandle_t putDone = nullptr;
+static volatile bool putWriterFailed = false;
+static volatile uint32_t putWriteMs = 0;
+static bool putActive = false, putOnVs = false;
+static void putWriterTask(void *) {
+  PutChunk c;
+  for (;;) {
+    xQueueReceive(putFull, &c, portMAX_DELAY);
+    if (c.len == 0) break;                           // end marker
+    if (!putWriterFailed) {
+      uint32_t w0 = millis();
+      bool okw = putOnVs ? vsWrite(putBuf[c.idx], c.len) : upFile.write(putBuf[c.idx], c.len) == c.len;
+      if (!okw) putWriterFailed = true;
+      putWriteMs = putWriteMs + (millis() - w0);
+    }
+    xQueueSend(putFree, &c.idx, portMAX_DELAY);
+  }
+  xSemaphoreGive(putDone);
+  vTaskDelete(nullptr);
+}
+static void putStop() {                              // flush what is queued, stop the writer, free the buffers
+  if (!putActive) return;
+  PutChunk end = {0, 0};
+  xQueueSend(putFull, &end, portMAX_DELAY);
+  xSemaphoreTake(putDone, portMAX_DELAY);
+  for (int i = 0; i < PUT_BUFS; i++) { free(putBuf[i]); putBuf[i] = nullptr; }
+  vQueueDelete(putFree); vQueueDelete(putFull); vSemaphoreDelete(putDone);
+  putFree = putFull = nullptr; putDone = nullptr;
+  putActive = false;
+}
+static void handlePutData() {
+  lastActivity = millis();
+  HTTPRaw &raw = web->raw();
+  if (raw.status == RAW_START) {
+    upError = ""; putActive = false; putOnVs = false; upPath = ""; vsEraseMs = 0;
+    if (!fromOwnPage()) { upError = "refused"; return; }
+    if (!holdPlayback || playing) { upError = "not ready"; return; }
+    String name = web->header("X-Name");               // headers, not ?name=: the web server reads the URL arguments only after the body
+    name.replace("/", ""); name.replace("\\", "");
+    String low = name; low.toLowerCase();
+    if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".pjv") && !low.endsWith(".map")) name += ".gif";
+    low = name; low.toLowerCase();
+    upTotal = (uint32_t)web->header("X-Size").toInt();
+    upPath = "/gifs/" + name;
+    upOnSd = false; putOnVs = false;
+    if (vsReady() && low.endsWith(".pjv") && upTotal) {          // videos go to the raw video store
+      if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
+      putOnVs = true; upFree = 0xFFFFFFFFu;
+    } else {
+      upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
+      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
+      upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+      if (!upFile) { upError = "can't create file"; return; }
+    }
+    for (int i = 0; i < PUT_BUFS; i++) { putBuf[i] = (uint8_t *)ps_malloc(PUT_BUFLEN); if (!putBuf[i]) putBuf[i] = (uint8_t *)malloc(PUT_BUFLEN); }
+    for (int i = 0; i < PUT_BUFS; i++) if (!putBuf[i]) { upError = "out of memory"; for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; } if (putOnVs) vsClose(false); else upFile.close(); return; }
+    putFree = xQueueCreate(PUT_BUFS, sizeof(uint8_t));
+    putFull = xQueueCreate(PUT_BUFS + 1, sizeof(PutChunk));
+    putDone = xSemaphoreCreateBinary();
+    for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
+    putWriterFailed = false; putWriteMs = 0; putActive = true;
+    xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
+    upDrawn = 0; upT0 = millis(); upWrite = 0;
+    panel->clearScreen();
+    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+    if (doubleBuffered) panel->flipDMABuffer();
+  } else if (raw.status == RAW_WRITE) {
+    if (!putActive || upError.length()) return;
+    if (putWriterFailed) { upError = "write failed"; return; }
+    if (raw.totalSize + HTTP_RAW_BUFLEN > upFree) { upError = "screen is full"; return; }
+    PutChunk c; uint8_t idx;
+    xQueueReceive(putFree, &idx, portMAX_DELAY);
+    memcpy(putBuf[idx], raw.buf, raw.currentSize);
+    c.idx = idx; c.len = raw.currentSize;
+    xQueueSend(putFull, &c, portMAX_DELAY);
+    upProgress(raw.totalSize);
+  } else if (raw.status == RAW_END || raw.status == RAW_ABORTED) {
+    putStop();
+    if (putWriterFailed && !upError.length()) upError = "write failed";
+    if (raw.status == RAW_ABORTED) upError = "upload interrupted";
+    if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
+    else {
+      if (upFile) upFile.close();
+      if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
+    }
+    if (!upError.length() && upTotal) { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
+    if (upError.length()) holdIdleMs = 10000;
+    upPath = "";
+    uint32_t ms = millis() - upT0;
+    lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
+    Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing, %u erasing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
+                  (unsigned)(raw.totalSize / (ms ? ms : 1)), (unsigned)putWriteMs, (unsigned)vsEraseMs, upError.c_str());
+  }
+}
+#endif
 
 static void handlePlay() {
   if (!touch()) return;
@@ -160,7 +352,23 @@ static void handleFileGet() {
   if (!touch()) return;
   String n = web->arg("name");
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
+#ifdef BOARD_WAVESHARE
+  int vi = vsReady() ? vsFind(n) : -1;
+  if (vi >= 0) {                                     // a video in the raw store: send it in 16 KB pieces
+    uint32_t total = vsSizeAt(vi), pos = 0;
+    uint8_t *buf = (uint8_t *)ps_malloc(16384);
+    if (!buf) { web->send(500, "text/plain", "out of memory"); return; }
+    web->setContentLength(total);
+    web->send(200, "application/octet-stream", "");
+    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    free(buf);
+    return;
+  }
+#endif
   File f = LittleFS.open("/gifs/" + n, "r");
+#ifdef BOARD_WAVESHARE
+  if (!f && sdOk) f = SD_MMC.open("/gifs/" + n, "r");
+#endif
   if (!f) { web->send(404, "text/plain", "not found"); return; }
   web->streamFile(f, "application/octet-stream");
   f.close();
@@ -205,7 +413,9 @@ static void handleSettings() {
   if (web->hasArg("wx") && web->arg("wx").length() < 90) {   // the page remembers the last weather town here
     wxHome = web->arg("wx"); wxHome.replace("\t", " "); prefs.putString("wxhome", wxHome);
   }
+#ifndef BOARD_WAVESHARE
   if (web->hasArg("au")) { autoUpdate = web->arg("au") != "0"; prefs.putBool("aupd", autoUpdate); }
+#endif
   if (web->hasArg("hwmin")) { hwMin = constrain((int)web->arg("hwmin").toInt(), 1, 64); prefs.putUChar("hwmin", hwMin); }
   if (web->hasArg("nl")) { nightLevel = constrain((int)web->arg("nl").toInt(), 0, 25); if (nightLevel && nightLevel < 10) nightLevel = 10; prefs.putUChar("nlevel", nightLevel); }
   forceNightCheck();
@@ -275,6 +485,10 @@ static void handleUpdateData() {
   if (up.status == UPLOAD_FILE_START) {
     upError = "";
     if (!fromOwnPage()) { upError = "refused"; return; }
+#ifdef BOARD_WAVESHARE
+    // The page's "Update" buttons send the WF2 app: only take a file that says it is for this board.
+    if (up.filename.indexOf("waveshare") < 0) { upError = "this is a Waveshare screen; that update is for a different board"; return; }
+#endif
     holdPlayback = true;
     Serial.printf("Firmware update: %s\n", up.filename.c_str());
     if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) upError = Update.errorString();
@@ -301,6 +515,20 @@ static void handleRestart() {
   sendJson("{\"ok\":true}");
   restartRequested = true;
 }
+
+#ifdef BOARD_WAVESHARE
+// GET /api/sensors (IMU + sound state), POST /api/sensors?chime=1|0, POST /api/sound-test: sensors.ino
+static void handleSensors() {
+  if (!touch()) return;
+  if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
+  char b[320]; sensorsJson(b, sizeof(b)); sendJson(b);
+}
+static void handleSoundTest() {
+  if (!touch()) return;
+  soundChime();
+  sendJson(soundOk ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"no sound hardware\"}");
+}
+#endif
 
 static void handleForgetWifi() {
   if (!touch()) return;
@@ -341,10 +569,22 @@ static void startHomeWeb() {
   web->on("/api/restart", HTTP_POST, handleRestart);
   web->on("/api/clear", HTTP_POST, handleClear);
   web->on("/api/upload", HTTP_POST, handleUploadDone, handleUploadData);
+#ifdef BOARD_WAVESHARE
+  web->on("/api/put", HTTP_POST, handleUploadDone, handlePutData);   // fast raw-body upload (see handlePutData)
+#endif
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
+#ifdef BOARD_WAVESHARE
+  web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; web->send(400, "application/json", "{\"ok\":false,\"error\":\"no website updates for this board yet\"}"); });
+#else
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself
+#endif
+#ifdef BOARD_WAVESHARE
+  web->on("/api/sensors", HTTP_GET, handleSensors);
+  web->on("/api/sensors", HTTP_POST, handleSensors);
+  web->on("/api/sound-test", HTTP_POST, handleSoundTest);
+#endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
   web->on("/api/show", HTTP_POST, handleShowPost);
@@ -355,8 +595,8 @@ static void startHomeWeb() {
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
   web->onNotFound([]() { web->send(404, "text/plain", "not found"); });
-  static const char *HDRS[] = {"Origin"};
-  web->collectHeaders(HDRS, 1);                           // for fromOwnPage()
+  static const char *HDRS[] = {"Origin", "X-Name", "X-Size"};
+  web->collectHeaders(HDRS, 3);                           // for fromOwnPage()
   web->begin();
   MDNS.begin(hostName.c_str());
   MDNS.addService("http", "tcp", 80);

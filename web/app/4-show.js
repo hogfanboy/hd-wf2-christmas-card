@@ -2,19 +2,20 @@
 // Part of the card app: tools/build-web.mjs joins web/app/*.js in name order into one <script> in web/index.html.
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
-  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit), delay: s.delay }));
+  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq), delay: s.delay }));
   it.fi = -1; it.next = 0;
-  let full;
+  let full, raw = false;
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
-    full = /\.pjm$/i.test(it.cardFile.name);
+    full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name);
     it.blob = it.cardFile; it.frames = frames;
   } else {
-    full = it.format === 'full' || (it.format === 'auto' && !gifFits(frames));
-    const r = full ? await encodePjm(frames) : encodeGif(frames);
+    raw = it.format === 'raw' || (it.format === 'auto' && it.hq);
+    full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
+    const r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
-  it.ext = full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${full ? 'Full color' : 'GIF'}</span>`;
+  it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 
@@ -159,14 +160,16 @@ $('files').addEventListener('change', async (e) => {
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
-  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs };
+  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: card.board === 'waveshare' && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) };
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button></span></div>`;
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Raw video</button>' : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it); await build(it); select(it); });
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
+    if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
+    await build(it); select(it); });
   row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); });
   try {
     it.src = await decode(file, it);
@@ -185,8 +188,8 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
       });
     }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
-    it.fit = set.fit || (fromCard || r >= 1.6 ? 'fill' : 'fit');
-    if (fromCard) { it.format = /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file; }
+    it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
+    if (fromCard) { it.format = /\.pjv$/i.test(file.name) ? 'raw' : /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file; }
     await build(it);
     marks(it);
     if (!selected) select(it);
@@ -198,7 +201,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
-  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
+  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? 'raw' : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
 
 // Message / clock / countdown items with their own little editor.
@@ -230,7 +233,8 @@ function addDrawn(kind, o = {}) {
   const dateKinds = Object.entries(DATE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   ed.innerHTML = kind === 'fx'
     ? `<label>Effect <select data-k="effect">${fxOptions().replace('<option value="none">None</option>', '')}</select></label>
-       <label>Background <input type="color" data-k="bg"></label>`
+       <label>Background <input type="color" data-k="bg"></label>
+       ${card.board === 'waveshare' ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
     : `
     ${kind === 'text' || kind === 'countdown' ? `<input type="text" maxlength="${kind === 'text' ? 120 : 40}" data-k="text" placeholder="${kind === 'text' ? 'Your message' : 'What for, e.g. Christmas'}">` : ''}
     ${kind === 'countdown' ? `<label>Holiday <select class="hol"><option value="">My own date</option><option value="next">The next holiday (whichever comes next)</option><option value="baby">👶 Baby due date</option>
@@ -525,12 +529,15 @@ function datesShown(it, t) {
 }
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
-  const need = pics.reduce((s, i) => s + i.blob.size + 4096, 0);
+  const isVid = (i) => card.vtotal && i.ext === 'pjv';        // Waveshare: videos have their own store; the rest share the rest
+  const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil(i.blob.size / 65536) * 65536, 0);
+  const vcap = card.vtotal || 0, vBad = vneed > vcap;
+  const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + i.blob.size + 4096, 0) + vneed;
   const cap = Math.max(1, card.total - 64 * 1024);
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
-  $('bar').classList.toggle('over', need > cap);
-  $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap ? ': too much, remove some' : ''}` : '';
-  $('send').disabled = !ready().length || need > cap || items.some(i => i.kind === 'pic' && !i.blob && !i.failed);
+  $('bar').classList.toggle('over', need > cap || vBad);
+  $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
+  $('send').disabled = !ready().length || need > cap || vBad || items.some(i => i.kind === 'pic' && !i.blob && !i.failed);
 }
 

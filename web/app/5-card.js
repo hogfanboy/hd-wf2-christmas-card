@@ -6,6 +6,18 @@ async function api(path, opts) {
   if (!r.ok) throw new Error((await r.text()) || r.status);
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
+// Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
+function uploadFile(blob, name, onp) {
+  return new Promise((ok, bad) => {
+    const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
+    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); }   // name and size ride in headers: the card reads URL arguments only after the body
+    else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
+    x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));
+    x.onerror = () => bad(new Error('the screen stopped answering'));
+    if (fast) x.send(blob); else { const fd = new FormData(); fd.append('file', blob, name); x.send(fd); }
+  });
+}
 // "1.0.0-beta2" < "1.0.0" (a release beats its betas); same rule as the card's verNum (online.ino).
 const verKey = (s) => { const m = /^(\d+)\.(\d+)\.(\d+)(-[a-z]*(\d*))?/i.exec(String(s)) || [];
   return [+m[1] || 0, +m[2] || 0, +m[3] || 0, m[4] ? +(m[5] || 0) : 99]; };
@@ -94,7 +106,7 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
-const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm)$/;
+const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
 async function picName(it) {
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
@@ -143,19 +155,24 @@ async function loadShow(auto) {
     if (!auto) items.slice().forEach(remove);
     if (!lines.length) { showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
     loadingShow = true;
+    // Fetch the pictures one after another in the background while the page decodes the previous one
+    // (the screen answers one request at a time, so this overlaps phone work with the screen's work).
+    const fetched = new Map();
+    (async () => { for (const ln of lines) { const f = ln.split('\t'); if (f[0] === 'pic') { const pr = cardPicture(f[2]); fetched.set(ln, pr); try { await pr; } catch {} } } })();
     for (const ln of lines) {
       const f = ln.split('\t'), secs = +f[1] || 0;
       const op = f.length > 3 && f[f.length - 1].startsWith('@') ? parseOpts(f.pop()) : parseOpts('@');
       const before = items.length;
       if (f[0] === 'pic') {
-        const file = await cardPicture(f[2]);
+        while (!fetched.has(ln)) await new Promise(r => setTimeout(r, 20));
+        const file = await fetched.get(ln);
         if (file) await addFile(file, secs, true);
       } else {
         const o = { lead: op.lead, alerts: op.alerts, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
         if (f[0] === 'clock') addDrawn('clock', { ...o, h24: f[6] === '24' });
         if (f[0] === 'countdown') addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
-        if (f[0] === 'fx' && o.effect !== 'none') addDrawn('fx', o);
+        if (f[0] === 'fx' && o.effect !== 'none') addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
         if (f[0] === 'stocks') addDrawn('stocks', { ...o, syms: f[6] || '' });
         if (f[0] === 'dates' && !items.some(i => i.kind === 'dates')) {
@@ -187,7 +204,7 @@ function showLineBase(it, fileName) {
   const common = [sec, fgOut, hex6(it.bg), it.font, it.effect];
   if (it.kind === 'text') return ['text', ...common, clean(it.text) || ' '].join('\t');
   if (it.kind === 'clock') return ['clock', ...common, it.h24 ? '24' : '12'].join('\t');
-  if (it.kind === 'fx') return ['fx', ...common, ''].join('\t');
+  if (it.kind === 'fx') return ['fx', ...common, it.quiet ? 'quiet' : ''].join('\t');
   if (it.kind === 'weather') return ['weather', ...common, it.unit, it.lat, it.lon, clean(it.place)].join('\t');
   if (it.kind === 'stocks') return ['stocks', ...common, it.syms].join('\t');
   if (it.kind === 'dates') return ['dates', ...common].join('\t');
@@ -224,9 +241,11 @@ $('send').onclick = async () => {
       if (!have.has(name)) {
         n++;
         st.textContent = `Sending picture ${n} of ${toSend}…`;
-        const fd = new FormData();
-        fd.append('file', it.blob, name);
-        await api('/api/upload', { method: 'POST', body: fd });
+        const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
+        bar.max = 100; bar.value = 0; bar.style.cssText = 'display:block;width:100%;margin-top:6px';
+        const label = `Sending picture ${n} of ${toSend}…`;
+        await uploadFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
+        bar.remove();
         have.add(name);
         cachePut(name, it.blob);
       }
