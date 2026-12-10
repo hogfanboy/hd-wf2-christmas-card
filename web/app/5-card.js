@@ -10,7 +10,7 @@ async function api(path, opts) {
 function uploadFile(blob, name, onp) {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
-    if (fast) { x.open('POST', '/api/put?size=' + blob.size + '&name=' + encodeURIComponent(name)); x.setRequestHeader('Content-Type', 'application/octet-stream'); }
+    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); }   // name and size ride in headers: the card reads URL arguments only after the body
     else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
     x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));

@@ -90,6 +90,7 @@ bool doubleBuffered = false;
 // starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
 // stored in /gifs on the card when one is mounted, everything else stays in flash. Insert the card before power-on.
 #include <SD_MMC.h>
+#include <esp_partition.h>                      // vstore.ino: raw "video" partition
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
@@ -272,6 +273,9 @@ void setup() {
     showMessage("NO STORAGE", "flash media");
     for (;;) delay(1000);
   }
+#ifdef BOARD_WAVESHARE
+  vsBegin();
+#endif
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
   playerAlloc();
   loadPlaylist();

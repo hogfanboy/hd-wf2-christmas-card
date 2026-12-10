@@ -41,6 +41,9 @@ static int countPictures() {
   int n = 0;
   File dir = LittleFS.open("/gifs");
   if (dir && dir.isDirectory()) for (File f = dir.openNextFile(); f; f = dir.openNextFile()) n++;
+#ifdef BOARD_WAVESHARE
+  n += vsN;
+#endif
   return n;
 }
 #ifdef BOARD_WAVESHARE
@@ -51,9 +54,9 @@ static int countPictures() {
 // Storage helpers: videos live on the SD card when there is one.
 #ifdef BOARD_WAVESHARE
 uint32_t sdUsedByUs() { uint32_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
-uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0); }
-uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0); }
-bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)); }
+uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
+uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
+bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 #else
 uint32_t spaceTotal() { return LittleFS.totalBytes(); }
 uint32_t spaceUsed() { return LittleFS.usedBytes(); }
@@ -80,8 +83,8 @@ static void handleInfo() {
            (unsigned)lifeCrashes, lifeLast);
 #ifdef BOARD_WAVESHARE
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u}}",
-                                             (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
 #endif
   sendJson(buf);
 }
@@ -105,6 +108,14 @@ static void handleClear() {
   dir.close();
   for (auto &n : names) LittleFS.remove(n);
 #ifdef BOARD_WAVESHARE
+  if (vsReady()) {                                   // same rule for the raw video store
+    for (int i = vsN - 1; i >= 0; i--) {
+      String n = vsDir[i].name;
+      if (keep.indexOf(String(",") + n + ":" + String((unsigned)vsDir[i].size) + ",") >= 0) { kept += kept.length() ? ",\"" : "\""; kept += n; kept += '"'; }
+      else { vsRemoveAt(i); names.push_back(String()); }
+    }
+    vsSaveDir();
+  }
   if (sdOk) {                                        // same rule for the videos on the SD card
     std::vector<String> sdNames;
     File sd = SD_MMC.open("/gifs");
@@ -212,7 +223,7 @@ static QueueHandle_t putFree = nullptr, putFull = nullptr;
 static SemaphoreHandle_t putDone = nullptr;
 static volatile bool putWriterFailed = false;
 static volatile uint32_t putWriteMs = 0;
-static bool putActive = false;
+static bool putActive = false, putOnVs = false;
 static void putWriterTask(void *) {
   PutChunk c;
   for (;;) {
@@ -220,7 +231,8 @@ static void putWriterTask(void *) {
     if (c.len == 0) break;                           // end marker
     if (!putWriterFailed) {
       uint32_t w0 = millis();
-      if (upFile.write(putBuf[c.idx], c.len) != c.len) putWriterFailed = true;
+      bool okw = putOnVs ? vsWrite(putBuf[c.idx], c.len) : upFile.write(putBuf[c.idx], c.len) == c.len;
+      if (!okw) putWriterFailed = true;
       putWriteMs = putWriteMs + (millis() - w0);
     }
     xQueueSend(putFree, &c.idx, portMAX_DELAY);
@@ -242,21 +254,28 @@ static void handlePutData() {
   lastActivity = millis();
   HTTPRaw &raw = web->raw();
   if (raw.status == RAW_START) {
-    upError = ""; putActive = false;
+    upError = ""; putActive = false; putOnVs = false; upPath = ""; vsEraseMs = 0;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
-    String name = web->arg("name");
+    String name = web->header("X-Name");               // headers, not ?name=: the web server reads the URL arguments only after the body
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
     if (!low.endsWith(".gif") && !low.endsWith(".pjm") && !low.endsWith(".pjv") && !low.endsWith(".map")) name += ".gif";
-    upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
+    low = name; low.toLowerCase();
+    upTotal = (uint32_t)web->header("X-Size").toInt();
     upPath = "/gifs/" + name;
-    upOnSd = false;
-    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
-    upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
-    if (!upFile) { upError = "can't create file"; return; }
+    upOnSd = false; putOnVs = false;
+    if (vsReady() && low.endsWith(".pjv") && upTotal) {          // videos go to the raw video store
+      if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
+      putOnVs = true; upFree = 0xFFFFFFFFu;
+    } else {
+      upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
+      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
+      upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+      if (!upFile) { upError = "can't create file"; return; }
+    }
     for (int i = 0; i < PUT_BUFS; i++) { putBuf[i] = (uint8_t *)ps_malloc(PUT_BUFLEN); if (!putBuf[i]) putBuf[i] = (uint8_t *)malloc(PUT_BUFLEN); }
-    for (int i = 0; i < PUT_BUFS; i++) if (!putBuf[i]) { upError = "out of memory"; for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; } upFile.close(); return; }
+    for (int i = 0; i < PUT_BUFS; i++) if (!putBuf[i]) { upError = "out of memory"; for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; } if (putOnVs) vsClose(false); else upFile.close(); return; }
     putFree = xQueueCreate(PUT_BUFS, sizeof(uint8_t));
     putFull = xQueueCreate(PUT_BUFS + 1, sizeof(PutChunk));
     putDone = xSemaphoreCreateBinary();
@@ -264,7 +283,7 @@ static void handlePutData() {
     putWriterFailed = false; putWriteMs = 0; putActive = true;
     xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
-    upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
+    upDrawn = 0; upT0 = millis(); upWrite = 0;
     panel->clearScreen();
     text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
     if (doubleBuffered) panel->flipDMABuffer();
@@ -280,15 +299,18 @@ static void handlePutData() {
     upProgress(raw.totalSize);
   } else if (raw.status == RAW_END || raw.status == RAW_ABORTED) {
     putStop();
-    if (upFile) upFile.close();
     if (putWriterFailed && !upError.length()) upError = "write failed";
     if (raw.status == RAW_ABORTED) upError = "upload interrupted";
-    if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
+    if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
+    else {
+      if (upFile) upFile.close();
+      if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
+    }
     upPath = "";
     uint32_t ms = millis() - upT0;
     lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
-    Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
-                  (unsigned)(raw.totalSize / (ms ? ms : 1)), (unsigned)putWriteMs, upError.c_str());
+    Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing, %u erasing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
+                  (unsigned)(raw.totalSize / (ms ? ms : 1)), (unsigned)putWriteMs, (unsigned)vsEraseMs, upError.c_str());
   }
 }
 #endif
@@ -321,6 +343,19 @@ static void handleFileGet() {
   if (!touch()) return;
   String n = web->arg("name");
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
+#ifdef BOARD_WAVESHARE
+  int vi = vsReady() ? vsFind(n) : -1;
+  if (vi >= 0) {                                     // a video in the raw store: send it in 16 KB pieces
+    uint32_t total = vsSizeAt(vi), pos = 0;
+    uint8_t *buf = (uint8_t *)ps_malloc(16384);
+    if (!buf) { web->send(500, "text/plain", "out of memory"); return; }
+    web->setContentLength(total);
+    web->send(200, "application/octet-stream", "");
+    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    free(buf);
+    return;
+  }
+#endif
   File f = LittleFS.open("/gifs/" + n, "r");
 #ifdef BOARD_WAVESHARE
   if (!f && sdOk) f = SD_MMC.open("/gifs/" + n, "r");
@@ -551,8 +586,8 @@ static void startHomeWeb() {
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
   web->onNotFound([]() { web->send(404, "text/plain", "not found"); });
-  static const char *HDRS[] = {"Origin"};
-  web->collectHeaders(HDRS, 1);                           // for fromOwnPage()
+  static const char *HDRS[] = {"Origin", "X-Name", "X-Size"};
+  web->collectHeaders(HDRS, 3);                           // for fromOwnPage()
   web->begin();
   MDNS.begin(hostName.c_str());
   MDNS.addService("http", "tcp", 80);
