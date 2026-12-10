@@ -28,7 +28,7 @@ const toCanvas = (src, w, h) => { const c = document.createElement('canvas'); c.
 
 // Every picture goes through trimBorders: empty borders (a plain color around the art, like small text in a big
 // square) are cut off so the art fills the 128x64 screen instead of being a tiny patch in the middle.
-async function decode(file, it) { return trimBorders(await decodeRaw(file, it)); }
+async function decode(file, it) { if (it) it.audio = null; return trimBorders(await decodeRaw(file, it)); }
 async function decodeRaw(file, it) {
   if (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) return decodeVideo(file, it);
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -67,7 +67,7 @@ async function decodeRaw(file, it) {
 }
 // Video (MP4/MOV/WEBM, whatever this browser can play): frames grabbed by seeking a hidden <video>, from
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
-// Frames are kept small (the screen is 128x64). No sound: the screen has no speaker.
+// Frames are kept small (the screen is 128x64). Sound: the Waveshare board has a speaker, so best-quality video also carries its sound track (extractAudio).
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
 const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3, HQ_DARK = 0;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
@@ -86,7 +86,11 @@ async function decodeVideo(file, it = {}) {
     it.vDur = dur;
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
     const len = Math.max(0.2, Math.min(it.vLen || 10, VIDEO_MAX_S, dur - start));
-    if (it.hq) return await decodeVideoHq(v, it, start, len, once);
+    if (it.hq) {
+      const frames = await decodeVideoHq(v, it, start, len, once);
+      it.audioWhy = ''; it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
+      return frames;
+    }
     const fps = Math.min(VIDEO_FPS, MAX_FRAMES / len), n = Math.max(1, Math.floor(len * fps)), delay = Math.round(1000 / fps);
     const k = Math.min(1, 320 / Math.max(v.videoWidth, v.videoHeight));
     const w = Math.max(1, Math.round(v.videoWidth * k)), h = Math.max(1, Math.round(v.videoHeight * k));
@@ -100,6 +104,60 @@ async function decodeVideo(file, it = {}) {
     }
     return out;
   } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); }
+}
+// Sound track of a video: decoded by the browser, mixed to mono, resampled to 24 kHz, 16-bit. Small files are
+// decoded whole (fast). Big files (a whole game, hours long) can't be held in memory, so the chosen clip is played
+// once, muted to the speakers, and recorded (takes as long as the clip). null (with it.audioWhy) when there is no
+// sound or this browser cannot read it: the picture still plays, silent.
+const AUDIO_RATE = 24000;
+async function extractAudio(file, start, len, it = {}, v = null) {
+  let ac = null;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext, OCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Ctx || !OCtx) { it.audioWhy = 'browser has no audio decoder'; return null; }
+    ac = new Ctx();
+    let src = null, off = start, why = '';
+    if (file.size <= 300 * 1048576) {
+      try { src = await new Promise(async (ok, bad) => { try { const p = ac.decodeAudioData(await file.arrayBuffer(), ok, bad); if (p && p.catch) p.catch(bad); } catch (e) { bad(e); } }); }
+      catch (e) { why = (e && (e.name || e.message)) || 'error'; src = null; }
+    } else why = 'big file';
+    if (!src && v) {                                  // record the clip while it plays
+      try { src = await recordClipAudio(ac, v, start, len, it); off = 0; } catch (e) { why += ' / ' + ((e && (e.name || e.message)) || 'error'); src = null; }
+    }
+    if (!src) { it.audioWhy = 'browser could not read the sound (' + why + ')'; return null; }
+    if (!src.length || off >= src.duration) { it.audioWhy = 'no sound track'; return null; }
+    const n = Math.max(1, Math.floor(Math.min(len, src.duration - off) * AUDIO_RATE));
+    const oc = new OCtx(1, n, AUDIO_RATE), node = oc.createBufferSource();   // the offline context mixes down to mono and resamples
+    node.buffer = src; node.connect(oc.destination); node.start(0, off, n / AUDIO_RATE);
+    const f = (await oc.startRendering()).getChannelData(0);
+    let peak = 0; for (let i = 0; i < f.length; i++) { const a = Math.abs(f[i]); if (a > peak) peak = a; }
+    if (peak < 0.003) { it.audioWhy = 'sound track is silent here'; return null; }
+    const g = Math.min(4, 0.9 / peak), out = new Int16Array(f.length);   // lift quiet recordings (VHS), never past 4x
+    for (let i = 0; i < f.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(f[i] * g * 32767)));
+    return out;
+  } catch (e) { it.audioWhy = 'browser could not read the sound (' + ((e && (e.name || e.message)) || 'error') + ')'; return null; }
+  finally { if (ac) try { ac.close(); } catch (e) {} }
+}
+async function recordClipAudio(ac, v, start, len, it) {
+  const node = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
+  node.connect(dest);                                  // only to the recorder: nothing comes out of the speakers
+  if (ac.state === 'suspended') await ac.resume();
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  if (!window.MediaRecorder) throw new Error('no recorder');
+  const rec = new MediaRecorder(dest.stream, mime ? { mimeType: mime } : {}), chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const sk = new Promise(r => v.addEventListener('seeked', r, { once: true })); v.currentTime = start; await sk;
+  v.muted = false; v.volume = 1;
+  const stopped = new Promise(r => { rec.onstop = r; });
+  rec.start(); await v.play();
+  const t0 = performance.now();
+  while (performance.now() - t0 < len * 1000 && !v.ended) {
+    if (it.metaEl) it.metaEl.textContent = `Recording the sound… ${Math.round((performance.now() - t0) / 1000)} / ${Math.round(len)} s`;
+    await new Promise(r => setTimeout(r, 250));
+  }
+  v.pause(); rec.stop(); await stopped; v.muted = true;
+  if (!chunks.length) throw new Error('nothing recorded');
+  return await new Promise(async (ok, bad) => { try { const p = ac.decodeAudioData(await new Blob(chunks).arrayBuffer(), ok, bad); if (p && p.catch) p.catch(bad); } catch (e) { bad(e); } });
 }
 // Best-quality video: every frame is drawn at 4x the screen size (512x256, fit/fill as chosen), then averaged down
 // 4x4 in LINEAR light (an sRGB average greys and darkens fine detail) and sharpened a touch (LED pixels read soft).
@@ -370,7 +428,7 @@ async function encodePjm(frames) {
 }
 
 // Raw video (.pjv, Waveshare): "PJV1", u16 width, u16 height, u16 frame ms, u16 0, u32 frames, then RGB888 frames.
-function encodePjv(frames) {
+function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono, appended as "AUD1", u32 samples, u32 rate, PCM
   const parts = [], h = new DataView(new ArrayBuffer(16));
   new TextEncoder().encodeInto('PJV1', new Uint8Array(h.buffer));
   h.setUint16(4, W, true); h.setUint16(6, H, true); h.setUint16(8, Math.round(frames[0].delay), true); h.setUint32(12, frames.length, true);
@@ -379,6 +437,11 @@ function encodePjv(frames) {
     const d = f.img.data, o = new Uint8Array(W * H * 3);
     for (let i = 0, q = 0; i < d.length; i += 4, q += 3) { o[q] = d[i]; o[q + 1] = d[i + 1]; o[q + 2] = d[i + 2]; }
     parts.push(o);
+  }
+  if (audio && audio.length) {
+    const ah = new DataView(new ArrayBuffer(12));
+    new TextEncoder().encodeInto('AUD1', new Uint8Array(ah.buffer)); ah.setUint32(4, audio.length, true); ah.setUint32(8, AUDIO_RATE, true);
+    parts.push(new Uint8Array(ah.buffer), new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength));   // little-endian on every phone/PC
   }
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }

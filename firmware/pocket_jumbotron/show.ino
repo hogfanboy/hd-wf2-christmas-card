@@ -155,6 +155,7 @@ void loadPlaylist() {
         if (it.type == 't') it.text = f[6];
         if (it.type == 'c') it.extra = f[6];
         if (it.type == 'd') { it.extra = f[6]; it.text = f[7]; }
+        if (it.type == 'f') it.extra = f[6];                           // snow globe: "quiet" = no chime
         if (it.type == 'f' && it.effect == FX_NONE) continue;          // removed effect
         if (it.type == 's') { it.extra = f[6]; if (it.extra.isEmpty()) continue; }
         if (it.type == 'w') { it.extra = f[6] + "," + f[7] + "," + f[8]; it.text = f[9]; if (f[7].isEmpty()) continue; }

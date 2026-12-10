@@ -167,7 +167,7 @@ async function loadShow(auto) {
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
         if (f[0] === 'clock') addDrawn('clock', { ...o, h24: f[6] === '24' });
         if (f[0] === 'countdown') addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
-        if (f[0] === 'fx' && o.effect !== 'none') addDrawn('fx', o);
+        if (f[0] === 'fx' && o.effect !== 'none') addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
         if (f[0] === 'stocks') addDrawn('stocks', { ...o, syms: f[6] || '' });
         if (f[0] === 'dates' && !items.some(i => i.kind === 'dates')) {
@@ -199,7 +199,7 @@ function showLineBase(it, fileName) {
   const common = [sec, fgOut, hex6(it.bg), it.font, it.effect];
   if (it.kind === 'text') return ['text', ...common, clean(it.text) || ' '].join('\t');
   if (it.kind === 'clock') return ['clock', ...common, it.h24 ? '24' : '12'].join('\t');
-  if (it.kind === 'fx') return ['fx', ...common, ''].join('\t');
+  if (it.kind === 'fx') return ['fx', ...common, it.quiet ? 'quiet' : ''].join('\t');
   if (it.kind === 'weather') return ['weather', ...common, it.unit, it.lat, it.lon, clean(it.place)].join('\t');
   if (it.kind === 'stocks') return ['stocks', ...common, it.syms].join('\t');
   if (it.kind === 'dates') return ['dates', ...common].join('\t');

@@ -11,11 +11,11 @@ async function build(it) {
   } else {
     raw = it.format === 'raw' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
-    const r = raw ? encodePjv(frames) : full ? await encodePjm(frames) : encodeGif(frames);
+    const r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? 'Raw video' : full ? 'Full color' : 'GIF'}</span>`;
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 
@@ -233,7 +233,8 @@ function addDrawn(kind, o = {}) {
   const dateKinds = Object.entries(DATE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   ed.innerHTML = kind === 'fx'
     ? `<label>Effect <select data-k="effect">${fxOptions().replace('<option value="none">None</option>', '')}</select></label>
-       <label>Background <input type="color" data-k="bg"></label>`
+       <label>Background <input type="color" data-k="bg"></label>
+       ${card.board === 'waveshare' ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
     : `
     ${kind === 'text' || kind === 'countdown' ? `<input type="text" maxlength="${kind === 'text' ? 120 : 40}" data-k="text" placeholder="${kind === 'text' ? 'Your message' : 'What for, e.g. Christmas'}">` : ''}
     ${kind === 'countdown' ? `<label>Holiday <select class="hol"><option value="">My own date</option><option value="next">The next holiday (whichever comes next)</option><option value="baby">👶 Baby due date</option>
