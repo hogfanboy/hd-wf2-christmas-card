@@ -126,17 +126,7 @@ void markAppValid() {
 }
 
 // ---------- Panel screens ----------
-static void showHotspotScreen(const char *status) {
-  panel->clearScreen();
-  panel->setTextSize(1);
-  text(0, "WIFI SETUP", C(255, 190, 60));
-  text(10, apSsid.c_str(), C(90, 200, 255));
-  text(19, ("Pass " + apPass).c_str(), C(90, 200, 255));
-  text(31, "Join it on your", C(150, 150, 170));
-  text(40, "phone. A page opens", C(150, 150, 170));
-  text(54, status, C(78, 224, 138));
-  if (doubleBuffered) panel->flipDMABuffer();
-}
+static void showHotspotScreen(const char *status);   // further down: it uses the QR helpers
 
 // Address screen: a white QR code of HTTP://<ip> on the left; at the right the product name, a phone whose camera
 // "beam" points at the code, and the address on one line.
@@ -153,9 +143,10 @@ static void pfill(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
 static int qrSize = 0, qrRight = 0;            // the big code's size (the text column goes to the right of it); the drawn code's right edge
 static bool qrSmall = false, addrHasQr = false;
 static uint32_t qrFlipAt = 0;
+static int qrTop = -1;                         // the code's top row, or -1 = centered
 static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
   int n = esp_qrcode_get_size(q), qz = 4, big = (n + 2 * qz) * 2 <= 64 ? 2 : 1, px = qrSmall ? 1 : big;
-  int bigSz = (n + 2 * qz) * big, sz = (n + 2 * qz) * px, x0 = 2 + (bigSz - sz) / 2, y0 = (64 - sz) / 2;
+  int bigSz = (n + 2 * qz) * big, sz = (n + 2 * qz) * px, x0 = 2 + (bigSz - sz) / 2, y0 = qrTop >= 0 ? qrTop : (64 - sz) / 2;
   qrSize = bigSz;
   qrRight = x0 + sz;
   pfill(x0, y0, sz, sz, 255, 255, 255);
@@ -163,10 +154,9 @@ static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
     for (int x = 0; x < n; x++)
       if (esp_qrcode_get_module(q, x, y)) pfill(x0 + (qz + x) * px, y0 + (qz + y) * px, px, px, 0, 0, 0);
 }
-static bool drawQr(String ip) {
-  String url = "HTTP://" + ip;
+static bool drawQr(const String &text) {
   esp_qrcode_config_t cfg = {qrDraw, 5, ESP_QRCODE_ECC_LOW};
-  return esp_qrcode_generate(&cfg, url.c_str()) == ESP_OK;
+  return esp_qrcode_generate(&cfg, text.c_str()) == ESP_OK;
 }
 // 4x7 digits (and '.') so a whole IP address fits on one line in 60 px.
 static int digits47(const String &s, int x, int y, uint8_t r, uint8_t g, uint8_t b, bool draw) {
@@ -205,6 +195,33 @@ static void phoneIcon(int x, int y) {
   panel->drawPixelRGB888(x + 3, y + 3, 0, 255, 255);
 }
 
+// WiFi setup screen (hotspot on): a QR code at the top left that joins the card's hotspot (phone cameras offer
+// "Join network"), after which the setup page pops up by itself. The name and password are along the bottom for
+// typing. WPA2 needs at least 8 characters, so the password stays 8 digits, shown 4 + 4. The QR text has ';', so
+// it's byte mode: version 3 (29 modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft.
+// Drawn in fast scan like the address screen; leaving the hotspot always restarts the card.
+static void showHotspotScreen(const char *status) {
+  panelSetFast(true);
+  panel->clearScreen();
+  panel->setBrightness8(96);
+  qrSmall = false;
+  qrTop = 1;
+  bool qr = drawQr("WIFI:T:WPA;S:" + apSsid + ";P:" + apPass + ";;");
+  qrTop = -1;
+  int L = qr ? qrRight + 2 : 0, cx = L + (W - L) / 2;
+  pjCenter("WIFI SETUP", 9, cx, 12, 255, 255, 0);
+  pjCenter(qr ? "Scan to join" : "Join on phone", 8, cx, 24, 0, 255, 255);
+  pjCenter(status, 8, cx, 36, 0, 255, 0);
+  pjCenter(apSsid, 8, W / 2, 51, 255, 255, 255);
+  String p1 = apPass.substring(0, 4), p2 = apPass.substring(4);
+  int lw = pjPanel("Password", 8, 0, 0, 0, 0, 0, false) + 5;
+  int x = W / 2 - (lw + digits47(p1, 0, 0, 0, 0, 0, false) + 3 + digits47(p2, 0, 0, 0, 0, 0, false) - 1) / 2;
+  x = pjPanel("Password", 8, x, 62, 0, 255, 255, true) + 5;
+  x = digits47(p1, x, 55, 255, 255, 255, true) + 3;
+  digits47(p2, x, 55, 255, 255, 255, true);
+  if (doubleBuffered) panel->flipDMABuffer();
+}
+
 // Shown at startup once WiFi connects, and on a short S1 press.
 void showAddress(uint32_t ms) {
   qrSmall = false;
@@ -226,16 +243,16 @@ static void drawAddress() {
   panel->clearScreen();
   panel->setTextSize(1);
   if (staSsid.isEmpty()) {
-    text(0, "POCKET JUMBOTRON", C(255, 190, 60));
-    text(14, "No home WiFi yet.", C(150, 150, 170));
-    text(26, "Hold the button", C(90, 200, 255));
-    text(35, "2 sec to set up.", C(90, 200, 255));
+    pjCenter("POCKET JUMBOTRON", 8, W / 2, 11, 255, 190, 60);
+    pjCenter("No home WiFi yet", 8, W / 2, 30, 255, 255, 255);
+    pjCenter("Hold the button", 8, W / 2, 46, 90, 200, 255);
+    pjCenter("2 sec to set up", 8, W / 2, 58, 90, 200, 255);
   } else if (WiFi.status() == WL_CONNECTED) {
     String ip = WiFi.localIP().toString();
     panelSetFast(true);                       // fast scan for phone cameras (back to full color after)
     panel->clearScreen();
     panel->setBrightness8(qrSmall ? 64 : 128);
-    addrHasQr = drawQr(ip);
+    addrHasQr = drawQr("HTTP://" + ip);
     if (!addrHasQr) qrSize = 0;
     int L = qrSize ? 2 + qrSize + 2 : 0, cx = L + (W - L) / 2;       // the right-hand column is x L..127
     pjCenter("POCKET", 8, cx, 11, 0, 255, 255);
@@ -253,11 +270,11 @@ static void drawAddress() {
     int iw = digits47(ip, 0, 0, 0, 0, 0, false) - 1;
     digits47(ip, cx - iw / 2, 54, 255, 255, 255, true);
   } else {
-    text(0, "POCKET JUMBOTRON", C(255, 190, 60));
-    text(12, "Can't join WiFi:", C(255, 90, 110));
-    text(21, staSsid.c_str(), C(255, 255, 255));
-    text(34, "Hold the button", C(90, 200, 255));
-    text(43, "2 sec to fix it.", C(90, 200, 255));
+    pjCenter("POCKET JUMBOTRON", 8, W / 2, 11, 255, 190, 60);
+    pjCenter("Can't join WiFi", 8, W / 2, 25, 255, 90, 110);
+    pjCenter(staSsid, 8, W / 2, 36, 255, 255, 255);
+    pjCenter("Hold the button", 8, W / 2, 48, 90, 200, 255);
+    pjCenter("2 sec to fix it", 8, W / 2, 59, 90, 200, 255);
   }
   if (doubleBuffered) panel->flipDMABuffer();
 }
@@ -273,7 +290,7 @@ static void handleSaveWifi() {
   prefs.putString("pass", pass);
   Serial.printf("Saved home WiFi: %s\n", ssid.c_str());
   sendJson("{\"ok\":true}");
-  showHotspotScreen("Saved! Restarting");
+  showHotspotScreen("Saved!");
   restartRequested = true;
 }
 // Captive portal: every unknown URL (including the phone's internet checks) goes to the setup page,
@@ -305,7 +322,7 @@ static void buildScanJson() {
 
 void portalStart() {
   playerFree();                                  // give the GIF player memory to WiFi
-  showHotspotScreen("Looking for WiFi...");
+  showHotspotScreen("Starting...");
   if (web) { web->stop(); delete web; web = nullptr; webStarted = false; }
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP_STA);
@@ -323,7 +340,7 @@ void portalStart() {
   portalActive = true;
   restartRequested = false;
   lastActivity = millis();
-  showHotspotScreen("Hold button = cancel");
+  showHotspotScreen("Hold = cancel");
   Serial.printf("WiFi setup hotspot %s / %s, free heap %u\n", apSsid.c_str(), apPass.c_str(), (unsigned)ESP.getFreeHeap());
 }
 
