@@ -454,7 +454,7 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 
-// ---------- H.264 video (Waveshare test, 2026-12-10) ----------
+// ---------- H.264 video (Waveshare, "Smaller video"; offered when /api/info says h264) ----------
 // "PJV3" = the PJV header (w, h, frame ms, frames), u32 stream bytes, an H.264 constrained-baseline Annex-B stream, then
 // the same optional AUD1 sound. Made in the browser with WebCodecs (VideoEncoder): I420 that we fill ourselves with
 // full-range BT.601 (the card converts back with the same numbers), constant quantizer where the browser allows it,

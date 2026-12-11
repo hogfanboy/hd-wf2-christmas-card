@@ -47,7 +47,7 @@ static int countPictures() {
   return n;
 }
 #ifdef BOARD_WAVESHARE
-#define BOARD_JSON ",\"board\":\"waveshare\""
+#define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true"   // h264: plays PJV3, so the app offers "Smaller video"
 #else
 #define BOARD_JSON ""
 #endif
