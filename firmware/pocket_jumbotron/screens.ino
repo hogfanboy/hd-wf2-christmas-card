@@ -133,7 +133,7 @@ static void playTallClock() {
     printAt(hh, (H - textWidth(hh)) / 2, base, th().main);
     printAt(mm, H + (H - textWidth(mm)) / 2, base - 4, th().acc);
     if (timeValid()) labelC(pm ? "PM" : "AM", H + H / 2, 52, th().main);
-    tallTurn(motionSideways);
+    tallTurn(-motionSideways);                     // sign checked on Hog's board
     pushCanvas();
     int32_t wait = 200 - (int32_t)(millis() - t0);
     if (waitMs(wait > 0 ? wait : 1)) return;

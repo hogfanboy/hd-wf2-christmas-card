@@ -215,6 +215,7 @@ static void imuTask(void *) {
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
   int knocks = 0, hi = 0;
   int8_t side = 0, sideSeen = 0;
+  float lift = 0;
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
   for (;;) {
     float x, y, z;
@@ -255,8 +256,15 @@ static void imuTask(void *) {
         else if (!moved && knocks == 3) { gestureEv |= GE_TRIPLE; tripleN++; }
         knocks = 0;
       }
-      // Picked up: it was still for 10 s and the slow gravity moves (at most every 30 s).
-      if (mv > 0.05f) { if (mv > 0.3f && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) { helloAt = now; gestureEv |= GE_PICKUP; } stillSince2 = now; }
+      // Picked up: it was still for 10 s, then it tilts or is lifted (the jolt averaged over ~0.1 s, so a tap's short
+      // spike doesn't count). At most every 30 s.
+      lift += 0.04f * (a - lift);
+      if (mv > 0.05f || lift > 0.03f) {
+        if ((mv > 0.15f || lift > 0.08f) && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) {
+          helloAt = now; gestureEv |= GE_PICKUP; Serial.printf("Picked up (tilt %.2f, lift %.2f)\n", mv, lift);
+        }
+        stillSince2 = now;
+      }
       // Orientation (from the slow gravity, so knocks and shakes don't count)
       float gDown = IMU_DOWN_AXIS ? gy : gx, gSide = IMU_DOWN_AXIS ? gx : gy;
       int8_t sideNow = fabsf(gz) < 0.5f && fabsf(gSide) > 0.8f ? (gSide > 0 ? 1 : -1) : 0;
