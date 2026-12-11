@@ -57,3 +57,4 @@ Direction (spitballing, 11-24): a family kitchen display that feels **alive and 
 - WF2: if an over-the-air update is too big for the app slot, show a friendly message telling the user to reinstall over USB (needed if we ever repartition).
 - Waveshare: preview of a Smaller video (PJV3) read back from the card is blank on the card's http page (VideoDecoder is https-only); a small WebAssembly decoder would fix it.
 - WF2: investigate a USB flash drive on the card's USB port (ESP32-S3 USB host/OTG) for video storage, like the Waveshare SD card. Check port wiring, 5V power and flash cost.
+- Waveshare: fingernail drag across the front grid as a gesture (Hog 2026-12-11). The motion sensor can't tell it from tap ringing; try the microphone (ES7210) instead.

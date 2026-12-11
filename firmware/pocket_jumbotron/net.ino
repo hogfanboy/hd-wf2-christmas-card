@@ -99,7 +99,7 @@ void applyBrightness() {
   float E = panelLevel();
   // The panel dims by shortening each row's on-time; at a few steps out of 255 the rows no longer match and
   // text shows bands. So the panel never goes under hwMin; dimmer than that is done by darkening the colors.
-  bool dark = nightNow && !nightLevel && !(tuneUntil && tuneLevel >= 0);   // night = Off
+  bool dark = ((nightNow && !nightLevel) || motionAsleep) && !(tuneUntil && tuneLevel >= 0);   // night = Off, or laid down
   uint8_t hw = dark ? 0 : (uint8_t)(E + 0.5f);
   float soft = 1;
   if (!dark && E < hwMin) { hw = hwMin; soft = E / hwMin; if (soft < 0.02f) soft = 0.02f; }

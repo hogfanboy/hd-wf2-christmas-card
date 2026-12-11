@@ -55,6 +55,124 @@ static void playClock(const ShowItem &item) {
   }
 }
 
+#if HAS_SENSORS
+// ---------- Kitchen timer (double tap on top, sensors.ino gestureService) ----------
+// Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
+// 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute, front = pause, double tap top = cancel.
+static void playTimer() {
+  ShowItem it; it.font = 12; it.type = 't';
+  uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
+  pjLabels = true;
+  shownValid = false;
+  while (kTimerEnd || kTimerRinging) {
+    uint32_t t0 = millis();
+    if (kTimerPaused) kTimerEnd = t0 + kTimerPaused;   // paused: the end moves along with the clock
+    if (kTimerEnd && (int32_t)(kTimerEnd - t0) <= 0) { kTimerEnd = 0; kTimerRinging = true; }
+    paintBackground(it, frame);
+    if (kTimerRinging) {
+      if (!rangAt) rangAt = t0;
+      if (t0 - rangAt > 120000) { kTimerRinging = false; break; }
+      if (!lastChime || t0 - lastChime >= 2000) { soundAlarm(); lastChime = t0; }
+      bool on = (t0 - rangAt) % 1000 < 600;
+      fitBig(12, "DONE", W - 4, 0);
+      if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
+      labelC("TAP TO STOP", W / 2, 50, th().main);
+    } else {
+      uint32_t left = (kTimerEnd - t0 + 999) / 1000;  // whole seconds, rounded up (shows 5:00 right after starting)
+      if (left * 1000 > total) { total = left * 1000; hintFrom = t0; }   // started or time added: bar full again, hint
+      char mmss[12];
+      if (left >= 3600) snprintf(mmss, sizeof(mmss), "%u:%02u:%02u", (unsigned)(left / 3600), (unsigned)(left / 60 % 60), (unsigned)(left % 60));
+      else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
+      fitBig(12, mmss, W - 4, 0);
+      int base = textBaseline(curFont, 4, 38);
+      if (!kTimerPaused || (t0 / 500) % 2) printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);   // paused: blinks
+      int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
+      for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
+      // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
+      uint32_t since = t0 - hintFrom;
+      bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
+      labelC(kTimerPaused ? "PAUSED" : hint ? "DOUBLE TAP TOP: CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+    }
+    pushCanvas();
+    frame++;
+    int32_t wait = 40 - (int32_t)(millis() - t0);
+    if (waitMs(wait > 0 ? wait : 1)) {
+      if (buttonAction == BTN_NEXT) buttonAction = BTN_NONE;   // our own gestures (added time, cancel): keep going
+      else return;                                             // button, phone, address screen: loop() decides
+    }
+  }
+}
+
+// ---------- Tall clock (turned on its side) ----------
+// Hours in the top half, minutes below, as tall as they fit. Drawn upright into the two 64x64 halves of the canvas
+// (left = top of the tall screen), then turned a quarter so it reads the right way up whichever way it was turned.
+static void tallTurn(int8_t dir) {
+  static uint8_t *tmp = nullptr;
+  if (!tmp) tmp = (uint8_t *)ps_malloc(CANVAS_BYTES);
+  if (!tmp) return;
+  memcpy(tmp, canvas, CANVAS_BYTES);
+  for (int v = 0; v < 2 * H; v++) for (int u = 0; u < H; u++) {      // tall screen: u across (0..63), v down (0..127)
+    const uint8_t *s = tmp + ((v % H) * W + u + (v >= H ? H : 0)) * 3;
+    int x = dir > 0 ? v : W - 1 - v, y = dir > 0 ? H - 1 - u : u;
+    memcpy(canvas[y][x], s, 3);
+  }
+}
+static void playTallClock() {
+  ShowItem it; it.font = 12; it.type = 't';
+  pjLabels = true;
+  shownValid = false;
+  for (uint32_t frame = 0; motionSideways; frame++) {
+    uint32_t t0 = millis();
+    char hh[4] = "--", mm[4] = "--";
+    bool pm = false;
+    if (timeValid()) {
+      time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+      snprintf(hh, sizeof(hh), "%d", lt.tm_hour % 12 ? lt.tm_hour % 12 : 12);
+      snprintf(mm, sizeof(mm), "%02d", lt.tm_min);
+      pm = lt.tm_hour >= 12;
+    }
+    paintBackground(it, frame);
+    fitBig(12, "00", H - 4, 0);
+    int base = textBaseline(curFont, 4, 50);
+    printAt(hh, (H - textWidth(hh)) / 2, base, th().main);
+    printAt(mm, H + (H - textWidth(mm)) / 2, base - 4, th().acc);
+    if (timeValid()) labelC(pm ? "PM" : "AM", H + H / 2, 52, th().main);
+    tallTurn(-motionSideways);                     // sign checked on Hog's board
+    pushCanvas();
+    int32_t wait = 200 - (int32_t)(millis() - t0);
+    if (waitMs(wait > 0 ? wait : 1)) return;
+  }
+}
+
+// ---------- Hello (just picked up) ----------
+// A round little character waves and blinks next to a big HI!, for 4 s.
+static void playHello() {
+  ShowItem it; it.type = 't';
+  pjLabels = true;
+  shownValid = false;
+  for (uint32_t frame = 0; helloUntil && (int32_t)(helloUntil - millis()) > 0; frame++) {
+    uint32_t t0 = millis();
+    paintBackground(it, frame);
+    const int cx = 34, cy = 34, R = 16;
+    const uint32_t body = 0xFFBE3C;
+    for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) if (x * x + y * y <= R * R) px(cx + x, cy + y, body);
+    bool blink = frame % 60 < 4;
+    for (int e : {-6, 6}) for (int y = blink ? 2 : 0; y < (blink ? 3 : 5); y++) for (int x = 0; x < 3; x++) px(cx + e - 1 + x, cy - 7 + y, 0);
+    for (int x = -6; x <= 6; x++) px(cx + x, cy + 6 + (x * x) / 12, 0);                   // smile
+    for (int x = -7; x <= 7; x += 14) px(cx + x, cy + 3, 0xFF6060);                       // cheeks
+    int wy = cy - 14 + ((frame / 5) % 2 ? -3 : 0);                                         // waving hand
+    for (int i = 0; i < 6; i++) px(cx + R - 2 + i, cy - 4 - (i * (cy - 4 - wy)) / 6, body);
+    for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) if (x * x + y * y <= 9) px(cx + R + 5 + x, wy + y, body);
+    fitBig(12, "HI!", W - 64, 0);
+    printAt("HI!", 64 + (W - 64 - textWidth("HI!")) / 2, textBaseline(curFont, 0, H), th().main);
+    pushCanvas();
+    int32_t wait = 40 - (int32_t)(millis() - t0);
+    if (waitMs(wait > 0 ? wait : 1)) return;
+  }
+  helloUntil = 0;
+}
+#endif
+
 // ---------- US holidays: a countdown's date is MM-DD, a holiday key (thanksgiving, easter...) or "next" ----------
 // wd -1: fixed month/day. wd 7: Easter. Else the n-th weekday (0 = Sunday) of the month, n -1 = the last one.
 // Names have no apostrophes (label font). The page has the same list (web/app/3-weather.js HOLIDAYS).

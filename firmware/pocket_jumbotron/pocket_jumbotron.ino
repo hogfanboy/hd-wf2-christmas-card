@@ -64,7 +64,7 @@ static const float GAMMA = 1.0f;
 static const uint32_t MIN_SHOW_MS = 8000;     // short GIFs loop until this long
 static const uint32_t MAX_SHOW_MS = 20000;    // long GIFs get cut off here (at a loop end)
 
-enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG };
+enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG, BTN_NEXT, BTN_ADDR };   // BTN_NEXT = end this item now (taps, laid down); BTN_ADDR = front double tap
 volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
@@ -106,6 +106,21 @@ extern volatile float imuAgit;                         // read by the snow globe
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 void soundTinkle();
+void soundAlarm();                                     // kitchen timer alarm (rings even when muted)
+// Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
+// until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
+void gestureService();
+bool soundMuted = false;                               // tap toggles it (NVS "mute"); every sound but the mute blips is silent
+bool motionAsleep = false;                             // laid down: screen dark, nothing plays (applyBrightness, loop)
+uint32_t kTimerEnd = 0;                                 // kitchen timer (triple tap): millis() when it rings; 0 = none
+int8_t motionSideways = 0;                             // turned on its side: 1 / -1 (which way), 0 = normal; tall clock
+uint32_t helloUntil = 0;                               // picked up: the little character says hi until then
+bool kTimerRinging = false;
+uint32_t kTimerPaused = 0;                             // timer paused: ms that were left (kTimerEnd is kept moving)
+bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
+bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
+bool navMoved = false;                                 // a tap moved the show while this item played
+bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
 void soundStreamWrite(const int16_t *d, uint32_t n);
@@ -326,6 +341,7 @@ void pollButton() {
   static bool down = false, longFired = false, armed = true;
   static uint32_t downAt = 0, upAt = 0, changeAt = 0;
   static bool raw = false;
+  gestureService();
   bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
   if (r != raw) { raw = r; changeAt = now; }
@@ -362,6 +378,21 @@ void loop() {
   netService();
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
+  if (buttonAction == BTN_ADDR) { buttonAction = BTN_NONE; if (!addrUntil) showAddress(10000); }   // front double tap
+  if (buttonAction == BTN_NEXT) {                    // the item already ended: go on to the next one (or back)
+    buttonAction = BTN_NONE;
+    if (goBack && !playlist.empty() && playOrder.size() == playlist.size()) {
+      size_t n = playlist.size();                    // playIdx is one past the item that just played: find the active one before it
+      for (size_t k = 2; k <= n + 1; k++) { size_t i = (playIdx + 2 * n - k) % n; if (itemActive(playlist[playOrder[i]])) { playIdx = i; break; } }
+    }
+    goBack = false; navMoved = true;
+  }
+  if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
+    buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
+  }
+  if (buttonAction == BTN_SHORT && (kTimerEnd || kTimerRinging)) {   // press during the kitchen timer: stop it
+    buttonAction = BTN_NONE; kTimerEnd = 0; kTimerRinging = false;
+  }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
     if (addrUntil) addrUntil = 1;               // already up: let it expire now
@@ -376,7 +407,20 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
-  if (holdPlayback || playlist.empty()) { delay(5); return; }
+  if (holdPlayback) { delay(5); return; }
+#if HAS_SENSORS
+  if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
+#endif
+  if (motionAsleep) { delay(5); return; }
+#if HAS_SENSORS
+  if (motionSideways) { playTallClock(); return; }   // on its side: tall clock (screens.ino)
+  if (helloUntil) { playHello(); return; }           // just picked up: hi!
+  if (weatherPeek) {                                 // front tap: the first weather item of the show, now
+    weatherPeek = false;
+    for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; playItem(c); return; }
+  }
+#endif
+  if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   static size_t skipped = 0;                         // items in a row that are off schedule right now
@@ -388,6 +432,8 @@ void loop() {
   skipped = 0;
   geoService();                                      // once per start: where am I (online.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
+  navMoved = false;
   playItem(it);
+  if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // front-tap hold: play it again
   if (type != 'w') alertsBetweenItems();
 }
