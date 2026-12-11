@@ -45,6 +45,7 @@ static int jsonHM(const String &s, const char *key, int from) {
 static bool weatherFetch(const ShowItem &it) {
   bool cached = wx.ok && wx.key == it.extra;
   if (cached && millis() - wx.at < 15UL * 60 * 1000) return true;
+  if (cached && weatherQuick && millis() - wx.at < 3UL * 3600 * 1000) return true;   // front tap: show what we have at once
   if (WiFi.status() != WL_CONNECTED) return cached;
   if (wx.failAt && millis() - wx.failAt < 5UL * 60 * 1000) return cached;   // service down: don't stall the show
   int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
@@ -677,12 +678,12 @@ static void playWeather(const ShowItem &item) {
     if (it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
   }
   if (it.extra[0] == 'A') it.extra[0] = geoUsesF() ? 'F' : 'C';
-  if (it.alerts) {                                // alerts first, so a warning is seen even if the forecast fails
+  if (it.alerts && !weatherQuick) {               // alerts first, so a warning is seen even if the forecast fails
     alertsFetch(it.extra, it.alerts);
     if (alertsTop() && playAlerts(1, 4500)) return;
   }
   if (!weatherFetch(it)) return;
-  airFetch(it.extra);
+  if (!weatherQuick) airFetch(it.extra);
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;
   String temp = String((int)lroundf(wx.temp));
