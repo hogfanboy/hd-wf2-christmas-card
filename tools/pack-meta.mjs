@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const PIC = /\.(gif|png|jpe?g|webp)$/i;
+// Video clips (MP4, cut by the pack builder from a longer video): packs offer them to phones, which turn them into the
+// card's own video format. New cards' first show (build-install.mjs) takes pictures only.
+export const VID = /\.mp4$/i;
 
 // "Christmas2026" -> "christmas2026", "Smith Family" -> "smith-family"
 export const packId = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');

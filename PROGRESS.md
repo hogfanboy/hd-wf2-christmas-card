@@ -1,11 +1,12 @@
 # PROGRESS
 
-## Working state (2026-12-11: main = 1.1.9, released, auto-update on)
-- **Released:** 1.1.9 setup screens (address QR, WiFi-join QR, hotspot `Pocket Jumbo XXXX` + two-word password); 1.1.8 `board.h` feature flags, one video player for both boards; 1.1.7 WF2 H.264 1x + Waveshare H.264/SD/long videos; 1.1.6 upload progress bar; 1.1.5 stork; 1.1.4 skip re-send + picture cache. Older (1.1.0-1.1.3): see PROJECT-NOTES.md.
+## Working state (2026-12-11: main = 1.1.10, released, auto-update on)
+- **Released:** 1.1.10 clean-up + WF2 Sends ~37% faster (WiFi sleep off); 1.1.9 setup screens (address QR, WiFi-join QR, hotspot `Pocket Jumbo XXXX` + two-word password); 1.1.8 `board.h` feature flags, one video player for both boards; 1.1.7 WF2 H.264 1x + Waveshare H.264/SD/long videos; 1.1.6 upload progress bar; 1.1.5 stork; 1.1.4 skip re-send + picture cache. Older (1.1.0-1.1.3): see PROJECT-NOTES.md.
 - **Boards:** WF2 = no PSRAM: GIF/PJM pictures, PJV3 1x read frame by frame from LittleFS, no sound. Waveshare = PSRAM: raw PJV1/2, PJV3 1x/2x on a core-0 ring, PJV4 long videos with sound from SD or the flash video store; never takes website updates.
 - **Cards:** card 1 (FM6124C, dev) 192.168.50.16 / eed0 (USB COM10); card 2 (RUL6024) 192.168.50.199 / 5df8; Waveshare MAC 80:45:6b:61:c8:14 (32 MB flash, 16 MB PSRAM, build with `tools/build-waveshare.sh`, flash .merged.bin at 0x0).
 - **Flash (WF2):** app ~1.75 of 1.75 MB slot (~83 KB free). Reserve if a feature needs room: drop the built-in `/local` app copy (~116 KB, approved).
 - **Video formats:** PJV1 RGB888 / PJV2 RGB565 raw; PJV3 H.264 (app encodes with minih264 wasm, QP 20, VUI max_dec_frame_buffering=1); PJV4 = 32-byte header + still + 48-frame chunks with IMA ADPCM sound. PC tools: `make-pjv4.mjs`, `upload-to-card.mjs`, `make-video.mjs`.
+- **Pack video clips (PR 34/36, merged):** the pack builder cuts short clips (5-20 s, nudge ±1 s) from a long video with ffmpeg.wasm into 512x288 H.264 MP4s in the pack; phones add a pack clip in the card's best video format. Not yet tried on a card.
 - **Uploads:** WF2 `/api/upload` (multipart, `?size=` progress bar); Waveshare `/api/put` (raw body, X-Name/X-Size, `X-Append` for streaming long videos to SD). Send skips pictures the card already has (`/api/clear?keep=`).
 
 ## Verified pins
