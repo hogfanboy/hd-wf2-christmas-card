@@ -12,13 +12,13 @@ async function build(it) {
     raw = true; it.h264 = true; it.h264Why = ''; it.format = 'h264';
     it.blob = it.longBlob; it.frames = frames;
   } else {
-    raw = it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq);
-    full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
+    const rawOk = card.board === 'waveshare';       // raw video plays only on the Waveshare; the WF2 plays H.264 (1x) only
+    raw = rawOk && (it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq));
     it.h264 = false; it.h264Why = '';
-    const small = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264);
-    let r = small ? await (card.pjv4 ? encodePjv4(frames, it.audio, it) : encodeH264(frames, it.audio, it)) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't, send raw
-    if (r) it.h264 = true;
-    else r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
+    let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await (card.pjv4 ? encodePjv4(frames, it.audio, it) : encodeH264(frames, it.audio, it)) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't: raw (Waveshare) or GIF / full color (WF2)
+    if (r) { it.h264 = true; raw = true; }
+    full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
+    if (!r) r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
@@ -26,7 +26,7 @@ async function build(it) {
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
   const long = it.longBlob && !it.cardFile ? it.longSecs : it.pjv4 ? it.pjv4.frames * it.pjv4.frameUs / 1e6 : 0;
   const what = long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`;
-  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
+  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : (full ? 'Full color' : 'GIF') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '')}</span>`;
   updateSpace();
 }
 
@@ -180,14 +180,15 @@ $('files').addEventListener('change', async (e) => {
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
-  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: card.board === 'waveshare' && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) };
-  it.longOk = it.hq && !!card.pjv4 && !!card.h264;        // the board streams long videos from its SD card
+  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.board === 'waveshare' || card.h264) && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)),
+    noSound: card.board !== 'waveshare', h264x2: card.board === 'waveshare' };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
+  it.longOk = card.board === 'waveshare' && it.hq && !!card.pjv4 && !!card.h264;   // the board streams long videos from its SD card
   if (file.fullSize) it.fullSize = file.fullSize;           // only the start of a long video was read back from the screen
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Best video</button>' + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.board === 'waveshare' ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);

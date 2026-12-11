@@ -187,11 +187,12 @@ static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
   int x0 = x + sp.ox, y0 = y + sp.oy;
-  for (int j = 0; j < sp.h; j++) for (int i = 0; i < sp.w; i++, p += 3) {
-    uint8_t a = p[0];
+  for (int j = 0; j < sp.h; j++) for (int i = 0; i < sp.w; i++, p++) {
+    const uint8_t *e = WX_PAL + *p * 3;            // palette entry: alpha, RGB565 hi, lo
+    uint8_t a = e[0];
     int X = x0 + i, Y = y0 + j;
     if (!a || (unsigned)X >= (unsigned)W || (unsigned)Y >= (unsigned)H) continue;
-    uint16_t c = p[1] << 8 | p[2];
+    uint16_t c = e[1] << 8 | e[2];
     uint8_t r = (c >> 11) << 3 | (c >> 13), g = ((c >> 5) & 63) << 2 | ((c >> 9) & 3), b = (c & 31) << 3 | ((c >> 2) & 7);
     uint8_t *q = canvas[Y][X];
     if (a == 255) { q[0] = r; q[1] = g; q[2] = b; continue; }
@@ -484,7 +485,7 @@ static uint8_t alertLevel(const char *ev) {
 }
 static time_t isoTime(const char *s) {            // "2026-11-22T07:00:00-09:00" -> UTC seconds (0 if not a time)
   int Y, M, D, h, m, sec, oh = 0, om = 0; char sg = 'Z';
-  if (sscanf(s, "%d-%d-%dT%d:%d:%d%c%d:%d", &Y, &M, &D, &h, &m, &sec, &sg, &oh, &om) < 6) return 0;
+  if (siscanf(s, "%d-%d-%dT%d:%d:%d%c%d:%d", &Y, &M, &D, &h, &m, &sec, &sg, &oh, &om) < 6) return 0;
   Y -= M <= 2;                                     // days from 1970-01-01 (civil calendar)
   int era = (Y >= 0 ? Y : Y - 399) / 400, yoe = Y - era * 400, doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
   long days = era * 146097L + (yoe * 365 + yoe / 4 - yoe / 100 + doy) - 719468;

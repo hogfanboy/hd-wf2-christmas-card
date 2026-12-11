@@ -90,7 +90,7 @@ void showMessage(const char *line1, const char *line2) {
 }
 
 bool playerAlloc() {
-  if (!gifp) { gifp = new AnimatedGIF(); gifp->begin(GIF_PALETTE_RGB888); }
+  if (!gifp) { gifp = new (std::nothrow) AnimatedGIF(); if (gifp) gifp->begin(GIF_PALETTE_RGB888); }   // nothrow: a failed new would abort
   if (!canvas) canvas = (PixRow *)calloc(1, CANVAS_BYTES);
   if (!doubleBuffered && !shown) shown = (PixRow *)calloc(1, CANVAS_BYTES);
   shownValid = false;
@@ -789,5 +789,131 @@ String h264Bench(const String &name, int crcs) {
   r += "]}";
   free(crc);
   return r;
+}
+#endif
+
+// ---------- H.264 video on the HD-WF2 (.pjv "PJV3", 1x = 128x64 only) ----------
+// Same file as the Waveshare's PJV3 (header, u32 stream bytes, Annex-B H.264 baseline stream, I420 full-range BT.601,
+// optional AUD1 sound, which the WF2 skips). The decoder (Espressif's tinyH264) runs from flash: the WF2 has no RAM for
+// it in IRAM. Measured on card 2 (2026-12-11): decode 4-11 ms a frame, colour 1.9 ms, panel push 9.3 ms, so 24 fps
+// fits on one core. The stream is read from LittleFS one frame at a time (no PSRAM to preload it). While a video plays,
+// the GIF player and the "shown" copy (~48 KB) are lent to the decoder (~43 KB with 1 reference picture, ~68 KB with
+// 3) and allocated again after; if that fails the card restarts quietly, as after radar.
+#ifndef BOARD_WAVESHARE
+// Frame ends: offsets in the file where each frame's NALs end (one slice per frame, as the app and make-h264 write it).
+// One pass over the stream in 2 KB pieces. Returns a malloc'd array of count+1 offsets (au[0] = start of the stream).
+uint32_t *h264IndexFile(File &f, uint32_t start, uint32_t len, uint32_t &count, uint32_t &maxAu) {
+  uint32_t cap = 128; count = 0; maxAu = 0;
+  uint32_t *au = (uint32_t *)malloc(cap * 4);
+  if (!au) return nullptr;
+  au[0] = start;
+  uint8_t buf[2048];
+  int zeros = 0, prevType = -1; bool wantHdr = false; uint32_t scStart = 0;
+  auto endFrame = [&](uint32_t at) -> bool {
+    if (count + 2 > cap) { cap *= 2; uint32_t *n2 = (uint32_t *)realloc(au, cap * 4); if (!n2) return false; au = n2; }
+    au[++count] = at; maxAu = std::max(maxAu, au[count] - au[count - 1]);
+    return true;
+  };
+  f.seek(start);
+  for (uint32_t pos = 0; pos < len;) {
+    int n = f.read(buf, std::min((uint32_t)sizeof(buf), len - pos));
+    if (n <= 0) break;
+    for (int i = 0; i < n; i++, pos++) {
+      uint8_t b = buf[i];
+      if (wantHdr) {                                     // first byte after a start code: the NAL type
+        wantHdr = false;
+        if ((prevType == 1 || prevType == 5) && !endFrame(start + scStart)) { free(au); return nullptr; }   // the slice before it ended a frame
+        prevType = b & 31;
+      }
+      if (b == 0) { zeros++; continue; }
+      if (b == 1 && zeros >= 2) { scStart = pos - (zeros >= 3 ? 3 : 2); wantHdr = true; }
+      zeros = 0;
+    }
+  }
+  if ((prevType == 1 || prevType == 5) && !endFrame(start + len)) { free(au); return nullptr; }
+  return au;
+}
+static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+void yuvToCanvas(const uint8_t *pic) {                   // I420 128x64, full-range BT.601 (the app's toI420 inverse)
+  const uint8_t *Y = pic, *U = pic + W * H, *V = U + (W / 2) * (H / 2);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    int yy = Y[y * W + x], u = U[(y >> 1) * (W / 2) + (x >> 1)] - 128, v = V[(y >> 1) * (W / 2) + (x >> 1)] - 128;
+    canvas[y][x][0] = clip8(yy + ((359 * v) >> 8));
+    canvas[y][x][1] = clip8(yy - ((88 * u + 183 * v) >> 8));
+    canvas[y][x][2] = clip8(yy + ((454 * u) >> 8));
+  }
+}
+static void h264LendPlayer() { delete gifp; gifp = nullptr; free(saved); saved = nullptr; free(shown); shown = nullptr; shownValid = false; }
+static void h264TakeBackPlayer() {
+  if (!playerAlloc() || (!doubleBuffered && !shown)) { Serial.println("Player memory lost after a video: restarting"); quietRestart(BOOT_LOWMEM); }
+}
+void playPjv(const ShowItem &it) {
+  File f = LittleFS.open(it.file, "r");
+  uint8_t hd[20];
+  if (!f || f.read(hd, 20) != 20 || memcmp(hd, "PJV3", 4)) { Serial.printf("  %s: not a video this card plays (WF2: H.264 only)\n", it.file.c_str()); if (f) f.close(); return; }
+  int vw = hd[4] | hd[5] << 8, vh = hd[6] | hd[7] << 8, delayMs = hd[8] | hd[9] << 8;
+  uint32_t sb = hd[16] | hd[17] << 8 | hd[18] << 16 | (uint32_t)hd[19] << 24;
+  if (vw != W || vh != H || !sb || 20 + sb > f.size() || delayMs < 10) { Serial.printf("  %s: %dx%d video (the WF2 plays 128x64 only)\n", it.file.c_str(), vw, vh); f.close(); return; }
+  uint32_t t0 = millis(), nau = 0, maxAu = 0;
+  uint32_t *au = h264IndexFile(f, 20, sb, nau, maxAu);
+  uint32_t indexMs = millis() - t0;
+  if (!au || !nau) { free(au); f.close(); Serial.printf("  %s: no frames\n", it.file.c_str()); return; }
+  h264LendPlayer();
+  uint8_t *buf = (uint8_t *)malloc(maxAu + 16);
+  h264bsd_cfg_t cfg = H264BSD_CFG_DEFAULT();
+  h264bsd_hd_t dec = buf ? h264bsdAlloc(&cfg) : nullptr;
+  if (!dec) {
+    Serial.printf("  %s: no memory for the decoder (frame %u, free %u, block %u)\n", it.file.c_str(), (unsigned)maxAu, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+    free(buf); free(au); f.close(); h264TakeBackPlayer(); return;
+  }
+  playing = true;
+  memset(canvas, 0, CANVAS_BYTES);
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0, decMax = 0, minFree = ESP.getFreeHeap();
+  uint64_t decSum = 0;
+  uint32_t limit = it.sec ? it.sec * 1000UL : 0, tNext = start;
+  bool broken = false;
+  for (uint32_t k = 0; !broken; k++) {
+    if (k >= nau) {                                      // end of one loop: the stream starts with SPS + PPS + IDR, so it simply restarts
+      loops++;
+      uint32_t el = millis() - start;
+      if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
+      k = 0;
+    }
+    uint32_t len = au[k + 1] - au[k];
+    f.seek(au[k]);
+    if (f.read(buf, len) != (int)len) break;
+    uint32_t d0 = micros();
+    uint8_t *p = buf, *pic = nullptr; uint32_t left = len;
+    while (left) {
+      u32 rem = left, pw = 0, ph = 0; uint8_t *out = nullptr;
+      u32 r = h264bsdDecode(dec, p, &rem, &out, &pw, &ph);   // reports the size only with key frames: not checked here
+      uint32_t used = left - rem; p += used; left = rem;
+      if (r == H264BSD_PIC_RDY && out) pic = out;
+      else if (r == H264BSD_MEMALLOC_ERROR) { Serial.printf("  %s: not enough memory for this video's pictures (free %u)\n", it.file.c_str(), (unsigned)ESP.getFreeHeap()); broken = true; break; }
+      else if (r == H264BSD_ERROR || r == H264BSD_PARAM_SET_ERROR) errs++;
+      if (!used) break;
+    }
+    uint32_t du = micros() - d0; decSum += du; if (du > decMax) decMax = du;
+    if (broken) break;
+    if (pic) { yuvToCanvas(pic); pushCanvas(); frames++; }
+    minFree = std::min(minFree, (uint32_t)ESP.getFreeHeap());
+    uint32_t el = millis() - start;
+    if (limit && el >= limit) break;
+    if (!limit && el > MAX_SHOW_MS && loops > 0) break;
+    if (!limit && el > MAX_SHOW_MS * 2) break;
+    tNext += delayMs;                                    // keep to the clip's own clock; when behind by a frame, start again from now
+    int32_t wait = (int32_t)(tNext - millis());
+    if (wait < -delayMs) { late++; tNext = millis(); wait = 0; }
+    if (waitMs(wait > 0 ? wait : 0)) break;              // serves the web page and the button meanwhile
+    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+  }
+  uint32_t ms = millis() - start;
+  Serial.printf("  %-36s h264 %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, index %u ms, lowest free %u\n",
+                it.file.c_str(), (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late, (unsigned)errs,
+                frames ? (unsigned)(decSum / frames) : 0, (unsigned)decMax, (unsigned)indexMs, (unsigned)minFree);
+  h264bsdShutdown(dec); h264bsdFree(dec);
+  free(buf); free(au); f.close();
+  playing = false;
+  h264TakeBackPlayer();
 }
 #endif

@@ -38,6 +38,7 @@
 #include "pj_font.h"
 #include "wx_icons.h"
 #include "fx_sprites.h"
+#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware ----
 // Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
@@ -56,7 +57,7 @@ static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LO
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.6";
+static const char *FW_VERSION = "1.1.7";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
 static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
@@ -93,7 +94,6 @@ bool doubleBuffered = false;
 #include <SD_MMC.h>
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
 #include <tinyh264.h>                           // player.ino: H.264 test videos (here so Arduino's generated prototypes see its types)
-#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
@@ -113,6 +113,12 @@ uint32_t soundStreamClose();                           // returns how many times
 struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs, noPic; };
 extern VidStats vidStats;
 String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
+#else
+#include <tinyh264_wf2.h>                       // player.ino: H.264 videos (PJV3 1x); the decoder runs from flash on the WF2
+#endif
+#ifdef H264_BENCH
+bool h264BenchService();                               // wf2h264.ino: H.264 speed test (test builds only)
+void h264BenchRoutes();
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
@@ -368,6 +374,9 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+#ifdef H264_BENCH
+  if (h264BenchService()) return;                    // H.264 speed test (wf2h264.ino), between items
+#endif
   if (holdPlayback || playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)

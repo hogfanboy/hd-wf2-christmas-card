@@ -49,7 +49,7 @@ static int countPictures() {
 #ifdef BOARD_WAVESHARE
 #define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true,\"pjv4\":true"   // h264: plays PJV3, so the app offers "Smaller video"; pjv4: streams long PJV4 videos
 #else
-#define BOARD_JSON ""
+#define BOARD_JSON ",\"h264\":true"                       // WF2: plays PJV3 at 1x (128x64), so the app offers "Smaller video"
 #endif
 // Storage helpers: videos live on the SD card when there is one.
 #ifdef BOARD_WAVESHARE
@@ -589,11 +589,9 @@ static void startHomeWeb() {
   web = new WebServer(80);
   web->on("/", HTTP_GET, handleShell);
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
-#ifdef BOARD_WAVESHARE
-  web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"), works with no internet
+  web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"): /local and no internet
     web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
     web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
-#endif
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
   web->on("/api/info", HTTP_GET, handleInfo);
   web->on("/api/restart", HTTP_POST, handleRestart);
@@ -615,6 +613,9 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
   web->on("/api/h264bench", HTTP_POST, []() { if (!touch()) return; sendJson(h264Bench(web->arg("name"), web->arg("crcs").toInt())); });
+#endif
+#ifdef H264_BENCH
+  h264BenchRoutes();                                     // H.264 speed test (wf2h264.ino, test builds only)
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);

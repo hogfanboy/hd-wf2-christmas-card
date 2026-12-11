@@ -37,7 +37,7 @@ jobs:
         run: bash tools/build-waveshare.sh arduino-cli
       - name: Compile HD-WF2
         working-directory: firmware
-        run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --output-dir build/pocket_jumbotron pocket_jumbotron
+        run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --libraries libraries --output-dir build/pocket_jumbotron pocket_jumbotron
       - name: Collect
         run: |
           mkdir -p out
