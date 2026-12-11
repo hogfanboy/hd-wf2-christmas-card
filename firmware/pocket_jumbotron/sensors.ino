@@ -371,6 +371,9 @@ void gestureService() {
     return;
   }
   if (motionSideways) return;                        // tall clock: left / right do nothing yet
+  if (inWeather && (face == FACE_RIGHT || face == FACE_LEFT)) {   // weather: step its screens (Hog)
+    wxNav = face == FACE_RIGHT ? 1 : -1; sndAck(face == FACE_RIGHT ? 9 : 10); buttonAction = BTN_NEXT; return;
+  }
   if (face == FACE_RIGHT) { sndAck(9); buttonAction = BTN_NEXT; }
   if (face == FACE_LEFT) { sndAck(10); goBack = true; buttonAction = BTN_NEXT; }
 }
