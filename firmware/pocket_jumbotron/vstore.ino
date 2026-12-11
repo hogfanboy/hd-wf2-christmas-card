@@ -1,10 +1,10 @@
-// Video store (Waveshare only): a raw flash partition "video" that holds the .pjv videos.
+// Video store (HAS_VSTORE boards: Waveshare): a raw flash partition "video" that holds the .pjv videos.
 // LittleFS erases 4 KB at a time (about 40 ms each), which capped uploads near 110 KB/s. Here a video is written as
 // one run of 64 KB blocks, erased 64 KB at a time (the flash chip's fast erase), with no filesystem overhead.
 // Layout: first 64 KB block = directory (magic "VST1", count, entries, crc32; only its first 4 KB sector is used),
 // then the videos, each starting on a 64 KB boundary. A video is listed only after it has been written completely,
 // so a power cut mid-upload leaves nothing half-listed. Free space is found first-fit between the listed videos.
-#ifdef BOARD_WAVESHARE
+#if HAS_VSTORE
 #define VS_BLOCK 65536u
 #define VS_MAX 24
 struct VsEntry { char name[40]; uint32_t off, size; };      // 48 bytes; off is from the partition start
@@ -95,8 +95,17 @@ static size_t vsRead(int idx, uint32_t pos, void *dst, size_t len) {
   if (pos + len > vsDir[idx].size) len = vsDir[idx].size - pos;
   return esp_partition_read(vsPart, vsDir[idx].off + pos, dst, len) == ESP_OK ? len : 0;
 }
-#endif
-#ifdef BOARD_WAVESHARE
 static bool vsReady() { return vsPart != nullptr; }
 static uint32_t vsSizeAt(int idx) { return idx >= 0 && idx < vsN ? vsDir[idx].size : 0; }
+#else
+// No video partition: the store is always empty, so the readers need no board checks.
+static const int vsN = 0;
+static const uint32_t vsEraseMs = 0;
+static bool vsBegin() { return false; }
+static bool vsReady() { return false; }
+static int vsFind(const String &) { return -1; }
+static size_t vsRead(int, uint32_t, void *, size_t) { return 0; }
+static uint32_t vsSizeAt(int) { return 0; }
+static uint32_t vsTotalBytes() { return 0; }
+static uint32_t vsUsedBytes() { return 0; }
 #endif

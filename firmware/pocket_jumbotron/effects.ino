@@ -505,8 +505,8 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
   }
 }
 
-#ifdef BOARD_WAVESHARE
-// ---------- Snow globe (Waveshare: the IMU shakes it) ----------
+#if HAS_SENSORS
+// ---------- Snow globe (HAS_SENSORS: the motion sensor shakes it) ----------
 // The scene (night sky, moon, cottage, snowman, pines, glass dome, wooden base) is painted once into a 24 KB picture;
 // each frame copies it and moves ~200 flakes on top. A shake (sensors.ino imuAgit) lifts the resting flakes and
 // stirs them; they drift down, pile up on the snow and settle after ~8 s. A JS copy of this is web/app/2-snowglobe.js.
@@ -708,7 +708,7 @@ static void playSnowGlobe(const ShowItem &it) {
 
 // ---------- Effect on its own ----------
 static void playFx(const ShowItem &it) {
-#ifdef BOARD_WAVESHARE
+#if HAS_SENSORS
   if (it.effect == FX_SNOWGLOBE) { playSnowGlobe(it); return; }
 #endif
   effectInit(it); FxGuard fxg;

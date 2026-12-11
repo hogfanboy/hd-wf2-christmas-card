@@ -10,13 +10,13 @@
 // Both panel headers (1.1.2): the colour data also goes out on 75EX2, so a panel works on either header (a card
 // whose 75EX1 is damaged still works). 75EX2's colour pins: R1/G1/B1 = GPIO 4/8/12, R2/G2/B2 = 5/9/13 (verified
 // on card 1, 2026-11-28); A-E, CLK, LAT and OE are shared with 75EX1 on the board.
-// Waveshare: those GPIOs are its address B/E, colour and I2S lines, so no mirroring there (it scrambled the rows).
-#ifdef BOARD_WAVESHARE
-#define X2_N 0
-static const uint8_t X2_DATA[1] = {0};
-#else
+// Waveshare (HAS_75EX2 0): those GPIOs are its address B/E, colour and I2S lines, so no mirroring (it scrambled the rows).
+#if HAS_75EX2
 #define X2_N 6
 static const uint8_t X2_DATA[6] = {4, 8, 12, 5, 9, 13};
+#else
+#define X2_N 0
+static const uint8_t X2_DATA[1] = {0};
 #endif
 static void panelMirrorX2() {
   const uint8_t x1[6] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2};
@@ -28,12 +28,12 @@ static void panelMirrorX2() {
   }
 }
 static void panelRegWrite(const bool reg[16], int latClocks) {
-#ifdef BOARD_WAVESHARE
-  const uint8_t steal[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2, PINS.clk, PINS.lat, PINS.oe};
-  const uint8_t data[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2};
-#else
+#if HAS_75EX2
   const uint8_t steal[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2, PINS.clk, PINS.lat, PINS.oe, 4, 8, 12, 5, 9, 13};
   const uint8_t data[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2, 4, 8, 12, 5, 9, 13};
+#else
+  const uint8_t steal[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2, PINS.clk, PINS.lat, PINS.oe};
+  const uint8_t data[] = {PINS.r1, PINS.g1, PINS.b1, PINS.r2, PINS.g2, PINS.b2};
 #endif
   uint32_t saved[sizeof(steal)];
   gpio_set_level((gpio_num_t)PINS.oe, 1); gpio_set_level((gpio_num_t)PINS.lat, 0); gpio_set_level((gpio_num_t)PINS.clk, 0);

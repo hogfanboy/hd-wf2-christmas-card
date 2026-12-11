@@ -9,7 +9,7 @@ async function build(it) {
     full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name); it.h264 = it.format === 'h264';
     it.blob = it.cardFile; it.frames = frames;
   } else {
-    const rawOk = card.board === 'waveshare';       // raw video plays only on the Waveshare; the WF2 plays H.264 (1x) only
+    const rawOk = card.raw;                          // raw video needs PSRAM (Waveshare); the WF2 plays H.264 (1x) only
     raw = rawOk && (it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq));
     it.h264 = false; it.h264Why = '';
     let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await encodeH264(frames, it.audio, it) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't: raw (Waveshare) or GIF / full color (WF2)
@@ -175,13 +175,13 @@ $('files').addEventListener('change', async (e) => {
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
-  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.board === 'waveshare' || card.h264) && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)),
-    noSound: card.board !== 'waveshare', h264x2: card.board === 'waveshare' };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
+  const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)),
+    noSound: !card.sound, h264x2: card.x2 };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.board === 'waveshare' ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
     if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
@@ -253,7 +253,7 @@ function addDrawn(kind, o = {}) {
   ed.innerHTML = kind === 'fx'
     ? `<label>Effect <select data-k="effect">${fxOptions().replace('<option value="none">None</option>', '')}</select></label>
        <label>Background <input type="color" data-k="bg"></label>
-       ${card.board === 'waveshare' ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
+       ${card.shake ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
     : `
     ${kind === 'text' || kind === 'countdown' ? `<input type="text" maxlength="${kind === 'text' ? 120 : 40}" data-k="text" placeholder="${kind === 'text' ? 'Your message' : 'What for, e.g. Christmas'}">` : ''}
     ${kind === 'countdown' ? `<label>Holiday <select class="hol"><option value="">My own date</option><option value="next">The next holiday (whichever comes next)</option><option value="baby">👶 Baby due date</option>

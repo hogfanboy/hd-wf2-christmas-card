@@ -251,7 +251,7 @@ void playPjm(const ShowItem &it) {
 // "PJV1" (RGB888 frames) or "PJV2" (RGB565 frames, little-endian), u16 width, u16 height, u16 frame delay ms, u16 0,
 // u32 frame count, then raw frames (no compression, so no codec noise). A file up to PJV_PRELOAD bytes is loaded into PSRAM first (smoothest);
 // bigger ones stream from LittleFS one frame at a time.
-#ifdef BOARD_WAVESHARE
+#if HAS_PSRAM
 static const size_t PJV_PRELOAD = 9u * 1024 * 1024;
 // RGB565 little-endian -> RGB888 (PJV2 videos are a third smaller on flash and in transit).
 static void expand565(const uint8_t *s, uint8_t *d, int px) {
@@ -616,7 +616,7 @@ String h264Bench(const String &name, int crcs) {
 // fits on one core. The stream is read from LittleFS one frame at a time (no PSRAM to preload it). While a video plays,
 // the GIF player and the "shown" copy (~48 KB) are lent to the decoder (~43 KB with 1 reference picture, ~68 KB with
 // 3) and allocated again after; if that fails the card restarts quietly, as after radar.
-#ifndef BOARD_WAVESHARE
+#if !HAS_PSRAM
 // Frame ends: offsets in the file where each frame's NALs end (one slice per frame, as the app and make-h264 write it).
 // One pass over the stream in 2 KB pieces. Returns a malloc'd array of count+1 offsets (au[0] = start of the stream).
 uint32_t *h264IndexFile(File &f, uint32_t start, uint32_t len, uint32_t &count, uint32_t &maxAu) {
