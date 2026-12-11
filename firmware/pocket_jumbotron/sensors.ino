@@ -1,6 +1,6 @@
 // HAS_SENSORS boards (Waveshare): sound (ES8311 codec over I2S, amp enable GPIO 11) and motion (QMI8658 IMU), both on I2C 47/48.
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
-// builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (unused), RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
+// builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (HAS_VOICE: voice.ino reads it), RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
 // (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
@@ -12,7 +12,7 @@
 #include <ESP_I2S.h>
 
 static const int PIN_SDA = 47, PIN_SCL = 48;
-static const int PIN_BCLK = 43, PIN_LRC = 38, PIN_DOUT = 21, PIN_MCLK = 12, PIN_AMP = 11;
+static const int PIN_BCLK = 43, PIN_LRC = 38, PIN_DOUT = 21, PIN_DIN = 39, PIN_MCLK = 12, PIN_AMP = 11;
 static const uint32_t SND_RATE = 48000;
 
 volatile uint32_t sensorShakeCount = 0;          // shakes seen since boot
@@ -86,6 +86,53 @@ static bool es8311Init() {
   i2cWrite(A, 0x32, 0xA0);                       // DAC volume (0xBF = 0 dB): a bit under, the speaker is small
   return true;
 }
+
+#if HAS_VOICE
+// ES7210 mic ADC @0x40: two mics on MIC1 / MIC2, I2S slave on our clocks (same bus as the ES8311: 48 kHz, MCLK
+// 12.288 MHz), 16-bit, mic 1 on the left slot, mic 2 on the right, out on GPIO 39. Register sequence = Espressif's
+// esp_codec_dev es7210 driver (open + start, slave mode, MIC1|MIC2, as Waveshare's own BSP for this board uses it);
+// its clock row for 12.288 MHz / 48 kHz (adc_div 1, dll, doubler, osr 0x20, lrck 0x0100) is the same as for 16 kHz.
+static bool es7210Init() {
+  const uint8_t A = 0x40, GAIN = 10;               // 30 dB (3 dB steps)
+  if (i2cRead(A, 0x00) < 0) return false;
+  auto upd = [&](uint8_t reg, uint8_t mask, uint8_t val) {
+    int v = i2cRead(A, reg); return v >= 0 && i2cWrite(A, reg, (uint8_t)((v & ~mask) | (val & mask))); };
+  auto micSelect = [&]() {
+    bool ok = true;
+    for (uint8_t i = 0; i < 4; i++) ok &= upd(0x43 + i, 0x10, 0x00);
+    ok &= i2cWrite(A, 0x4B, 0xFF); ok &= i2cWrite(A, 0x4C, 0xFF);
+    for (uint8_t i = 0; i < 2; i++) {               // MIC1, MIC2
+      ok &= upd(0x01, 0x0B, 0x00); ok &= i2cWrite(A, 0x4B, 0x00);
+      ok &= upd(0x43 + i, 0x10, 0x10); ok &= upd(0x43 + i, 0x0F, GAIN);
+    }
+    ok &= i2cWrite(A, 0x12, 0x00);                  // no TDM
+    return ok;
+  };
+  bool ok = true;
+  ok &= i2cWrite(A, 0x00, 0xFF); ok &= i2cWrite(A, 0x00, 0x41);   // reset
+  ok &= i2cWrite(A, 0x01, 0x3F);                  // clocks off while setting up
+  ok &= i2cWrite(A, 0x09, 0x30); ok &= i2cWrite(A, 0x0A, 0x30);   // state / power-on cycles
+  ok &= i2cWrite(A, 0x23, 0x2A); ok &= i2cWrite(A, 0x22, 0x0A);   // high-pass filters
+  ok &= i2cWrite(A, 0x20, 0x0A); ok &= i2cWrite(A, 0x21, 0x2A);
+  ok &= upd(0x08, 0x01, 0x00);                    // slave
+  ok &= i2cWrite(A, 0x40, 0x43);                  // analog: VDDA 3.3 V
+  ok &= i2cWrite(A, 0x41, 0x70); ok &= i2cWrite(A, 0x42, 0x70);   // mic bias 2.87 V
+  ok &= i2cWrite(A, 0x07, 0x20);                  // oversampling
+  ok &= i2cWrite(A, 0x02, 0xC1);                  // adc_div 1, doubler, dll
+  ok &= i2cWrite(A, 0x04, 0x01); ok &= i2cWrite(A, 0x05, 0x00);   // LRCK divider 256
+  ok &= micSelect();
+  ok &= upd(0x11, 0xE3, 0x60);                    // 16-bit, normal I2S
+  int clk = i2cRead(A, 0x01);                     // start: clocks as the mic select left them
+  ok &= clk >= 0 && i2cWrite(A, 0x01, (uint8_t)clk);
+  ok &= i2cWrite(A, 0x06, 0x00);                  // power up
+  ok &= i2cWrite(A, 0x40, 0x43);
+  for (uint8_t i = 0; i < 4; i++) ok &= i2cWrite(A, 0x47 + i, 0x08);
+  ok &= micSelect();
+  ok &= i2cWrite(A, 0x40, 0x43);
+  ok &= i2cWrite(A, 0x00, 0x71); ok &= i2cWrite(A, 0x00, 0x41);   // release reset
+  return ok;
+}
+#endif
 
 // One note with a short fade in and out, written as 16-bit stereo frames.
 static void sndNote(float hz, int ms, float vol) {
@@ -386,10 +433,13 @@ void sensorsBegin() {
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   imuOk = imuInit();
   Serial.printf("IMU QMI8658: %s\n", imuOk ? (imuAddr == 0x6B ? "ok at 0x6B" : "ok at 0x6A") : "not found");
-  i2s.setPins(PIN_BCLK, PIN_LRC, PIN_DOUT, -1, PIN_MCLK);
+  i2s.setPins(PIN_BCLK, PIN_LRC, PIN_DOUT, HAS_VOICE ? PIN_DIN : -1, PIN_MCLK);   // voice: mics in on the same bus
   bool codec = es8311Init();
   soundOk = codec && i2s.begin(I2S_MODE_STD, SND_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   Serial.printf("Sound ES8311: %s\n", soundOk ? "ok" : (codec ? "I2S failed" : "codec not found"));
+#if HAS_VOICE
+  if (soundOk) { micOk = es7210Init(); Serial.printf("Mics ES7210: %s\n", micOk ? "ok" : "not found"); }
+#endif
   if (soundOk) xTaskCreate(soundTask, "snd", 4096, nullptr, 1, nullptr);
   if (imuOk) xTaskCreate(imuTask, "imu", 4096, nullptr, 2, nullptr);
 }
