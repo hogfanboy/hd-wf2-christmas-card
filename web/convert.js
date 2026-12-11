@@ -85,7 +85,9 @@ async function decodeVideo(file, it = {}) {
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 10;
     it.vDur = dur;
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
-    const len = Math.max(0.2, Math.min(it.vLen || 10, VIDEO_MAX_S, dur - start));
+    const len = Math.max(0.2, Math.min(it.vLen || 10, it.longOk ? dur : VIDEO_MAX_S, dur - start));
+    it.longBlob = null;
+    if (it.hq && it.longOk && len > HQ_MAX_S) return await decodeVideoLong(v, file, it, start, len);   // long: streamed PJV4, played through once
     if (it.hq) {
       const t0 = performance.now();
       const frames = await decodeVideoHq(v, it, start, len, once);
@@ -166,18 +168,15 @@ async function recordClipAudio(ac, v, start, len, it) {
 // Returns 128x64 canvases, already fitted. Same math as tools/make-video.mjs.
 const toLin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 const fromLinTab = new Uint8Array(4096).map((_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
-async function decodeVideoHq(v, it, start, len, once) {
-  const vr = v.videoWidth / v.videoHeight;
-  if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
-  const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
-  const IW = W * SS, IH = H * SS, k = (it.fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
+// The frame the <video> shows now, as a 128x64 ImageData (drawn 4x, averaged in linear light, sharpened a touch).
+function hqGrabber(v, fit) {
+  const IW = W * SS, IH = H * SS, k = (fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
   const dw = v.videoWidth * k, dh = v.videoHeight * k;
   const big = document.createElement('canvas'); big.width = IW; big.height = IH;
   const bg = big.getContext('2d', { willReadFrequently: true });
   bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = 'high';
-  const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3), out = [], prev = new Uint8ClampedArray(W * H * 4);
-  for (let i = 0; i < n; i++) {
-    const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
+  const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3);
+  return () => {
     bg.fillStyle = '#000'; bg.fillRect(0, 0, IW, IH); bg.drawImage(v, (IW - dw) / 2, (IH - dh) / 2, dw, dh);
     const d = bg.getImageData(0, 0, IW, IH).data;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -198,6 +197,17 @@ async function decodeVideoHq(v, it, start, len, once) {
       for (let c = 0; c < 3; c++) { const v2 = lin[q + c] + HQ_SHARP * (lin[q + c] - blur[q + c]); p[o + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))]; }
       p[o + 3] = 255;
     }
+    return img;
+  };
+}
+async function decodeVideoHq(v, it, start, len, once) {
+  const vr = v.videoWidth / v.videoHeight;
+  if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
+  const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
+  const grab = hqGrabber(v, it.fit), out = [], prev = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < n; i++) {
+    const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
+    const img = grab(), p = img.data;
     // Steady background: video noise (VHS, grain, compression) moves every pixel several levels each frame, which on
     // LEDs is a shimmer. A pixel that moved by no more than STAB on every channel keeps last frame's value; up to
     // 3x STAB it blends in gradually; bigger changes (real motion) pass straight through.
@@ -219,6 +229,117 @@ async function decodeVideoHq(v, it, start, len, once) {
     if (it.metaEl && i % 5 === 0) it.metaEl.textContent = `Reading the video… ${Math.round(i * 100 / n)}%`;
   }
   return out;
+}
+// Long video (Waveshare with a card that streams PJV4, over HQ_MAX_S): the clip plays through ONCE, muted to the
+// speakers, and each picture is taken as it is shown (requestVideoFrameCallback), shrunk and H.264-encoded on the
+// spot, so a whole film never sits in memory. The sound is recorded during the same pass and added at the end.
+// Takes as long as the clip; the page must stay open and on screen (browsers stop drawing video in hidden tabs).
+// Sets it.longBlob (the .pjv) and returns the first 10 s of pictures for the preview.
+async function decodeVideoLong(v, file, it, start, len) {
+  const e = await loadH264();
+  if (!e) throw new Error('couldn’t load the video encoder');
+  if (!('requestVideoFrameCallback' in v)) throw new Error('this browser can’t read long videos (try Chrome)');
+  if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
+  const grab = hqGrabber(v, it.fit), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
+  const wr = new Pjv4Writer(e, { x2: H264_X2, qp: H264_QP, pack: parts => new Blob(parts) });
+  const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  // Sound: the element plays into a recorder only (nothing comes out of the speakers).
+  let ac = null, rec = null, recT = 0, chunks = [], why = '';
+  try {
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const node = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
+    dest.channelCount = 1; node.connect(dest);
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+    if (!window.MediaRecorder) throw new Error('no recorder');
+    rec = new MediaRecorder(dest.stream, mime ? { mimeType: mime, audioBitsPerSecond: 96000 } : {});
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    if (ac.state === 'suspended') await ac.resume();
+  } catch (err) { why = (err && (err.name || err.message)) || 'error'; rec = null; }
+  const sk = new Promise(r => v.addEventListener('seeked', r, { once: true })); v.currentTime = start; await sk;
+  v.muted = !rec; v.volume = 1;
+  let last = null, used = false, tick = 0, dups = 0, lastMt = -1, dt = 1 /* source frame time: learnt as it plays */, firstAt = 0, t0 = performance.now(), shownAt = 0;
+  const emit = () => {
+    if (used) dups++; used = true;
+    wr.add(last.data);
+    if (tick < PREV) { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(last, 0, 0); preview.push({ canvas: c, delay: 1000 / FPS }); }
+    tick++;
+  };
+  await new Promise((done, fail) => {
+    let over = false;
+    const finish = () => { if (over) return; over = true; try { while (last && tick < n) emit(); } catch (err) { fail(err); return; } done(); };
+    const cb = (now, md) => {
+      if (over) return;
+      try {
+        const t = md.mediaTime - start;
+        if (lastMt >= 0 && md.mediaTime > lastMt) dt = Math.min(dt, md.mediaTime - lastMt) || dt;
+        lastMt = md.mediaTime;
+        if (!firstAt) firstAt = md.expectedDisplayTime - (md.mediaTime - start) * 1000;   // when media time "start" was (would be) on screen
+        while (last && tick < n && tick / FPS < t - 0.001) emit();   // ticks before this picture use the one before it
+        if (tick >= n || t >= len) { finish(); return; }
+        if (!last || tick / FPS < t + dt * 0.999) { last = grab(); used = false; }   // only pictures a tick will use are shrunk
+        if (performance.now() - shownAt > 1000) {
+          shownAt = performance.now();
+          if (it.metaEl) it.metaEl.textContent = `Reading the video… ${mmss(t)} of ${mmss(len)}. It plays through once: keep this page open and on screen.`;
+        }
+        v.requestVideoFrameCallback(cb);
+      } catch (err) { over = true; fail(err); }
+    };
+    v.requestVideoFrameCallback(cb);
+    v.addEventListener('ended', finish, { once: true });
+    if (rec) { rec.start(1000); recT = performance.now(); }
+    v.play().catch(fail);
+  }).finally(() => { v.pause(); });
+  // Sound: decode what was recorded, at the board's 24 kHz.
+  it.audio = null; it.audioWhy = '';
+  let audio = null;
+  if (rec) {
+    const stopped = new Promise(r => { rec.onstop = r; }); rec.stop(); await stopped;
+    const latency = ((ac.outputLatency || 0) + (ac.baseLatency || 0)) * 1000;
+    try { ac.close(); } catch (err) {}
+    let dc = null;
+    try {
+      try { dc = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: PJV4_RATE }); } catch (err) { dc = new (window.AudioContext || window.webkitAudioContext)(); }
+      const buf = await new Promise(async (ok, bad) => { try { const pr = dc.decodeAudioData(await new Blob(chunks).arrayBuffer(), ok, bad); if (pr && pr.catch) pr.catch(bad); } catch (err) { bad(err); } });
+      const k = buf.sampleRate / PJV4_RATE, ch = [...Array(buf.numberOfChannels)].map((_, i) => buf.getChannelData(i));
+      const skip = Math.max(0, (firstAt - recT - latency) / 1000 * buf.sampleRate);   // recording started a moment before the picture
+      const raw = (i) => { const x = skip + i * k, a = Math.floor(x), f = x - a; let s = 0; for (const c of ch) s += (c[a] || 0) * (1 - f) + (c[a + 1] || 0) * f; return s / ch.length; };
+      const nS = Math.max(0, Math.min(Math.round(tick * PJV4_RATE / FPS), Math.floor((buf.length - skip) / k)));
+      let peak = 0; for (let i = 0; i < nS; i += 7) { const a = Math.abs(raw(i)); if (a > peak) peak = a; }
+      if (peak < 0.003) it.audioWhy = 'sound track is silent here';
+      else { const g = Math.min(4, 0.9 / peak) * 32767; audio = { n: nS, at: i => Math.max(-32767, Math.min(32767, Math.round(raw(i) * g))) }; it.audio = true; }
+      console.log(`Long video sound: ${(nS / PJV4_RATE).toFixed(1)} s, started ${(skip / buf.sampleRate * 1000).toFixed(0)} ms into the recording`);
+    } catch (err) { it.audioWhy = 'browser could not read the sound (' + ((err && (err.name || err.message)) || 'error') + ')'; }
+    finally { if (dc) try { dc.close(); } catch (err) {} }
+  } else if (why) it.audioWhy = 'browser could not record the sound (' + why + ')';
+  else if (ac) try { ac.close(); } catch (err) {}
+  if (it.metaEl) it.metaEl.textContent = 'Putting the video together…';
+  await new Promise(r => setTimeout(r));
+  it.longBlob = new Blob(wr.finish(audio), { type: 'application/octet-stream' });
+  it.longSecs = tick / FPS; it.longFrames = tick;
+  const secs = (performance.now() - t0) / 1000;
+  console.log(`Long video: ${tick} frames (${mmss(tick / FPS)}), ${dups} repeated (the page fell behind), ${(it.longBlob.size / 1048576).toFixed(1)} MB, read in ${secs.toFixed(0)} s`);
+  it.longDups = dups;
+  return preview;
+}
+// Short clips for a board that plays PJV4: the same file as a long one (sound 4x smaller than PCM).
+async function encodePjv4(frames, audio, it = {}) {
+  if (!('WebAssembly' in window)) { it.h264Why = 'this browser can’t run the video encoder'; return null; }
+  const e = await loadH264();
+  if (!e) { it.h264Why = 'couldn’t load the video encoder'; return null; }
+  const t0 = performance.now();
+  let wr;
+  try {
+    wr = new Pjv4Writer(e, { x2: H264_X2, qp: H264_QP, pack: parts => new Blob(parts) });
+    // PJV4 runs at exactly 24 fps; a short clip is read at 24 fps too (fewer only past 20 s, which goes the long way).
+    const step = Math.max(1, Math.round(frames[0].delay * PJV4_FPS / 1000));
+    for (let i = 0; i < frames.length; i++) {
+      for (let r = 0; r < step; r++) wr.add(frames[i].img.data);
+      if (i % 24 === 23) { if (it.metaEl) it.metaEl.textContent = `Making the smaller video… ${Math.round(i * 100 / frames.length)}%`; await new Promise(r => setTimeout(r)); }
+    }
+  } catch (err) { it.h264Why = err.message; return null; }
+  const parts = wr.finish(audio && audio.length ? { n: Math.min(audio.length, Math.round(wr.frames * PJV4_RATE / PJV4_FPS)), at: i => audio[i] } : null);
+  it.h264Ms = Math.round(performance.now() - t0);
+  return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 // Animated WEBP without ImageDecoder: each ANMF frame is wrapped as its own still WEBP, decoded by the
 // browser, then composited (blend + dispose) onto a canvas the size of the animation.
@@ -289,6 +410,11 @@ function decodeGif(buf) {
 }
 async function decodePjv(buf) {           // raw video (Waveshare, RGB888 "PJV1" or RGB565 "PJV2"): frames for the preview, no re-encoding
   if (buf[3] === 0x33) return decodePjv3(buf);
+  if (buf[3] === 0x34) {                                // long H.264 video: the page only has its start, show the still
+    const inf = pjv4Info(buf), c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').putImageData(new ImageData(inf.still, W, H), 0, 0);
+    return [{ canvas: c, delay: STILL_MS, pjv4: inf }];
+  }
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), c565 = buf[3] === 0x32, bpp = c565 ? 2 : 3;
   const w = dv.getUint16(4, true), h = dv.getUint16(6, true), delay = dv.getUint16(8, true), n = dv.getUint32(12, true), out = [];
   for (let i = 0; i < n && 16 + (i + 1) * w * h * bpp <= buf.length; i++) {

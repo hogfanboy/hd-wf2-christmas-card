@@ -589,7 +589,8 @@ struct Pjv4Dec {
   int16_t *pcm; uint32_t pcmCap; uint32_t errs, noPic, decMax, readMax, chunk; uint64_t decSum;
 };
 // Reads chunk header + data (core 0). Sound goes straight into the sound ring (waits for room).
-static bool pjv4Load(Pjv4Dec &D, Pjv4Chunk &c) {
+static bool pjv4Load(void *dp, void *cp) {              // (void *: Arduino's generated prototypes sit above these types)
+  Pjv4Dec &D = *(Pjv4Dec *)dp; Pjv4Chunk &c = *(Pjv4Chunk *)cp;
   if (D.chunk >= D.chunks) { D.chunk = 0; pjvSeek(D.first); }       // loop: back to chunk 1
   uint8_t ch[16];
   if (pjvRead(ch, 16) != 16) return false;
@@ -617,7 +618,7 @@ static void pjv4Task(void *arg) {
   u32 picW = 0, picH = 0;
   // The next chunk is always loaded (and its sound queued) before the current one is decoded: the sound stays a
   // whole chunk ahead of the pictures.
-  bool ok = pjv4Load(D, cur) && pjv4Load(D, next);     // a one-chunk clip simply loads chunk 1 again as "next"
+  bool ok = pjv4Load(&D, &cur) && pjv4Load(&D, &next);     // a one-chunk clip simply loads chunk 1 again as "next"
   if (!ok) D.failed = true;
   while (ok && !D.stop) {
     for (uint32_t k = 0; k < cur.nau && !D.stop; k++) {
@@ -639,7 +640,7 @@ static void pjv4Task(void *arg) {
     if (!next.nau) break;                                // the next chunk couldn't be read
     Pjv4Chunk t = cur; cur = next; next = t;
     int64_t t0 = esp_timer_get_time();
-    if (!pjv4Load(D, next)) { D.failed = true; next.nau = 0; }
+    if (!pjv4Load(&D, &next)) { D.failed = true; next.nau = 0; }
     uint32_t rd = esp_timer_get_time() - t0; if (rd > D.readMax) D.readMax = rd;
   }
   free(cur.buf); free(cur.au); free(next.buf); free(next.au);

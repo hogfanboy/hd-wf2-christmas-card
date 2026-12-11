@@ -8,11 +8,15 @@ async function build(it) {
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
     full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name); it.h264 = it.format === 'h264';
     it.blob = it.cardFile; it.frames = frames;
+  } else if (it.longBlob) {             // a long video: already made while it was read (always the smaller video)
+    raw = true; it.h264 = true; it.h264Why = ''; it.format = 'h264';
+    it.blob = it.longBlob; it.frames = frames;
   } else {
     raw = it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
     it.h264 = false; it.h264Why = '';
-    let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await encodeH264(frames, it.audio, it) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't, send raw
+    const small = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264);
+    let r = small ? await (card.pjv4 ? encodePjv4(frames, it.audio, it) : encodeH264(frames, it.audio, it)) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't, send raw
     if (r) it.h264 = true;
     else r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
@@ -20,7 +24,9 @@ async function build(it) {
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
   const snd = it.audio && !it.cardFile ? ' + sound' : it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '';
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
+  const long = it.longBlob && !it.cardFile ? it.longSecs : it.pjv4 ? it.pjv4.frames * it.pjv4.frameUs / 1e6 : 0;
+  const what = long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`;
+  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 
@@ -175,24 +181,28 @@ $('files').addEventListener('change', async (e) => {
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
   const it = { kind: 'pic', name: file.name, fit: 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: card.board === 'waveshare' && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) };
+  it.longOk = it.hq && !!card.pjv4 && !!card.h264;        // the board streams long videos from its SD card
+  if (file.fullSize) it.fullSize = file.fullSize;           // only the start of a long video was read back from the screen
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Best video</button>' + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
+  const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
     if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
     await build(it); select(it); }, it));
-  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => prepWork(async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); }, it));
+  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); }, it));
   await prepWork(async () => { try {
     it.src = await decode(file, it);
     if (it.vDur) {                                 // a video: pick which part to show
       it.file = file;
       const vr = document.createElement('div'); vr.className = 'edit';
       vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
-        <label>Length <input class="secs" type="number" min="0.5" max="${VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(10, it.vDur).toFixed(1)}"> s</label>
-        <span class="muted" style="font-size:12px">of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)</span>`;
+        <label>Length <input class="secs" type="number" min="0.5" max="${it.longOk ? Math.ceil(it.vDur) : VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(10, it.vDur).toFixed(1)}"> s</label>
+        <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s the page plays it through once to read it, so it takes as long as the clip: keep this page open and on screen)`
+          : `of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)`}</span>`;
       el.insertBefore(vr, el.querySelector('.foot'));
       vr.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => prepWork(async () => {
         it[inp.dataset.v] = Math.max(0, +inp.value || 0);
@@ -203,8 +213,9 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
     it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
-    if (fromCard) {                                // a .pjv read back from the screen: "PJV3" = H.264 (smaller), else raw
-      const pjv3 = /\.pjv$/i.test(file.name) && new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] === 0x33;
+    if (it.src[0].pjv4) it.pjv4 = it.src[0].pjv4;   // a long video read back: its length for the label
+    if (fromCard) {                                // a .pjv read back from the screen: "PJV3"/"PJV4" = H.264 (smaller), else raw
+      const m = /\.pjv$/i.test(file.name) ? new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] : 0, pjv3 = m === 0x33 || m === 0x34;
       it.format = pjv3 ? 'h264' : /\.pjv$/i.test(file.name) ? 'raw' : /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file;
     }
     await build(it);
@@ -547,9 +558,9 @@ function datesShown(it, t) {
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
   const isVid = (i) => card.vtotal && card.sd !== 'ok' && i.ext === 'pjv';   // Waveshare without an SD card: videos have their own store; with one they go to the SD card
-  const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil(i.blob.size / 65536) * 65536, 0);
+  const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil((i.fullSize || i.blob.size) / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
-  const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + i.blob.size + 4096, 0) + vneed;
+  const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + (i.fullSize || i.blob.size) + 4096, 0) + vneed;
   const cap = Math.max(1, card.total - 64 * 1024);
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
