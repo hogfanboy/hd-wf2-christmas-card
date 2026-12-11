@@ -95,6 +95,13 @@ async function decodeVideo(file, it = {}) {
     }
     if (it.hq) {
       const t0 = performance.now();
+      try {                                        // first choice: the background reader (ffmpeg.wasm): exact frames and sound, no seeking
+        const r = await ffRun(v, file, it, start, Math.min(len, HQ_MAX_S), 'frames');
+        it.readMs = Math.round(performance.now() - t0);
+        it.audioWhy = ''; it.audio = it.noSound ? null : r.pcm;
+        if (!it.noSound && !r.pcm) it.audioWhy = 'no sound track';
+        return r.frames;
+      } catch (err) { console.warn('ffmpeg reading failed, seeking instead', err); }
       const frames = await decodeVideoHq(v, it, start, len, once);
       it.readMs = Math.round(performance.now() - t0);   // H.264 test: how long reading + shrinking the frames took
       it.audioWhy = ''; it.audio = it.noSound ? null : await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
@@ -254,7 +261,7 @@ async function longRate(v, start) {
 const FF_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/', FF_SEG = 20;
 const FF_WORKER = `
 onmessage = async (e) => {
-  const { file, start, len, fit, x2, qp, sharp, enc, base, seg } = e.data;
+  const { file, start, len, fit, x2, qp, sharp, enc, base, seg, mode } = e.data;   // mode 'frames': send the 128x64 frames + sound back (short clips) instead of a PJV4
   try {
     importScripts(base + 'ffmpeg-core.js');
     const core = await createFFmpegCore({ mainScriptUrlOrBlob: base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: base + 'ffmpeg-core.wasm', workerURL: '' })) });
@@ -267,9 +274,13 @@ onmessage = async (e) => {
       const a = core.FS.readFile('/a.raw'); core.FS.unlink('/a.raw');
       const pcm = new Int16Array(a.buffer, a.byteOffset, a.length >> 1);
       let peak = 0; for (let i = 0; i < pcm.length; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
-      if (peak > 100) { const g = Math.min(4, 0.9 * 32767 / peak); audio = { n: Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)), at: (i) => Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g))) }; }
+      if (peak > 100 && mode === 'frames') {
+        const g = Math.min(4, 0.9 * 32767 / peak), out = new Int16Array(Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)));
+        for (let i = 0; i < out.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g)));
+        audio = out;
+      } else if (peak > 100) { const g = Math.min(4, 0.9 * 32767 / peak); audio = { n: Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)), at: (i) => Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g))) }; }
     } catch (err) {}
-    const wr = new Pjv4Writer(new WebAssembly.Instance(new WebAssembly.Module(enc)).exports, { x2, qp, pack: (parts) => new Blob(parts) });
+    const wr = mode === 'frames' ? { frames: 0, out: [], add(f) { this.out.push(f); this.frames++; } } : new Pjv4Writer(new WebAssembly.Instance(new WebAssembly.Module(enc)).exports, { x2, qp, pack: (parts) => new Blob(parts) });
     const vf = 'fps=' + FPS + ',' + (fit === 'fill' ? 'scale=256:128:force_original_aspect_ratio=increase:flags=area,crop=256:128'
       : 'scale=256:128:force_original_aspect_ratio=decrease:flags=area,pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
     const FB = 256 * 128 * 4; let last = null, t0 = Date.now();
@@ -281,11 +292,12 @@ onmessage = async (e) => {
       if (!got && !last) throw new Error('ffmpeg could not read the pictures');
       for (let k = 0; k < want; k++, f++) {
         if (k < got) last = hq2x(v.subarray(k * FB, (k + 1) * FB), sharp);
-        wr.add(last);
-        if (f < 10 * FPS) postMessage({ preview: last.slice(0) });
+        wr.add(mode === 'frames' ? last.slice(0) : last);
+        if (f < 10 * FPS && mode !== 'frames') postMessage({ preview: last.slice(0) });
       }
       postMessage({ done: f, of: n, ms: Date.now() - t0 });
     }
+    if (mode === 'frames') { postMessage({ frames: wr.out, pcm: audio }); return; }
     postMessage({ stage: 'join' });
     const parts = wr.finish(audio);
     postMessage({ blob: new Blob(parts, { type: 'application/octet-stream' }), frames: wr.frames, sound: !!audio });
@@ -299,6 +311,13 @@ function pjv4Source() {                               // the PJV4 part of this f
   return null;
 }
 async function decodeVideoFF(v, file, it, start, len) {
+  const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
+  it.longBlob = res.blob; it.longFrames = res.frames; it.longSecs = res.frames / PJV4_FPS; it.longMissed = 0; it.longDups = 0;
+  it.audio = res.sound ? true : null; it.audioWhy = res.sound ? '' : 'no sound track';
+  console.log(`Long video (ffmpeg): ${res.frames} frames, ${(res.blob.size / 1048576).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+  return res.preview;
+}
+async function ffRun(v, file, it, start, len, mode) {
   if (!window.Worker || !window.WebAssembly) throw new Error('no workers');
   const lib = pjv4Source(); if (!lib) throw new Error('page code not found');
   if (!(await loadH264()) || !pjh264Bytes) throw new Error('couldn’t load the video encoder');
@@ -319,13 +338,12 @@ async function decodeVideoFF(v, file, it, start, len) {
           it.metaEl.textContent = `Reading the video… ${mmss(m.done / PJV4_FPS)} of ${mmss(m.of / PJV4_FPS)} (about ${Math.max(1, Math.round(left / 60))} min left; you can use other windows)`;
         }
         else if (m.blob) ok(m);
+        else if (m.frames) ok({ pcm: m.pcm || null, frames: m.frames.map(px => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(px, W, H), 0, 0); return { canvas: c, delay: Math.round(1000 / PJV4_FPS) }; }) });
       };
-      wk.postMessage({ file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG });
+      wk.postMessage({ file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode });
     });
-    it.longBlob = res.blob; it.longFrames = res.frames; it.longSecs = res.frames / PJV4_FPS; it.longMissed = 0; it.longDups = 0;
-    it.audio = res.sound ? true : null; it.audioWhy = res.sound ? '' : 'no sound track';
-    console.log(`Long video (ffmpeg): ${res.frames} frames, ${(res.blob.size / 1048576).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
-    return preview;
+    res.preview = preview;
+    return res;
   } finally { wk.terminate(); URL.revokeObjectURL(url); }
 }
 // Long video (Waveshare with a card that streams PJV4, over HQ_MAX_S): the clip plays through ONCE, muted to the
