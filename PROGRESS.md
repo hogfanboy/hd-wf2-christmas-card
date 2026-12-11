@@ -24,5 +24,5 @@
 - No sports scores. Test uploads with curl: `-H "Content-Type: text/plain"` for /api/show, then POST /api/play.
 
 ## Next
-1. Clean-up pass (2026-12-11): removed old bring-up probes and unused tools; optional: faster WF2 Sends via `/api/put` (measure on card 2 first).
+1. Clean-up pass (2026-12-11, PR 33): removed old probes/tools; WiFi modem sleep off on every board = WF2 Sends 64 -> 88 KB/s (card 2, `tools/upload-speed.mjs`). Raw `/api/put` on WF2 tested: no faster (flash writes ~6.5 of 6.7 s), more RAM: not used.
 2. Open asks: judge new effects (`tools/effects-probe.ps1`), fonts/icons, QR distance; tester 2 install report; Hog times a 25-min movie on the Waveshare.
