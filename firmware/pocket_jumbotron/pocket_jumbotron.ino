@@ -57,7 +57,7 @@ static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LO
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.7-beta1";
+static const char *FW_VERSION = "1.1.7";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
 static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
