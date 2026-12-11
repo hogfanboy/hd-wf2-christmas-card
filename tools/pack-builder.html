@@ -65,6 +65,18 @@
   .fresh .d { color:var(--violet); font-size:12px; }
   .tile input.dates { padding:3px 7px; font-size:12px; width:130px; }
   .tag.new { background:#123a26; color:var(--green); }
+  /* Clip cutter: a long video -> short clips (phone first: big buttons, the video's own controls) */
+  .cutter { margin-top:14px; border-color:var(--cyan); }
+  .cutter video { width:100%; max-height:50vh; background:#000; border-radius:10px; display:block; margin-top:8px; }
+  .cutter .big { font-size:16px; padding:12px 16px; }
+  .cutter .nudge { gap:6px; flex-wrap:nowrap; } .cutter .nudge button { padding:9px 10px; }
+  .cutter .at { font:700 16px ui-monospace,monospace; color:var(--gold); min-width:84px; text-align:center; }
+  .clips { display:grid; gap:8px; margin-top:12px; }
+  .clip { display:flex; gap:10px; align-items:center; background:var(--bg3); border:1px solid var(--line); border-radius:10px; padding:6px; flex-wrap:wrap; }
+  .clip canvas { width:96px; height:54px; border-radius:6px; background:#000; flex:none; }
+  .clip .t { flex:1; min-width:140px; font-size:14px; } .clip .t b { color:var(--gold); }
+  .clip button { padding:6px 10px; font-size:13px; } .clip select { width:auto; padding:5px 6px; }
+  .clip.made { border-color:var(--green); } .clip.bad { border-color:var(--red); }
   label.chk { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); }
 </style>
 </head>
@@ -130,8 +142,23 @@
         <div class="row" style="margin-top:10px"><button class="secondary" id="saveMeta">Save details</button><span class="status" id="metaStatus" style="margin:0"></span></div>
         <div class="muted" id="loose" hidden style="margin-top:6px">Loose pictures in the repo root become the "New pictures" pack (no details to set). They are also on every new card.</div>
 
-        <div class="drop" id="drop">Drop pictures here, or click to choose (GIF, PNG, JPG, WEBP; animated is fine)
-          <input type="file" id="files" accept=".gif,.png,.jpg,.jpeg,.webp" multiple hidden></div>
+        <div class="drop" id="drop">Drop pictures or a video here, or tap to choose (GIF, PNG, JPG, WEBP, animated is fine; videos: MP4, MOV, WEBM, any length: you pick short clips from it)
+          <input type="file" id="files" accept=".gif,.png,.jpg,.jpeg,.webp,video/*,.mp4,.mov,.m4v,.webm" multiple hidden></div>
+        <div class="box cutter" id="cutter" hidden>
+          <div class="top"><h2 style="margin:0">✂️ Clips from <span id="cutName"></span></h2><span class="muted" id="cutLen"></span></div>
+          <div class="muted">Play or drag to a moment you like, then tap <b>Add a clip</b>. Each clip is up to 20 seconds and becomes one video in this pack (phones make it the screen's own video, with sound on boards that have a speaker).</div>
+          <video id="cutVid" controls playsinline preload="metadata"></video>
+          <div class="row nudge" style="margin-top:8px;justify-content:center">
+            <button class="secondary" data-jump="-10">−10 s</button><button class="secondary" data-jump="-1">−1 s</button>
+            <span class="at" id="cutAt">0:00</span>
+            <button class="secondary" data-jump="1">+1 s</button><button class="secondary" data-jump="10">+10 s</button></div>
+          <div class="row" style="margin-top:8px;justify-content:center"><span class="muted">Clip length</span>
+            <button class="chip" data-len="5">5 s</button><button class="chip" data-len="10">10 s</button><button class="chip" data-len="15">15 s</button><button class="chip" data-len="20">20 s</button></div>
+          <div class="row" style="margin-top:10px;justify-content:center"><button class="primary big" id="cutAdd">＋ Add a clip from here</button></div>
+          <div class="clips" id="cutList"></div>
+          <div class="row" style="margin-top:12px"><button class="primary big" id="cutGo" disabled>Make the clips</button><button class="secondary" id="cutCancel">Close</button></div>
+          <div class="status" id="cutStatus"></div>
+        </div>
         <div style="margin-top:12px">
           <div class="row" style="justify-content:space-between"><span class="muted" id="total"></span><span class="muted">Drag pictures to change the play order.</span></div>
           <div class="bar" id="bar"><i></i></div>
@@ -155,6 +182,9 @@ const enc = encodeURIComponent;
 const SCREEN = 4.3 * 1048576;                     // a screen's picture space
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.port === '8095';
 const PIC = /\.(gif|png|jpe?g|webp)$/i;
+const VID = /\.mp4$/i, ANYVID = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;   // packs keep MP4 clips; any video the browser plays can be cut
+const ITEM = (n) => PIC.test(n) || VID.test(n);
+const SITE = LOCAL ? '/' : new URL('../', location.href).href;   // the website (the video encoder for previews: app/pjh264.wasm)
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 const byName = (a, b) => collator.compare(a, b);
 let packs = [], cur = null, tiles = [], store = null;
@@ -226,7 +256,7 @@ const localStore = {
 };
 
 // ---- GitHub store: the private repo through the GitHub API ----
-const CONTENT = 'hogfanboy/pocket-jumbotron-content', SITE = 'hogfanboy/hd-wf2-christmas-card', BRANCH = 'main';
+const CONTENT = 'hogfanboy/pocket-jumbotron-content', SITE_REPO = 'hogfanboy/hd-wf2-christmas-card', BRANCH = 'main';
 const WORKFLOW = 'build-and-publish.yml';
 const TOKEN_KEY = 'pj-builder-token';
 function savedToken() { try { return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } }
@@ -256,7 +286,7 @@ function githubStore(token) {
     return blobs.get(v.sha);
   };
   const dirOf = (pack) => pack === '' ? '' : pack + '/';
-  const picsIn = (m, pack) => [...m.keys()].filter(p => p.startsWith(dirOf(pack)) && !p.slice(dirOf(pack).length).includes('/') && PIC.test(p)).map(p => p.slice(dirOf(pack).length)).sort(byName);
+  const picsIn = (m, pack) => [...m.keys()].filter(p => p.startsWith(dirOf(pack)) && !p.slice(dirOf(pack).length).includes('/') && ITEM(p)).map(p => p.slice(dirOf(pack).length)).sort(byName);
   return {
     async check() { await gh(`/repos/${CONTENT}`); },
     async load(fresh) {
@@ -287,7 +317,7 @@ function githubStore(token) {
     },
     async saveMeta(pack, m) { put(pack + '/pack.json', new TextEncoder().encode(metaJson(m))); },
     async upload(pack, file) {
-      let name = safeName(file.name); if (!PIC.test(name)) throw new Error('packs take gif, png, jpg or webp');
+      let name = safeName(file.name); if (!ITEM(name)) throw new Error('packs take gif, png, jpg, webp or mp4');
       const have = view(), first = name;
       for (let i = 2; have.has(dirOf(pack) + name); i++) name = first.replace(/(\.\w+)$/, `-${i}$1`);
       put(dirOf(pack) + name, new Uint8Array(await file.arrayBuffer()));
@@ -331,7 +361,7 @@ function githubStore(token) {
         pend.clear(); base = new Map();
       } else log.push('nothing new to commit');
       let site = false;
-      try { await gh(`/repos/${SITE}/actions/workflows/${WORKFLOW}/dispatches`, { method: 'POST', body: { ref: 'main' } }); site = true; log.push('asked GitHub to rebuild the website'); }
+      try { await gh(`/repos/${SITE_REPO}/actions/workflows/${WORKFLOW}/dispatches`, { method: 'POST', body: { ref: 'main' } }); site = true; log.push('asked GitHub to rebuild the website'); }
       catch (e) { log.push('could not start the website rebuild: ' + e.message); }
       return { ok: true, site, log };
     },
@@ -382,8 +412,8 @@ function parseDates(v) {
   return p(a) + p(b) + '-' + p(c) + p(e);
 }
 const showDates = (d) => /^\d{4}-\d{4}$/.test(d || '') ? `${d.slice(0, 2)}-${d.slice(2, 4)} to ${d.slice(5, 7)}-${d.slice(7, 9)}` : '';
-// Same rules as tools/build-install.mjs: loose pictures, then "install" packs by list order, then play order.
-const onNewCards = (p, name) => !!p.loose || (!!p.meta.install && !p.skipped && ((p.meta.pictures || {})[name] || {}).install !== false);
+// Same rules as tools/build-install.mjs (pictures only, no videos): loose pictures, then "install" packs by list order, then play order.
+const onNewCards = (p, name) => !VID.test(name) && (!!p.loose || (!!p.meta.install && !p.skipped && ((p.meta.pictures || {})[name] || {}).install !== false));
 const measured = new Map();                       // "pack/name/size" -> bytes on a screen, from the previews
 const FIRST_SHOW = 0x420000;                      // the install image's picture space (build-install.mjs)
 const esc = (x) => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -409,7 +439,8 @@ function renderFresh() {
   $('freshBar').classList.toggle('over', bytes > FIRST_SHOW);
 }
 async function convert(t) {
-  const file = new File([await store.file(cur.id, t.name)], t.name);
+  const file = new File([await store.file(cur.id, t.name)], t.name, VID.test(t.name) ? { type: 'video/mp4' } : {});
+  if (VID.test(t.name)) return convertClip(t, file);
   const src = await decode(file, {});
   const set = picSet(t.name), ratio = src[0].canvas.width / src[0].canvas.height;
   const fit = set.fit || (ratio >= 1.6 ? 'fill' : 'fit');
@@ -418,6 +449,17 @@ async function convert(t) {
   const out = full ? await encodePjm(frames) : encodeGif(frames);
   Object.assign(t, { frames: out.shown, fi: -1, next: 0, full, fit, phone: out.blob.size, nf: frames.length });
   measured.set(t.pack + '/' + t.name + '/' + t.size, out.blob.size);
+}
+// A video clip, as a phone makes it for a screen without a speaker (HD-WF2): the "Smaller video" (H.264, 24 a
+// second, read by the same ffmpeg.wasm reader). Boards with more memory make it sharper and add the sound.
+async function convertClip(t, file) {
+  const set = picSet(t.name), it = { hq: true, vLen: 1e6, fit: set.fit || 'auto', noSound: true, h264x2: false };
+  const src = await decode(file, it);
+  const frames = src.map(s => ({ img: scale(s.canvas, it.fit, true), delay: s.delay }));
+  const r = await encodeH264(frames, null, it);
+  Object.assign(t, { frames, fi: -1, next: 0, full: false, video: true, fit: it.fit, phone: r ? r.blob.size : file.size, nf: frames.length,
+    secs: frames.reduce((a, f) => a + f.delay, 0) / 1000 });
+  measured.set(t.pack + '/' + t.name + '/' + t.size, t.phone);
 }
 async function setPic(name, patch) {
   const pictures = { ...(cur.meta.pictures || {}) };
@@ -434,7 +476,8 @@ function renderPacks() {
     b.className = 'pk' + (cur && p.id === cur.id ? ' on' : '') + (p.skipped ? ' skip' : '');
     b.innerHTML = '<b></b><span class="muted"></span>';
     b.querySelector('b').textContent = (p.meta.cards ? '🎁 ' : '') + ((p.loose || (p.meta.install && !p.skipped)) ? '🆕 ' : '') + (p.meta.title || p.folder);
-    b.querySelector('span').textContent = `${p.folder} · ${p.files.length} picture${p.files.length === 1 ? '' : 's'}${p.skipped ? ' · skipped (starts with _)' : ''}`;
+    const nv = p.files.filter(f => VID.test(f.name)).length, np = p.files.length - nv;
+    b.querySelector('span').textContent = `${p.folder} · ${np} picture${np === 1 ? '' : 's'}${nv ? ` · ${nv} clip${nv === 1 ? '' : 's'}` : ''}${p.skipped ? ' · skipped (starts with _)' : ''}`;
     b.onclick = () => openPack(p.id);
     $('packs').appendChild(b);
   }
@@ -477,7 +520,7 @@ function renderTiles() {
     el.innerHTML = `<span class="num">${i + 1}</span><canvas width="${W * S}" height="${H * S}"></canvas><div class="nm"></div><div class="info">Converting…</div>
       <div class="opts" data-set>
         <div class="lrow"><span class="lbl">Shape</span><button class="chip" data-fit="fill" title="Crop to fill the screen">Fill</button><button class="chip" data-fit="fit" title="Whole picture, black bars">Fit</button></div>
-        <div class="lrow"><span class="lbl">Colors</span><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button></div></div>
+        <div class="lrow" data-colors><span class="lbl">Colors</span><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button></div></div>
       <div class="opts" data-new>
         <div class="lrow"><span class="lbl">New cards</span><button class="chip" data-inst="1" title="In the first show of new cards">On</button><button class="chip" data-inst="0" title="Left off new cards; phones can still add it">Off</button></div>
         <div class="lrow"><span class="lbl">Shows</span><input type="text" class="dates" placeholder="every day" title="New cards show it only between these days, every year, e.g. 11-15 to 01-06"></div></div>
@@ -488,7 +531,8 @@ function renderTiles() {
     if (t.frames) { t.next = 0; showInfo(t); }
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => b.dataset.a === 'del' ? del(t) : move(i, i + +b.dataset.a));
     el.querySelector('[data-set]').hidden = !!cur.loose;      // loose pictures have no pack.json to keep settings
-    el.querySelector('[data-new]').hidden = !cur.meta.install || !!cur.loose;
+    el.querySelector('[data-new]').hidden = !cur.meta.install || !!cur.loose || VID.test(t.name);   // new cards get pictures only
+    el.querySelector('[data-colors]').hidden = VID.test(t.name);   // a clip is always video
     el.querySelectorAll('[data-inst]').forEach(b => b.onclick = () => setPic(t.name, { install: b.dataset.inst === '1' ? undefined : false }));
     const dt = el.querySelector('.dates'), own = picSet(t.name).own;
     dt.value = showDates(own.dates); dt.disabled = own.install === false;
@@ -503,13 +547,14 @@ function renderTiles() {
     g.appendChild(el);
   });
   updateTotal();
-  (async () => { for (const t of tiles) if (!t.frames && !t.failed) { try { await convert(t); showInfo(t); } catch (e) { console.warn(e); t.failed = true; t.info.innerHTML = '<span class="err">A phone couldn\'t read this picture</span>'; } updateTotal(); } })();
+  (async () => { for (const t of tiles) if (!t.frames && !t.failed) { try { await convert(t); showInfo(t); } catch (e) { console.warn(e); t.failed = true; t.info.innerHTML = '<span class="err">A phone couldn\'t read this ' + (VID.test(t.name) ? 'video' : 'picture') + '</span>'; } updateTotal(); } })();
 }
 function showInfo(t) {
   const own = picSet(t.name).own;
   t.el.querySelectorAll('[data-inst]').forEach(b => b.classList.toggle('on', (b.dataset.inst === '1') === (own.install !== false)));
   t.el.querySelectorAll('[data-fit]').forEach(b => { b.classList.toggle('on', b.dataset.fit === t.fit); b.classList.toggle('set', b.dataset.fit === own.fit); });
   t.el.querySelectorAll('[data-fmt]').forEach(b => { b.classList.toggle('on', (b.dataset.fmt === 'full') === t.full); b.classList.toggle('set', b.dataset.fmt === own.format); });
+  if (t.video) { t.info.innerHTML = `${t.secs.toFixed(1)} s video · file ${kb(t.size)} · on a screen ${kb(t.phone)}<span class="tag">Video clip</span>`; return; }
   t.info.innerHTML = `${t.nf} frame${t.nf === 1 ? '' : 's'} · file ${kb(t.size)} · on a screen ${kb(t.phone)}<span class="tag${t.full ? ' full' : ''}">${t.full ? 'Full color' : 'GIF'}</span>${onNewCards(cur, t.name) ? '<span class="tag new" title="On new cards">🆕</span>' : ''}`;
 }
 function updateTotal() {
@@ -544,14 +589,178 @@ async function del(t) {
   await load(cur.id);
 }
 async function addFiles(list) {
-  const files = [...list].filter(f => PIC.test(f.name));
-  if (!files.length) { alert('Packs take GIF, PNG, JPG or WEBP pictures.'); return; }
+  const vids = [...list].filter(f => /^video\//.test(f.type) || ANYVID.test(f.name)), files = [...list].filter(f => PIC.test(f.name) && !vids.includes(f));
+  if (!files.length && !vids.length) { alert('Packs take pictures (GIF, PNG, JPG, WEBP) or a video (MP4, MOV, WEBM).'); return; }
+  if (vids.length) { if (vids.length > 1) alert(`One video at a time: cutting clips from ${vids[0].name} first.`); openCutter(vids[0]); }
+  if (!files.length) return;
   for (let i = 0; i < files.length; i++) {
     $('total').textContent = `Adding ${i + 1} of ${files.length}…`;
     try { await store.upload(cur.id, files[i]); } catch (e) { alert(files[i].name + ': ' + e.message); }
   }
   await load(cur.id);
 }
+
+// ---- Clip cutter: a long video (a whole wedding, an hour or more) -> short MP4 clips in this pack ----
+// The video plays here (the browser's own player: scrub, play, pause), each "Add a clip" takes CLIP lengths from the
+// moment shown, then ffmpeg.wasm (the reader the phone app uses for long videos, FF_BASE) cuts each clip straight from
+// the file: shrunk to 512 wide (4x the screen: phones still shrink it with full detail), 24 a second, H.264 + AAC
+// sound. A clip is ~1 MB instead of gigabytes, so it fits the content repo and downloads fast on a phone. The file
+// is read where it lies (WORKERFS): nothing is loaded whole, however long the video.
+const CLIP_MAX = 20, CLIP_LENS = [5, 10, 15, 20];
+const CUT_VF = 'scale=w=512:h=288:force_original_aspect_ratio=decrease:flags=area,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24';
+const CUT_WORKER = `
+let core, inp;
+onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (m.init) {
+      importScripts(m.init.base + 'ffmpeg-core.js');
+      core = await createFFmpegCore({ mainScriptUrlOrBlob: m.init.base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: m.init.base + 'ffmpeg-core.wasm', workerURL: '' })) });
+      core.FS.mkdir('/in'); core.FS.mount(core.FS.filesystems.WORKERFS, { files: [m.init.file] }, '/in');
+      inp = '/in/' + m.init.file.name;
+      postMessage({ ready: 1 }); return;
+    }
+    const out = '/clip.mp4';
+    core.exec('-v', 'error', '-ss', String(m.start), '-t', String(m.len), '-i', inp, '-map', '0:v:0', '-map', '0:a:0?', '-vf', m.vf,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-movflags', '+faststart', out);
+    if (core.reset) core.reset();
+    let b = null; try { b = core.FS.readFile(out); core.FS.unlink(out); } catch (err) {}
+    if (!b || b.length < 1000) throw new Error('ffmpeg could not cut this part');
+    postMessage({ i: m.i, clip: b }, [b.buffer]);
+  } catch (err) { postMessage({ i: m.i, error: (err && err.message) || String(err) }); }
+};`;
+let cut = null, cutLen = 10;                      // cut: { file, url, clips: [{ start, len, thumb, done, err }] }
+const cutVid = $('cutVid');
+const clock = (t) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = (t % 60).toFixed(1).padStart(4, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
+const stamp = (t, long) => { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = String(t % 60).padStart(2, '0');
+  return long ? `${h}h${String(m).padStart(2, '0')}m${s}s` : `${m}m${s}s`; };   // file names sort in time order
+function cutSay(text, cls) { $('cutStatus').className = 'status' + (cls ? ' ' + cls : ''); $('cutStatus').textContent = text; }
+function openCutter(file) {
+  if (cut && cut.busy) { alert('Wait: the clips are still being made.'); return; }
+  closeCutter(true);
+  cut = { file, url: URL.createObjectURL(file), clips: [] };
+  $('cutName').textContent = file.name; $('cutLen').textContent = ''; cutSay('');
+  $('cutter').hidden = false;
+  cutVid.onerror = () => cutSay('This browser can’t play this video. Try it on a computer in Chrome, or save it as an MP4 first.', 'err');
+  cutVid.onloadedmetadata = () => { $('cutLen').textContent = 'The video is ' + clock(cutVid.duration).replace(/\.\d$/, '') + ' long'; };
+  cutVid.addEventListener('loadeddata', () => {   // a short video: one clip, all of it (Make the clips is all that's left)
+    if (cut && cut.file === file && cutVid.duration <= CLIP_MAX + 0.5 && !cut.clips.length) addClip(0, cutVid.duration);
+  }, { once: true });
+  cutVid.src = cut.url;
+  renderClips();
+  $('cutter').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeCutter(quiet) {
+  if (!cut) { $('cutter').hidden = true; return; }
+  if (cut.busy) return;
+  if (!quiet && cut.clips.some(c => !c.done) && !confirm('Close without making the clips you picked?')) return;
+  cutVid.pause(); cutVid.removeAttribute('src'); cutVid.load(); URL.revokeObjectURL(cut.url);
+  cut = null; $('cutter').hidden = true; $('cutList').innerHTML = '';
+}
+function thumbOf() {                              // the picture shown right now, for the clip list
+  const c = document.createElement('canvas'); c.width = 192; c.height = 108;
+  const x = c.getContext('2d'), k = Math.min(192 / cutVid.videoWidth, 108 / cutVid.videoHeight) || 1;
+  x.fillStyle = '#000'; x.fillRect(0, 0, 192, 108);
+  try { x.drawImage(cutVid, (192 - cutVid.videoWidth * k) / 2, (108 - cutVid.videoHeight * k) / 2, cutVid.videoWidth * k, cutVid.videoHeight * k); } catch {}
+  return c;
+}
+function addClip(start, len) {
+  const dur = cutVid.duration || 0;
+  len = Math.min(len, CLIP_MAX, dur - start);
+  if (!(len >= 0.5)) { cutSay('That is the very end of the video: go back a little first.', 'err'); return; }
+  cut.clips.push({ start, len, thumb: thumbOf() });
+  cut.clips.sort((a, b) => a.start - b.start);
+  cutSay(''); renderClips();
+}
+function renderClips() {
+  const box = $('cutList'); box.innerHTML = '';
+  if (!cut) return;
+  cut.clips.forEach((c, i) => {
+    const el = document.createElement('div'); el.className = 'clip' + (c.done ? ' made' : c.err ? ' bad' : '');
+    const lens = [...new Set([...CLIP_LENS, Math.round(c.len * 10) / 10])].sort((a, b) => a - b);
+    el.innerHTML = `<div class="t"><b>Clip ${i + 1}</b> ${clock(c.start)} to ${clock(c.start + c.len)}<br><span class="muted">${c.done ? '✓ in the pack as ' + esc(c.done) : c.err ? '<span class="err">' + esc(c.err) + '</span>' : c.len.toFixed(1) + ' s'}</span></div>
+      ${c.done ? '' : `<button class="secondary" data-c="play" title="Watch this clip">▶ Watch</button>
+      <button class="secondary" data-c="-1" title="Start 1 second earlier">◀ 1 s</button><button class="secondary" data-c="1" title="Start 1 second later">1 s ▶</button>
+      <select title="Clip length">${lens.map(l => `<option value="${l}"${Math.abs(l - c.len) < 0.05 ? ' selected' : ''}>${l} s</option>`).join('')}</select>`}
+      <button class="secondary del" data-c="x" title="${c.done ? 'Take it off this list (it stays in the pack)' : 'Remove this clip'}">✕</button>`;
+    el.prepend(c.thumb);
+    el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+      if (cut.busy) return;
+      const a = b.dataset.c, dur = cutVid.duration || 0;
+      if (a === 'x') { cut.clips.splice(i, 1); renderClips(); return; }
+      if (a === 'play') { cut.stopAt = c.start + c.len; cutVid.currentTime = c.start; cutVid.play().catch(() => {}); return; }
+      c.start = Math.max(0, Math.min(dur - 0.5, c.start + +a)); c.len = Math.min(c.len, dur - c.start);
+      cutVid.pause(); cutVid.currentTime = c.start;      // show the new first picture, then use it as the thumbnail
+      cutVid.addEventListener('seeked', () => { c.thumb = thumbOf(); renderClips(); }, { once: true });
+      renderClips();
+    });
+    const sel = el.querySelector('select');
+    if (sel) sel.onchange = () => { c.len = Math.min(+sel.value, (cutVid.duration || 0) - c.start); renderClips(); };
+    box.appendChild(el);
+  });
+  const n = cut.clips.filter(c => !c.done).length;
+  $('cutGo').disabled = !n || !!cut.busy; $('cutAdd').disabled = !!cut.busy; $('cutCancel').disabled = !!cut.busy;
+  $('cutGo').textContent = n ? `Make ${n} clip${n === 1 ? '' : 's'} and add ${n === 1 ? 'it' : 'them'} to the pack` : 'Make the clips';
+}
+// Cuts the clips with up to 2 ffmpeg workers (each one cuts a clip on one core); onClip(i, bytes | Error) as each ends.
+async function cutClips(file, clips, onClip) {
+  if (!window.Worker || !window.WebAssembly) throw new Error('this browser can’t run the video cutter');
+  const par = Math.max(1, Math.min(2, clips.length, (navigator.hardwareConcurrency || 2) - 1, navigator.deviceMemory && navigator.deviceMemory < 4 ? 1 : 9));
+  const url = URL.createObjectURL(new Blob([CUT_WORKER], { type: 'text/javascript' })), wks = [];
+  let next = 0, left = clips.length;
+  try {
+    await new Promise((ok, bad) => {
+      const give = (wk) => { if (next < clips.length) { const i = next++; wk.postMessage({ i, start: clips[i].start, len: clips[i].len, vf: CUT_VF }); } };
+      for (let k = 0; k < par; k++) {
+        const wk = new Worker(url); wks.push(wk);
+        wk.onerror = (e) => bad(new Error(e.message || 'the video cutter failed to start'));
+        wk.onmessage = async (e) => {
+          const m = e.data;
+          if (m.ready) return give(wk);
+          if (m.i === undefined) return bad(new Error(m.error));   // couldn't even open the file
+          give(wk);
+          await onClip(m.i, m.error ? new Error(m.error) : m.clip);
+          if (!--left) ok();
+        };
+        wk.postMessage({ init: { base: FF_BASE, file } });
+      }
+    });
+  } finally { wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
+}
+$('cutAdd').onclick = () => { if (cut && cutVid.readyState >= 1) addClip(cutVid.currentTime, cutLen); };
+$('cutCancel').onclick = () => closeCutter();
+document.querySelectorAll('[data-len]').forEach(b => b.onclick = () => { cutLen = +b.dataset.len; document.querySelectorAll('[data-len]').forEach(x => x.classList.toggle('on', x === b)); });
+document.querySelector(`[data-len="${cutLen}"]`).classList.add('on');
+document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => { if (cut) cutVid.currentTime = Math.max(0, Math.min(cutVid.duration || 0, cutVid.currentTime + +b.dataset.jump)); });
+const showAt = () => { $('cutAt').textContent = clock(cutVid.currentTime || 0); };
+cutVid.addEventListener('timeupdate', () => { showAt(); if (cut && cut.stopAt && cutVid.currentTime >= cut.stopAt) { cutVid.pause(); cut.stopAt = 0; } });
+cutVid.addEventListener('seeked', showAt);
+$('cutGo').onclick = async () => {
+  const c0 = cut, todo = c0.clips.filter(c => !c.done), pack = cur, long = (cutVid.duration || 0) >= 3600;
+  const base = safeName(c0.file.name).replace(/\.\w+$/, '').slice(0, 40);
+  c0.busy = true; cutVid.pause(); todo.forEach(c => c.err = ''); renderClips();
+  let made = 0, failed = 0;
+  const t0 = performance.now();
+  cutSay(`Making ${todo.length} clip${todo.length === 1 ? '' : 's'}… (the first time, the video cutter is downloaded: about 32 MB)`);
+  try {
+    await cutClips(c0.file, todo, async (i, r) => {
+      const c = todo[i];
+      if (r instanceof Error) { c.err = 'Couldn’t cut this one: ' + r.message; failed++; }
+      else {
+        try { c.done = await store.upload(pack.id, new File([r], `${base}-${stamp(c.start, long)}.mp4`, { type: 'video/mp4' })); made++; }
+        catch (e) { c.err = 'Couldn’t add it: ' + e.message; failed++; }
+      }
+      renderClips();
+      const left = todo.length - made - failed, s = (performance.now() - t0) / 1000 / (made + failed) * left;
+      if (left) cutSay(`Made ${made + failed} of ${todo.length}… about ${s < 90 ? Math.max(5, Math.round(s / 5) * 5) + ' s' : Math.round(s / 60) + ' min'} left`);
+    });
+  } catch (e) { cutSay('The video cutter didn’t work: ' + e.message + (/fetch|network|import/i.test(e.message) ? ' (is this device online?)' : ''), 'err'); }
+  c0.busy = false; renderClips();
+  if (made) cutSay(`✓ ${made} clip${made === 1 ? '' : 's'} added to ${pack.meta.title || pack.folder}${failed ? `, ${failed} didn’t work (see the list)` : ''}.` +
+    (LOCAL ? '' : ' Publish when you are done (top right).') + ' Add more clips, or Close.', failed ? 'err' : 'ok');
+  if (made && cur && cur.id === pack.id) await load(cur.id);
+};
 
 $('saveMeta').onclick = async () => {
   const m = { ...cur.meta }; $('meta').querySelectorAll('[data-m]').forEach(i => m[i.dataset.m] = i.value);
