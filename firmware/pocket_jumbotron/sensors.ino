@@ -22,7 +22,7 @@ volatile float imuAx = 0, imuAy = 0, imuAz = 0;  // latest acceleration in g
 bool imuOk = false, soundOk = false;
 uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
-static float tapG = 0.15f;                        // a knock = the reading jumps this far (g) between two samples (4 ms)
+static float tapG = 0.3f;                         // a knock = the reading jumps this far (g) between two samples (4 ms)
 static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
 enum { GE_TAP = 1, GE_DOUBLE = 2, GE_DOWN = 4, GE_UP = 8, GE_TRIPLE = 16, GE_SIDE = 32, GE_LEVEL = 64, GE_PICKUP = 128 };
 static volatile int8_t sideDir = 0;               // GE_SIDE: which way it was turned
