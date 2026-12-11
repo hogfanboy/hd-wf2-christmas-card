@@ -2,7 +2,7 @@
 // Usage: node tools/build-packs.mjs [more source folders...]
 //   Sources: content/ in this repo (normally empty) plus each folder given, e.g. CI's checkout of the private
 //   repo hogfanboy/pocket-jumbotron-content, so the pictures aren't on public GitHub.
-//   <source>/<pack folder>/        pictures (gif, png, jpg, webp; animated is fine) + optional pack.json
+//   <source>/<pack folder>/        pictures (gif, png, jpg, webp; animated is fine), video clips (mp4) + optional pack.json
 //   <source>/<pack folder>/pack.json  { "title": "...", "about": "...", "cards": ["PocketJumbo-EED0"], "order": 10 }
 //                                  "cards" = only those screens see it (per-family messages). Lower "order" first.
 //                                  "format": "gif" | "full" (else auto) and "pictures": { "<file>": { "fit", "format" } }
@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PIC, packId, safeName, byName, readPackMeta } from './pack-meta.mjs';
+import { PIC, VID, packId, safeName, byName, readPackMeta } from './pack-meta.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'docs/packs');
@@ -60,7 +60,7 @@ for (const src of sources) for (const folder of fs.readdirSync(src).sort(byName)
     if (!id) throw new Error('folder name has no letters or digits');
     if (packs.some(p => p.id === id)) throw new Error(`a pack called "${id}" already exists`);
     const meta = readPackMeta(dir);
-    const pics = fs.readdirSync(dir).filter(f => PIC.test(f) && isFile(path.join(dir, f))).map(f => path.join(dir, f));
+    const pics = fs.readdirSync(dir).filter(f => (PIC.test(f) || VID.test(f)) && isFile(path.join(dir, f))).map(f => path.join(dir, f));
     if (!pics.length) { console.warn(`warning: pack folder "${folder}" has no pictures; skipped`); continue; }
     const rename = {}, files = copyPics(pics, id, rename), conv = {};
     for (const [src, s] of Object.entries(meta.pictures || {})) {

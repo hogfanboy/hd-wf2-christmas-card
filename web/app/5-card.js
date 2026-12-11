@@ -329,8 +329,8 @@ function packBox(p, getFile) {
     b.disabled = true;
     for (let i = 0; i < p.files.length; i++) {
       b.textContent = `Adding ${i + 1} of ${p.files.length}…`;
-      const s = (p.pics || {})[p.files[i]] || {};
-      try { await addFile(await getFile(p.files[i]), 0, false, { fit: s.fit, format: s.format || p.format }); } catch (e) { console.warn(e); }
+      const s = (p.pics || {})[p.files[i]] || {}, clip = /\.mp4$/i.test(p.files[i]);   // a video clip: the card's best video format, whatever the pack says
+      try { await addFile(await getFile(p.files[i]), 0, false, { fit: s.fit, format: clip ? 'auto' : s.format || p.format, clip }); } catch (e) { console.warn(e); }
     }
     b.textContent = 'Added. Press Send to put them on the screen.';
   };
