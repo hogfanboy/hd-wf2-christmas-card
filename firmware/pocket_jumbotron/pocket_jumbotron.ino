@@ -96,6 +96,22 @@ bool doubleBuffered = false;
 #include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
+const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
+#include "driver/sdmmc_host.h"
+#include "sdmmc_cmd.h"
+// After a failed mount: does a card answer at all? (yes = it is there but has no FAT file system it can read)
+static bool sdCardAnswers() {
+  sdmmc_host_t host = SDMMC_HOST_DEFAULT(); host.max_freq_khz = SDMMC_FREQ_PROBING;
+  sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+  slot.width = 1; slot.clk = (gpio_num_t)SD_CLK; slot.cmd = (gpio_num_t)SD_CMD; slot.d0 = (gpio_num_t)SD_D0;
+  slot.d1 = slot.d2 = slot.d3 = slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;
+  slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+  if (sdmmc_host_init() != ESP_OK) return false;
+  bool ok = false;
+  if (sdmmc_host_init_slot(host.slot, &slot) == ESP_OK) { sdmmc_card_t card; ok = sdmmc_card_init(&host, &card) == ESP_OK; }
+  sdmmc_host_deinit();
+  return ok;
+}
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
@@ -255,12 +271,21 @@ void setup() {
   for (int i = 0; i < 256; i++) gammaLutR[i] = gammaLutG[i] = gammaLutB[i] = gammaLut[i] = (uint8_t)(powf(i / 255.0f, GAMMA) * 255.0f + 0.5f);
 
 #ifdef BOARD_WAVESHARE
-  if (SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0) && SD_MMC.begin("/sdcard", true)) {
-    sdOk = true;
+  // Try normal speed, then the slow 400 kHz probing speed (some cards and long traces only answer slowly).
+  // sdWhy goes to /api/info: "ok", "none" (no answer: no card, not seated) or "unreadable" (answers but no FAT32/FAT
+  // file system, e.g. a new big card that came as exFAT: format it as FAT32 on a PC).
+  SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
+  for (int f : {SDMMC_FREQ_DEFAULT, SDMMC_FREQ_PROBING}) {
+    if (SD_MMC.begin("/sdcard", true, false, f)) { sdOk = true; Serial.printf("SD card mounted at %d kHz\n", f); break; }
+    SD_MMC.end();
+  }
+  if (!sdOk) sdWhy = sdCardAnswers() ? "unreadable" : "none";
+  if (sdOk) {
+    sdWhy = "ok";
     uint64_t t = SD_MMC.totalBytes(); sdTotal = t > 2000000000ULL ? 2000000000UL : (uint32_t)t;
     if (!SD_MMC.exists("/gifs")) SD_MMC.mkdir("/gifs");
     Serial.printf("SD card: %llu MB\n", SD_MMC.cardSize() / (1024 * 1024));
-  } else Serial.println("SD card: none");
+  } else Serial.printf("SD card: %s\n", sdWhy);
 #endif
   if (!startPanel(USE_DOUBLE_BUFFER) && !startPanel(false)) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
