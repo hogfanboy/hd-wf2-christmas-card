@@ -62,11 +62,18 @@ void settingsLoad() {
 #endif
   themeIx = prefs.getUChar("theme", 2);
   wxHome = prefs.getString("wxhome", "");
-  if (apPass.length() != 8) {                      // first boot: make this card's own hotspot password
-    char buf[9];
-    for (int i = 0; i < 8; i++) buf[i] = '0' + (esp_random() % 10);
-    buf[8] = 0;
-    apPass = buf;
+  // This card's own hotspot password: two easy 4-letter words (8 letters = the WPA2 minimum). The hotspot is up only
+  // for the minute or two of WiFi setup. Cards from before 1.1.9 had 8 digits: those get words too.
+  if (apPass.length() != 8 || isdigit((unsigned char)apPass[0])) {
+    static const char *const WORDS[] = {"bird", "fish", "frog", "bear", "duck", "goat", "lion", "wolf", "deer", "moon",
+      "star", "rain", "snow", "wind", "tree", "leaf", "rose", "lake", "hill", "sand", "cake", "milk", "corn", "plum",
+      "pear", "lime", "soup", "rice", "boat", "ship", "kite", "drum", "bell", "book", "lamp", "door", "home", "ring",
+      "sock", "shoe", "coat", "blue", "pink", "gold", "jump", "sing", "play", "warm", "cozy", "glow"};
+    static const int N = sizeof(WORDS) / sizeof(WORDS[0]);
+    String a, b;
+    a = WORDS[esp_random() % N];
+    do b = WORDS[esp_random() % N]; while (b == a);
+    apPass = a + b;
     prefs.putString("appass", apPass);
   }
   uint64_t mac = ESP.getEfuseMac();                // bytes in order, lowest byte first
@@ -197,7 +204,7 @@ static void phoneIcon(int x, int y) {
 
 // WiFi setup screen (hotspot on): a QR code at the top left that joins the card's hotspot (phone cameras offer
 // "Join network"), after which the setup page pops up by itself. The name and password are along the bottom for
-// typing. WPA2 needs at least 8 characters, so the password stays 8 digits, shown 4 + 4. The QR text has ';', so
+// typing (the password is two 4-letter words, see settingsLoad). The QR text has ';', so
 // it's byte mode: version 3 (29 modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft.
 // Drawn in fast scan like the address screen; leaving the hotspot always restarts the card.
 static void showHotspotScreen(const char *status) {
@@ -213,12 +220,13 @@ static void showHotspotScreen(const char *status) {
   pjCenter(qr ? "Scan to join" : "Join on phone", 8, cx, 24, 0, 255, 255);
   pjCenter(status, 8, cx, 36, 0, 255, 0);
   pjCenter(apSsid, 8, W / 2, 51, 255, 255, 255);
+  // The password's two words in two colors (typed together, no space).
   String p1 = apPass.substring(0, 4), p2 = apPass.substring(4);
   int lw = pjPanel("Password", 8, 0, 0, 0, 0, 0, false) + 5;
-  int x = W / 2 - (lw + digits47(p1, 0, 0, 0, 0, 0, false) + 3 + digits47(p2, 0, 0, 0, 0, 0, false) - 1) / 2;
+  int x = W / 2 - (lw + pjPanel(apPass, 8, 0, 0, 0, 0, 0, false)) / 2;
   x = pjPanel("Password", 8, x, 62, 0, 255, 255, true) + 5;
-  x = digits47(p1, x, 55, 255, 255, 255, true) + 3;
-  digits47(p2, x, 55, 255, 255, 255, true);
+  x = pjPanel(p1, 8, x, 62, 255, 255, 255, true) + pjf->gap;
+  pjPanel(p2, 8, x, 62, 255, 255, 0, true);
   if (doubleBuffered) panel->flipDMABuffer();
 }
 
