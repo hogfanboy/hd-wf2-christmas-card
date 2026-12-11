@@ -39,7 +39,7 @@
 - Board: MAC 80:45:6b:61:c8:14, 32 MB flash (needs the flash-mode fix in tools/build-waveshare.sh), 16 MB PSRAM. Factory image backed up in firmware-backup/waveshare-8045-6b61c814-factory.bin.
 - **Full firmware flashed and boots** (2026-12-10): `tools/build-waveshare.sh <arduino-cli>` (-DBOARD_WAVESHARE, 6 MB slots from firmware/partitions_waveshare_32mb.csv, 1.74 MB used), flash the .merged.bin at 0x0. Serial: panel ok, LittleFS 20 MB, free heap 223 KB, no WiFi saved yet. WF2 build unchanged.
 
-- **SD video storage (2026-12-11, branch claude/project-thread-o3ii5y, PR into PR 24's branch, flashed, SD found):** videos fill the flash `video` store first, then go to SD:/gifs (FAT32, insert before power-on; mount retries at 400 kHz). /api/info `sd` ok/none/unreadable (unreadable = card answers but not FAT), `sdMB`/`sdUsedMB` real size (page total stays capped at 2 GB). Hog's 32 GB card: sd ok, sdMB 29803. Not yet tested: a clip actually written to and played from SD (needs the flash store full).
+- **SD video storage (2026-12-11, branch claude/project-thread-o3ii5y, PR into PR 24's branch, flashed, SD found):** videos go to SD:/gifs (FAT32, insert before power-on; mount retries at 400 kHz). /api/info `sd` ok/none/unreadable (unreadable = card answers but not FAT), `sdMB`/`sdUsedMB` real size (page total stays capped at 2 GB). Videos go to SD FIRST when a card is in (Hog 2026-12-11, to test SD fully); flash store only without a card. Hog's 32 GB card: sd ok, sdMB 29803. Not yet tested: a clip actually written to and played from SD (needs the flash store full).
 
 ## Verified pins (HD-WF2)
 - HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17.

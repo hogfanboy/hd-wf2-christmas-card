@@ -282,9 +282,11 @@ static void handlePutData() {
     upTotal = (uint32_t)web->header("X-Size").toInt();
     upPath = "/gifs/" + name;
     upOnSd = false; putOnVs = false;
-    if (vsReady() && low.endsWith(".pjv") && upTotal && vsOpenWrite(name, upTotal)) {   // videos go to the raw video store,
-      putOnVs = true; upFree = 0xFFFFFFFFu;                                                // and to the SD card once it is full
-    } else if (low.endsWith(".pjv") && vsReady() && !sdOk) { upError = "screen is full"; upPath = ""; return; }
+    bool isVid = low.endsWith(".pjv");                 // videos: SD card first (when one is in), else the raw flash video store
+    if (isVid && !sdOk && vsReady() && upTotal) {
+      if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
+      putOnVs = true; upFree = 0xFFFFFFFFu;
+    }
     else {
       upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
       if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
