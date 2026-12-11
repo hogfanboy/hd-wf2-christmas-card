@@ -287,7 +287,10 @@ async function decodeVideoLong(v, file, it, start, len) {
     v.requestVideoFrameCallback(cb);
     v.addEventListener('ended', finish, { once: true });
     if (rec) { rec.start(1000); recT = performance.now(); }
-    v.play().catch(fail);
+    v.play().catch((err) => {                         // sound not allowed to start here: read the pictures without it
+      if (err && err.name === 'NotAllowedError' && !v.muted) { v.muted = true; why = 'the browser didn’t let it play with sound'; if (rec) { rec.ondataavailable = null; try { rec.stop(); } catch (e2) {} rec = null; } v.play().catch(fail); }
+      else fail(err);
+    });
   }).finally(() => { v.pause(); });
   // Sound: decode what was recorded, at the board's 24 kHz.
   it.audio = null; it.audioWhy = '';

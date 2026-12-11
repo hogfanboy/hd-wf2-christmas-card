@@ -9,10 +9,10 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const store = path.join(root, 'firmware/build/fake-card');
 fs.mkdirSync(store, { recursive: true });
 let brightness = 100;
-const TOTAL = 0x460000;
+const TOTAL = process.env.BOARD === 'waveshare' ? 2 ** 31 - 1 : 0x460000;   // Waveshare: videos go to the SD card
 
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-const files = () => fs.readdirSync(store).filter(f => /.(gif|pjm)$/.test(f));
+const files = () => fs.readdirSync(store).filter(f => /.(gif|pjm|pjv)$/.test(f));
 let settings = { tz: 'UTC0', nightFrom: -1, nightTo: -1, nightLevel: 0, theme: 2 };
 const showFile = path.join(store, 'show.txt');
 const datesFile = path.join(store, 'dates.txt');
@@ -27,7 +27,7 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/wifi' || url.pathname === '/api/forget-wifi') { let b = ''; req.on('data', c => b += c); req.on('end', () => { log(b); json(res, { ok: true }); }); return; }
   if (url.pathname === '/api/info') {
     const used = files().reduce((s, f) => s + fs.statSync(path.join(store, f)).size, 0);
-    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD, ...(process.env.BOARD === 'waveshare' ? { h264: true } : {}) } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
+    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD, ...(process.env.BOARD === 'waveshare' ? { h264: true, pjv4: true, sd: 'ok' } : {}) } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
   }
   if (url.pathname === '/api/clear' && (globalThis.busy = !globalThis.busy)) { log('503 busy'); res.writeHead(503); return res.end('busy'); }
   if (url.pathname === '/api/clear') {          // ?keep=name:size,... keeps those (like the card, web.ino handleClear); OLD=1 acts like a card before 1.1.4
@@ -39,7 +39,7 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/dates') { let b = ''; req.on('data', c => b += c); req.on('end', () => { fs.writeFileSync(datesFile, b); log('dates', b.split(String.fromCharCode(10)).length - 1, 'lines'); json(res, { ok: true }); }); return; }
   if (url.pathname === '/api/show' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end(fs.existsSync(showFile) ? fs.readFileSync(showFile) : files().sort().map(f => 'pic	0	' + f + String.fromCharCode(10)).join('')); }
   if (url.pathname === '/api/show') { let b = ''; req.on('data', c => b += c); req.on('end', () => { fs.writeFileSync(showFile, b); log(b.split(String.fromCharCode(10)).length - 1, 'lines'); json(res, { ok: true }); }); return; }
-  if (url.pathname === '/api/file') { const f = path.join(store, path.basename(url.searchParams.get('name') || '')); if (fs.existsSync(f)) { res.writeHead(200); return res.end(fs.readFileSync(f)); } res.writeHead(404); return res.end('not found'); }
+  if (url.pathname === '/api/file') { const f = path.join(store, path.basename(url.searchParams.get('name') || '')); if (fs.existsSync(f)) { let b = fs.readFileSync(f); const max = +url.searchParams.get('max') || 0; if (max && b.length > max) { res.setHeader('X-Full-Size', b.length); b = b.subarray(0, max); } res.writeHead(200); return res.end(b); } res.writeHead(404); return res.end('not found'); }
   if (url.pathname === '/api/settings') { const q = url.searchParams; for (const [k, n] of [['tz', 'tz'], ['nf', 'nightFrom'], ['nt', 'nightTo'], ['nl', 'nightLevel'], ['fc', 'fc'], ['theme', 'theme'], ['wx', 'wxHome']]) if (q.has(k)) settings[n] = k === 'tz' || k === 'fc' || k === 'wx' ? q.get(k) : +q.get(k); log(JSON.stringify(settings)); return json(res, { ok: true }); }
   // Firmware info + files for the update check (serves docs/firmware/ when built locally).
   if (url.pathname.startsWith('/firmware/')) { const f = path.join(root, 'docs', path.normalize(url.pathname)); if (f.startsWith(path.join(root, 'docs', 'firmware')) && fs.existsSync(f)) { res.writeHead(200); return res.end(fs.readFileSync(f)); } }

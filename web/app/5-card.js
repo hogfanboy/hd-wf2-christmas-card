@@ -250,7 +250,7 @@ $('send').onclick = async () => {
       if (it.kind !== 'pic') { lines.push(showLine(it)); continue; }
       const name = it.picName;
       if (!have.has(name)) {
-        if (it.fullSize) throw new Error(`The long video “${it.name}” is no longer on the screen. Add the video file again.`);
+        if (it.fullSize) throw new Error(`The long video “${it.name}” is no longer on the screen: add the video file again`);
         n++;
         st.textContent = `Sending picture ${n} of ${toSend}…`;
         const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
