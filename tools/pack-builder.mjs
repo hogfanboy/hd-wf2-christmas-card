@@ -120,9 +120,9 @@ http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/order') return json(res, { ok: true, names: setOrder(q('pack'), JSON.parse((await body(req)).toString('utf8'))) });
     if (u.pathname === '/api/delete') { fs.unlinkSync(path.join(packDir(q('pack')), path.basename(q('name')))); return json(res, { ok: true }); }
-    if (u.pathname === '/api/delete-pack') {     // a whole pack folder; never the loose pictures or the New card pack
+    if (u.pathname === '/api/delete-pack') {     // a whole pack folder; never the loose pictures or the Starter pack
       const id = q('pack'), dir = packDir(id);
-      if (id === LOOSE || readPackMeta(dir).install) throw new Error('the New card pack can\'t be deleted');
+      if (id === LOOSE || readPackMeta(dir).install) throw new Error('the Starter pack can\'t be deleted');
       fs.rmSync(dir, { recursive: true }); return json(res, { ok: true });
     }
     if (u.pathname === '/api/publish') return json(res, await publish(q('msg')));
