@@ -201,11 +201,11 @@ static void phoneIcon(int x, int y) {
   panel->drawPixelRGB888(x + 3, y + 3, 0, 255, 255);
 }
 
-// WiFi setup screen (hotspot on): a QR code at the top left that joins the card's hotspot (phone cameras offer
-// "Join network"), after which the setup page pops up by itself. The name and password are along the bottom for
-// typing (the password is two 4-letter words, see settingsLoad). The QR text has ';', so
-// it's byte mode: version 3 (29 modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft.
-// Drawn in fast scan like the address screen; leaving the hotspot always restarts the card.
+// WiFi setup screen (hotspot on). Top left: a QR code that joins the hotspot (phone cameras offer to join the
+// network, then the setup page pops up by itself). Along the bottom: the name and password, for typing. The password
+// is two 4-letter words, see settingsLoad. The QR text has semicolons, so it is byte mode: version 3 (29 modules),
+// 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the address
+// screen; leaving the hotspot always restarts the card.
 static void showHotspotScreen(const char *status) {
   panelSetFast(true);
   panel->clearScreen();
