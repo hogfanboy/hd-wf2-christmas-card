@@ -18,6 +18,7 @@ for (let tries = 0; ; tries++) {
   await new Promise(res => setTimeout(res, 300));
 }
 let n = 0, bytes = 0;
+const sent = [];
 const t0 = Date.now();
 for (const f of files) {
   const name = String(++n).padStart(2, '0') + '-' + path.basename(f).slice(0, 20);
@@ -34,7 +35,10 @@ for (const f of files) {
   }
   console.log(`${String(n).padStart(3)}/${files.length} ${r.ok ? 'ok ' : 'ERR'} ${(size / 1024).toFixed(0).padStart(4)} KB ${path.basename(f)}${r.ok ? '' : ' -> ' + await r.text()}`);
   if (!r.ok) break;
+  sent.push(/\.pjv$/i.test(f) ? name : name.endsWith('.gif') ? name : name + '.gif');
 }
+// The show list: one picture line per uploaded file (the card plays only what the list names).
+await fetch(`${base}/api/show`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: sent.map(nm => `pic\t0\t${nm}`).join('\n') + '\n' });
 await fetch(`${base}/api/play`, { method: 'POST' });
 const after = await (await fetch(`${base}/api/info`)).json();
 console.log(`Done: ${after.files} pictures, ${(bytes / 1048576).toFixed(2)} MB in ${((Date.now() - t0) / 1000).toFixed(0)} s, card heap ${after.heap}`);
