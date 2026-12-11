@@ -112,6 +112,8 @@
   .clip button { padding:6px 10px; font-size:13px; } .clip select { width:auto; padding:5px 6px; }
   .clip .del { color:var(--red); }
   .clip.made { border-color:var(--green); } .clip.bad { border-color:var(--red); }
+  .ncnote { margin-top:10px; padding:8px 10px; border:1px solid var(--gold); border-radius:10px; font-size:13px; }
+  button.link.del { color:var(--red); }
 </style>
 </head>
 <body>
@@ -154,8 +156,8 @@
       <div class="packs" id="packs" style="margin-top:10px"></div>
       <details class="side-sec fresh" id="freshBox">
         <summary><b>What new cards get</b> <span class="muted" id="freshSum"></span></summary>
-        <div class="muted" style="margin-top:6px">The first show of a card installed from Huidu with the website installer. Turn
-          a pack's "On new cards" setting on to add it; click a line to open its pack.</div>
+        <div class="muted" style="margin-top:6px">The first show of a card installed from Huidu with the website installer: the
+          clock, weather and the New card pack. Click a line to open its pack.</div>
         <ol id="fresh"></ol>
         <div class="muted" id="freshTotal" style="margin-top:6px"></div>
         <div class="bar" id="freshBar"><i></i></div>
@@ -173,21 +175,23 @@
             <label>List position<small>Lower numbers show higher on the page (50 if empty)</small><input type="number" data-m="order" placeholder="50"></label>
             <label class="wide">About<small>One line under the title</small><input type="text" data-m="about"></label>
             <label class="wide">Picture style<small>How phones convert the pictures; a picture's own GIF / Full color switch wins</small><select data-m="format">
+              <option value="auto">Auto: GIF, or full color when GIF loses detail (best for most packs)</option>
               <option value="gif">GIF: sharp, exact colors (cartoons, text, stickers)</option>
-              <option value="auto">Auto: GIF, or full color when GIF loses detail</option>
               <option value="full">Full color: photos and smooth shading</option></select></label>
-            <label class="wide">On new cards<small>Put these pictures in the first show of every card installed from Huidu</small><select data-m="install">
-              <option value="">No: phones add it from the page when they want it</option>
-              <option value="yes">Yes: new cards start with these pictures (each picture can opt out)</option></select></label>
             <label class="wide">Only for these screens<small>Screen names like PocketJumbo-EED0, separated by commas; empty = every screen</small><input type="text" data-m="cards"></label>
           </div>
-          <div class="row" style="margin-top:12px"><button class="primary" id="saveMeta">Save settings</button><span class="status" id="metaStatus" style="margin:0"></span></div>
+          <div class="row" style="margin-top:12px"><button class="primary" id="saveMeta">Save settings</button><span class="status" id="metaStatus" style="margin:0"></span>
+            <span style="flex:1"></span><button class="link" id="makeNew" hidden title="Every card installed from Huidu starts with this pack's pictures">⭐ Make this the New card pack</button>
+            <button class="link del" id="delPack">Delete this pack</button></div>
         </details>
+        <div class="ncnote" id="ncNote" hidden>⭐ <b>New card pack.</b> Every card installed from Huidu starts with these pictures
+          (use each picture's New cards switch to leave one off). Phones can add it too. It can't be deleted.</div>
         <div class="muted" id="loose" hidden style="margin-top:10px">Pictures loose in the repo (not in a folder) make the "New pictures" pack. It has no settings, and every new card gets it.</div>
 
         <div class="drop" id="drop"><span class="ico">＋</span><b>Add pictures or a video</b><span>Drop them here or tap to choose. Pictures: GIF, PNG, JPG, WEBP (animated is fine).
           Video: MP4, MOV or WEBM of any length; you pick short clips from it.</span>
           <input type="file" id="files" accept=".gif,.png,.jpg,.jpeg,.webp,video/*,.mp4,.mov,.m4v,.webm" multiple hidden></div>
+        <input type="file" id="refile" accept="video/*,.mp4,.mov,.m4v,.webm" hidden>
         <div class="box cutter" id="cutter" hidden>
           <div class="top"><h2 style="margin:0">✂️ Clips from <span id="cutName"></span></h2><span class="muted" id="cutLen"></span></div>
           <div class="muted">Play or drag to a moment you like, then tap <b>Add a clip</b>. Each clip is up to 20 seconds and becomes one video in this pack.</div>
@@ -207,9 +211,7 @@
         <div class="space">
           <div class="row" style="justify-content:space-between"><span class="muted" id="total"></span><span class="muted" id="dragHint">Drag to change the play order</span></div>
           <div class="bar" id="bar"><i></i></div>
-          <div class="boards">🖥️ <b>One pack works on every screen.</b> The pack keeps the original pictures and clips, and each phone converts
-            them for its own screen when it adds the pack. Previews and sizes here are for an HD-WF2 card, the smallest screen. A Waveshare
-            screen has more room and shows clips sharper, with sound.</div>
+          <div class="boards" title="The pack keeps the original pictures and clips, and each phone converts them for its own screen when it adds the pack. A Waveshare screen has more room and shows clips sharper, with sound.">🖥️ Previews and sizes are for an HD-WF2 card, the smallest screen; every screen can use this pack.</div>
         </div>
         <div class="grid" id="grid"></div>
       </div>
@@ -259,7 +261,8 @@ function parseMeta(text) {
 }
 // pack.json: title, about, cards, order, plus how phones convert the pictures: "format" (the pack's default:
 // "gif", "full" or "auto") and "pictures": { "<file name>": { "fit": "fill"|"fit", "format": "gif"|"full" } }.
-// New cards (tools/build-install.mjs): "install": true puts the pack in the first show; per picture
+// A clip remembers where it came from ("clip": { "src": video file name, "start", "len" } seconds) so it can be changed later.
+// New cards (tools/build-install.mjs): "install": true makes it the New card pack (the first show); per picture
 // "install": false leaves it off and "dates": "MMDD-MMDD" shows it only between those days (may wrap past New Year).
 function metaJson(m) {
   const o = {};
@@ -272,6 +275,7 @@ function metaJson(m) {
   for (const [n, s] of Object.entries(m.pictures || {})) {
     const p = {}; if (s.fit === 'fill' || s.fit === 'fit') p.fit = s.fit; if (s.format === 'gif' || s.format === 'full') p.format = s.format;
     if (s.install === false) p.install = false; if (/^\d{4}-\d{4}$/.test(s.dates || '')) p.dates = s.dates;
+    if (s.clip && s.clip.src && s.clip.start >= 0 && s.clip.len > 0) p.clip = { src: String(s.clip.src), start: +s.clip.start, len: +s.clip.len };
     if (Object.keys(p).length) pics[n] = p;
   }
   if (Object.keys(pics).length) o.pictures = pics;
@@ -300,6 +304,7 @@ const localStore = {
   async upload(pack, file) { return (await api(`/api/upload?pack=${enc(pack)}&name=${enc(file.name)}`, { method: 'POST', body: file })).name; },
   async order(pack, names) { return (await api(`/api/order?pack=${enc(pack)}`, { method: 'POST', body: JSON.stringify(names) })).names; },
   async del(pack, name) { await api(`/api/delete?pack=${enc(pack)}&name=${enc(name)}`, { method: 'POST' }); },
+  async delPack(pack) { await api(`/api/delete-pack?pack=${enc(pack)}`, { method: 'POST' }); },
   async publish(msg) { return api(`/api/publish?msg=${enc(msg)}`, { method: 'POST' }); },
 };
 
@@ -360,7 +365,7 @@ function githubStore(token) {
     async file(pack, name) { return new Blob([await bytesOf(view().get(dirOf(pack) + name))]); },
     async newPack(name) {
       if (view().has(name + '/pack.json') || [...view().keys()].some(p => p.startsWith(name + '/'))) throw new Error('that folder already exists');
-      put(name + '/pack.json', new TextEncoder().encode(metaJson({ title: name, format: 'gif' })));
+      put(name + '/pack.json', new TextEncoder().encode(metaJson({ title: name })));
       return name;
     },
     async saveMeta(pack, m) { put(pack + '/pack.json', new TextEncoder().encode(metaJson(m))); },
@@ -383,6 +388,7 @@ function githubStore(token) {
       return final;
     },
     async del(pack, name) { const p = dirOf(pack) + name; base.has(p) ? pend.set(p, null) : pend.delete(p); },
+    async delPack(pack) { if (!pack) throw new Error('bad pack'); for (const p of view().keys()) if (p.startsWith(pack + '/')) base.has(p) ? pend.set(p, null) : pend.delete(p); },
     async publish(msg) {
       const log = [], R = `/repos/${CONTENT}`;
       if (pend.size) {
@@ -518,14 +524,16 @@ async function setPic(name, patch) {
   await load(cur.id);
 }
 
+// The New card pack: what every card installed from Huidu starts with (pack.json "install": true). Listed first, never deleted.
+const isNewCardPack = (p) => !!p && !p.loose && !p.skipped && !!p.meta.install;
 function renderPacks() {
   $('packs').innerHTML = '';
-  for (const p of packs) {
+  for (const p of [...packs].sort((a, b) => isNewCardPack(b) - isNewCardPack(a))) {
     const b = document.createElement('button');
     b.className = 'pk' + (cur && p.id === cur.id ? ' on' : '') + (p.skipped ? ' skip' : '');
     b.innerHTML = '<b></b><span class="muted"></span>';
     b.querySelector('b').textContent = p.meta.title || p.folder;
-    if (p.loose || (p.meta.install && !p.skipped)) b.querySelector('b').insertAdjacentHTML('afterend', '<span class="tag new" title="In the first show of new cards">new cards</span>');
+    if (p.loose || isNewCardPack(p)) b.querySelector('b').insertAdjacentHTML('afterend', `<span class="tag new" title="In the first show of new cards">${p.loose ? 'new cards' : '⭐ new card pack'}</span>`);
     if (p.meta.cards) b.querySelector('b').insertAdjacentHTML('afterend', '<span class="tag" title="Only some screens see this pack">private</span>');
     const nv = p.files.filter(f => VID.test(f.name)).length, np = p.files.length - nv;
     b.querySelector('.muted').textContent = (p.files.length ? `${np} picture${np === 1 ? '' : 's'}${nv ? ` · ${nv} clip${nv === 1 ? '' : 's'}` : ''}` : 'empty') + (p.skipped ? ' · hidden (folder starts with _)' : '');
@@ -555,12 +563,15 @@ async function openPack(id) {
   $('edAbout').textContent = cur.loose ? '' : m.about || '';
   $('edFolder').textContent = cur.loose ? 'repo root' : 'folder: ' + cur.folder;
   $('settings').hidden = !!cur.loose; $('loose').hidden = !cur.loose;
-  if (opened) $('settings').open = !cur.loose && !cur.files.length;   // a new, empty pack: settings first
+  if (opened) $('settings').open = false;          // one line: the pictures come first
+  $('ncNote').hidden = !isNewCardPack(cur);
+  $('delPack').hidden = !!cur.loose || isNewCardPack(cur);
+  $('makeNew').hidden = !!cur.loose || cur.skipped || packs.some(isNewCardPack);
   const fmt = { gif: 'GIF', full: 'full color', auto: 'auto' }[m.format || 'auto'];
-  $('setSum').textContent = '· ' + [fmt + ' pictures', m.install ? 'on new cards' : '', m.cards ? 'only for ' + [].concat(m.cards).join(', ') : 'every screen'].filter(Boolean).join(' · ');
+  $('setSum').textContent = '· ' + [fmt + ' pictures', m.cards ? 'only for ' + [].concat(m.cards).join(', ') : 'every screen'].filter(Boolean).join(' · ');
   for (const inp of $('meta').querySelectorAll('[data-m]')) {
     const k = inp.dataset.m;
-    inp.value = k === 'cards' ? [].concat(m.cards || []).join(', ') : k === 'format' ? (m.format || 'auto') : k === 'install' ? (m.install ? 'yes' : '') : m[k] ?? '';
+    inp.value = k === 'cards' ? [].concat(m.cards || []).join(', ') : k === 'format' ? (m.format || 'auto') : m[k] ?? '';
   }
   $('metaStatus').textContent = '';
   renderTiles();
@@ -582,11 +593,13 @@ function renderTiles() {
         <span class="muted">New cards</span><span class="seg"><button data-inst="1" title="In the first show of new cards">On</button><button data-inst="0" title="Left off new cards; phones can still add it">Off</button></span>
         <input type="text" class="dates" placeholder="shows every day" title="New cards show it only between these days, every year, e.g. 11-15 to 01-06"></div>
       <div class="foot"><button class="secondary" data-a="-1" title="Earlier in the pack" aria-label="Move earlier">◀</button><button class="secondary" data-a="1" title="Later in the pack" aria-label="Move later">▶</button>
+        <button class="secondary" data-a="recut" title="Change where this clip starts and ends (uses the video it came from)">✂️ Change</button>
         <span style="flex:1"></span><button class="del" data-a="del">Delete</button></div>`;
     el.querySelector('.nm').textContent = t.name; el.querySelector('.nm').title = t.name;
     t.cv = el.querySelector('canvas'); t.info = el.querySelector('.info'); t.el = el;
     if (t.frames) { t.next = 0; showInfo(t); }
-    el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => b.dataset.a === 'del' ? del(t) : move(i, i + +b.dataset.a));
+    el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => b.dataset.a === 'del' ? del(t) : b.dataset.a === 'recut' ? recut(t) : move(i, i + +b.dataset.a));
+    el.querySelector('[data-a="recut"]').hidden = !VID.test(t.name);
     el.querySelector('[data-set]').hidden = !!cur.loose;      // loose pictures have no pack.json to keep settings
     el.querySelector('[data-new]').hidden = !cur.meta.install || !!cur.loose || VID.test(t.name);   // new cards get pictures only
     el.querySelector('[data-colors]').hidden = VID.test(t.name);   // a clip is always video
@@ -647,6 +660,45 @@ async function del(t) {
   } catch (e) { alert(e.message); }
   await load(cur.id);
 }
+// Change a clip already in the pack: open the video it came from (kept from earlier in this visit, else picked again)
+// with that clip ready to adjust; making it replaces the old clip in the same place.
+const sources = new Map();                        // video file name -> File, every video opened this visit
+let recutting = null;
+function clipOf(t) {
+  const c = ((cur.meta.pictures || {})[t.name] || {}).clip;
+  if (c) return { start: c.start, len: c.len, src: c.src };
+  const m = t.name.match(/-(?:(\d+)h)?(\d+)m(\d+)s(?:-\d+)?\.mp4$/);   // older clips: the start is in the name
+  return { start: m ? (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : 0, len: Math.min(CLIP_MAX, t.secs || 10), src: '' };
+}
+function recut(t) {
+  const c = clipOf(t), file = c.src && sources.get(c.src);
+  recutting = { name: t.name, start: c.start, len: c.len, src: c.src };
+  if (file) { openCutter(file, recutting); recutting = null; return; }
+  $('refile').click();                            // pick the long video again
+}
+$('refile').onchange = (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !recutting) return;
+  const r = recutting; recutting = null;
+  if (r.src && f.name !== r.src && !confirm(`This clip came from ${r.src}, not ${f.name}. Use ${f.name} anyway?`)) return;
+  openCutter(f, r);
+};
+async function delPack() {
+  if (!cur || cur.loose || isNewCardPack(cur)) return;
+  const n = cur.files.length;
+  if (!confirm(`Delete the whole "${cur.meta.title || cur.folder}" pack${n ? ` and its ${n} picture${n === 1 ? '' : 's'} and clips` : ''}?` +
+    (LOCAL ? ' (Files not published yet are gone for good.)' : ' (After you publish, it\'s only in the repo\'s history.)'))) return;
+  try { await store.delPack(cur.id); } catch (e) { alert(e.message); return; }
+  cur = null; shownPack = null; tiles = []; closeCutter(true);
+  $('editor').hidden = true; $('empty').hidden = false;
+  await load();
+}
+$('delPack').onclick = delPack;
+$('makeNew').onclick = async () => {
+  if (!confirm(`Make "${cur.meta.title || cur.folder}" the New card pack? Every card installed from Huidu will start with its pictures.`)) return;
+  try { await store.saveMeta(cur.id, { ...cur.meta, install: true }); } catch (e) { alert(e.message); }
+  await load(cur.id);
+};
 async function addFiles(list) {
   const vids = [...list].filter(f => /^video\//.test(f.type) || ANYVID.test(f.name)), files = [...list].filter(f => PIC.test(f.name) && !vids.includes(f));
   if (!files.length && !vids.length) { alert('Packs take pictures (GIF, PNG, JPG, WEBP) or a video (MP4, MOV, WEBM).'); return; }
@@ -695,27 +747,34 @@ const clock = (t) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = M
 const stamp = (t, long) => { t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = String(t % 60).padStart(2, '0');
   return long ? `${h}h${String(m).padStart(2, '0')}m${s}s` : `${m}m${s}s`; };   // file names sort in time order
 function cutSay(text, cls) { $('cutStatus').className = 'status' + (cls ? ' ' + cls : ''); $('cutStatus').textContent = text; }
-function openCutter(file) {
+function openCutter(file, edit) {             // edit: { name, start, len } = change that clip in the pack
   if (cut && cut.busy) { alert('Wait: the clips are still being made.'); return; }
-  closeCutter(true);
+  if (!closeCutter()) return;
+  sources.set(file.name, file);
   cut = { file, url: URL.createObjectURL(file), clips: [] };
   $('cutName').textContent = file.name; $('cutLen').textContent = ''; cutSay('');
   $('cutter').hidden = false;
   cutVid.onerror = () => cutSay('This browser can’t play this video. Try it on a computer in Chrome, or save it as an MP4 first.', 'err');
   cutVid.onloadedmetadata = () => { $('cutLen').textContent = 'The video is ' + clock(cutVid.duration).replace(/\.\d$/, '') + ' long'; };
   cutVid.addEventListener('loadeddata', () => {   // a short video: one clip, all of it (Make the clips is all that's left)
-    if (cut && cut.file === file && cutVid.duration <= CLIP_MAX + 0.5 && !cut.clips.length) addClip(0, cutVid.duration);
+    if (!cut || cut.file !== file) return;
+    if (edit) {                                    // the clip to change, shown at its first picture
+      cutVid.currentTime = Math.min(edit.start, Math.max(0, cutVid.duration - 0.5));
+      cutVid.addEventListener('seeked', () => { if (cut && cut.file === file) { addClip(cutVid.currentTime, edit.len, { replaces: edit.name });
+        cutSay(`Changing ${edit.name}: move its start or end, then make it again (it takes the old clip's place).`); } }, { once: true });
+    } else if (cutVid.duration <= CLIP_MAX + 0.5 && !cut.clips.length) addClip(0, cutVid.duration);
   }, { once: true });
   cutVid.src = cut.url;
   renderClips();
   $('cutter').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function closeCutter(quiet) {
-  if (!cut) { $('cutter').hidden = true; return; }
-  if (cut.busy) return;
-  if (!quiet && cut.clips.some(c => !c.done) && !confirm('Close without making the clips you picked?')) return;
+function closeCutter(quiet) {                    // false = still open (busy, or the person kept their picked clips)
+  if (!cut) { $('cutter').hidden = true; return true; }
+  if (cut.busy) return false;
+  if (!quiet && cut.clips.some(c => !c.done) && !confirm('Close without making the clips you picked?')) return false;
   cutVid.pause(); cutVid.removeAttribute('src'); cutVid.load(); URL.revokeObjectURL(cut.url);
   cut = null; $('cutter').hidden = true; $('cutList').innerHTML = '';
+  return true;
 }
 function thumbOf() {                              // the picture shown right now, for the clip list
   const c = document.createElement('canvas'); c.width = 192; c.height = 108;
@@ -724,11 +783,11 @@ function thumbOf() {                              // the picture shown right now
   try { x.drawImage(cutVid, (192 - cutVid.videoWidth * k) / 2, (108 - cutVid.videoHeight * k) / 2, cutVid.videoWidth * k, cutVid.videoHeight * k); } catch {}
   return c;
 }
-function addClip(start, len) {
+function addClip(start, len, extra) {
   const dur = cutVid.duration || 0;
   len = Math.min(len, CLIP_MAX, dur - start);
   if (!(len >= 0.5)) { cutSay('That is the very end of the video: go back a little first.', 'err'); return; }
-  cut.clips.push({ start, len, thumb: thumbOf() });
+  cut.clips.push({ start, len, thumb: thumbOf(), ...extra });
   cut.clips.sort((a, b) => a.start - b.start);
   cutSay(''); renderClips();
 }
@@ -738,8 +797,8 @@ function renderClips() {
   cut.clips.forEach((c, i) => {
     const el = document.createElement('div'); el.className = 'clip' + (c.done ? ' made' : c.err ? ' bad' : '');
     const ctl = (k, name) => `<div class="lrow"><span class="lbl">${name}</span><button class="secondary" data-c="${k}-1" title="1 second earlier">◀ 1 s</button><button class="secondary" data-c="${k}+1" title="1 second later">1 s ▶</button><button class="secondary" data-c="${k}now" title="Where the video is now">Set to now</button></div>`;
-    el.innerHTML = `<div class="t"><b>Clip ${i + 1}</b> ${clock(c.start)} to ${clock(c.start + c.len)}<br><span class="muted">${c.done ? '✓ in the pack as ' + esc(c.done) : c.err ? '<span class="err">' + esc(c.err) + '</span>' : c.len.toFixed(1) + ' s long'}</span></div>
-      ${c.done ? '' : `<button class="secondary" data-c="play" title="Watch this clip">▶ Watch</button>`}
+    el.innerHTML = `<div class="t"><b>Clip ${i + 1}</b> ${clock(c.start)} to ${clock(c.start + c.len)}<br><span class="muted">${c.done ? '✓ in the pack as ' + esc(c.done) : c.err ? '<span class="err">' + esc(c.err) + '</span>' : c.len.toFixed(1) + ' s long' + (c.replaces ? ' · replaces ' + esc(c.replaces) : '')}</span></div>
+      ${c.done ? `<button class="secondary" data-c="redo" title="Change its start or end and make it again">✂️ Change</button>` : `<button class="secondary" data-c="play" title="Watch this clip">▶ Watch</button>`}
       <button class="secondary del" data-c="x" title="${c.done ? 'Take it off this list (it stays in the pack)' : 'Remove this clip'}">✕</button>
       ${c.done ? '' : `<div class="ends">${ctl('s', 'Start')}${ctl('e', 'End')}</div>`}`;
     el.prepend(c.thumb);
@@ -747,6 +806,7 @@ function renderClips() {
       if (cut.busy) return;
       const a = b.dataset.c, dur = cutVid.duration || 0, now = cutVid.currentTime;
       if (a === 'x') { cut.clips.splice(i, 1); renderClips(); return; }
+      if (a === 'redo') { c.replaces = c.done; c.done = ''; cutSay(''); renderClips(); return; }
       if (a === 'play') { cut.stopAt = c.start + c.len; cutVid.currentTime = c.start; cutVid.play().catch(() => {}); return; }
       // Start and End move on their own (the other stays put), within 0.5 to CLIP_MAX seconds and the video.
       let st = c.start, en = c.start + c.len, msg = '';
@@ -807,6 +867,7 @@ cutVid.addEventListener('seeked', showAt);
 $('cutGo').onclick = async () => {
   const c0 = cut, todo = c0.clips.filter(c => !c.done), pack = cur, long = (cutVid.duration || 0) >= 3600;
   const base = safeName(c0.file.name).replace(/\.\w+$/, '').slice(0, 40);
+  const pictures = { ...(pack.meta.pictures || {}) };   // each clip remembers its video + times (saved once at the end)
   c0.busy = true; cutVid.pause(); todo.forEach(c => c.err = ''); renderClips();
   let made = 0, failed = 0;
   const t0 = performance.now();
@@ -816,7 +877,14 @@ $('cutGo').onclick = async () => {
       const c = todo[i];
       if (r instanceof Error) { c.err = 'Couldn’t cut this one: ' + r.message; failed++; }
       else {
-        try { c.done = await store.upload(pack.id, new File([r], `${base}-${stamp(c.start, long)}.mp4`, { type: 'video/mp4' })); made++; }
+        try {
+          const old = c.replaces, pre = old ? (old.match(/^\d{2,3}-/) || [''])[0] : '';   // a changed clip keeps its place in the play order
+          if (old) { await store.del(pack.id, old); }
+          c.done = await store.upload(pack.id, new File([r], `${pre}${base}-${stamp(c.start, long)}.mp4`, { type: 'video/mp4' })); made++;
+          pictures[c.done] = { ...(old ? pictures[old] : {}), clip: { src: c0.file.name, start: Math.round(c.start * 10) / 10, len: c.len } };
+          if (old && old !== c.done) delete pictures[old];
+          c.replaces = '';
+        }
         catch (e) { c.err = 'Couldn’t add it: ' + e.message; failed++; }
       }
       renderClips();
@@ -825,6 +893,7 @@ $('cutGo').onclick = async () => {
     });
   } catch (e) { cutSay('The video cutter didn’t work: ' + e.message + (/fetch|network|import/i.test(e.message) ? ' (is this device online?)' : ''), 'err'); }
   c0.busy = false; renderClips();
+  if (made && !pack.loose) try { await store.saveMeta(pack.id, { ...pack.meta, pictures }); } catch (e) { console.warn(e); }
   if (made) cutSay(`✓ ${made} clip${made === 1 ? '' : 's'} added to ${pack.meta.title || pack.folder}${failed ? `, ${failed} didn’t work (see the list)` : ''}.` +
     (LOCAL ? '' : ' Publish when you are done (top right).') + ' Add more clips, or Close.', failed ? 'err' : 'ok');
   if (made && cur && cur.id === pack.id) await load(cur.id);
@@ -832,7 +901,6 @@ $('cutGo').onclick = async () => {
 
 $('saveMeta').onclick = async () => {
   const m = { ...cur.meta }; $('meta').querySelectorAll('[data-m]').forEach(i => m[i.dataset.m] = i.value);
-  m.install = m.install === 'yes';
   try { await store.saveMeta(cur.id, m); await load(cur.id); $('metaStatus').className = 'status ok'; $('metaStatus').textContent = '✓ Saved' + (LOCAL ? '' : ' (goes up when you publish)'); }
   catch (e) { $('metaStatus').className = 'status err'; $('metaStatus').textContent = e.message; }
 };

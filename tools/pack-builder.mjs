@@ -102,7 +102,7 @@ http.createServer(async (req, res) => {
       const name = q('name').trim();
       if (!name || /[/\\:*?"<>|]/.test(name) || name.startsWith('.') || name.startsWith('_')) throw new Error('pick a folder name without / \\ : * ? " < > | (and not starting with . or _)');
       const dir = packDir(name); if (fs.existsSync(dir)) throw new Error('that folder already exists');
-      fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'pack.json'), JSON.stringify({ title: q('title') || name, format: 'gif' }, null, 2) + '\n');
+      fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'pack.json'), JSON.stringify({ title: q('title') || name }, null, 2) + '\n');
       return json(res, { ok: true, id: name });
     }
     if (u.pathname === '/api/meta') {
@@ -120,6 +120,11 @@ http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/order') return json(res, { ok: true, names: setOrder(q('pack'), JSON.parse((await body(req)).toString('utf8'))) });
     if (u.pathname === '/api/delete') { fs.unlinkSync(path.join(packDir(q('pack')), path.basename(q('name')))); return json(res, { ok: true }); }
+    if (u.pathname === '/api/delete-pack') {     // a whole pack folder; never the loose pictures or the New card pack
+      const id = q('pack'), dir = packDir(id);
+      if (id === LOOSE || readPackMeta(dir).install) throw new Error('the New card pack can\'t be deleted');
+      fs.rmSync(dir, { recursive: true }); return json(res, { ok: true });
+    }
     if (u.pathname === '/api/publish') return json(res, await publish(q('msg')));
     json(res, { error: 'not found' }, 404);
   } catch (e) { json(res, { error: e.message }, 400); }
