@@ -227,6 +227,7 @@ static void brandLine(int cx, int base) {
 // modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the
 // address screen; leaving the hotspot always restarts the card. A status (Starting, Saved, Restarting) replaces
 // the why; "" = the why.
+static uint32_t portalStartedAt = 0;
 static void showHotspotScreen(const char *status) {
   panelSetFast(true);
   panel->clearScreen();
@@ -368,6 +369,7 @@ void portalStart() {
   web->onNotFound(handleCaptive);
   web->begin();
   portalActive = true;
+  portalStartedAt = millis();
   restartRequested = false;
   lastActivity = millis();
   showHotspotScreen("");
@@ -403,6 +405,7 @@ void netBegin() {
 void netService() {
   improvPoll();                                    // WiFi details from the install page over USB
   if (portalActive) {
+    if (millis() - portalStartedAt < 5000 && buttonAction == BTN_LONG) buttonAction = BTN_NONE;   // never cancel right away
     dns.processNextRequest();
     web->handleClient();
     if (restartRequested) { delay(800); ESP.restart(); }

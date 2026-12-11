@@ -320,13 +320,27 @@ void setup() {
 
 // ---- S1 button: short press = show the web address, hold 2 s = WiFi setup hotspot ----
 void pollButton() {
-  static bool down = false, longFired = false;
-  static uint32_t downAt = 0;
-  bool pressed = digitalRead(BUTTON_PIN) == LOW;
+  // Debounced (the level must hold 30 ms), and a press only counts after the button was let go for 300 ms, so a
+  // long hold, a shaky thumb or noise while the WiFi starts can never fire a second action (Hog, 2026-12-11:
+  // holding on after WiFi setup came up restarted the card).
+  static bool down = false, longFired = false, armed = true;
+  static uint32_t downAt = 0, upAt = 0, changeAt = 0;
+  static bool raw = false;
+  bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
-  if (pressed && !down) { down = true; longFired = false; downAt = now; }
-  else if (pressed && down && !longFired && now - downAt >= 2000) { longFired = true; buttonAction = BTN_LONG; }
-  else if (!pressed && down) { down = false; if (!longFired && now - downAt >= 40) buttonAction = BTN_SHORT; }
+  if (r != raw) { raw = r; changeAt = now; }
+  if (now - changeAt < 30) return;
+  bool pressed = raw;
+  if (!pressed && !down && !armed && now - upAt >= 300) armed = true;
+  if (pressed && !down) {
+    down = true; longFired = !armed; downAt = now;     // not armed yet: this press does nothing
+  } else if (pressed && down && !longFired && now - downAt >= (portalActive ? 3000u : 2000u)) {
+    longFired = true; buttonAction = BTN_LONG; armed = false;
+  } else if (!pressed && down) {
+    down = false; upAt = now;
+    if (!longFired && now - downAt >= 40) buttonAction = BTN_SHORT;
+    if (longFired) armed = false;
+  }
 }
 // Waits up to ms while serving the network and watching the button.
 // Returns true if something should interrupt the current picture. Always serves at least once, so a GIF whose
