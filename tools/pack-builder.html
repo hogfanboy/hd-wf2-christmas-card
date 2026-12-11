@@ -100,17 +100,7 @@
   .cutter { margin-top:14px; border-color:var(--cyan); }
   .cutter video { width:100%; max-height:50vh; background:#000; border-radius:10px; display:block; margin-top:8px; }
   .cutter .big { font-size:16px; padding:12px 16px; }
-  /* Start/End: two handles on one bar (rough), then 0.1 s steps (fine) */
-  .rng { position:relative; height:40px; margin:12px 6px 0; }
-  .rng .track { position:absolute; left:0; right:0; top:17px; height:6px; border-radius:3px; background:var(--bg3); }
-  .rng .track i { position:absolute; top:0; bottom:0; background:var(--gold); border-radius:3px; }
-  .rng .track b { position:absolute; top:-6px; width:2px; height:18px; background:var(--cyan); }
-  .rng input { position:absolute; left:0; top:8px; width:100%; height:24px; margin:0; padding:0; border:0; background:none; pointer-events:none; -webkit-appearance:none; appearance:none; }
-  .rng input::-webkit-slider-runnable-track { background:none; }
-  .rng input::-webkit-slider-thumb { pointer-events:auto; -webkit-appearance:none; width:24px; height:24px; border-radius:50%; background:#fff; border:4px solid var(--gold); cursor:grab; }
-  .rng input::-moz-range-thumb { pointer-events:auto; width:18px; height:18px; border-radius:50%; background:#fff; border:4px solid var(--gold); cursor:grab; }
-  .rng input::-moz-range-track { background:none; }
-  .rlab { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:0 6px; }
+  .steps { margin:6px 0 0; padding-left:22px; font-size:14px; color:var(--muted); } .steps b { color:var(--text); }
   .fine { display:grid; gap:6px; margin-top:10px; justify-items:center; }
   .fine .lrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:center; }
   .fine .lbl { min-width:40px; font-size:13px; color:var(--muted); }
@@ -172,7 +162,7 @@
       <details class="side-sec fresh" id="freshBox">
         <summary><b>What new cards get</b> <span class="muted" id="freshSum"></span></summary>
         <div class="muted" style="margin-top:6px">The first show of a card installed from Huidu with the website installer: the
-          clock, weather and the New card pack. Click a line to open its pack.</div>
+          clock, weather and the Starter pack. Click a line to open its pack.</div>
         <ol id="fresh"></ol>
         <div class="muted" id="freshTotal" style="margin-top:6px"></div>
         <div class="bar" id="freshBar"><i></i></div>
@@ -196,10 +186,10 @@
             <label class="wide">Only for these screens<small>Screen names like PocketJumbo-EED0, separated by commas; empty = every screen</small><input type="text" data-m="cards"></label>
           </div>
           <div class="row" style="margin-top:12px"><button class="primary" id="saveMeta">Save settings</button><span class="status" id="metaStatus" style="margin:0"></span>
-            <span style="flex:1"></span><button class="link" id="makeNew" hidden title="Every card installed from Huidu starts with this pack's pictures">⭐ Make this the New card pack</button>
+            <span style="flex:1"></span><button class="link" id="makeNew" hidden title="Every card installed from Huidu starts with this pack's pictures">⭐ Make this the Starter pack</button>
             <button class="link del" id="delPack">Delete this pack</button></div>
         </details>
-        <div class="ncnote" id="ncNote" hidden>⭐ <b>New card pack.</b> Every card installed from Huidu starts with these pictures
+        <div class="ncnote" id="ncNote" hidden>⭐ <b>Starter pack.</b> Every card installed from Huidu starts with these pictures
           (use each picture's New cards switch to leave one off). Phones can add it too. It can't be deleted.</div>
         <div class="muted" id="loose" hidden style="margin-top:10px">Pictures loose in the repo (not in a folder) make the "New pictures" pack. It has no settings, and every new card gets it.</div>
 
@@ -209,15 +199,15 @@
         <input type="file" id="refile" accept="video/*,.mp4,.mov,.m4v,.webm" hidden>
         <div class="box cutter" id="cutter" hidden>
           <div class="top"><h2 style="margin:0">✂️ Clips from <span id="cutName"></span></h2><span class="muted" id="cutLen"></span></div>
-          <div class="muted">Find the moment with the video's own bar, slide the two dots under it to the clip's start and end, fine-tune
-            by tenths of a second, then tap <b>Add this clip</b>. Each clip is up to 20 seconds and becomes one video in this pack.</div>
+          <ol class="steps">
+            <li>Play or drag the video to where your clip should begin, then click <b>Start here</b>.</li>
+            <li>Go to where it should end (up to 20 seconds later), then click <b>End here</b>.</li>
+            <li>Click <b>Watch</b> to check it. Nudge either end by 0.1 s if it's a little off.</li>
+            <li>Click <b>Add this clip</b>. Repeat for more clips, then <b>Make the clips</b> at the bottom.</li></ol>
           <video id="cutVid" controls playsinline preload="metadata"></video>
-          <div class="rng"><div class="track"><i id="rngSel"></i><b id="rngNow"></b></div>
-            <input type="range" id="rS" aria-label="Clip start" step="0.1"><input type="range" id="rE" aria-label="Clip end" step="0.1"></div>
-          <div class="rlab"><span id="rngFrom"></span><span id="rngHint"></span><span id="rngTo"></span></div>
           <div class="fine">
-            <div class="lrow"><span class="lbl">Start</span><button class="secondary" data-f="s-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="sAt"></span><button class="secondary" data-f="s+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="secondary" data-f="snow" title="Where the video is now">Set to now</button></div>
-            <div class="lrow"><span class="lbl">End</span><button class="secondary" data-f="e-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="eAt"></span><button class="secondary" data-f="e+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="secondary" data-f="enow" title="Where the video is now">Set to now</button></div>
+            <div class="lrow"><span class="lbl">Start</span><button class="secondary" data-f="s-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="sAt"></span><button class="secondary" data-f="s+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="primary" data-f="snow" title="The clip begins where the video is now">Start here</button></div>
+            <div class="lrow"><span class="lbl">End</span><button class="secondary" data-f="e-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="eAt"></span><button class="secondary" data-f="e+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="primary" data-f="enow" title="The clip ends where the video is now">End here</button></div>
           </div>
           <div class="row" style="margin-top:10px;justify-content:center"><button class="secondary" id="cutWatch">▶ Watch <span id="selLen"></span></button><button class="primary big" id="cutAdd">＋ Add this clip</button></div>
           <div class="clips" id="cutList"></div>
@@ -279,7 +269,7 @@ function parseMeta(text) {
 // pack.json: title, about, cards, order, plus how phones convert the pictures: "format" (the pack's default:
 // "gif", "full" or "auto") and "pictures": { "<file name>": { "fit": "fill"|"fit", "format": "gif"|"full" } }.
 // A clip remembers where it came from ("clip": { "src": video file name, "start", "len" } seconds) so it can be changed later.
-// New cards (tools/build-install.mjs): "install": true makes it the New card pack (the first show); per picture
+// New cards (tools/build-install.mjs): "install": true makes it the Starter pack (the first show); per picture
 // "install": false leaves it off and "dates": "MMDD-MMDD" shows it only between those days (may wrap past New Year).
 function metaJson(m) {
   const o = {};
@@ -541,7 +531,7 @@ async function setPic(name, patch) {
   await load(cur.id);
 }
 
-// The New card pack: what every card installed from Huidu starts with (pack.json "install": true). Listed first, never deleted.
+// The Starter pack: what every card installed from Huidu starts with (pack.json "install": true). Listed first, never deleted.
 const isNewCardPack = (p) => !!p && !p.loose && !p.skipped && !!p.meta.install;
 function renderPacks() {
   $('packs').innerHTML = '';
@@ -550,7 +540,7 @@ function renderPacks() {
     b.className = 'pk' + (cur && p.id === cur.id ? ' on' : '') + (p.skipped ? ' skip' : '');
     b.innerHTML = '<b></b><span class="muted"></span>';
     b.querySelector('b').textContent = p.meta.title || p.folder;
-    if (p.loose || isNewCardPack(p)) b.querySelector('b').insertAdjacentHTML('afterend', `<span class="tag new" title="In the first show of new cards">${p.loose ? 'new cards' : '⭐ new card pack'}</span>`);
+    if (p.loose || isNewCardPack(p)) b.querySelector('b').insertAdjacentHTML('afterend', `<span class="tag new" title="In the first show of new cards">${p.loose ? 'new cards' : '⭐ starter pack'}</span>`);
     if (p.meta.cards) b.querySelector('b').insertAdjacentHTML('afterend', '<span class="tag" title="Only some screens see this pack">private</span>');
     const nv = p.files.filter(f => VID.test(f.name)).length, np = p.files.length - nv;
     b.querySelector('.muted').textContent = (p.files.length ? `${np} picture${np === 1 ? '' : 's'}${nv ? ` · ${nv} clip${nv === 1 ? '' : 's'}` : ''}` : 'empty') + (p.skipped ? ' · hidden (folder starts with _)' : '');
@@ -712,7 +702,7 @@ async function delPack() {
 }
 $('delPack').onclick = delPack;
 $('makeNew').onclick = async () => {
-  if (!confirm(`Make "${cur.meta.title || cur.folder}" the New card pack? Every card installed from Huidu will start with its pictures.`)) return;
+  if (!confirm(`Make "${cur.meta.title || cur.folder}" the Starter pack? Every card installed from Huidu will start with its pictures.`)) return;
   try { await store.saveMeta(cur.id, { ...cur.meta, install: true }); } catch (e) { alert(e.message); }
   await load(cur.id);
 };
@@ -758,11 +748,9 @@ onmessage = async (e) => {
   } catch (err) { postMessage({ i: m.i, error: (err && err.message) || String(err) }); }
 };`;
 let cut = null;                                   // cut: { file, url, clips: [{ start, len, thumb, done, err, replaces }] }
-// The Start/End bar covers the whole video when it is short, else a 2-minute window around the clip; using the
-// video's own bar to go somewhere else moves the clip (and the window) there. sel = the clip being shaped: a new
-// one (not in the list yet), or selClip, a clip in the list being changed.
-let sel = null, selClip = null, win0 = 0;
-const WIN = 120, rS = $('rS'), rE = $('rE');
+// Start here / End here mark the clip where the video is (found with the video's own bar), 0.1 s steps fine-tune.
+// sel = the clip being shaped: a new one (not in the list yet), or selClip, a clip in the list being changed.
+let sel = null, selClip = null;
 const cutVid = $('cutVid');
 const clock = (t) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = (t % 60).toFixed(1).padStart(4, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
@@ -777,7 +765,7 @@ function openCutter(file, edit) {             // edit: { name, start, len } = ch
   $('cutName').textContent = file.name; $('cutLen').textContent = ''; cutSay('');
   $('cutter').hidden = false;
   cutVid.onerror = () => cutSay('This browser can’t play this video. Try it on a computer in Chrome, or save it as an MP4 first.', 'err');
-  sel = null; selClip = null; win0 = 0;
+  sel = null; selClip = null;
   cutVid.onloadedmetadata = () => {
     $('cutLen').textContent = 'The video is ' + clock(cutVid.duration).replace(/\.\d$/, '') + ' long';
     sel = { start: 0, end: Math.min(10, cutVid.duration) }; renderRange();
@@ -786,7 +774,6 @@ function openCutter(file, edit) {             // edit: { name, start, len } = ch
     if (!cut || cut.file !== file) return;
     if (edit) {                                    // the clip to change, shown at its first picture
       cutVid.currentTime = Math.min(edit.start, Math.max(0, cutVid.duration - 0.5));
-      cut.ours = true;
       cutVid.addEventListener('seeked', () => { if (cut && cut.file === file) { pick(addClip(cutVid.currentTime, edit.len, { replaces: edit.name }));
         cutSay(`Changing ${edit.name}: move its start or end, then make it again (it takes the old clip's place).`); } }, { once: true });
     } else if (cutVid.duration <= CLIP_MAX + 0.5 && !cut.clips.length) pick(addClip(0, cutVid.duration));
@@ -867,23 +854,13 @@ async function cutClips(file, clips, onClip) {
     });
   } finally { wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
 }
-// ---- Start/End bar ----
+// ---- Start / End marks ----
 const r1 = (t) => Math.round(t * 10) / 10;
-function winAround(t) { const d = cutVid.duration || 0, W = Math.min(d, WIN); win0 = Math.max(0, Math.min(d - W, t - W / 4)); }
 function renderRange() {
   const d = cutVid.duration || 0, ok = !!(cut && d && sel);
-  [rS, rE, $('cutAdd'), $('cutWatch')].forEach(x => x.disabled = !ok || !!(cut && cut.busy));
+  [$('cutAdd'), $('cutWatch')].forEach(x => x.disabled = !ok || !!(cut && cut.busy));
   $('cutter').querySelectorAll('[data-f]').forEach(x => x.disabled = !ok || !!(cut && cut.busy));
   if (!ok) return;
-  const W = Math.min(d, WIN);
-  if (sel.start < win0 || sel.end > win0 + W) winAround(sel.start);
-  for (const r of [rS, rE]) { r.min = r1(win0); r.max = r1(win0 + W); }
-  rS.value = sel.start; rE.value = sel.end;
-  const pct = (v) => Math.max(0, Math.min(100, (v - win0) / W * 100)) + '%';
-  $('rngSel').style.left = pct(sel.start); $('rngSel').style.width = `calc(${pct(sel.end)} - ${pct(sel.start)})`;
-  $('rngNow').style.left = pct(cutVid.currentTime || 0);
-  $('rngFrom').textContent = clock(win0).replace(/\.\d$/, ''); $('rngTo').textContent = clock(win0 + W).replace(/\.\d$/, '');
-  $('rngHint').textContent = d > WIN ? 'a 2-minute part: use the video bar to go elsewhere' : '';
   $('sAt').textContent = clock(sel.start); $('eAt').textContent = clock(sel.end);
   $('selLen').textContent = `(${(sel.end - sel.start).toFixed(1)} s)`;
   $('cutAdd').textContent = selClip ? `✓ Done changing clip ${cut.clips.indexOf(selClip) + 1}` : '＋ Add this clip';
@@ -897,32 +874,33 @@ function clampSel() {
   const d = cutVid.duration || 0;
   sel.start = r1(Math.max(0, Math.min(d - 0.5, sel.start))); sel.end = r1(Math.max(sel.start + 0.5, Math.min(d, sel.end, sel.start + CLIP_MAX)));
 }
-function seekTo(t) { if (!cut) return; cutVid.pause(); cut.ours = true; cutVid.currentTime = t; }
+function seekTo(t) { if (!cut) return; cutVid.pause(); cutVid.currentTime = t; }
 // Moves one end (k 's' or 'e') to t. The other end follows only to keep the clip 0.5 to 20 s long.
-function setEnd(k, t, final) {
+function setEnd(k, t, final, now) {
   const d = cutVid.duration || 0;
   let st = sel.start, en = sel.end;
-  if (k === 's') { st = Math.max(0, Math.min(d - 0.5, t)); if (en < st + 0.5) en = Math.min(d, st + 0.5); if (en - st > CLIP_MAX) en = st + CLIP_MAX; }
-  else { en = Math.max(0.5, Math.min(d, t)); if (st > en - 0.5) st = Math.max(0, en - 0.5); if (en - st > CLIP_MAX) st = en - CLIP_MAX; }
+  const len = Math.max(0.5, en - st), msg = [];   // an end jumping past the other keeps the clip's length
+  if (k === 's') { st = Math.max(0, Math.min(d - 0.5, t)); if (en < st + 0.5) en = Math.min(d, st + len); if (en - st > CLIP_MAX) { en = st + CLIP_MAX; msg.push('end'); } }
+  else { en = Math.max(0.5, Math.min(d, t)); if (st > en - 0.5) st = Math.max(0, en - len); if (en - st > CLIP_MAX) { st = en - CLIP_MAX; msg.push('start'); } }
+  cutSay(msg.length ? `A clip is up to ${CLIP_MAX} seconds, so the ${msg[0]} moved too.` : '');
   sel.start = r1(st); sel.end = r1(en);
   if (selClip) { selClip.start = sel.start; selClip.len = r1(sel.end - sel.start); }
-  seekTo(k === 's' ? sel.start : Math.max(sel.start, sel.end - 0.05));   // show that end's picture
-  if (final && selClip && k === 's') { const c = selClip; cutVid.addEventListener('seeked', () => { c.thumb = thumbOf(); renderClips(); }, { once: true }); }
+  if (!now) seekTo(k === 's' ? sel.start : Math.max(sel.start, sel.end - 0.05));   // a nudge shows that end's picture
+  if (final && selClip && k === 's') { const c = selClip; if (now) c.thumb = thumbOf(); else cutVid.addEventListener('seeked', () => { c.thumb = thumbOf(); renderClips(); }, { once: true }); }
   renderRange(); if (final) renderClips();
 }
-rS.oninput = () => setEnd('s', +rS.value); rS.onchange = () => setEnd('s', +rS.value, true);
-rE.oninput = () => setEnd('e', +rE.value); rE.onchange = () => setEnd('e', +rE.value, true);
 document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
   if (!sel || (cut && cut.busy)) return;
   const f = b.dataset.f, k = f[0];
-  setEnd(k, f.endsWith('now') ? cutVid.currentTime : (k === 's' ? sel.start : sel.end) + +f.slice(1), true);
+  const now = f.endsWith('now'); if (now) cutVid.pause();
+  setEnd(k, now ? cutVid.currentTime : (k === 's' ? sel.start : sel.end) + +f.slice(1), true, now);
 });
 $('cutWatch').onclick = () => { if (!sel) return; seekTo(sel.start); cut.stopAt = sel.end; cutVid.play().catch(() => {}); };
 $('cutAdd').onclick = () => {
   if (!cut || !sel || cutVid.readyState < 1) return;
   if (selClip) { pick(null); return; }
   const len = r1(sel.end - sel.start);
-  cutVid.currentTime = sel.start; cut.ours = true;      // thumbnail = the clip's first picture
+  cutVid.currentTime = sel.start;      // thumbnail = the clip's first picture
   cutVid.addEventListener('seeked', () => {
     if (!cut) return;
     addClip(sel.start, len);
@@ -932,14 +910,6 @@ $('cutAdd').onclick = () => {
 $('cutCancel').onclick = () => closeCutter();
 cutVid.addEventListener('timeupdate', () => {
   if (cut && cut.stopAt && cutVid.currentTime >= cut.stopAt) { cutVid.pause(); cut.stopAt = 0; }
-  if (sel) $('rngNow').style.left = Math.max(0, Math.min(100, (cutVid.currentTime - win0) / Math.min(cutVid.duration || 1, WIN) * 100)) + '%';
-});
-cutVid.addEventListener('seeked', () => {          // the person used the video's own bar: a new clip starts there
-  if (!cut || !sel) return;
-  if (cut.ours) { cut.ours = false; return; }
-  const t = cutVid.currentTime;
-  if (!selClip && (t < sel.start || t > sel.end)) { const len = sel.end - sel.start; sel = { start: t, end: t + len }; clampSel(); }
-  renderRange();
 });
 $('cutGo').onclick = async () => {
   const c0 = cut, todo = c0.clips.filter(c => !c.done), pack = cur, long = (cutVid.duration || 0) >= 3600;
