@@ -188,9 +188,7 @@ void playItem(const ShowItem &item) {
     case 'b': playDates(it); break;
     default: {
       String l = it.file; l.toLowerCase();
-#ifdef BOARD_WAVESHARE
-      if (l.endsWith(".pjv")) playPjv(it); else
-#endif
+      if (l.endsWith(".pjv")) playPjv(it); else       // Waveshare: raw or H.264; WF2: H.264 1x only
       if (l.endsWith(".pjm")) playPjm(it); else playOne(it.file, it.sec);
     }
   }

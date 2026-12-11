@@ -8925,7 +8925,19 @@ static void encode_sps(h264e_enc_t *enc, int profile_idc)
         UE(0);                                          // frame_crop_top_offset
         UE((enc->frame.h - enc->param.height) >> 1);    // frame_crop_bottom_offset
     }
-    U1(0);      // vui_parameters_present_flag
+    // Pocket Jumbotron: a VUI with only bitstream_restriction, so decoders keep one picture (num_ref_frames) instead of
+    // the level's maximum: tinyH264 on the WF2 would otherwise reserve 13 pictures (160 KB at 128x64).
+    U1(1);      // vui_parameters_present_flag
+    U(5, 0);    // aspect_ratio_info, overscan_info, video_signal_type, chroma_loc_info, timing_info present flags
+    U(3, 0);    // nal_hrd_parameters, vcl_hrd_parameters, pic_struct present flags
+    U1(1);      // bitstream_restriction_flag
+    U1(1);      // motion_vectors_over_pic_boundaries_flag
+    UE(0);      // max_bytes_per_pic_denom
+    UE(0);      // max_bits_per_mb_denom
+    UE(16);     // log2_max_mv_length_horizontal
+    UE(16);     // log2_max_mv_length_vertical
+    UE(0);      // max_num_reorder_frames
+    UE(1 + enc->param.max_long_term_reference_frames);  // max_dec_frame_buffering (= num_ref_frames)
 
 #if H264E_SVC_API
     if(profile_idc == SCALABLE_BASELINE)

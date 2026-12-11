@@ -1,64 +1,16 @@
-// H.264 speed test for the HD-WF2 (compiled only with -DH264_BENCH; see tools/build-wf2-h264bench.sh).
+// H.264 speed test for the HD-WF2 (compiled only with -DH264_BENCH; see tools/build-wf2-h264bench.sh). Uses the
+// player's h264IndexFile and yuvToCanvas (player.ino).
 // Question it answers: can the WF2 decode 128x64 H.264 (PJV3 1x) fast enough with the decoder running from flash?
 // (The Waveshare runs it from IRAM, which the WF2 can't spare.) Clips are kept in /h264 on LittleFS, away from the
 // show: POST /api/h264put (multipart, like /api/upload), POST /api/h264bench?name=<file>[&show=0][&loops=2] queues a
 // run between show items (the player's memory is freed meanwhile, as for radar), GET /api/h264bench = last result,
 // POST /api/h264del?name=<file>. Nothing here touches the show or /gifs.
 #ifdef H264_BENCH
-#include <tinyh264_wf2.h>
 
 static String benchReq, benchResult = "{\"state\":\"idle\"}";
 static int benchShow = 1, benchLoops = 2;
 static File benchUp;
 static String benchUpErr;
-
-// AU ends: offsets in the file where each frame's NALs end (one slice per frame, as the app and make-h264 write).
-// Scans the stream from the file in 2 KB pieces. Returns a malloc'd array of count+1 offsets (au[0] = start).
-static uint32_t *benchIndex(File &f, uint32_t start, uint32_t len, uint32_t &count, uint32_t &maxAu) {
-  uint32_t cap = 128; count = 0; maxAu = 0;
-  uint32_t *au = (uint32_t *)malloc(cap * 4);
-  if (!au) return nullptr;
-  au[0] = start;
-  uint8_t buf[2048];
-  int zeros = 0, prevType = -1; bool wantHdr = false; uint32_t scStart = 0;
-  f.seek(start);
-  for (uint32_t pos = 0; pos < len;) {
-    int n = f.read(buf, std::min((uint32_t)sizeof(buf), len - pos));
-    if (n <= 0) break;
-    for (int i = 0; i < n; i++, pos++) {
-      uint8_t b = buf[i];
-      if (wantHdr) {                                     // first byte after a start code: the NAL type
-        wantHdr = false;
-        if (prevType == 1 || prevType == 5) {             // the slice before this start code ended a frame
-          if (count + 2 > cap) { cap *= 2; uint32_t *n2 = (uint32_t *)realloc(au, cap * 4); if (!n2) { free(au); return nullptr; } au = n2; }
-          au[++count] = start + scStart;
-          maxAu = std::max(maxAu, au[count] - au[count - 1]);
-        }
-        prevType = b & 31;
-      }
-      if (b == 0) { zeros++; continue; }
-      if (b == 1 && zeros >= 2) { scStart = pos - (zeros >= 3 ? 3 : 2); wantHdr = true; }
-      zeros = 0;
-    }
-  }
-  if (prevType == 1 || prevType == 5) {
-    if (count + 2 > cap) { uint32_t *n2 = (uint32_t *)realloc(au, (cap + 2) * 4); if (!n2) { free(au); return nullptr; } au = n2; }
-    au[++count] = start + len;
-    maxAu = std::max(maxAu, au[count] - au[count - 1]);
-  }
-  return au;
-}
-
-static inline uint8_t benchClip(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-static void benchYuv(const uint8_t *pic) {               // I420 128x64 (full-range BT.601) -> canvas, same math as PR 23
-  const uint8_t *Y = pic, *U = pic + W * H, *V = U + (W / 2) * (H / 2);
-  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-    int yy = Y[y * W + x], u = U[(y >> 1) * (W / 2) + (x >> 1)] - 128, v = V[(y >> 1) * (W / 2) + (x >> 1)] - 128;
-    canvas[y][x][0] = benchClip(yy + ((359 * v) >> 8));
-    canvas[y][x][1] = benchClip(yy - ((88 * u + 183 * v) >> 8));
-    canvas[y][x][2] = benchClip(yy + ((454 * u) >> 8));
-  }
-}
 
 struct BenchT { uint64_t sum = 0; uint32_t max = 0, n = 0; void add(uint32_t v) { sum += v; n++; if (v > max) max = v; } uint32_t avg() const { return n ? sum / n : 0; } };
 
@@ -75,7 +27,7 @@ static String benchRun(const String &name, int show, int loops) {
 
   uint32_t freeBefore = ESP.getFreeHeap(), blockBefore = ESP.getMaxAllocHeap();
   uint32_t t0 = millis(), nau = 0, maxAu = 0;
-  uint32_t *au = benchIndex(f, 20, sb, nau, maxAu);
+  uint32_t *au = h264IndexFile(f, 20, sb, nau, maxAu);
   uint32_t indexMs = millis() - t0;
   if (!au || !nau) { free(au); f.close(); return "{\"error\":\"no frames found\"}"; }
   uint8_t *buf = (uint8_t *)malloc(maxAu + 16);
@@ -115,7 +67,7 @@ static String benchRun(const String &name, int show, int loops) {
     if (!decPics && last) { decPics = freeA - decBase - ESP.getFreeHeap(); }   // picture memory comes with the first SPS
     if (last && (int)picW == W && (int)picH == H) pics++; else noPic++;
     int64_t d = c, e = c;
-    if (show && last) { benchYuv(last); d = esp_timer_get_time(); pushCanvas(); e = esp_timer_get_time(); }
+    if (show && last) { yuvToCanvas(last); d = esp_timer_get_time(); pushCanvas(); e = esp_timer_get_time(); }
     tRead.add(b - a); tDec.add(c - b); (idr ? tDecI : tDecP).add(c - b);
     if (show) { tYuv.add(d - c); tPush.add(e - d); }
     tAll.add(e - a);

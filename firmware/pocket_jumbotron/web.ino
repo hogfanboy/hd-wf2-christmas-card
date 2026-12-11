@@ -49,7 +49,7 @@ static int countPictures() {
 #ifdef BOARD_WAVESHARE
 #define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true"   // h264: plays PJV3, so the app offers "Smaller video"
 #else
-#define BOARD_JSON ""
+#define BOARD_JSON ",\"h264\":true"                       // WF2: plays PJV3 at 1x (128x64), so the app offers "Smaller video"
 #endif
 // Storage helpers: videos live on the SD card when there is one.
 #ifdef BOARD_WAVESHARE

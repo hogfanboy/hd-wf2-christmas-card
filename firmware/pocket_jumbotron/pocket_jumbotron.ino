@@ -56,7 +56,7 @@ static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LO
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.6";
+static const char *FW_VERSION = "1.1.7-beta1";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
 static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
@@ -108,6 +108,11 @@ void soundStopPcm();
 struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs, noPic; };
 extern VidStats vidStats;
 String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
+#else
+// digitalWrite() would pull in the RGB-LED driver (RMT, ~21 KB of flash, 3 KB of RAM) for the dev board's LED pin;
+// the WF2 has no RGB LED, so this empty one stands in for it.
+extern "C" void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
+#include <tinyh264_wf2.h>                       // player.ino: H.264 videos (PJV3 1x); the decoder runs from flash on the WF2
 #endif
 #ifdef H264_BENCH
 bool h264BenchService();                               // wf2h264.ino: H.264 speed test (test builds only)

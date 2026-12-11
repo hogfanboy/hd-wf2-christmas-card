@@ -90,7 +90,7 @@ async function decodeVideo(file, it = {}) {
       const t0 = performance.now();
       const frames = await decodeVideoHq(v, it, start, len, once);
       it.readMs = Math.round(performance.now() - t0);   // H.264 test: how long reading + shrinking the frames took
-      it.audioWhy = ''; it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
+      it.audioWhy = ''; it.audio = it.noSound ? null : await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
       return frames;
     }
     const fps = Math.min(VIDEO_FPS, MAX_FRAMES / len), n = Math.max(1, Math.floor(len * fps)), delay = Math.round(1000 / fps);
@@ -454,13 +454,14 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 
-// ---------- H.264 video (Waveshare, "Smaller video"; offered when /api/info says h264) ----------
+// ---------- H.264 video ("Smaller video"; offered when /api/info says h264: Waveshare, and WF2 from 1.1.7) ----------
 // "PJV3" = the PJV header (w, h, frame ms, frames), u32 stream bytes, an H.264 constrained-baseline Annex-B stream, then
 // the same optional AUD1 sound. Made in the page by minih264 (WebAssembly): I420 that we fill ourselves with
 // full-range BT.601 (the card converts back with the same numbers), constant quantizer,
-// an IDR every H264_GOP frames. H264_X2 encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
-// per panel pixel: no colour smear on edges. null (with it.h264Why) when this browser can't: the caller sends raw.
-const H264_QP = 20, H264_X2 = true, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
+// an IDR every H264_GOP frames. it.h264x2 (Waveshare) encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
+// per panel pixel: no colour smear on edges; it.h264x2 === false (WF2) encodes 128x64. null (with it.h264Why) when this
+// browser can't: the caller sends raw (Waveshare) or GIF / full color (WF2).
+const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
 function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 ImageData bytes -> I420 at ew x eh
   const out = new Uint8Array(ew * eh * 3 / 2), Up = ew * eh, Vp = Up + ew * eh / 4;
   const cl = v => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
@@ -495,12 +496,12 @@ async function encodeH264(frames, audio, it = {}) {
   if (!('WebAssembly' in window)) { it.h264Why = 'this browser can’t run the video encoder'; return null; }
   const e = await loadH264();
   if (!e) { it.h264Why = 'couldn’t load the video encoder'; return null; }
-  const t0 = performance.now(), EW = H264_X2 ? 2 * W : W, EH = H264_X2 ? 2 * H : H, FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
+  const t0 = performance.now(), X2 = it.h264x2 !== false, EW = X2 ? 2 * W : W, EH = X2 ? 2 * H : H, FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
   const inp = e.pj_init(EW, EH, H264_GOP);
   if (!inp) { it.h264Why = 'the video encoder failed to start'; return null; }
   const chunks = [];
   for (let i = 0; i < frames.length; i++) {
-    new Uint8Array(e.memory.buffer, inp, FS).set(toI420(frames[i].img.data, EW, EH, H264_X2));   // memory may grow: make the view each time
+    new Uint8Array(e.memory.buffer, inp, FS).set(toI420(frames[i].img.data, EW, EH, X2));   // memory may grow: make the view each time
     const n = e.pj_encode(H264_QP, 0);
     if (n <= 0) { it.h264Why = 'the video encoder failed'; return null; }
     chunks.push(new Uint8Array(e.memory.buffer, e.pj_out(), n).slice());

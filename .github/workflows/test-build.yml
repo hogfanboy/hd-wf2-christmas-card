@@ -32,7 +32,7 @@ jobs:
         run: node tools/build-web.mjs
       - name: Compile
         working-directory: firmware
-        run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --output-dir build/pocket_jumbotron pocket_jumbotron
+        run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --libraries libraries --output-dir build/pocket_jumbotron pocket_jumbotron
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ github.sha }}
