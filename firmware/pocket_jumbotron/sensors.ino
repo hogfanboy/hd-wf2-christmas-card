@@ -217,7 +217,7 @@ static bool imuRead(float &x, float &y, float &z) {
 
 // 1000 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
 // Taps: a knock starts when the reading jumps more than tapG away from the slow gravity (a sharp jolt; tilting or carrying
-// it changes slowly). The case rings after a knock, so the next knock counts only after 120 ms and 60 ms of quiet.
+// it changes slowly). The case rings after a knock: the next knock counts after 100 ms if it stands out from the ringing.
 // Knocks less than 0.45 s apart group: 1 = tap, 2 = double tap, more = ignored (a shake). The group's face is the first knock's. A group is ignored if the
 // board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
 // Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
@@ -227,6 +227,7 @@ static void imuTask(void *) {
   bool first = true, seenUpright = false, asleep = false, armed = true, moved = false;
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
   int knocks = 0, hi = 0;
+  float peak1 = 0, env = 0;
   int8_t side = 0, sideSeen = 0;
   float lift = 0;
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
@@ -246,6 +247,10 @@ static void imuTask(void *) {
         for (int i = 0; i < 6; i++) { hist[0][i] = x; hist[1][i] = y; hist[2][i] = z; }
       }
       float jx = x - gx, jy = y - gy, jz = z - gz, j = sqrtf(jx * jx + jy * jy + jz * jz);   // the jolt: away from gravity
+      // The panel rings and rocks after a knock (a hard top tap for a long time). A new knock must stand out from that:
+      // more than 1.6 x the ringing's envelope, which falls by half in ~70 ms.
+      float envPrev = env;
+      env = std::max(j, env * 0.99f);
       px = x; py = y; pz = z;
       gx += 0.005f * (x - gx); gy += 0.005f * (y - gy); gz += 0.005f * (z - gz);   // slow gravity, ~0.2 s
       if (now - histAt >= 100) { histAt = now; hi = (hi + 1) % 6; hist[0][hi] = gx; hist[1][hi] = gy; hist[2][hi] = gz; }
@@ -253,11 +258,10 @@ static void imuTask(void *) {
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
       // Knocks
-      if (j < tapG * 0.6f) { if (!quietSince) quietSince = now; } else quietSince = 0;
-      if (!armed && now - lastKnock >= 120 && quietSince && now - quietSince >= 60) armed = true;
+      if (!armed && now - lastKnock >= 100) armed = true;
       // Sides and front are stiffer (the panel stands on its base): they need 0.6 x tapG. The top needs the full tapG,
       // because a knock on the table also arrives as a top tap (a glass set down: 0.22 g).
-      if (armed && j > tapG * 0.6f) {
+      if (armed && j > tapG * 0.6f && j > envPrev * 1.6f) {
         armed = false; lastKnock = now; peak = j; knockN++;
         // Which face: the jolt pushes the panel away from the tapped face. Measured against how it stands now (up =
         // slow gravity), so left/right follow the viewer when it is on its side. faceR flips left/right.
@@ -267,21 +271,22 @@ static void imuTask(void *) {
         char f = fabsf(pu) >= fabsf(pr) && fabsf(pu) >= fabsf(pz) ? 'T' : fabsf(pr) >= fabsf(pz) ? (pr < 0 ? 'R' : 'L') : pz > 0 ? 'F' : 'R';
         // (Measured on Hog's panel 2026-12-11: front = +z; a tap on the right edge twists the panel and the board,
         // which sits left of centre, moves forward: -z. Nobody taps the back, so -z counts as right.)
-        bool soft = f == 'T' && j <= tapG && !knocks;  // too soft for the top: not a tap (still waits out the ringing)
-        if (soft) knockN--;
-        else {
+        {
         float ax = fabsf(jx) >= fabsf(jy) && fabsf(jx) >= fabsf(jz) ? jx : fabsf(jy) >= fabsf(jz) ? jy : jz;
         char rawA = fabsf(jx) >= fabsf(jy) && fabsf(jx) >= fabsf(jz) ? 'x' : fabsf(jy) >= fabsf(jz) ? 'y' : 'z';
         memmove(faceLog, faceLog + 1, sizeof(faceLog) - 2); faceLog[sizeof(faceLog) - 2] = f;
         memmove(rawLog, rawLog + 3, sizeof(rawLog) - 4); rawLog[sizeof(rawLog) - 4] = ax < 0 ? '-' : '+'; rawLog[sizeof(rawLog) - 3] = rawA; rawLog[sizeof(rawLog) - 2] = ' ';
-        if (!knocks) { groupFace = f; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
+        if (!knocks) { groupFace = f; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
         if (!knocks) moved = false;
         if (knocks < 99) knocks++;
         }
-      } else if (!armed && now - lastKnock < 60) peak = std::max(peak, j);
+      } else if (!armed && now - lastKnock < 60) { peak = std::max(peak, j); if (knocks == 1) peak1 = peak; }
       if (knocks) moved |= moving;
       if (knocks && now - lastKnock > 450 && armed) {
         knockLastG = peak;
+        // The top needs the full tapG (its first knock's peak), because a knock on the table also arrives as a top
+        // tap (a glass set down: 0.22 g); sides and front only 0.6 x tapG.
+        if (groupFace == 'T' && peak1 <= tapG) moved = true;
         Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
         uint8_t fi = groupFace == 'T' ? FACE_TOP : groupFace == 'L' ? FACE_LEFT : groupFace == 'R' ? FACE_RIGHT : FACE_FRONT;
         if (!moved && knocks == 1) { tapEv = 0x10 | fi; tapN++; }
@@ -340,11 +345,16 @@ void gestureService() {
   }
   uint32_t now = millis();
   if (kTimerEnd) {                                   // kitchen timer running
-    if (face == FACE_TOP) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }   // double: cancel
-    else if (face == FACE_RIGHT) { if (kTimerPaused) kTimerPaused += 60000UL; else kTimerEnd += 60000UL; sndAck(9); }
+    // Double tap on top or front: cancel. Sides: every tap is a minute, so two quick taps = 2 minutes (Hog).
+    if (n == 2 && (face == FACE_TOP || face == FACE_FRONT)) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }
+    else if (face == FACE_TOP) {}                    // single on top: mute, above
+    else if (face == FACE_RIGHT) { uint32_t add = 60000UL * n; if (kTimerPaused) kTimerPaused += add; else kTimerEnd += add; sndAck(9); }
     else if (face == FACE_LEFT) {
-      uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;
-      if (left > 61000UL) { if (kTimerPaused) kTimerPaused -= 60000UL; else kTimerEnd -= 60000UL; sndAck(10); }
+      for (uint8_t k = 0; k < n; k++) {
+        uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;
+        if (left > 61000UL) { if (kTimerPaused) kTimerPaused -= 60000UL; else kTimerEnd -= 60000UL; }
+      }
+      sndAck(10);
     } else if (face == FACE_FRONT) {                 // pause / resume
       if (kTimerPaused) { kTimerEnd = now + kTimerPaused; kTimerPaused = 0; sndAck(11); }
       else { kTimerPaused = kTimerEnd - now; if (!kTimerPaused) kTimerPaused = 1; sndAck(12); }
@@ -363,6 +373,9 @@ void gestureService() {
     return;
   }
   if (motionSideways) return;                        // tall clock: left / right do nothing yet
+  if (inWeather && (face == FACE_RIGHT || face == FACE_LEFT)) {   // weather: step its screens (Hog)
+    wxNav = face == FACE_RIGHT ? 1 : -1; sndAck(face == FACE_RIGHT ? 9 : 10); buttonAction = BTN_NEXT; return;
+  }
   if (face == FACE_RIGHT) { sndAck(9); buttonAction = BTN_NEXT; }
   if (face == FACE_LEFT) { sndAck(10); goBack = true; buttonAction = BTN_NEXT; }
 }

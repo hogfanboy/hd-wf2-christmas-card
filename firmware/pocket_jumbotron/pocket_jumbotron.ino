@@ -119,6 +119,9 @@ bool kTimerRinging = false;
 uint32_t kTimerPaused = 0;                             // timer paused: ms that were left (kTimerEnd is kept moving)
 bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
 bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
+bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
+int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
+bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
@@ -417,7 +420,7 @@ void loop() {
   if (helloUntil) { playHello(); return; }           // just picked up: hi!
   if (weatherPeek) {                                 // front tap: the first weather item of the show, now
     weatherPeek = false;
-    for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; playItem(c); return; }
+    for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
   if (playlist.empty()) { delay(5); return; }

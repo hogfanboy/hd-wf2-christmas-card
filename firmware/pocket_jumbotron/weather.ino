@@ -45,6 +45,7 @@ static int jsonHM(const String &s, const char *key, int from) {
 static bool weatherFetch(const ShowItem &it) {
   bool cached = wx.ok && wx.key == it.extra;
   if (cached && millis() - wx.at < 15UL * 60 * 1000) return true;
+  if (cached && weatherQuick && millis() - wx.at < 3UL * 3600 * 1000) return true;   // front tap: show what we have at once
   if (WiFi.status() != WL_CONNECTED) return cached;
   if (wx.failAt && millis() - wx.failAt < 5UL * 60 * 1000) return cached;   // service down: don't stall the show
   int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
@@ -677,12 +678,12 @@ static void playWeather(const ShowItem &item) {
     if (it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
   }
   if (it.extra[0] == 'A') it.extra[0] = geoUsesF() ? 'F' : 'C';
-  if (it.alerts) {                                // alerts first, so a warning is seen even if the forecast fails
+  if (it.alerts && !weatherQuick) {               // alerts first, so a warning is seen even if the forecast fails
     alertsFetch(it.extra, it.alerts);
     if (alertsTop() && playAlerts(1, 4500)) return;
   }
   if (!weatherFetch(it)) return;
-  airFetch(it.extra);
+  if (!weatherQuick) airFetch(it.extra);
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;
   String temp = String((int)lroundf(wx.temp));
@@ -714,6 +715,8 @@ static void playWeather(const ShowItem &item) {
   uint32_t total = std::max<uint32_t>((it.sec ? it.sec : 10) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
   uint32_t per = total / say.size();
   bool warn = alertsTop() >= 3;
+  auto nowScreen = [&]() -> bool {                 // true = interrupted
+  start = millis();
   shownValid = false;
   while (millis() - start < total) {
     uint32_t t0 = millis();
@@ -743,26 +746,49 @@ static void playWeather(const ShowItem &item) {
     pushCanvas();
     frame++;
     int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitMs(wait > 0 ? wait : 1)) return true;
   }
-  // the extra screens the item asks for, in this order; each only when there is something to show
+  return false;
+  };
+  // The screens: "now", then the extra ones the item asks for, in this order, each only when there is something to
+  // show. Right / left taps step through them (sensors.ino sets wxNav); past the last or before the first goes on to
+  // the next or previous show item.
   uint16_t pg = it.wxPages;
-  if ((pg & WXP_RAINSOON) && rainSoon(&snow, &ends) >= 0 && wxScreen(it, frame, drawRainSoon)) return;
-  if ((pg & WXP_RADAR) && ((pg & WXP_RADAR_ALWAYS) || rainSoon(&snow, &ends) >= 0)) {   // only when rain/snow is on the way
-    int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
-    if (playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat())) return;
+  enum { S_NOW, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_DETAILS, S_AIR, S_SUN };
+  std::vector<uint8_t> steps = {S_NOW};
+  if ((pg & WXP_RAINSOON) && rainSoon(&snow, &ends) >= 0) steps.push_back(S_RAINSOON);
+  if ((pg & WXP_RADAR) && ((pg & WXP_RADAR_ALWAYS) || rainSoon(&snow, &ends) >= 0)) steps.push_back(S_RADAR);   // only when rain/snow is on the way
+  if ((pg & (WXP_HOURLY | WXP_CHART)) && wx.hrN) steps.push_back(S_HOURS);   // chart = 24 hours (both on, from an old show: 24)
+  if ((pg & (WXP_DAYS5 | WXP_DAYS10)) && wx.fcN) steps.push_back(S_DAYS);
+  if (pg & WXP_DETAILS) steps.push_back(S_DETAILS);
+  if ((pg & WXP_AIR) && aqiNow() >= 0) steps.push_back(S_AIR);
+  if (pg & WXP_SUN) steps.push_back(S_SUN);
+  wxNav = 0;
+  inWeather = true;
+  for (int i = 0; i < (int)steps.size();) {
+    bool stop = false;
+    switch (steps[i]) {
+      case S_NOW: stop = nowScreen(); break;
+      case S_RAINSOON: stop = wxScreen(it, frame, drawRainSoon); break;
+      case S_RADAR: {
+        int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
+        stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
+        break;
+      }
+      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
+      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, drawDays5); break;
+      case S_DETAILS: stop = wxScreen(it, frame, drawDetails); break;
+      case S_AIR: stop = wxScreen(it, frame, drawAir); break;
+      case S_SUN: stop = wxScreen(it, frame, drawSun); break;
+    }
+    if (!stop) { i++; continue; }
+    int8_t nav = wxNav; wxNav = 0;
+    if (buttonAction != BTN_NEXT || !nav) break;    // button, phone, sleep...: leave
+    int to = i + nav;
+    if (to < 0) { goBack = true; break; }           // before the first screen: the previous show item
+    if (to >= (int)steps.size()) break;             // past the last: the next show item
+    buttonAction = BTN_NONE; i = to;                // another screen of this weather item
   }
-  if ((pg & (WXP_HOURLY | WXP_CHART)) && wx.hrN) {   // chart = 24 hours (both on, from an old show: 24)
-    wxHours = pg & WXP_CHART ? 24 : 12;
-    wxMinMs = stripMs(hourStripW());
-    if (wxScreen(it, frame, drawHourStrip)) return;
-  }
-  if ((pg & (WXP_DAYS5 | WXP_DAYS10)) && wx.fcN) {
-    wxDays = pg & WXP_DAYS10 ? 10 : 5;
-    wxMinMs = stripMs(dayStripW());
-    if (wxScreen(it, frame, drawDays5)) return;
-  }
-  if ((pg & WXP_DETAILS) && wxScreen(it, frame, drawDetails)) return;
-  if ((pg & WXP_AIR) && aqiNow() >= 0 && wxScreen(it, frame, drawAir)) return;
-  if ((pg & WXP_SUN) && wxScreen(it, frame, drawSun)) return;
+  inWeather = false;
+  wxNav = 0;
 }
