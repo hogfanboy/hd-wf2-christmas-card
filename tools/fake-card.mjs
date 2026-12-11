@@ -27,7 +27,7 @@ http.createServer((req, res) => {
   if (url.pathname === '/api/wifi' || url.pathname === '/api/forget-wifi') { let b = ''; req.on('data', c => b += c); req.on('end', () => { log(b); json(res, { ok: true }); }); return; }
   if (url.pathname === '/api/info') {
     const used = files().reduce((s, f) => s + fs.statSync(path.join(store, f)).size, 0);
-    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD, ...(process.env.BOARD === 'waveshare' ? { h264: true, pjv4: true, sd: 'ok' } : process.env.H264 ? { h264: true } : {}) } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
+    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD, ...(process.env.BOARD === 'waveshare' ? { h264: true, pjv4: true, sd: 'ok', rawUp: true, putAppend: true } : process.env.H264 ? { h264: true } : {}) } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
   }
   if (url.pathname === '/api/clear' && (globalThis.busy = !globalThis.busy)) { log('503 busy'); res.writeHead(503); return res.end('busy'); }
   if (url.pathname === '/api/clear') {          // ?keep=name:size,... keeps those (like the card, web.ino handleClear); OLD=1 acts like a card before 1.1.4
@@ -58,6 +58,12 @@ http.createServer((req, res) => {
   }
   if (url.pathname === '/api/brightness') { brightness = +url.searchParams.get('v'); log(brightness); return json(res, { ok: true }); }
   if (url.pathname === '/api/play' || url.pathname === '/api/done') { log(); return json(res, { ok: true }); }
+  if (url.pathname === '/api/put') {               // fast upload (Waveshare): plain body, name in X-Name; X-Append: 1 adds to the end
+    const name = path.basename(req.headers['x-name'] || 'x.bin'), f = path.join(store, name), chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => { const b = Buffer.concat(chunks); if (req.headers['x-append'] === '1') fs.appendFileSync(f, b); else fs.writeFileSync(f, b); log(name, b.length, 'bytes', req.headers['x-append'] ? 'appended' : ''); json(res, { ok: true }); });
+    return;
+  }
   if (url.pathname === '/api/upload' || url.pathname === '/api/update') {
     const chunks = [];
     req.on('data', c => chunks.push(c));

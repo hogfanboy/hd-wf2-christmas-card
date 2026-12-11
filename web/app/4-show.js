@@ -573,8 +573,9 @@ function updateSpace() {
   $('bar').querySelector('i').style.width = pct + '%';
   $('bar').classList.toggle('over', need > cap || vBad);
   $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
-  const prep = working > 0 || items.some(i => i.busy || (i.kind === 'pic' && !i.blob && !i.failed));
+  const streamable = items.filter(i => i.busy && canStream(i));   // a long video being read can be sent while it's read
+  const prep = working > streamable.length || items.some(i => (i.busy && !streamable.includes(i)) || (i.kind === 'pic' && !i.blob && !i.failed));
   $('send').disabled = sending || prep || !ready().length || need > cap || vBad;
-  if (!sending) $('send').textContent = prep ? 'Wait: getting the pictures ready…' : 'Send to screen';
+  if (!sending) $('send').textContent = prep ? 'Wait: getting the pictures ready…' : streamable.length ? 'Send to screen (sends while it reads)' : 'Send to screen';
 }
 

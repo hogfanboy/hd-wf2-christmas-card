@@ -87,10 +87,10 @@ async function decodeVideo(file, it = {}) {
     it.vDur = dur;
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
     const len = Math.max(0.2, Math.min(it.vLen || 10, it.longOk ? dur : VIDEO_MAX_S, dur - start));
-    it.longBlob = null;
+    it.longBlob = null; it.stream = null;
     if (it.hq && it.longOk && len > HQ_MAX_S) {    // long: streamed PJV4. First choice: decode the file itself (fast, page may be hidden); else play it through once
       try { return await decodeVideoFF(v, file, it, start, len); }
-      catch (err) { console.warn('ffmpeg reading failed, playing it through instead', err); it.ffWhy = (err && err.message) || 'error'; }
+      catch (err) { console.warn('ffmpeg reading failed, playing it through instead', err); it.stream = null; it.ffWhy = (err && err.message) || 'error'; }
       return await decodeVideoLong(v, file, it, start, len);
     }
     if (it.hq) {
@@ -255,52 +255,57 @@ async function longRate(v, start) {
   return rate;
 }
 // Long video, first choice: ffmpeg compiled to WebAssembly (ffmpeg.wasm core, ~32 MB, fetched once from FF_BASE and
-// cached by the browser) decodes the file in a worker, several times faster than real time, and the page can be in
+// cached by the browser) decodes the file in workers, several times faster than real time, and the page can be in
 // the background. Pictures come out at 256x128 in 20 s pieces (hq2x makes the 128x64 frames), sound exactly from the
-// file. The worker runs the PJV4 part of this file plus the H.264 encoder, so the result is the same file.
-const FF_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/', FF_SEG = 20;
+// file. Each worker runs the PJV4 part of this file plus the H.264 encoder. A piece is 10 whole PJV4 chunks (each
+// starts on a key frame), so up to FF_PAR workers read different pieces at once and the page joins them in order:
+// the decoder runs on one core per worker, so this is ~3x faster on a 4-core computer. -skip_loop_filter: the
+// decoder skips its deblocking pass (~20% faster; invisible once 1080p is shrunk to 128x64).
+const FF_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/', FF_SEG = 20, FF_PAR = 4;
 const FF_WORKER = `
+let core, cfg, enc, inp;
 onmessage = async (e) => {
-  const { file, start, len, fit, x2, qp, sharp, enc, base, seg, mode } = e.data;   // mode 'frames': send the 128x64 frames + sound back (short clips) instead of a PJV4
+  const m = e.data;
   try {
-    importScripts(base + 'ffmpeg-core.js');
-    const core = await createFFmpegCore({ mainScriptUrlOrBlob: base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: base + 'ffmpeg-core.wasm', workerURL: '' })) });
-    core.FS.mkdir('/in'); core.FS.mount(core.FS.filesystems.WORKERFS, { files: [file] }, '/in');
-    const inp = '/in/' + file.name, FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS));
-    postMessage({ stage: 'sound' });
-    let audio = null;
-    try {
-      core.exec('-v', 'error', '-ss', String(start), '-t', String(len), '-i', inp, '-vn', '-ac', '1', '-ar', String(PJV4_RATE), '-f', 's16le', '/a.raw');
-      const a = core.FS.readFile('/a.raw'); core.FS.unlink('/a.raw');
-      const pcm = new Int16Array(a.buffer, a.byteOffset, a.length >> 1);
-      let peak = 0; for (let i = 0; i < pcm.length; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
-      if (peak > 100 && mode === 'frames') {
-        const g = Math.min(4, 0.9 * 32767 / peak), out = new Int16Array(Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)));
-        for (let i = 0; i < out.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g)));
-        audio = out;
-      } else if (peak > 100) { const g = Math.min(4, 0.9 * 32767 / peak); audio = { n: Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)), at: (i) => Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g))) }; }
-    } catch (err) {}
-    const wr = mode === 'frames' ? { frames: 0, out: [], add(f) { this.out.push(f); this.frames++; } } : new Pjv4Writer(new WebAssembly.Instance(new WebAssembly.Module(enc)).exports, { x2, qp, pack: (parts) => new Blob(parts) });
-    const vf = 'fps=' + FPS + ',' + (fit === 'fill' ? 'scale=256:128:force_original_aspect_ratio=increase:flags=area,crop=256:128'
-      : 'scale=256:128:force_original_aspect_ratio=decrease:flags=area,pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
-    const FB = 256 * 128 * 4; let last = null, t0 = Date.now();
-    for (let f = 0; f < n;) {
-      const want = Math.min(n - f, seg * FPS);       // whole pieces of 20 s: each piece starts exactly on its frame
-      core.exec('-v', 'error', '-ss', String(start + f / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
+    if (m.init) {
+      cfg = m.init;
+      importScripts(cfg.base + 'ffmpeg-core.js');
+      core = await createFFmpegCore({ mainScriptUrlOrBlob: cfg.base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: cfg.base + 'ffmpeg-core.wasm', workerURL: '' })) });
+      core.FS.mkdir('/in'); core.FS.mount(core.FS.filesystems.WORKERFS, { files: [cfg.file] }, '/in');
+      inp = '/in/' + cfg.file.name;
+      if (cfg.mode !== 'frames') enc = new WebAssembly.Instance(new WebAssembly.Module(cfg.enc)).exports;
+      postMessage({ ready: 1 });
+    } else if (m.sound) {                          // the whole sound track, 24 kHz mono 16-bit
+      let pcm = null, peak = 0;
+      try {
+        core.exec('-v', 'error', '-ss', String(cfg.start), '-t', String(cfg.len), '-i', inp, '-vn', '-ac', '1', '-ar', String(PJV4_RATE), '-f', 's16le', '/a.raw');
+        const a = core.FS.readFile('/a.raw'); core.FS.unlink('/a.raw');
+        pcm = new Int16Array(a.buffer, a.byteOffset, a.length >> 1);
+        for (let i = 0; i < pcm.length; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
+      } catch (err) {}
+      if (pcm && peak > 100) postMessage({ pcm, peak }, [pcm.buffer]); else postMessage({ pcm: null });
+    } else if (m.seg !== undefined) {              // one piece: frames f0 .. f0+want-1
+      const FPS = PJV4_FPS, FB = 256 * 128 * 4, f0 = m.seg * cfg.seg * FPS, want = m.want;
+      const vf = 'fps=' + FPS + ',' + (cfg.fit === 'fill' ? 'scale=256:128:force_original_aspect_ratio=increase:flags=area,crop=256:128'
+        : 'scale=256:128:force_original_aspect_ratio=decrease:flags=area,pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
+      core.exec('-v', 'error', '-skip_loop_filter', 'all', '-ss', String(cfg.start + f0 / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
       let v = null; try { v = core.FS.readFile('/v.raw'); core.FS.unlink('/v.raw'); } catch (err) {}
       const got = v ? Math.floor(v.length / FB) : 0;
-      if (!got && !last) throw new Error('ffmpeg could not read the pictures');
-      for (let k = 0; k < want; k++, f++) {
-        if (k < got) last = hq2x(v.subarray(k * FB, (k + 1) * FB), sharp);
-        wr.add(mode === 'frames' ? last.slice(0) : last);
-        if (f < 10 * FPS && mode !== 'frames') postMessage({ preview: last.slice(0) });
+      let last = m.last || null;                   // a piece that comes out short repeats its last picture (or the one before it)
+      if (!got && !last) { if (!m.seg) throw new Error('ffmpeg could not read the pictures'); last = new Uint8ClampedArray(128 * 64 * 4); for (let q = 3; q < last.length; q += 4) last[q] = 255; }   // past the end: black
+      const wr = cfg.mode === 'frames' ? { frames: 0, out: [], add(f) { this.out.push(f); this.frames++; } }
+        : new Pjv4Writer(enc, { x2: cfg.x2, qp: cfg.qp, pack: (parts) => { const o = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let q = 0; for (const p of parts) { o.set(p, q); q += p.length; } return o; } });
+      const preview = [];
+      for (let k = 0; k < want; k++) {
+        if (k < got) last = hq2x(v.subarray(k * FB, (k + 1) * FB), cfg.sharp);
+        wr.add(cfg.mode === 'frames' ? last.slice(0) : last);
+        if (f0 + k < 10 * FPS && cfg.mode !== 'frames') preview.push(last.slice(0));
       }
-      postMessage({ done: f, of: n, ms: Date.now() - t0 });
+      v = null;
+      if (cfg.mode === 'frames') { postMessage({ seg: m.seg, frames: wr.out, last }); return; }
+      wr.flush();
+      postMessage({ seg: m.seg, chunks: wr.chunks, thumb: m.seg === 0 ? wr.thumb : null, preview, last });
     }
-    if (mode === 'frames') { postMessage({ frames: wr.out, pcm: audio }); return; }
-    postMessage({ stage: 'join' });
-    const parts = wr.finish(audio);
-    postMessage({ blob: new Blob(parts, { type: 'application/octet-stream' }), frames: wr.frames, sound: !!audio });
   } catch (err) { postMessage({ error: (err && err.message) || String(err) }); }
 };`;
 function pjv4Source() {                               // the PJV4 part of this file, as text (from the page's own script)
@@ -311,6 +316,12 @@ function pjv4Source() {                               // the PJV4 part of this f
   return null;
 }
 async function decodeVideoFF(v, file, it, start, len) {
+  // it.stream: the file as it is made (parts in order); Send can upload it before reading ends. Its name comes from
+  // the source and settings (the bytes aren't known yet), so a later Send finds it on the screen again.
+  const waits = [];
+  it.stream = { key: [file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, H264_QP].join('|'), parts: [], done: false, failed: null,
+    poke() { waits.splice(0).forEach(f => f()); }, wait() { return new Promise(r => waits.push(r)); } };
+  if (typeof updateSpace === 'function') updateSpace();   // the app: Send may start now
   const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
   it.longBlob = res.blob; it.longFrames = res.frames; it.longSecs = res.frames / PJV4_FPS; it.longMissed = 0; it.longDups = 0;
   it.audio = res.sound ? true : null; it.audioWhy = res.sound ? '' : 'no sound track';
@@ -322,29 +333,81 @@ async function ffRun(v, file, it, start, len, mode) {
   const lib = pjv4Source(); if (!lib) throw new Error('page code not found');
   if (!(await loadH264()) || !pjh264Bytes) throw new Error('couldn’t load the video encoder');
   if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
+  const FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), SEGF = FF_SEG * FPS, nSeg = Math.ceil(n / SEGF);
+  // workers: one per spare core, up to FF_PAR (each holds ~200 MB while it reads a piece; low-memory phones get one)
+  const par = Math.max(1, Math.min(FF_PAR, nSeg, (navigator.hardwareConcurrency || 2) - 1, navigator.deviceMemory && navigator.deviceMemory < 4 ? 1 : 99));
   const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
-  const wk = new Worker(url), preview = [], t0 = performance.now();
+  const wks = [], preview = [], t0 = performance.now();
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
+  const segs = new Array(nSeg); let next = 0, done = 0, pcm = null, soundKnown = mode === 'frames';
+  // pjv4: the file is put together in order while the pieces come in (it.stream: Send can upload it as it grows)
+  const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: x2 ? 256 : 128, EH: x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
+  const nChunks = Math.ceil(n / PJV4_CHUNK), out = [], ima = { idx: 0 }, stream = mode === 'frames' ? null : it.stream;
+  let emit = 0, ef = 0, audio = null;
+  const pump = () => {
+    if (mode === 'frames' || !soundKnown) return;
+    while (emit < nSeg && segs[emit]) {
+      const s = segs[emit++];
+      if (!out.length) { wr.thumb = s.thumb; out.push(...wr.head(audio, nChunks)); }
+      for (const c of s.chunks) { out.push(...wr.chunkParts(c, ef, audio, ima)); ef += c.nf; }
+      s.chunks = null;
+      if (stream) { stream.parts.push(...out.slice(stream.parts.length)); stream.poke(); }
+    }
+  };
   try {
-    const res = await new Promise((ok, bad) => {
-      wk.onerror = (e) => bad(new Error(e.message || 'worker failed'));
-      wk.onmessage = (e) => {
-        const m = e.data;
-        if (m.error) bad(new Error(m.error));
-        else if (m.preview) { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(m.preview, W, H), 0, 0); preview.push({ canvas: c, delay: 1000 / PJV4_FPS }); }
-        else if (m.stage && it.metaEl) it.metaEl.textContent = m.stage === 'sound' ? 'Reading the sound… (the first time, the video reader is downloaded: about 32 MB)' : 'Putting the video together…';
-        else if (m.done && it.metaEl) {
-          const left = m.ms / m.done * (m.of - m.done) / 1000;
-          it.metaEl.textContent = `Reading the video… ${mmss(m.done / PJV4_FPS)} of ${mmss(m.of / PJV4_FPS)} (about ${Math.max(1, Math.round(left / 60))} min left; you can use other windows)`;
-        }
-        else if (m.blob) ok(m);
-        else if (m.frames) ok({ pcm: m.pcm || null, frames: m.frames.map(px => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(px, W, H), 0, 0); return { canvas: c, delay: Math.round(1000 / PJV4_FPS) }; }) });
+    await new Promise((ok, bad) => {
+      let soundLeft = mode === 'frames' && it.noSound ? 0 : 1, busy = 0;
+      const give = (wk) => {                       // hand this worker the next job: the sound first, then the pieces in order
+        if (soundLeft) { soundLeft = 0; busy++; wk.postMessage({ sound: 1 }); return; }
+        if (next >= nSeg) { if (!busy && done === n) ok(); return; }
+        const k = next++; busy++;
+        wk.postMessage({ seg: k, want: Math.min(SEGF, n - k * SEGF), last: k && segs[k - 1] ? segs[k - 1].last : null });
       };
-      wk.postMessage({ file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode });
+      if (it.metaEl) it.metaEl.textContent = 'Reading the sound… (the first time, the video reader is downloaded: about 32 MB)';
+      for (let i = 0; i < par; i++) {
+        const wk = new Worker(url); wks.push(wk);
+        wk.onerror = (e) => bad(new Error(e.message || 'worker failed'));
+        wk.onmessage = (e) => {
+          const m = e.data;
+          if (m.error) return bad(new Error(m.error));
+          if (m.ready) return give(wk);
+          busy--;
+          if ('pcm' in m) {
+            pcm = m.pcm ? { pcm: m.pcm, peak: m.peak } : null; soundKnown = true;
+            if (pcm && mode !== 'frames') { const p = pcm.pcm, g = Math.min(4, 0.9 * 32767 / pcm.peak); audio = { n: Math.min(p.length, Math.round(n * PJV4_RATE / FPS)), at: (i) => Math.max(-32767, Math.min(32767, Math.round(p[i] * g))) }; }
+            pump();
+          }
+          else {
+            segs[m.seg] = m;
+            if (m.preview) for (const px of m.preview) { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(px, W, H), 0, 0); preview.push({ canvas: c, delay: 1000 / FPS }); }
+            m.preview = null;
+            if (m.chunks) for (const c of m.chunks) c.video = new Blob([c.video]);   // the browser may keep finished pieces on disk
+            pump();
+            done += Math.min(SEGF, n - m.seg * SEGF);
+            if (it.metaEl && mode !== 'frames') {
+              const ms = performance.now() - t0, left = ms / done * (n - done) / 1000;
+              it.metaEl.textContent = `Reading the video… ${mmss(done / FPS)} of ${mmss(n / FPS)} (about ${Math.max(1, Math.round(left / 60))} min left; you can use other windows)`;
+            }
+          }
+          give(wk);
+        };
+        wk.postMessage({ init: cfg });
+      }
     });
-    res.preview = preview;
-    return res;
-  } finally { wk.terminate(); URL.revokeObjectURL(url); }
+  } catch (err) { if (stream) { stream.failed = err; stream.poke(); } throw err; }
+  finally { wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
+  console.log(`ffmpeg read ${n} frames with ${par} worker(s) in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  if (mode === 'frames') {
+    let audio = null;
+    if (pcm) { const g = Math.min(4, 0.9 * 32767 / pcm.peak), out = new Int16Array(Math.min(pcm.pcm.length, Math.round(n * PJV4_RATE / FPS)));
+      for (let i = 0; i < out.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(pcm.pcm[i] * g))); audio = out; }
+    return { pcm: audio, frames: segs.flatMap(s => s.frames).map(px => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(px, W, H), 0, 0); return { canvas: c, delay: Math.round(1000 / FPS) }; }) };
+  }
+  pump();
+  if (emit < nSeg) throw new Error('pieces missing');
+  if (stream) { stream.done = true; stream.poke(); }
+  return { blob: new Blob(out, { type: 'application/octet-stream' }), frames: n, sound: !!audio, preview };
 }
 // Long video (Waveshare with a card that streams PJV4, over HQ_MAX_S): the clip plays through ONCE, muted to the
 // speakers, and each picture is taken as it is shown (requestVideoFrameCallback), shrunk and H.264-encoded on the
@@ -845,25 +908,28 @@ class Pjv4Writer {
   }
   finish(audio) {
     this.flush();
+    const parts = this.head(audio), st = { idx: 0 };
+    let f = 0;
+    for (const c of this.chunks) { parts.push(...this.chunkParts(c, f, audio, st)); f += c.nf; }
+    return parts;
+  }
+  head(audio, nChunks = this.chunks.length) {        // 32-byte header + the 128x64 still (frames: this.frames)
     const h = new DataView(new ArrayBuffer(32)), parts = [new Uint8Array(h.buffer)];
     [80, 74, 86, 52].forEach((c, i) => h.setUint8(i, c));   // "PJV4"
     h.setUint16(4, this.EW, true); h.setUint16(6, this.EH, true); h.setUint32(8, Math.round(1e6 / PJV4_FPS), true);
-    h.setUint32(12, this.frames, true); h.setUint32(16, audio && audio.n ? PJV4_RATE : 0, true); h.setUint32(20, this.chunks.length, true);
+    h.setUint32(12, this.frames, true); h.setUint32(16, audio && audio.n ? PJV4_RATE : 0, true); h.setUint32(20, nChunks, true);
     h.setUint32(24, PJV4_HDR, true);
     const th = new Uint8Array(128 * 64 * 2), t = this.thumb || new Uint8Array(128 * 64 * 4);
     for (let q = 0; q < 128 * 64; q++) { const v = (Math.round(t[q * 4] * 31 / 255) << 11) | (Math.round(t[q * 4 + 1] * 63 / 255) << 5) | Math.round(t[q * 4 + 2] * 31 / 255); th[q * 2] = v & 255; th[q * 2 + 1] = v >> 8; }
     parts.push(th);
-    let f = 0; const st = { idx: 0 };
-    for (const c of this.chunks) {
-      const s0 = Math.min(audio ? audio.n : 0, Math.round(f * PJV4_RATE / PJV4_FPS)), s1 = Math.min(audio ? audio.n : 0, Math.round((f + c.nf) * PJV4_RATE / PJV4_FPS));
-      const snd = s1 > s0 ? imaEncode(audio.at, s0, s1 - s0, st) : null;
-      const ch = new DataView(new ArrayBuffer(16));
-      ch.setUint32(0, c.vb, true); ch.setUint32(4, c.nf, true); ch.setUint32(8, snd ? s1 - s0 : 0, true); ch.setUint32(12, snd ? snd.length : 0, true);
-      parts.push(new Uint8Array(ch.buffer), c.video);
-      if (snd) parts.push(snd);
-      f += c.nf;
-    }
     return parts;
+  }
+  chunkParts(c, f, audio, st) {                       // one chunk (its first frame is frame f) with its sound; chunks go in order (st carries the sound state)
+    const s0 = Math.min(audio ? audio.n : 0, Math.round(f * PJV4_RATE / PJV4_FPS)), s1 = Math.min(audio ? audio.n : 0, Math.round((f + c.nf) * PJV4_RATE / PJV4_FPS));
+    const snd = s1 > s0 ? imaEncode(audio.at, s0, s1 - s0, st) : null;
+    const ch = new DataView(new ArrayBuffer(16));
+    ch.setUint32(0, c.vb, true); ch.setUint32(4, c.nf, true); ch.setUint32(8, snd ? s1 - s0 : 0, true); ch.setUint32(12, snd ? snd.length : 0, true);
+    return snd ? [new Uint8Array(ch.buffer), c.video, snd] : [new Uint8Array(ch.buffer), c.video];
   }
 }
 function hq2x(src, sharp) {                        // 256x128 RGBA -> 128x64 RGBA: 2x2 average in linear light, then a light unsharp mask

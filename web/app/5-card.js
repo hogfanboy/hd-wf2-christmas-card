@@ -7,10 +7,10 @@ async function api(path, opts) {
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
 // Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
-function uploadFile(blob, name, onp) {
+function uploadFile(blob, name, onp, append = false) {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
-    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); }   // name and size ride in headers: the card reads URL arguments only after the body
+    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); if (append) x.setRequestHeader('X-Append', '1'); }   // X-Append: add to the end of the file (putAppend cards, SD only)   // name and size ride in headers: the card reads URL arguments only after the body
     else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     x.upload.onprogress = (e) => { if (e.lengthComputable) onp(e.loaded, e.total); };
     x.onload = () => x.status < 300 ? ok() : bad(new Error(x.responseText || x.status));
@@ -107,7 +107,21 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
   return ((h2 >>> 0) & 0xffffff).toString(16).padStart(6, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
+// A long video still being read, sent while it grows: the card adds each piece to the end of the file on its SD card.
+const canStream = (it) => !!(it.stream && !it.stream.failed && card && card.rawUp && card.putAppend && card.sd === 'ok');
+async function uploadStream(it, name, onp) {
+  const s = it.stream; let i = 0, sent = 0;
+  for (;;) {
+    while (i >= s.parts.length && !s.done && !s.failed) await s.wait();
+    if (s.failed) throw new Error(`Reading “${it.name}” failed: add the video file again`);
+    if (i >= s.parts.length) return sent;
+    const piece = new Blob(s.parts.slice(i)); i = s.parts.length;
+    await uploadFile(piece, name, (a) => onp(sent + a, s), sent > 0);
+    sent += piece.size;
+  }
+}
 async function picName(it) {
+  if (it.stream && !it.stream.failed) return it.picName = it.stream.name ??= picHash(new TextEncoder().encode(it.stream.key)) + '.pjv';   // named by its source + settings (sent before its bytes were all known)
   if (it.cardFile && it.blob === it.cardFile && CONTENT_NAME.test(it.cardFile.name)) return it.picName = it.cardFile.name;   // already named by its bytes (and maybe only its start was read)
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
@@ -223,7 +237,8 @@ function showLineBase(it, fileName) {
 
 $('send').onclick = async () => {
   const list = ready();
-  if (working || items.some(i => i.busy)) { alert('Still getting a picture or video ready. Send starts when it\'s done.'); return; }
+  const streamable = items.filter(i => i.busy && canStream(i));   // long videos being read can go while they're read
+  if (working > streamable.length || items.some(i => i.busy && !streamable.includes(i))) { alert('Still getting a picture or video ready. Send starts when it\'s done.'); return; }
   if (showState === 'loading') { alert('Still reading what\'s on the screen. Try again in a moment.'); return; }
   if (showState === 'failed' && !confirm('This page couldn\'t read what the screen is playing, so Send will erase it. Send anyway?')) return;
   const noTown = items.filter(i => i.kind === 'weather' && !i.lat).length;
@@ -234,7 +249,8 @@ $('send').onclick = async () => {
   try {
     const pics = list.filter(i => i.kind === 'pic');
     for (const it of pics) await picName(it);
-    const sizes = new Map(pics.map(i => [i.picName, i.fullSize || i.blob.size]));     // a picture used twice goes over once
+    const streaming = pics.filter(i => i.busy && canStream(i));   // long videos still being read: sent as they grow
+    const sizes = new Map(pics.map(i => [i.picName, streaming.includes(i) ? -1 : i.fullSize || i.blob.size]));     // a picture used twice goes over once (-1: never kept)
     st.textContent = 'Clearing old pictures…';
     let have;
     for (let tries = 0; ; tries++) {          // the screen finishes its current frame first (503 = busy)
@@ -256,10 +272,15 @@ $('send').onclick = async () => {
         const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
         bar.max = 100; bar.value = 0; bar.style.cssText = 'display:block;width:100%;margin-top:6px';
         const label = `Sending picture ${n} of ${toSend}…`;
-        await uploadFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
+        if (streaming.includes(it)) {
+          await uploadStream(it, name, (a, s) => { st.firstChild.nodeValue = `${label} ${kb(a)} sent, the rest as it’s read${s.done ? '' : '…'}`; bar.removeAttribute('value'); });
+          while (it.busy) await new Promise(r => setTimeout(r, 300));   // the page finishes the item (its preview) right after reading
+        } else {
+          await uploadFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
+          if (it.blob.size < 64 * 1048576) cachePut(name, it.blob);   // not long films: the browser would hold a second copy
+        }
         bar.remove();
         have.add(name);
-        if (it.blob.size < 64 * 1048576) cachePut(name, it.blob);   // not long films: the browser would hold a second copy
       }
       lines.push(showLine(it, name));
     }
