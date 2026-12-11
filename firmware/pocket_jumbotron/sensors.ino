@@ -198,7 +198,7 @@ static bool imuInit() {
     imuAddr = a;
     i2cWrite(a, 0x60, 0xB0); delay(15);          // soft reset
     i2cWrite(a, 0x02, 0x40);                     // auto-increment registers
-    i2cWrite(a, 0x03, 0x15);                     // accel +-4 g, 250 Hz (taps are short)
+    i2cWrite(a, 0x03, 0x13);                     // accel +-4 g, 1000 Hz: a tap's first push lasts only a few ms
     i2cWrite(a, 0x08, 0x01);                     // enable the accelerometer
     return true;
   }
@@ -215,8 +215,8 @@ static bool imuRead(float &x, float &y, float &z) {
   return true;
 }
 
-// 250 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
-// Taps: a knock starts when the reading jumps more than tapG between two samples (a sharp jolt; tilting or carrying
+// 1000 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
+// Taps: a knock starts when the reading jumps more than tapG away from the slow gravity (a sharp jolt; tilting or carrying
 // it changes slowly). The case rings after a knock, so the next knock counts only after 120 ms and 60 ms of quiet.
 // Knocks less than 0.45 s apart group: 1 = tap, 2 = double tap, more = ignored (a shake). The group's face is the first knock's. A group is ignored if the
 // board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
@@ -236,7 +236,7 @@ static void imuTask(void *) {
       imuAx = x; imuAy = y; imuAz = z;
       uint32_t now = millis();
       float d = sqrtf(x * x + y * y + z * z) - 1.0f, a = fabsf(d);
-      imuAgit = std::max(a, imuAgit * 0.983f);        // same fade as before (~0.92 per 20 ms)
+      imuAgit = std::max(a, imuAgit * 0.9958f);       // same fade as before (~0.92 per 20 ms)
       if (a > 0.7f && now - sensorShakeMs > 500) {
         sensorShakeMs = now; sensorShakeG = a; sensorShakeCount++;
         if (chimeOnShake) soundBeep();
@@ -245,9 +245,9 @@ static void imuTask(void *) {
         gx = px = x; gy = py = y; gz = pz = z; first = false;
         for (int i = 0; i < 6; i++) { hist[0][i] = x; hist[1][i] = y; hist[2][i] = z; }
       }
-      float jx = x - px, jy = y - py, jz = z - pz, j = sqrtf(jx * jx + jy * jy + jz * jz);
+      float jx = x - gx, jy = y - gy, jz = z - gz, j = sqrtf(jx * jx + jy * jy + jz * jz);   // the jolt: away from gravity
       px = x; py = y; pz = z;
-      gx += 0.02f * (x - gx); gy += 0.02f * (y - gy); gz += 0.02f * (z - gz);   // slow gravity, ~0.2 s
+      gx += 0.005f * (x - gx); gy += 0.005f * (y - gy); gz += 0.005f * (z - gz);   // slow gravity, ~0.2 s
       if (now - histAt >= 100) { histAt = now; hi = (hi + 1) % 6; hist[0][hi] = gx; hist[1][hi] = gy; hist[2][hi] = gz; }
       float mv = 0;                                   // how far g* moved in the last 0.5 s
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
@@ -288,7 +288,7 @@ static void imuTask(void *) {
       }
       // Picked up: it was still for 10 s, then it tilts or is lifted (the jolt averaged over ~0.1 s, so a tap's short
       // spike doesn't count). At most every 30 s.
-      lift += 0.04f * (a - lift);
+      lift += 0.01f * (a - lift);
       if (mv > 0.05f || lift > 0.03f) {
         if ((mv > 0.15f || lift > 0.08f) && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) {
           helloAt = now; gestureEv |= GE_PICKUP; Serial.printf("Picked up (tilt %.2f, lift %.2f)\n", mv, lift);
@@ -311,7 +311,7 @@ static void imuTask(void *) {
       if (!asleep && seenUpright && flat && now - flatSince > 1500) { asleep = true; turnedAt = now; gestureEv |= GE_DOWN; Serial.println("Laid down: screen off"); }
       if (asleep && upright && now - uprightSince > 500) { asleep = false; turnedAt = now; gestureEv |= GE_UP; Serial.println("Stood up: screen on"); }
     }
-    vTaskDelay(4 / portTICK_PERIOD_MS);
+    vTaskDelay(1);                                    // ~1 ms (1 kHz tick)
   }
 }
 
