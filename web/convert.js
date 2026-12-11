@@ -69,6 +69,7 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). Sound: the Waveshare board has a speaker, so best-quality video also carries its sound track (extractAudio).
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
+const LONG_RATE = 2;   // long videos are read at this speed (decodeVideoLong)
 const HQ_FPS = 24, HQ_MAX_S = 20, SS = 4, STAB = 0 /* tried 6-32 on VHS footage: ghosts faces, Hog preferred none */, HQ_SHARP = 0.3, HQ_DARK = 0;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
 async function decodeVideo(file, it = {}) {
   const v = document.createElement('video');
@@ -230,6 +231,20 @@ async function decodeVideoHq(v, it, start, len, once) {
   }
   return out;
 }
+async function longRate(v, start) {
+  if (LONG_RATE <= 1) return 1;
+  const sk = new Promise(r => v.addEventListener('seeked', r, { once: true })); v.currentTime = start; await sk;
+  const seen = new Set(); let dt = 1, last = -1, on = true;
+  const cb = (now, md) => { if (!on) return; seen.add(md.mediaTime); if (last >= 0 && md.mediaTime > last) dt = Math.min(dt, md.mediaTime - last); last = md.mediaTime; v.requestVideoFrameCallback(cb); };
+  v.muted = true; v.playbackRate = LONG_RATE; v.requestVideoFrameCallback(cb);
+  try { await v.play(); await new Promise(r => setTimeout(r, 2000)); } catch (e) { on = false; return 1; }
+  on = false; v.pause();
+  const mt = v.currentTime - start, got = seen.size / Math.max(0.1, mt), want = Math.min(PJV4_FPS, 1 / dt);
+  const rate = got >= want * 0.95 ? LONG_RATE : 1;
+  console.log(`Long video trial at ${LONG_RATE}x: ${got.toFixed(1)} of ${want.toFixed(1)} pictures a second -> reading at ${rate}x`);
+  v.playbackRate = 1;
+  return rate;
+}
 // Long video (Waveshare with a card that streams PJV4, over HQ_MAX_S): the clip plays through ONCE, muted to the
 // speakers, and each picture is taken as it is shown (requestVideoFrameCallback), shrunk and H.264-encoded on the
 // spot, so a whole film never sits in memory. The sound is recorded during the same pass and added at the end.
@@ -241,10 +256,16 @@ async function decodeVideoLong(v, file, it, start, len) {
   if (!('requestVideoFrameCallback' in v)) throw new Error('this browser can’t read long videos (try Chrome)');
   if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
   const grab = hqGrabber(v, it.fit), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
+  // Played at LONG_RATE x: a picture costs ~5 ms, so the limit is the screen's refresh (a 60 Hz screen hands over at
+  // most 60 pictures a second; 2x needs 48). The sound is recorded sped up WITHOUT pitch correction, so it is the same
+  // sound at twice the pitch: read back at half speed it is exact (the board's 24 kHz keeps sound up to 12 kHz).
+  // A slow computer can't hand over pictures that fast: a 2 s trial at LONG_RATE x picks 1x when pictures would be lost.
+  const R = await longRate(v, start);
   const wr = new Pjv4Writer(e, { x2: H264_X2, qp: H264_QP, pack: parts => new Blob(parts) });
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
   // Sound: the element plays into a recorder only (nothing comes out of the speakers).
   let ac = null, rec = null, recT = 0, chunks = [], why = '';
+  v.playbackRate = R; v.preservesPitch = v.mozPreservesPitch = v.webkitPreservesPitch = false;
   try {
     ac = new (window.AudioContext || window.webkitAudioContext)();
     const node = ac.createMediaElementSource(v), dest = ac.createMediaStreamDestination();
@@ -273,13 +294,13 @@ async function decodeVideoLong(v, file, it, start, len) {
         const t = md.mediaTime - start;
         if (lastMt >= 0 && md.mediaTime > lastMt) dt = Math.min(dt, md.mediaTime - lastMt) || dt;
         lastMt = md.mediaTime;
-        if (!firstAt) firstAt = md.expectedDisplayTime - (md.mediaTime - start) * 1000;   // when media time "start" was (would be) on screen
+        if (!firstAt) firstAt = md.expectedDisplayTime - (md.mediaTime - start) * 1000 / R;   // when media time "start" was (would be) on screen
         while (last && tick < n && tick / FPS < t - 0.001) emit();   // ticks before this picture use the one before it
         if (tick >= n || t >= len) { finish(); return; }
         if (!last || tick / FPS < t + dt * 0.999) { last = grab(); used = false; }   // only pictures a tick will use are shrunk
         if (performance.now() - shownAt > 1000) {
           shownAt = performance.now();
-          if (it.metaEl) it.metaEl.textContent = `Reading the video… ${mmss(t)} of ${mmss(len)}. It plays through once: keep this page open and on screen.`;
+          if (it.metaEl) it.metaEl.textContent = `Reading the video… ${mmss(t)} of ${mmss(len)} (about ${Math.max(1, Math.round((len - t) / R / 60))} min left). Keep this page open and on screen.`;
         }
         v.requestVideoFrameCallback(cb);
       } catch (err) { over = true; fail(err); }
@@ -301,9 +322,9 @@ async function decodeVideoLong(v, file, it, start, len) {
     try { ac.close(); } catch (err) {}
     let dc = null;
     try {
-      try { dc = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: PJV4_RATE }); } catch (err) { dc = new (window.AudioContext || window.webkitAudioContext)(); }
+      try { dc = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: PJV4_RATE * R }); } catch (err) { dc = new (window.AudioContext || window.webkitAudioContext)(); }
       const buf = await new Promise(async (ok, bad) => { try { const pr = dc.decodeAudioData(await new Blob(chunks).arrayBuffer(), ok, bad); if (pr && pr.catch) pr.catch(bad); } catch (err) { bad(err); } });
-      const k = buf.sampleRate / PJV4_RATE, ch = [...Array(buf.numberOfChannels)].map((_, i) => buf.getChannelData(i));
+      const k = buf.sampleRate / PJV4_RATE / R, ch = [...Array(buf.numberOfChannels)].map((_, i) => buf.getChannelData(i));
       const skip = Math.max(0, (firstAt - recT - latency) / 1000 * buf.sampleRate);   // recording started a moment before the picture
       const raw = (i) => { const x = skip + i * k, a = Math.floor(x), f = x - a; let s = 0; for (const c of ch) s += (c[a] || 0) * (1 - f) + (c[a + 1] || 0) * f; return s / ch.length; };
       const nS = Math.max(0, Math.min(Math.round(tick * PJV4_RATE / FPS), Math.floor((buf.length - skip) / k)));
@@ -320,7 +341,7 @@ async function decodeVideoLong(v, file, it, start, len) {
   it.longBlob = new Blob(wr.finish(audio), { type: 'application/octet-stream' });
   it.longSecs = tick / FPS; it.longFrames = tick;
   const secs = (performance.now() - t0) / 1000;
-  console.log(`Long video: ${tick} frames (${mmss(tick / FPS)}), ${dups} repeated (the page fell behind), ${(it.longBlob.size / 1048576).toFixed(1)} MB, read in ${secs.toFixed(0)} s`);
+  console.log(`Long video: ${tick} frames (${mmss(tick / FPS)}), ${dups} repeated (fewer pictures in the source, or the page fell behind), ${(it.longBlob.size / 1048576).toFixed(1)} MB, read in ${secs.toFixed(0)} s`);
   it.longDups = dups;
   return preview;
 }
