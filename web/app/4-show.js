@@ -203,7 +203,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
       const vr = document.createElement('div'); vr.className = 'edit';
       vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
         <label>Length <input class="secs" type="number" min="0.5" max="${it.longOk ? Math.ceil(it.vDur) : VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(10, it.vDur).toFixed(1)}"> s</label>${it.longOk ? ' <button class="chip" data-whole>Whole video</button>' : ''}
-        <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s the page plays it through once (at double speed when this computer keeps up) to read it: keep this page open and on screen)`
+        <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s it is read in the background, a few minutes for a film: keep this page open. You can press Send while it reads)`
           : `of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)`}</span>`;
       el.insertBefore(vr, el.querySelector('.foot'));
       const whole = vr.querySelector('[data-whole]');
