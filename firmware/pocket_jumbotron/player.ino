@@ -273,14 +273,12 @@ static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjv
 // The stream is loaded into PSRAM and decoded frame by frame with Espressif's tinyH264 (software, ~19 fps at
 // 320x240, so 128x64 is ~10x cheaper). /api/info "vid" reports decode time and CPU share of the last video.
 VidStats vidStats;
-uint8_t h264Mode = 0;                                   // POST /api/h264?mode=1: deblocking on the other core (test)
 #include <tinyh264.h>
 #include <esp_timer.h>
 #include <esp_rom_crc.h>
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-static void yuvToCanvas(const uint8_t *pic, int vw, int vh) {
+static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
   const uint8_t *Y = pic, *U = pic + vw * vh, *V = U + (vw / 2) * (vh / 2);
-  uint8_t *d = (uint8_t *)canvas;
   bool twice = vw == 2 * W;
   for (int y = 0; y < H; y++) for (int x = 0; x < W; x++, d += 3) {
     int yy, u, v;
@@ -412,8 +410,41 @@ static uint8_t *h264Frame(h264bsd_hd_t dec, uint8_t *strm, const uint32_t *au, u
 }
 static h264bsd_hd_t h264Open() {
   h264bsd_cfg_t cfg = H264BSD_CFG_DEFAULT();
-  if (h264Mode == 1) { cfg.dualTaskEnable = 1; cfg.dualTaskCore = 0; cfg.dualTaskPriority = 10; }   // deblocking on the other core
   return h264bsdAlloc(&cfg);
+}
+// The decode task (core 0): decodes frame after frame, looping the stream, into a ring of RGB pictures in PSRAM.
+// wr counts pictures made, rd pictures taken by the player; the task waits while the ring is full.
+static const int H264_RING = 3;
+struct H264Dec {
+  h264bsd_hd_t dec; uint8_t *strm; uint32_t *au; uint32_t nau; int vw, vh;
+  uint8_t *ring[H264_RING]; volatile uint32_t wr, rd; volatile bool stop, done;
+  uint32_t errs, noPic, decMax; uint64_t decSum, tDec, tYuv;
+};
+static void h264DecTask(void *arg) {
+  H264Dec &D = *(H264Dec *)arg;
+  u32 picW = 0, picH = 0;                               // picture size the decoder last reported
+  for (uint32_t k = 0; !D.stop;) {
+    if (D.wr - D.rd >= (uint32_t)H264_RING) { vTaskDelay(1); continue; }   // ring full: wait for the player
+    int64_t t0 = esp_timer_get_time();
+    u32 pw = 0, ph = 0;
+    uint8_t *pic = h264Frame(D.dec, D.strm, D.au, k, D.errs, pw, ph);
+    int64_t t1 = esp_timer_get_time();
+    // The decoder reports the picture size only with a key frame (every 48th frame) and 0x0 otherwise, so the size
+    // is remembered. (Not remembering it left 470 of 480 pictures undrawn: the "few still frames" look.)
+    if (pw && ph) { picW = pw; picH = ph; }
+    uint8_t *slot = D.ring[D.wr % H264_RING];
+    if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
+    else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % H264_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }   // keep the last picture
+    int64_t t2 = esp_timer_get_time();
+    D.tDec += t1 - t0; D.tYuv += t2 - t1;
+    uint32_t du = t2 - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
+    __sync_synchronize();
+    D.wr++;
+    if (++k >= D.nau) k = 0;                             // the stream starts with SPS + PPS + IDR, so it simply restarts
+    vTaskDelay(1);                                       // let core 0's idle task and WiFi run (task watchdog)
+  }
+  D.done = true;
+  vTaskDelete(nullptr);
 }
 static void h264Close(h264bsd_hd_t dec) { if (dec) { h264bsdShutdown(dec); h264bsdFree(dec); } }
 
@@ -443,48 +474,53 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   h264bsd_hd_t dec = h264Open();
   if (!dec) { free(au); free(strm); free(aud); Serial.println("  pjv3: no decoder"); return; }
   int32_t decInt = 0, decPs = 0;                         // memory the decoder took (measured after the first picture)
+  // Decoding runs on core 0 (h264DecTask) into a ring of RGB pictures, while this loop on core 1 only keeps time and
+  // draws to the panel. Decode + colour (up to ~32 ms for 2x) and the panel push (~13-16 ms) then overlap instead of
+  // adding up past the 42 ms frame time.
+  H264Dec *D = (H264Dec *)calloc(1, sizeof(H264Dec));
+  bool ok = D != nullptr;
+  if (ok) {
+    D->dec = dec; D->strm = strm; D->au = au; D->nau = nau; D->vw = vw; D->vh = vh;
+    for (int i = 0; i < H264_RING; i++) ok = ok && (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES));
+    ok = ok && xTaskCreatePinnedToCore(h264DecTask, "h264", 8192, D, 5, nullptr, 0) == pdPASS;
+    if (!ok) { for (int i = 0; i < H264_RING; i++) free(D->ring[i]); free(D); D = nullptr; }
+  }
+  if (!ok) { h264Close(dec); free(aud); free(au); free(strm); Serial.println("  pjv3: no memory for the decode task"); return; }
   playing = true;
   shownValid = false;
-  uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0;
-  uint64_t decSum = 0; uint32_t decMax = 0, noPic = 0;
-  u32 picW = 0, picH = 0;                               // picture size the decoder last reported
-  uint64_t tDec = 0, tYuv = 0, tPush = 0; uint32_t lastYield = millis();   // where each frame's time goes
-  int64_t tNextUs = esp_timer_get_time();                // when the next picture goes on the panel (us)
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0;
+  uint64_t tPush = 0; uint32_t lastYield = millis();
+  int64_t tNextUs = 0;                                   // when the next picture goes on the panel (us); 0 = at the first picture
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
-  if (aud) soundPlayPcm(aud, audN);
-  for (uint32_t k = 0;; k++) {
-    if (k >= nau) {                                      // end of the clip: loop or stop
+  bool quit = false;
+  for (uint32_t k = 0; !quit; k++) {
+    if (k >= nau) {                                      // end of the clip: loop or stop (the task loops the stream itself)
       loops++;
       uint32_t el = millis() - start;
       if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
-      k = 0;                                             // the stream starts with SPS + PPS + IDR, so it simply restarts
-      if (aud) soundPlayPcm(aud, audN);
+      k = 0;
     }
-    int64_t t0 = esp_timer_get_time();
-    u32 pw = 0, ph = 0;
-    uint8_t *pic = h264Frame(dec, strm, au, k, errs, pw, ph);
-    int64_t t1 = esp_timer_get_time(); tDec += t1 - t0;
-    // The decoder reports the picture size only with a key frame (every 48th frame) and 0x0 otherwise, so the size
-    // is remembered. (Not remembering it left 470 of 480 pictures undrawn: the "few still frames" look.)
-    if (pw && ph) { picW = pw; picH = ph; }
-    if (pic && (int)picW == vw && (int)picH == vh) yuvToCanvas(pic, vw, vh);   // no picture: keep showing the last one
-    else noPic++;
-    int64_t t2 = esp_timer_get_time(); tYuv += t2 - t1;
-    uint32_t du = t2 - t0;
-    decSum += du; if (du > decMax) decMax = du;
-    if (!frames) { decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); decPs = psBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM); }
-    // Decode first, then wait for the tick and push: every picture reaches the panel exactly on time, however long
-    // its decode took (2-60 ms). Pushing straight after the decode made the frame spacing jump around (choppy).
+    while (D->wr == D->rd) {                             // picture not ready yet: serve the web page and the button meanwhile
+      if (waitMs(1)) { quit = true; break; }
+    }
+    if (quit) break;
+    if (!frames) {
+      decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); decPs = psBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+      if (aud) soundPlayPcm(aud, audN);
+      tNextUs = esp_timer_get_time();
+    } else if (!k && aud) soundPlayPcm(aud, audN);
+    // Wait for the tick and push then: every picture reaches the panel on time, evenly spaced.
     int64_t now = esp_timer_get_time();
     if (now > tNextUs + delayMs * 1000LL) { late++; tNextUs = now; }
-    int32_t waitMsLeft = (int32_t)((tNextUs - now) / 1000) - 3;
-    if (waitMsLeft > 0) { if (waitMs(waitMsLeft)) break; lastYield = millis(); }
-    else {                                               // running late: still serve the web page and the button, and let
-      if (waitMs(0)) break;                              // the idle task run now and then (a busy loop with no pause
-      if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // tripped the watchdog in build 8)
-    }
-    while (esp_timer_get_time() < tNextUs) { }           // last few ms: spin for an exact tick
+    int32_t waitMsLeft = (int32_t)((tNextUs - now) / 1000) - 2;
+    if (waitMs(waitMsLeft > 0 ? waitMsLeft : 0)) break;
+    if (waitMsLeft > 0) lastYield = millis();
+    else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // running late: let the idle task run (watchdog)
+    while (esp_timer_get_time() < tNextUs) { }           // last ms: spin for an exact tick
     int64_t t4 = esp_timer_get_time();
+    memcpy(canvas, D->ring[D->rd % H264_RING], CANVAS_BYTES);
+    __sync_synchronize();
+    D->rd++;                                             // the slot is free for the decoder again
     pushCanvas();
     tPush += esp_timer_get_time() - t4;
     frames++;
@@ -494,16 +530,21 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
     tNextUs += delayMs * 1000LL;
     if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
   }
-  uint32_t ms = millis() - start;
-  if (frames) Serial.printf("  h264 time per frame: decode %u us, colour %u us, push %u us (sound %s)\n", (unsigned)(tDec / frames),
-                            (unsigned)(tYuv / frames), (unsigned)(tPush / frames), aud ? "on" : "off");
+  D->stop = true;
+  while (!D->done) delay(2);
+  uint32_t ms = millis() - start, made = D->wr, errs = D->errs, noPic = D->noPic, decMax = D->decMax;
+  uint64_t decSum = made ? D->decSum * frames / made : 0;   // per shown frame
+  if (frames && made) Serial.printf("  h264 time per frame: decode %u us, colour %u us (core 0), push %u us (core 1), sound %s\n", (unsigned)(D->tDec / made),
+                                    (unsigned)(D->tYuv / made), (unsigned)(tPush / frames), aud ? "on" : "off");
+  for (int i = 0; i < H264_RING; i++) free(D->ring[i]);
+  free(D);
   Serial.printf("  %-36s h264 %dx%d %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, decoder RAM %d int + %d psram\n",
                 it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late, (unsigned)errs,
                 frames ? (unsigned)(decSum / frames) : 0, (unsigned)decMax, (int)decInt, (int)decPs);
   vidStats = { vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), (uint32_t)(decPs > 0 ? decPs : 0) };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
-  vidStats.errs = errs; vidStats.mode = h264Mode; vidStats.noPic = noPic;
+  vidStats.errs = errs; vidStats.noPic = noPic;
   if (noPic) Serial.printf("  h264 %u frames without a picture\n", (unsigned)noPic);
   if (aud) soundStopPcm();
   h264Close(dec);
@@ -553,8 +594,8 @@ String h264Bench(const String &name, int crcs) {
   for (uint32_t i = 0; i < 1000000; i++) acc += i ^ (acc >> 3);
   uint32_t cpuUs = esp_timer_get_time() - c0;
   char b[220];
-  snprintf(b, sizeof(b), "{\"name\":\"%s\",\"frames\":%u,\"pics\":%u,\"errs\":%u,\"avgUs\":%u,\"maxUs\":%u,\"firstUs\":%u,\"cpuUs\":%u,\"mode\":%u,\"heapInt\":%u}",
-           name.c_str(), (unsigned)nau, (unsigned)pics, (unsigned)errs, nau ? (unsigned)(sum / nau) : 0, (unsigned)maxUs, (unsigned)firstUs, (unsigned)cpuUs, h264Mode,
+  snprintf(b, sizeof(b), "{\"name\":\"%s\",\"frames\":%u,\"pics\":%u,\"errs\":%u,\"avgUs\":%u,\"maxUs\":%u,\"firstUs\":%u,\"cpuUs\":%u,\"heapInt\":%u}",
+           name.c_str(), (unsigned)nau, (unsigned)pics, (unsigned)errs, nau ? (unsigned)(sum / nau) : 0, (unsigned)maxUs, (unsigned)firstUs, (unsigned)cpuUs,
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   free(au); free(strm);
   if (!crc) return b;
