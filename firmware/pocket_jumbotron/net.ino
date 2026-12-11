@@ -134,9 +134,8 @@ void markAppValid() {
 
 // ---------- Panel screens ----------
 
-// Address screen: a white QR code of HTTP://<ip> on the left; at the right the product name in the app's colors,
-// one step at a time of what to do with the code (open the camera, point it at the code, tap the link), and the
-// address on one line for typing.
+// Address screen: a white QR code of HTTP://<ip> on the left; at the right the app's logo, why to scan it (to add or
+// change pictures) and the address on one line for typing.
 // The panel is in fast scan while it's up (fewer color bits, much higher refresh), which is what lets phone cameras
 // read it (0.8.4). Everything here is drawn with drawPixelRGB888 in the colors below: see FAST_GOLD.
 // The URL is upper case so the QR encoder uses alphanumeric mode: version 1 (21 modules) with a full 4-module
@@ -160,7 +159,6 @@ static void pfill(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
 static int qrSize = 0, qrRight = 0;            // the big code's size (the text column goes to the right of it); the drawn code's right edge
 static bool qrSmall = false, addrHasQr = false;
 static uint32_t qrFlipAt = 0;
-static uint8_t addrStep = 0;                   // which of the three steps the address screen shows
 static int qrTop = -1;                         // the code's top row, or -1 = centered
 static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
   int n = esp_qrcode_get_size(q), qz = 4, big = (n + 2 * qz) * 2 <= 64 ? 2 : 1, px = qrSmall ? 1 : big;
@@ -228,20 +226,13 @@ static void stepLines(int n, const char *a, const char *b, int x, int base) {
   pjPanel(a, 8, tx, base, FAST_WHITE, true);
   pjPanel(b, 8, tx, base + 11, FAST_WHITE, true);
 }
-// An arrow pointing left (at the code), its tip at (x, y).
-static void arrowLeft(int x, int y) {
-  panel->drawPixelRGB888(x, y, FAST_SKY);
-  pfill(x + 1, y - 1, 1, 3, FAST_SKY);
-  pfill(x + 2, y - 2, 1, 5, FAST_SKY);
-}
-
 // WiFi setup screen (hotspot on). Top left: a QR code that joins the hotspot (phone cameras offer to join the
 // network, then the setup page pops up by itself). To its right, "WiFi setup" and one step at a time of what to do
 // (scan, join, pick the home WiFi). Along the bottom: the name and password, for phones that can't scan. The
 // password is two 4-letter words, see settingsLoad. The QR text has semicolons, so it is byte mode: version 3 (29
 // modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the
 // address screen; leaving the hotspot always restarts the card. A status (Starting, Saved, Restarting) replaces the
-// steps; "" = show the steps (hotspotTick turns them every 3 s).
+// steps; "" = show the steps (hotspotTick turns them every 4 s).
 static String hotspotStatus;
 static uint8_t hotspotStep = 0;
 static uint32_t hotspotStepAt = 0;
@@ -271,9 +262,9 @@ static void showHotspotScreen(const char *status) {
   pjPanel(p2, 8, x, 62, FAST_GOLD, true);
   if (doubleBuffered) panel->flipDMABuffer();
 }
-// While the hotspot is on (loop): the next step every 3 s.
+// While the hotspot is on (loop): the next step every 4 s.
 void hotspotTick() {
-  if (hotspotStatus.length() || millis() - hotspotStepAt < 3000) return;
+  if (hotspotStatus.length() || millis() - hotspotStepAt < 4000) return;
   hotspotStep = (hotspotStep + 1) % 3;
   showHotspotScreen("");
 }
@@ -281,18 +272,16 @@ void hotspotTick() {
 // Shown at startup once WiFi connects, and on a short S1 press.
 void showAddress(uint32_t ms) {
   qrSmall = false;
-  addrStep = 0;
   drawAddress();
   qrFlipAt = millis();
   if (addrHasQr) Serial.printf("Address screen: %d-bit fast scan, big/small QR\n", fastBits);
   addrUntil = millis() + ms;
   if (!addrUntil) addrUntil = 1;
 }
-// While the address screen is up (loop): switch between the big and the small QR code, and to the next step.
+// While the address screen is up (loop): switch between the big and the small QR code.
 void addressTick() {
   if (!addrHasQr || millis() - qrFlipAt < 2500) return;
   qrSmall = !qrSmall;
-  addrStep = (addrStep + 1) % 3;
   qrFlipAt = millis();
   drawAddress();
 }
@@ -314,16 +303,14 @@ static void drawAddress() {
     addrHasQr = drawQr("HTTP://" + ip);
     if (!addrHasQr) qrSize = 0;
     int L = qrSize ? 2 + qrSize + 2 : 0, cx = L + (W - L) / 2;       // the right-hand column is x L..127
-    pjCenter("Pocket", 8, cx, 10, FAST_GOLD);
-    pjCenter("Jumbotron", 8, cx, 21, FAST_SKY);
-    if (!qrSize) pjCenter("On your phone open", 8, cx, 40, FAST_WHITE);
-    else if (addrStep == 0) stepLines(1, "Open your", "camera", L + 1, 35);
-    else if (addrStep == 1) stepLines(2, "Point it", "at this", L + 1, 35);
-    else stepLines(3, "Tap the", "link", L + 1, 35);
-    if (addrStep == 1 && qrSize) {           // a dotted arrow from "this" to the code
-      int ay = 43;
-      for (int x = qrRight + 4; x < L + 9; x += 2) panel->drawPixelRGB888(x, ay, FAST_SKY);
-      arrowLeft(qrRight + 1, ay);
+    logoIcon(cx - 9, 1);
+    if (qrSize) {                             // why scan it, in plain words
+      pjCenter("Scan to add", 8, cx, 25, FAST_GOLD);
+      pjCenter("or change", 8, cx, 36, FAST_WHITE);
+      pjCenter("pictures", 8, cx, 47, FAST_WHITE);
+    } else {
+      pjCenter("To add pictures", 8, cx, 30, FAST_GOLD);
+      pjCenter("on your phone open", 8, cx, 43, FAST_WHITE);
     }
     int iw = digits47(ip, 0, 0, 0, 0, 0, false) - 1;
     digits47(ip, cx - iw / 2, 56, FAST_WHITE, true);
