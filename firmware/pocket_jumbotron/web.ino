@@ -64,7 +64,7 @@ bool pictureExists(const String &p) { return LittleFS.exists(p); }
 #endif
 static void handleInfo() {
   if (!touch()) return;
-  char buf[1400], cardId[8];
+  char buf[1800], cardId[8];
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
@@ -84,7 +84,13 @@ static void handleInfo() {
 #ifdef BOARD_WAVESHARE
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
-                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
+                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs);
+    n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
+    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
+      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
+      (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
+      (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
+      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
 #endif
   sendJson(buf);
 }
@@ -587,6 +593,7 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_GET, handleSensors);
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
+  web->on("/api/h264bench", HTTP_POST, []() { if (!touch()) return; sendJson(h264Bench(web->arg("name"), web->arg("crcs").toInt())); });
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);

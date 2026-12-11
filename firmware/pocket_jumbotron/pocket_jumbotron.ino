@@ -59,7 +59,7 @@ static const int W = 128, H = 64;
 static const char *FW_VERSION = "1.1.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
-static const bool USE_DOUBLE_BUFFER = true;   // Waveshare has 512 KB RAM + PSRAM for everything else; falls back to single if it can't start
+static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
 #else
 static const bool USE_DOUBLE_BUFFER = false;
 #endif
@@ -92,12 +92,18 @@ bool doubleBuffered = false;
 // stored in /gifs on the card when one is mounted, everything else stays in flash. Insert the card before power-on.
 #include <SD_MMC.h>
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
+#include <tinyh264.h>                           // player.ino: H.264 test videos (here so Arduino's generated prototypes see its types)
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
+// Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
+// time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
+struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs, noPic; };
+extern VidStats vidStats;
+String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
