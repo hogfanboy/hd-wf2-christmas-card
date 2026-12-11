@@ -12,7 +12,7 @@ function sniffType(buf, fallback) {
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
   if (buf[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
   if (s(0, 4) === 'PJM1') return 'pjm';
-  if (s(0, 4) === 'PJV1' || s(0, 4) === 'PJV2' || s(0, 4) === 'PJV3') return 'pjv';
+  if (/^PJV[1-4]$/.test(s(0, 4))) return 'pjv';
   return fallback || 'image/jpeg';
 }
 function keepFrames(n, delayOf, grab) {
@@ -461,21 +461,6 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
 // an IDR every H264_GOP frames. H264_X2 encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
 // per panel pixel: no colour smear on edges. null (with it.h264Why) when this browser can't: the caller sends raw.
 const H264_QP = 20, H264_X2 = true, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
-function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 ImageData bytes -> I420 at ew x eh
-  const out = new Uint8Array(ew * eh * 3 / 2), Up = ew * eh, Vp = Up + ew * eh / 4;
-  const cl = v => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
-  for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
-    const q = ((x2 ? y >> 1 : y) * W + (x2 ? x >> 1 : x)) * 4;
-    out[y * ew + x] = cl(0.299 * rgba[q] + 0.587 * rgba[q + 1] + 0.114 * rgba[q + 2]);
-  }
-  for (let y = 0; y < eh / 2; y++) for (let x = 0; x < ew / 2; x++) {
-    let u = 0, v = 0;
-    const px = x2 ? [[x, y]] : [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]];
-    for (const [a, b] of px) { const q = (b * W + a) * 4; u += -0.168736 * rgba[q] - 0.331264 * rgba[q + 1] + 0.5 * rgba[q + 2]; v += 0.5 * rgba[q] - 0.418688 * rgba[q + 1] - 0.081312 * rgba[q + 2]; }
-    out[Up + y * ew / 2 + x] = cl(u / px.length + 128); out[Vp + y * ew / 2 + x] = cl(v / px.length + 128);
-  }
-  return out;
-}
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
 // where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
 // otherwise it comes from the website.
@@ -519,6 +504,110 @@ async function encodeH264(frames, audio, it = {}) {
   console.log(`H.264: ${frames.length} frames, ${sb} bytes, QP ${H264_QP}, ${it.h264Ms} ms`);
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
+// ==== PJV4 begin (no page code in here: tools/make-pjv4.mjs runs this part in Node too) ====
+// "PJV4" = long H.264 video, read by the board a bit at a time (player.ino playPjv4 has the byte layout): a 32-byte
+// header, a 128x64 RGB565 still (the page shows it when it reads the video back), then chunks of 48 frames (2 s,
+// each starts with a key frame) with their own sound next to them, IMA ADPCM (4 bits a sample: a quarter of PCM).
+const PJV4_CHUNK = 48, PJV4_FPS = 24, PJV4_RATE = 24000, PJV4_HDR = 32 + 128 * 64 * 2;
+const IMA_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+  118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166,
+  1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630,
+  9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
+const IMA_IDX = [-1, -1, -1, -1, 2, 4, 6, 8];
+function imaEncode(at, from, n, st) {        // at(i) = 16-bit sample i; st.idx carries the step size from chunk to chunk
+  const out = new Uint8Array(4 + ((n + 1) >> 1));
+  let pred = n ? at(from) : 0, idx = st.idx || 0;
+  out[0] = pred & 255; out[1] = (pred >> 8) & 255; out[2] = idx;
+  for (let i = 0; i < n; i++) {
+    let d = at(from + i) - pred, c = 0, step = IMA_STEP[idx], vd = step >> 3;
+    if (d < 0) { c = 8; d = -d; }
+    if (d >= step) { c |= 4; d -= step; vd += step; } step >>= 1;
+    if (d >= step) { c |= 2; d -= step; vd += step; } step >>= 1;
+    if (d >= step) { c |= 1; vd += step; }
+    pred += c & 8 ? -vd : vd; pred = pred < -32768 ? -32768 : pred > 32767 ? 32767 : pred;
+    idx += IMA_IDX[c & 7]; idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+    out[4 + (i >> 1)] |= c << ((i & 1) * 4);
+  }
+  st.idx = idx;
+  return out;
+}
+function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 RGBA bytes -> I420 at ew x eh (full-range BT.601)
+  const out = new Uint8Array(ew * eh * 3 / 2), Up = ew * eh, Vp = Up + ew * eh / 4;
+  const cl = v => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+  for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
+    const q = ((x2 ? y >> 1 : y) * 128 + (x2 ? x >> 1 : x)) * 4;
+    out[y * ew + x] = cl(0.299 * rgba[q] + 0.587 * rgba[q + 1] + 0.114 * rgba[q + 2]);
+  }
+  for (let y = 0; y < eh / 2; y++) for (let x = 0; x < ew / 2; x++) {
+    let u = 0, v = 0, k = 0;
+    for (let b = x2 ? y : 2 * y; b <= (x2 ? y : 2 * y + 1); b++) for (let a = x2 ? x : 2 * x; a <= (x2 ? x : 2 * x + 1); a++, k++) {
+      const q = (b * 128 + a) * 4;
+      u += -0.168736 * rgba[q] - 0.331264 * rgba[q + 1] + 0.5 * rgba[q + 2]; v += 0.5 * rgba[q] - 0.418688 * rgba[q + 1] - 0.081312 * rgba[q + 2];
+    }
+    out[Up + y * ew / 2 + x] = cl(u / k + 128); out[Vp + y * ew / 2 + x] = cl(v / k + 128);
+  }
+  return out;
+}
+// Frames go in one at a time (add), so a whole film never sits in memory: each finished chunk is handed to pack()
+// (a Blob in the page, a Buffer in Node). finish(audio) adds the sound (audio.at(i) = 16-bit sample, audio.n) and
+// returns the file's parts in order.
+class Pjv4Writer {
+  constructor(enc, { x2 = true, qp = 20, pack = parts => parts } = {}) {
+    this.e = enc; this.x2 = x2; this.qp = qp; this.pack = pack;
+    this.EW = x2 ? 256 : 128; this.EH = x2 ? 128 : 64;
+    this.inp = enc.pj_init(this.EW, this.EH, PJV4_CHUNK);
+    if (!this.inp) throw new Error('the video encoder failed to start');
+    this.chunks = []; this.cur = []; this.frames = 0; this.thumb = null; this.bytes = 0;
+  }
+  add(rgba) {
+    const FS = this.EW * this.EH * 3 / 2;
+    new Uint8Array(this.e.memory.buffer, this.inp, FS).set(toI420(rgba, this.EW, this.EH, this.x2));   // memory may grow: a new view each time
+    const n = this.e.pj_encode(this.qp, 0);
+    if (n <= 0) throw new Error('the video encoder failed');
+    this.cur.push(new Uint8Array(this.e.memory.buffer, this.e.pj_out(), n).slice());
+    if (!this.frames || this.frames === 72) this.thumb = rgba.slice(0, 128 * 64 * 4);   // the page's still: 3 s in
+    this.frames++;
+    if (this.cur.length === PJV4_CHUNK) this.flush();
+  }
+  flush() {
+    if (!this.cur.length) return;
+    const vb = this.cur.reduce((a, c) => a + c.length, 0);
+    this.chunks.push({ video: this.pack(this.cur), vb, nf: this.cur.length });
+    this.bytes += vb; this.cur = [];
+  }
+  finish(audio) {
+    this.flush();
+    const h = new DataView(new ArrayBuffer(32)), parts = [new Uint8Array(h.buffer)];
+    [80, 74, 86, 52].forEach((c, i) => h.setUint8(i, c));   // "PJV4"
+    h.setUint16(4, this.EW, true); h.setUint16(6, this.EH, true); h.setUint32(8, Math.round(1e6 / PJV4_FPS), true);
+    h.setUint32(12, this.frames, true); h.setUint32(16, audio && audio.n ? PJV4_RATE : 0, true); h.setUint32(20, this.chunks.length, true);
+    h.setUint32(24, PJV4_HDR, true);
+    const th = new Uint8Array(128 * 64 * 2), t = this.thumb || new Uint8Array(128 * 64 * 4);
+    for (let q = 0; q < 128 * 64; q++) { const v = (Math.round(t[q * 4] * 31 / 255) << 11) | (Math.round(t[q * 4 + 1] * 63 / 255) << 5) | Math.round(t[q * 4 + 2] * 31 / 255); th[q * 2] = v & 255; th[q * 2 + 1] = v >> 8; }
+    parts.push(th);
+    let f = 0; const st = { idx: 0 };
+    for (const c of this.chunks) {
+      const s0 = Math.min(audio ? audio.n : 0, Math.round(f * PJV4_RATE / PJV4_FPS)), s1 = Math.min(audio ? audio.n : 0, Math.round((f + c.nf) * PJV4_RATE / PJV4_FPS));
+      const snd = s1 > s0 ? imaEncode(audio.at, s0, s1 - s0, st) : null;
+      const ch = new DataView(new ArrayBuffer(16));
+      ch.setUint32(0, c.vb, true); ch.setUint32(4, c.nf, true); ch.setUint32(8, snd ? s1 - s0 : 0, true); ch.setUint32(12, snd ? snd.length : 0, true);
+      parts.push(new Uint8Array(ch.buffer), c.video);
+      if (snd) parts.push(snd);
+      f += c.nf;
+    }
+    return parts;
+  }
+}
+function pjv4Info(buf) {                              // header + still of a PJV4 (only its first PJV4_HDR bytes needed)
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const still = new Uint8ClampedArray(128 * 64 * 4);
+  for (let q = 0; q < 128 * 64 && 32 + q * 2 + 1 < buf.length; q++) {
+    const v = buf[32 + q * 2] | buf[33 + q * 2] << 8, R = v >> 11, G = (v >> 5) & 63, B = v & 31;
+    still[q * 4] = R << 3 | R >> 2; still[q * 4 + 1] = G << 2 | G >> 4; still[q * 4 + 2] = B << 3 | B >> 2; still[q * 4 + 3] = 255;
+  }
+  return { w: dv.getUint16(4, true), h: dv.getUint16(6, true), frameUs: dv.getUint32(8, true), frames: dv.getUint32(12, true), rate: dv.getUint32(16, true), still };
+}
+// ==== PJV4 end ====
 // PJV3 read back from the card: decoded with WebCodecs for the preview (colour converted with the card's own math).
 async function decodePjv3(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);

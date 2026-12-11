@@ -103,6 +103,11 @@ uint64_t sdTotal = 0;                                  // card size in bytes
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
+bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
+uint32_t soundStreamRoom();
+void soundStreamWrite(const int16_t *d, uint32_t n);
+void soundStreamPlay();
+uint32_t soundStreamClose();                           // returns how many times the ring ran dry
 // Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
 // time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
 struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs, noPic; };

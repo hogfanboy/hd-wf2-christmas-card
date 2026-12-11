@@ -47,7 +47,7 @@ static int countPictures() {
   return n;
 }
 #ifdef BOARD_WAVESHARE
-#define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true"   // h264: plays PJV3, so the app offers "Smaller video"
+#define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true,\"pjv4\":true"   // h264: plays PJV3, so the app offers "Smaller video"; pjv4: streams long PJV4 videos
 #else
 #define BOARD_JSON ""
 #endif
@@ -366,10 +366,12 @@ static void handleFileGet() {
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
 #ifdef BOARD_WAVESHARE
   int vi = vsReady() ? vsFind(n) : -1;
+  uint32_t maxB = web->hasArg("max") ? (uint32_t)web->arg("max").toInt() : 0;   // max=: only the start of a long video (the page needs its header + still)
   if (vi >= 0) {                                     // a video in the raw store: send it in 16 KB pieces
     uint32_t total = vsSizeAt(vi), pos = 0;
     uint8_t *buf = (uint8_t *)ps_malloc(16384);
     if (!buf) { web->send(500, "text/plain", "out of memory"); return; }
+    if (maxB && total > maxB) { web->sendHeader("X-Full-Size", String(total)); total = maxB; }
     web->setContentLength(total);
     web->send(200, "application/octet-stream", "");
     while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
@@ -382,6 +384,17 @@ static void handleFileGet() {
   if (!f && sdOk) f = SD_MMC.open("/gifs/" + n, "r");
 #endif
   if (!f) { web->send(404, "text/plain", "not found"); return; }
+#ifdef BOARD_WAVESHARE
+  if (maxB && f.size() > maxB) {
+    uint8_t *buf = (uint8_t *)ps_malloc(16384);
+    if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
+    web->sendHeader("X-Full-Size", String((uint32_t)f.size()));
+    web->setContentLength(maxB);
+    web->send(200, "application/octet-stream", "");
+    for (uint32_t pos = 0; pos < maxB;) { size_t k = f.read(buf, min((uint32_t)16384, maxB - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    free(buf); f.close(); return;
+  }
+#endif
   web->streamFile(f, "application/octet-stream");
   f.close();
 }
