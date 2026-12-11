@@ -371,9 +371,7 @@ void netBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(hostName.c_str());
   WiFi.setAutoReconnect(true);
-#if HAS_FAST_UPLOAD
-  WiFi.setSleep(false);                          // mains powered: modem sleep only adds latency to big uploads
-#endif
+  WiFi.setSleep(false);                          // mains powered: modem sleep only slows uploads (WF2 card 2: 64 -> 88 KB/s)
   WiFi.begin(staSsid.c_str(), staPass.c_str());
   staBeganAt = millis();
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());

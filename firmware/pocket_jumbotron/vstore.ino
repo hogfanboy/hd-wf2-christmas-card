@@ -100,7 +100,10 @@ static uint32_t vsSizeAt(int idx) { return idx >= 0 && idx < vsN ? vsDir[idx].si
 #else
 // No video partition: the store is always empty, so the readers need no board checks.
 static const int vsN = 0;
-static const uint32_t vsEraseMs = 0;
+static uint32_t vsEraseMs = 0, vsWPos = 0;            // (never change: no store)
+static bool vsOpenWrite(const String &, uint32_t) { return false; }
+static bool vsWrite(const uint8_t *, size_t) { return false; }
+static void vsClose(bool) {}
 static bool vsBegin() { return false; }
 static bool vsReady() { return false; }
 static int vsFind(const String &) { return -1; }

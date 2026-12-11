@@ -65,7 +65,7 @@ Custom firmware + website for ~15 LED "Christmas cards" already mailed out last 
   - The FM6124C ignores all of them.
 - Registers survive an ESP restart, so compare register variants only after a panel power-cycle (one variant per power-up).
 - Refresh: keep the default `min_refresh_rate` 60. 30 gives smoother gradients but whites jitter; 45 still jitters. Dark grays are a bit weak at the very dark end.
-- Probe sketches for this work: `firmware/probes/` (`clk_edge_test`, `fm_reg_variants`, `rul_bright_probe`, `rul_cmd_sweep`, `rul_reg_variants`, `rul_reg14_bits`).
+- Probe sketches for this work were removed in the 2026-12 clean-up (git history before 1.1.10 has them); `firmware/probes/` keeps the colour test cards.
 
 ## Decisions
 - **Version 1.0** (from 1.0.0-beta1): the user is keeping this firmware; no going back to Huidu, so no Huidu backup step in the installer.
