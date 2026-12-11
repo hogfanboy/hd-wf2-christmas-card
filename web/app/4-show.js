@@ -25,7 +25,8 @@ async function build(it) {
   const snd = it.audio && !it.cardFile ? ' + sound' : it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '';
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
   const long = it.longBlob && !it.cardFile ? it.longSecs : it.pjv4 ? it.pjv4.frames * it.pjv4.frameUs / 1e6 : 0;
-  const what = long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`;
+  const jerky = it.longBlob && !it.cardFile && it.longMissed > it.longFrames / 200 ? ` · <span class="err">${it.longMissed} pictures were missed while reading, so it will stutter: keep the page on screen and read it again</span>` : '';
+  const what = (long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`) + jerky;
   it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : (full ? 'Full color' : 'GIF') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '')}</span>`;
   updateSpace();
 }

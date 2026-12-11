@@ -278,7 +278,7 @@ async function decodeVideoLong(v, file, it, start, len) {
   } catch (err) { why = (err && (err.name || err.message)) || 'error'; rec = null; }
   const sk = new Promise(r => v.addEventListener('seeked', r, { once: true })); v.currentTime = start; await sk;
   v.muted = !rec; v.volume = 1;
-  let last = null, used = false, tick = 0, dups = 0, lastMt = -1, dt = 1 /* source frame time: learnt as it plays */, firstAt = 0, t0 = performance.now(), shownAt = 0;
+  let onVis = null, missed = 0, last = null, used = false, tick = 0, dups = 0, lastMt = -1, dt = 1 /* source frame time: learnt as it plays */, firstAt = 0, t0 = performance.now(), shownAt = 0;
   const emit = () => {
     if (used) dups++; used = true;
     wr.add(last.data);
@@ -292,7 +292,11 @@ async function decodeVideoLong(v, file, it, start, len) {
       if (over) return;
       try {
         const t = md.mediaTime - start;
-        if (lastMt >= 0 && md.mediaTime > lastMt) dt = Math.min(dt, md.mediaTime - lastMt) || dt;
+        if (lastMt >= 0 && md.mediaTime > lastMt) {
+          const gap = md.mediaTime - lastMt;
+          if (dt < 1 && gap > dt * 1.5) missed += Math.round(gap / dt) - 1;   // pictures the browser never handed over
+          dt = Math.min(dt, gap) || dt;
+        }
         lastMt = md.mediaTime;
         if (!firstAt) firstAt = md.expectedDisplayTime - (md.mediaTime - start) * 1000 / R;   // when media time "start" was (would be) on screen
         while (last && tick < n && tick / FPS < t - 0.001) emit();   // ticks before this picture use the one before it
@@ -307,12 +311,20 @@ async function decodeVideoLong(v, file, it, start, len) {
     };
     v.requestVideoFrameCallback(cb);
     v.addEventListener('ended', finish, { once: true });
+    // A hidden or covered page gets no pictures while the video (and its sound) keeps going: those parts of the film
+    // would freeze on the screen. So reading pauses (picture and sound together) until the page is back on screen.
+    onVis = () => {
+      if (over) return;
+      if (document.hidden) { v.pause(); if (rec && rec.state === 'recording') rec.pause(); if (it.metaEl) it.metaEl.textContent = 'Paused: bring this page back on screen to keep reading the video.'; }
+      else { if (rec && rec.state === 'paused') rec.resume(); v.play().catch(() => {}); shownAt = 0; }
+    };
+    document.addEventListener('visibilitychange', onVis);
     if (rec) { rec.start(1000); recT = performance.now(); }
     v.play().catch((err) => {                         // sound not allowed to start here: read the pictures without it
       if (err && err.name === 'NotAllowedError' && !v.muted) { v.muted = true; why = 'the browser didn’t let it play with sound'; if (rec) { rec.ondataavailable = null; try { rec.stop(); } catch (e2) {} rec = null; } v.play().catch(fail); }
       else fail(err);
     });
-  }).finally(() => { v.pause(); });
+  }).finally(() => { v.pause(); document.removeEventListener('visibilitychange', onVis); });
   // Sound: decode what was recorded, at the board's 24 kHz.
   it.audio = null; it.audioWhy = '';
   let audio = null;
@@ -342,7 +354,8 @@ async function decodeVideoLong(v, file, it, start, len) {
   it.longSecs = tick / FPS; it.longFrames = tick;
   const secs = (performance.now() - t0) / 1000;
   console.log(`Long video: ${tick} frames (${mmss(tick / FPS)}), ${dups} repeated (fewer pictures in the source, or the page fell behind), ${(it.longBlob.size / 1048576).toFixed(1)} MB, read in ${secs.toFixed(0)} s`);
-  it.longDups = dups;
+  it.longDups = dups; it.longMissed = missed;
+  console.log(`Long video: ${missed} source pictures missed`);
   return preview;
 }
 // Short clips for a board that plays PJV4: the same file as a long one (sound 4x smaller than PCM).
