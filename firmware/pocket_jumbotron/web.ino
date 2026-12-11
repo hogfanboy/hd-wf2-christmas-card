@@ -44,10 +44,10 @@ static int countPictures() {
   return n + vsN;                                    // + videos in the raw store (vstore.ino; 0 without one)
 }
 // What this card can play, so the app needn't know boards (board.h). h264: PJV3 ("Smaller video") at 1x, x2: also
-// 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect.
+// 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect; pjv4: streams long PJV4 videos.
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s"
-#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS)
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s"
+#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM)
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
@@ -75,7 +75,7 @@ static void handleInfo() {
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
 #if HAS_FAST_UPLOAD
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
                                              sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs);
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
@@ -222,7 +222,7 @@ static QueueHandle_t putFree = nullptr, putFull = nullptr;
 static SemaphoreHandle_t putDone = nullptr;
 static volatile bool putWriterFailed = false;
 static volatile uint32_t putWriteMs = 0;
-static bool putActive = false, putOnVs = false;
+static bool putActive = false, putOnVs = false, putAppend = false;
 static void putWriterTask(void *) {
   PutChunk c;
   for (;;) {
@@ -253,7 +253,7 @@ static void handlePutData() {
   lastActivity = millis();
   HTTPRaw &raw = web->raw();
   if (raw.status == RAW_START) {
-    upError = ""; putActive = false; putOnVs = false; upPath = ""; vsEraseMs = 0;
+    upError = ""; putActive = false; putOnVs = false; putAppend = false; upPath = ""; vsEraseMs = 0;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
     String name = web->header("X-Name");               // headers, not ?name=: the web server reads the URL arguments only after the body
@@ -265,6 +265,8 @@ static void handlePutData() {
     upPath = "/gifs/" + name;
     upOnSd = false; putOnVs = false;
     bool isVid = low.endsWith(".pjv");                 // videos: SD card first (when one is in), else the raw flash video store
+    putAppend = web->header("X-Append") == "1";       // a long video sent while the page still reads it: add to the end (SD only)
+    if (putAppend && !(isVid && sdOk)) { upError = "append needs the SD card"; upPath = ""; return; }
     if (isVid && !sdOk && vsReady() && upTotal) {
       if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
       putOnVs = true; upFree = 0xFFFFFFFFu;
@@ -272,7 +274,7 @@ static void handlePutData() {
     else {
       upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
       if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }
-      upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
+      upFile = upOnSd ? SD_MMC.open(upPath, putAppend ? FILE_APPEND : FILE_WRITE) : LittleFS.open(upPath, "w");
       if (!upFile) { upError = "can't create file"; return; }
     }
     for (int i = 0; i < PUT_BUFS; i++) { putBuf[i] = (uint8_t *)ps_malloc(PUT_BUFLEN); if (!putBuf[i]) putBuf[i] = (uint8_t *)malloc(PUT_BUFLEN); }
@@ -283,7 +285,7 @@ static void handlePutData() {
     for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
     putWriterFailed = false; putWriteMs = 0; putActive = true;
     xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
-    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);
+    if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
     panel->clearScreen();
     text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
@@ -347,10 +349,12 @@ static void handleFileGet() {
   String n = web->arg("name");
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
   int vi = vsReady() ? vsFind(n) : -1;
+  uint32_t maxB = web->hasArg("max") ? (uint32_t)web->arg("max").toInt() : 0;   // max=: only the start of a long video (the page needs its header + still)
   if (vi >= 0) {                                     // a video in the raw store: send it in 16 KB pieces
     uint32_t total = vsSizeAt(vi), pos = 0;
     uint8_t *buf = (uint8_t *)ps_malloc(16384);
     if (!buf) { web->send(500, "text/plain", "out of memory"); return; }
+    if (maxB && total > maxB) { web->sendHeader("X-Full-Size", String(total)); total = maxB; }
     web->setContentLength(total);
     web->send(200, "application/octet-stream", "");
     while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
@@ -360,6 +364,17 @@ static void handleFileGet() {
   File f = LittleFS.open("/gifs/" + n, "r");
   if (!f && sdOk) f = SD_FS.open("/gifs/" + n, "r");
   if (!f) { web->send(404, "text/plain", "not found"); return; }
+#if HAS_PSRAM
+  if (maxB && f.size() > maxB) {
+    uint8_t *buf = (uint8_t *)ps_malloc(16384);
+    if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
+    web->sendHeader("X-Full-Size", String((uint32_t)f.size()));
+    web->setContentLength(maxB);
+    web->send(200, "application/octet-stream", "");
+    for (uint32_t pos = 0; pos < maxB;) { size_t k = f.read(buf, min((uint32_t)16384, maxB - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    free(buf); f.close(); return;
+  }
+#endif
   web->streamFile(f, "application/octet-stream");
   f.close();
 }
@@ -578,9 +593,6 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
 #endif
-#if HAS_PSRAM
-  web->on("/api/h264bench", HTTP_POST, []() { if (!touch()) return; sendJson(h264Bench(web->arg("name"), web->arg("crcs").toInt())); });
-#endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
   web->on("/api/show", HTTP_POST, handleShowPost);
@@ -591,8 +603,8 @@ static void startHomeWeb() {
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
   web->onNotFound([]() { web->send(404, "text/plain", "not found"); });
-  static const char *HDRS[] = {"Origin", "X-Name", "X-Size"};
-  web->collectHeaders(HDRS, 3);                           // for fromOwnPage()
+  static const char *HDRS[] = {"Origin", "X-Name", "X-Size", "X-Append"};
+  web->collectHeaders(HDRS, 4);                           // for fromOwnPage()
   web->begin();
   MDNS.begin(hostName.c_str());
   MDNS.addService("http", "tcp", 80);

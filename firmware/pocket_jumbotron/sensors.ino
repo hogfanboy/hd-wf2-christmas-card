@@ -25,6 +25,11 @@ static I2SClass i2s;
 static const int16_t *volatile pcmData = nullptr;   // video sound: 24 kHz mono 16-bit, owned by the player
 static volatile uint32_t pcmN = 0;
 static volatile bool pcmStop = false, pcmBusy = false;
+// Streamed video sound (long PJV4 videos): a ring of 24 kHz samples in PSRAM; the player's decode task writes
+// (pcmWr), the sound task reads (pcmRd). Both count samples since the start, the ring index is count % pcmRingN.
+static int16_t *pcmRing = nullptr;
+static uint32_t pcmRingN = 0;
+static volatile uint32_t pcmWr = 0, pcmRd = 0, pcmUnder = 0;
 
 static bool i2cWrite(uint8_t addr, uint8_t reg, uint8_t val) {
   Wire.beginTransmission(addr); Wire.write(reg); Wire.write(val);
@@ -102,6 +107,20 @@ static void soundTask(void *) {
         }
         i2s.write((uint8_t *)out, k * 8);
       }
+    } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
+      int16_t out[128 * 4];
+      while (!pcmStop) {
+        uint32_t have = pcmWr - pcmRd, k = have < 128 ? have : 128;
+        if (!k) { memset(out, 0, sizeof(out)); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
+        for (uint32_t j = 0; j < k; j++) {
+          uint32_t i = pcmRd + j;
+          int16_t a = pcmRing[i % pcmRingN], b = j + 1 < k ? pcmRing[(i + 1) % pcmRingN] : a, m = (int16_t)(((int)a + b) / 2);
+          out[4 * j] = out[4 * j + 1] = a; out[4 * j + 2] = out[4 * j + 3] = m;
+        }
+        __sync_synchronize();
+        pcmRd += k;
+        i2s.write((uint8_t *)out, k * 8);
+      }
     } else if (r == 1) { sndNote(1318.5f, 160, 0.5f); sndNote(1760.0f, 160, 0.5f); sndNote(2093.0f, 320, 0.5f); }   // E6 A6 C7
     else sndNote(880.0f, 250, 0.5f);
     int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
@@ -118,6 +137,23 @@ void soundPlayPcm(const int16_t *d, uint32_t n) {
   soundStopPcm();
   pcmData = d; pcmN = n; pcmStop = false; pcmBusy = true; sndReq = 3;
 }
+// Streamed video sound: open a ring of n samples (PSRAM), write into it as the video is read, start it with the first
+// picture, close at the end. soundStreamRoom() = samples that fit now.
+bool soundStreamOpen(uint32_t n) {
+  if (!soundOk) return false;
+  soundStopPcm();
+  free(pcmRing); pcmRing = (int16_t *)ps_malloc(n * 2); pcmRingN = pcmRing ? n : 0;
+  pcmWr = pcmRd = pcmUnder = 0;
+  return pcmRing != nullptr;
+}
+uint32_t soundStreamRoom() { return pcmRing ? pcmRingN - (pcmWr - pcmRd) : 0; }
+void soundStreamWrite(const int16_t *d, uint32_t n) {     // the caller checked soundStreamRoom()
+  for (uint32_t i = 0; i < n; i++) pcmRing[(pcmWr + i) % pcmRingN] = d[i];
+  __sync_synchronize();
+  pcmWr += n;
+}
+void soundStreamPlay() { if (pcmRing) { pcmStop = false; pcmBusy = true; sndReq = 5; } }
+uint32_t soundStreamClose() { soundStopPcm(); uint32_t u = pcmUnder; free(pcmRing); pcmRing = nullptr; pcmRingN = 0; return u; }
 void soundChime() { if (soundOk) sndReq = 1; }
 void soundBeep() { if (soundOk) sndReq = 2; }
 void soundTinkle() { if (soundOk) sndReq = 4; }       // the snow globe's shake sound
@@ -194,4 +230,9 @@ void soundPlayPcm(const int16_t *, uint32_t) {}
 void soundStopPcm() {}
 void soundChime() {}
 void soundTinkle() {}
+bool soundStreamOpen(uint32_t) { return false; }
+uint32_t soundStreamRoom() { return 0; }
+void soundStreamWrite(const int16_t *, uint32_t) {}
+void soundStreamPlay() {}
+uint32_t soundStreamClose() { return 0; }
 #endif
