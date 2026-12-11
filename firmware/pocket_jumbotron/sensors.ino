@@ -36,6 +36,7 @@ enum { FACE_TOP = 1, FACE_LEFT, FACE_RIGHT, FACE_FRONT };
 static volatile uint8_t tapEv = 0;                // a tap group: count << 4 | FACE_*, handled by gestureService()
 static float faceR = 1;                           // left/right sign (/api/sensors?flip=1 for testing)
 static char groupFace = 'T';
+static volatile uint32_t buzzMax = 0, scratchN = 0;
 static char faceLog[11] = "          ";           // the last 10 knocks' faces (T L R F), newest last: for the tap probe
 static char rawLog[31] = "                              ";   // the same knocks as the board's strongest axis and sign
 static volatile uint8_t sndReq = 0;              // 1 = chime, 2 = beep, set by anyone, played by the sound task
@@ -228,6 +229,7 @@ static void imuTask(void *) {
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
   int knocks = 0, hi = 0;
   int8_t side = 0, sideSeen = 0;
+  uint32_t buzzAt = 0, buzzN = 0; bool buzzBig = false;
   float lift = 0;
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
   for (;;) {
@@ -252,6 +254,15 @@ static void imuTask(void *) {
       float mv = 0;                                   // how far g* moved in the last 0.5 s
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
+      // Scratch probe (Hog: a fingernail dragged across the front grid): a long buzz of small jolts with no big knock.
+      // Counts samples over 0.04 g in 250 ms windows; only logged for now (/api/sensors buzzMax, scratches).
+      if (j > 0.04f) buzzN++;
+      if (j > tapG * 0.6f) buzzBig = true;
+      if (now - buzzAt >= 250) {
+        if (buzzN > buzzMax) buzzMax = buzzN;
+        if (buzzN >= 60 && !buzzBig) { scratchN++; Serial.printf("Scratch? %u of 250 samples buzzing\n", (unsigned)buzzN); }
+        buzzAt = now; buzzN = 0; buzzBig = false;
+      }
       // Knocks
       if (j < tapG * 0.6f) { if (!quietSince) quietSince = now; } else quietSince = 0;
       if (!armed && now - lastKnock >= 120 && quietSince && now - quietSince >= 60) armed = true;
@@ -382,10 +393,10 @@ void sensorsBegin() {
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
   snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
-           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"sideways\":%d}",
+           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"buzzMax\":%u,\"scratches\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"sideways\":%d}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
            sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false",
-           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
+           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, (unsigned)buzzMax, (unsigned)scratchN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
            kTimerEnd ? (unsigned)((kTimerEnd - millis()) / 1000) : 0u, (int)motionSideways);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
