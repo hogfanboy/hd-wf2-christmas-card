@@ -61,7 +61,7 @@ static void playClock(const ShowItem &item) {
 // 2 minutes. While it runs: tap = +1 minute, double tap = cancel, triple tap = +5 minutes.
 static void playTimer() {
   ShowItem it; it.font = 12; it.type = 't';
-  uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0;
+  uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
   pjLabels = true;
   shownValid = false;
   while (kTimerEnd || kTimerRinging) {
@@ -78,7 +78,7 @@ static void playTimer() {
       labelC("TAP TO STOP", W / 2, 50, th().main);
     } else {
       uint32_t left = (kTimerEnd - t0 + 999) / 1000;  // whole seconds, rounded up (shows 5:00 right after starting)
-      if (left * 1000 > total) total = left * 1000;  // time was added: the bar starts over from full
+      if (left * 1000 > total) { total = left * 1000; hintFrom = t0; }   // started or time added: bar full again, hint
       char mmss[12];
       if (left >= 3600) snprintf(mmss, sizeof(mmss), "%u:%02u:%02u", (unsigned)(left / 3600), (unsigned)(left / 60 % 60), (unsigned)(left % 60));
       else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
@@ -87,7 +87,10 @@ static void playTimer() {
       printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);
       int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
       for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
-      labelC("TIMER", W / 2, 52, th().acc);
+      // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
+      uint32_t since = t0 - hintFrom;
+      bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
+      labelC(hint ? "DOUBLE TAP TO CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
     }
     pushCanvas();
     frame++;
