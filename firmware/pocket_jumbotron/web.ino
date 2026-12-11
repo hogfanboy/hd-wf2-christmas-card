@@ -73,11 +73,14 @@ static void handleInfo() {
            cardId, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0, ESP.getChipModel(), (unsigned)ESP.getChipRevision(),
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
-#if HAS_FAST_UPLOAD
-  { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+  { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
+#if HAS_SD
+  { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
                                              sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
-                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs);
+                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
     if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
       "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
@@ -214,7 +217,11 @@ static void handleUploadDone() {
 // Fast upload (HAS_FAST_UPLOAD): POST /api/put?name=..&size=.. with the file as the plain body (no multipart). The stock
 // multipart parser hands out 1436-byte pieces and stalls 2 ms whenever the socket runs dry; this reads 16 KB at a
 // time (-DHTTP_RAW_BUFLEN) and a second task on the other core writes to flash while the next piece arrives.
+#if HAS_PSRAM
 #define PUT_BUFS 6
+#else
+#define PUT_BUFS 3                                  // no PSRAM: a few pieces of internal RAM
+#endif
 #define PUT_BUFLEN HTTP_RAW_BUFLEN
 struct PutChunk { uint8_t idx; uint16_t len; };
 static uint8_t *putBuf[PUT_BUFS];
@@ -274,7 +281,7 @@ static void handlePutData() {
     else {
       upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
       if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }
-      upFile = upOnSd ? SD_MMC.open(upPath, putAppend ? FILE_APPEND : FILE_WRITE) : LittleFS.open(upPath, "w");
+      upFile = upOnSd ? SD_FS.open(upPath, putAppend ? FILE_APPEND : FILE_WRITE) : LittleFS.open(upPath, "w");
       if (!upFile) { upError = "can't create file"; return; }
     }
     for (int i = 0; i < PUT_BUFS; i++) { putBuf[i] = (uint8_t *)ps_malloc(PUT_BUFLEN); if (!putBuf[i]) putBuf[i] = (uint8_t *)malloc(PUT_BUFLEN); }
@@ -307,7 +314,7 @@ static void handlePutData() {
     if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
     else {
       if (upFile) upFile.close();
-      if (upError.length() && upPath.length()) { if (upOnSd) SD_MMC.remove(upPath); else LittleFS.remove(upPath); }
+      if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
     }
     if (!upError.length() && upTotal) { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
     if (upError.length()) holdIdleMs = 10000;

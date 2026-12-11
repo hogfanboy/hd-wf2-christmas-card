@@ -148,4 +148,3 @@ static void text(int y, const char *s, uint16_t color) { panel->setTextColor(col
 static uint16_t C(uint8_t r, uint8_t g, uint8_t b) { return panel->color565(r, g, b); }
 // Pure color for fast scan (2-bit): 224 is a value whose 565-truncated table entry has both low bits set on
 // every channel (255 becomes 248 for red/blue = only 1/3 lit). See the QR notes below.
-static uint16_t CF(bool r, bool g, bool b) { return C(r ? 224 : 0, g ? 224 : 0, b ? 224 : 0); }

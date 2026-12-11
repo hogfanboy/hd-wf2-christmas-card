@@ -220,25 +220,14 @@ static void brandLine(int cx, int base) {
   int x = pjPanel("Pocket", 8, cx - w / 2, base, FAST_GOLD, true) + 4;
   pjPanel("Jumbotron", 8, x, base, FAST_SKY, true);
 }
-// A numbered step: a big gold number, then two lines of instructions.
-static void stepLines(int n, const char *a, const char *b, int x, int base) {
-  int tx = pjPanel(String(n), 10, x, base + 6, FAST_GOLD, true) + 3;
-  pjPanel(a, 8, tx, base, FAST_WHITE, true);
-  pjPanel(b, 8, tx, base + 11, FAST_WHITE, true);
-}
 // WiFi setup screen (hotspot on). Top left: a QR code that joins the hotspot (phone cameras offer to join the
-// network, then the setup page pops up by itself). To its right, "WiFi setup" and one step at a time of what to do
-// (scan, join, pick the home WiFi). Along the bottom: the name and password, for phones that can't scan. The
+// network, then the setup page pops up by itself). To its right, the app's logo and why to scan it (to connect to
+// the home WiFi), like the address screen. Along the bottom: the name and password, for phones that can't scan. The
 // password is two 4-letter words, see settingsLoad. The QR text has semicolons, so it is byte mode: version 3 (29
 // modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the
-// address screen; leaving the hotspot always restarts the card. A status (Starting, Saved, Restarting) replaces the
-// steps; "" = show the steps (hotspotTick turns them every 4 s).
-static String hotspotStatus;
-static uint8_t hotspotStep = 0;
-static uint32_t hotspotStepAt = 0;
+// address screen; leaving the hotspot always restarts the card. A status (Starting, Saved, Restarting) replaces
+// the why; "" = the why.
 static void showHotspotScreen(const char *status) {
-  hotspotStatus = status;
-  hotspotStepAt = millis();
   panelSetFast(true);
   panel->clearScreen();
   panel->setBrightness8(96);
@@ -247,11 +236,12 @@ static void showHotspotScreen(const char *status) {
   bool qr = drawQr("WIFI:T:WPA;S:" + apSsid + ";P:" + apPass + ";;");
   qrTop = -1;
   int L = qr ? qrRight + 3 : 0, cx = L + (W - L) / 2;
-  pjCenter("WiFi setup", 9, cx, 11, FAST_GOLD);
-  if (hotspotStatus.length()) pjCenter(hotspotStatus, 9, cx, 29, FAST_GREEN);
-  else if (hotspotStep == 0) stepLines(1, qr ? "Scan this" : "On your", qr ? "with camera" : "phone, join:", L, 25);
-  else if (hotspotStep == 1) stepLines(2, "Tap Join", "this WiFi", L, 25);
-  else stepLines(3, "Pick your", "home WiFi", L, 25);
+  logoIcon(cx - 9, 1);
+  if (*status) pjCenter(status, 9, cx, 32, FAST_GREEN);
+  else {
+    pjCenter(qr ? "Scan to set up" : "Join on your phone", 8, cx, 25, FAST_GOLD);
+    pjCenter(qr ? "home WiFi" : "to set up WiFi", 8, cx, 36, FAST_WHITE);
+  }
   pjCenter(apSsid, 8, W / 2, 51, FAST_WHITE);
   // The password's two words in two colors (typed together, no space).
   String p1 = apPass.substring(0, 4), p2 = apPass.substring(4);
@@ -261,12 +251,6 @@ static void showHotspotScreen(const char *status) {
   x = pjPanel(p1, 8, x, 62, FAST_WHITE, true) + pjf->gap;
   pjPanel(p2, 8, x, 62, FAST_GOLD, true);
   if (doubleBuffered) panel->flipDMABuffer();
-}
-// While the hotspot is on (loop): the next step every 4 s.
-void hotspotTick() {
-  if (hotspotStatus.length() || millis() - hotspotStepAt < 4000) return;
-  hotspotStep = (hotspotStep + 1) % 3;
-  showHotspotScreen("");
 }
 
 // Shown at startup once WiFi connects, and on a short S1 press.
@@ -386,8 +370,7 @@ void portalStart() {
   portalActive = true;
   restartRequested = false;
   lastActivity = millis();
-  hotspotStep = 0;
-  showHotspotScreen("");                         // the steps (hotspotTick turns them)
+  showHotspotScreen("");
   Serial.printf("WiFi setup hotspot %s / %s, free heap %u\n", apSsid.c_str(), apPass.c_str(), (unsigned)ESP.getFreeHeap());
 }
 
@@ -411,9 +394,7 @@ void netBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(hostName.c_str());
   WiFi.setAutoReconnect(true);
-#if HAS_FAST_UPLOAD
-  WiFi.setSleep(false);                          // mains powered: modem sleep only adds latency to big uploads
-#endif
+  WiFi.setSleep(false);                          // mains powered: modem sleep only slows uploads (WF2 card 2: 64 -> 88 KB/s)
   WiFi.begin(staSsid.c_str(), staPass.c_str());
   staBeganAt = millis();
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());

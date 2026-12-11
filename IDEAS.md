@@ -9,7 +9,7 @@ At the end of a session: promote what was built and verified to PROJECT-NOTES.md
 3. **Show builder**: done in 0.7.0 (messages, clock, countdown, seconds per item). Effects + weather in 0.8.0. Next: two-line messages, drag to reorder.
 9. **Finance / market item**: done in 0.9.7 (stocks item, hourly feed on Pages).
 5. **Night schedule**: done in 0.7.0.
-6. **Updates from GitHub**: one-tap button on the card page done in 0.7.0. Next: card checks by itself.
+6. **Updates from GitHub**: one-tap button done in 0.7.0; the card checks by itself since 0.9.8.
 7. **Short videos**: done in 1.0 (page reads MP4/MOV/WEBM, start + length, up to 30 s). Next: crop/zoom per clip.
 8. **Built-in effects library**: done in 0.8.0 (9 effects); 1.0 added sleigh, balloons, aquarium, rain, "match the weather"; 1.0.0-beta7 Christmas lights. Next: bigger full-screen sleigh scene.
 
@@ -34,11 +34,7 @@ Phone OTG install dropped (no iPhone path). Options: borrow any Chrome/Edge comp
 
 **Board arrived 11-24.** Its panel plug is smaller than the panel's HUB75 header (keyed). Before powering: check pin 1 and every signal line against Waveshare's pinout with a meter; don't trust the key alone.
 
-Plan to get it running with our project:
-1. Find the board's HUB75 pins, mic/speaker (ES8311 I2S) pins, SD pins and buttons from the Waveshare wiki/schematic.
-2. Probe sketch: test card on the 128x64 panel (same chip setup as the WF2?), then a beep, then mic levels.
-3. Port the firmware with a board switch (`#if BOARD_WAVESHARE`): pin map, PSRAM on (16 MB lets us skip the WF2's memory tricks), bigger app slot, SD as picture storage.
-4. Installer and app: detect the board and show its extra features only when present.
+Port done (1.1.6-1.1.8): pins, sound, IMU, SD, H.264 + long videos with sound; board features in `board.h`. Still open: the installer has no Waveshare option (USB flash via tools/build-waveshare.sh).
 
 Direction (spitballing, 11-24): a family kitchen display that feels **alive and proactive**, not a voice assistant. The Nest Hub Max waits for you to talk; this one notices the day and brings content to you. No noise meter / stadium stuff.
 - **A pixel character that lives on the panel:** reacts to the weather (umbrella in rain, sunglasses in sun, scarf in snow), yawns and sleeps at night, perks up when someone comes into the kitchen, dresses up for holidays and birthdays. This is the wow.
@@ -48,7 +44,6 @@ Direction (spitballing, 11-24): a family kitchen display that feels **alive and 
 - **Family notes:** a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it when someone is in the room.
 - **Memories:** "on this day" family pictures, a different one every morning.
 - **Sound = gentle chimes only** (timers, nudges, the character's little noises), plus a kitchen timer from the button or phone.
-- Video with sound from SD stays on the list (family videos).
 
 ## Parking Lot
 - Installer: choose the panel (128x64 P2.5, P3, P4, P5, 64x32, 64x64...: size and resolution) and several panels joined into one display (chain length, rows x columns, which way each panel faces). Firmware would read W/H/layout from NVS instead of constants.
@@ -57,9 +52,8 @@ Direction (spitballing, 11-24): a family kitchen display that feels **alive and 
 - Weather icon animation frames beyond the breathing sun (cloud puff wobble, raindrop splash) if the crisp set is liked.
 - Research: scan GitHub for projects built on the ESP32-HUB75-MatrixPanel-DMA library, and Huidu's HDPlayer feature list, for things worth adding.
 - Share pictures between owners (beta tester ask, 11-24): easiest = a Share button on a picture in the card app (phone share sheet: text/email the file; the friend adds it with + Pictures). Bigger = a shared community pack on GitHub, needs moderation/abuse checks.
-- Free flash (approved 2026-11-29, do when a feature needs room or in a slow time; app 1.73 of 1.75 MB): (1) weather icons in `wx_icons.h` as 1 byte/pixel + shared palette like `fx_sprites.h` (now 3 bytes/px, only 2 alpha values, 175 colors): ~60 KB, lossless, change `tools/make-wxicons.mjs` + the draw code. (2) Built-in app copy (`/local`, `WEB_INDEX_GZ`, 106 KB) out of firmware: card downloads it from the website into LittleFS and serves it from there; risks: `/api/clear` must keep it, a card that never reached the site needs a tiny fallback page. Don't repartition: OTA can't change the table, it needs a USB reinstall (wipes pictures/WiFi).
+- Free flash (approved 2026-11-29, do when a feature needs room; weather icon palette already done in 1.1.7): Built-in app copy (`/local`, `WEB_INDEX_GZ`, 106 KB) out of firmware: card downloads it from the website into LittleFS and serves it from there; risks: `/api/clear` must keep it, a card that never reached the site needs a tiny fallback page. Don't repartition: OTA can't change the table, it needs a USB reinstall (wipes pictures/WiFi).
 - YouTube link to board (Hog, 2026-12-10): paste a YouTube address and it plays on the Waveshare. Options: (a) home helper (PC/small server, yt-dlp + ffmpeg + tools/make-video.mjs) converts to .pjv and pushes over WiFi (offline-style, reuses the raw video path); (b) live stream via a relay that sends 128x64 raw frames at 24 fps (~0.6 MB/s) over a websocket. Caveat: YouTube terms forbid downloading outside their player, so personal use only, not a shipped feature.
 - WF2: if an over-the-air update is too big for the app slot, show a friendly message telling the user to reinstall over USB (needed if we ever repartition).
-- Waveshare: longer clips with "Smaller video" (H.264 is ~3x smaller than raw, so the 20 s / 480 frame cap could grow; check PSRAM for the stream + sound).
 - Waveshare: preview of a Smaller video (PJV3) read back from the card is blank on the card's http page (VideoDecoder is https-only); a small WebAssembly decoder would fix it.
 - WF2: investigate a USB flash drive on the card's USB port (ESP32-S3 USB host/OTG) for video storage, like the Waveshare SD card. Check port wiring, 5V power and flash cost.
