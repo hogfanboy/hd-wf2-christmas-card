@@ -77,6 +77,9 @@
   .clip .t { flex:1; min-width:140px; font-size:14px; } .clip .t b { color:var(--gold); }
   .clip button { padding:6px 10px; font-size:13px; } .clip select { width:auto; padding:5px 6px; }
   .clip.made { border-color:var(--green); } .clip.bad { border-color:var(--red); }
+  .clip .ends { flex-basis:100%; display:grid; gap:6px; } .clip .ends .lbl { min-width:44px; font-size:13px; color:var(--muted); }
+  .cutter button { white-space:nowrap; }
+  .clip .ends .lrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   label.chk { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); }
 </style>
 </head>
@@ -606,7 +609,7 @@ async function addFiles(list) {
 // the file: shrunk to 512 wide (4x the screen: phones still shrink it with full detail), 24 a second, H.264 + AAC
 // sound. A clip is ~1 MB instead of gigabytes, so it fits the content repo and downloads fast on a phone. The file
 // is read where it lies (WORKERFS): nothing is loaded whole, however long the video.
-const CLIP_MAX = 20, CLIP_LENS = [5, 10, 15, 20];
+const CLIP_MAX = 20;
 const CUT_VF = 'scale=w=512:h=288:force_original_aspect_ratio=decrease:flags=area,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=24';
 const CUT_WORKER = `
 let core, inp;
@@ -678,25 +681,34 @@ function renderClips() {
   if (!cut) return;
   cut.clips.forEach((c, i) => {
     const el = document.createElement('div'); el.className = 'clip' + (c.done ? ' made' : c.err ? ' bad' : '');
-    const lens = [...new Set([...CLIP_LENS, Math.round(c.len * 10) / 10])].sort((a, b) => a - b);
-    el.innerHTML = `<div class="t"><b>Clip ${i + 1}</b> ${clock(c.start)} to ${clock(c.start + c.len)}<br><span class="muted">${c.done ? '✓ in the pack as ' + esc(c.done) : c.err ? '<span class="err">' + esc(c.err) + '</span>' : c.len.toFixed(1) + ' s'}</span></div>
-      ${c.done ? '' : `<button class="secondary" data-c="play" title="Watch this clip">▶ Watch</button>
-      <button class="secondary" data-c="-1" title="Start 1 second earlier">◀ 1 s</button><button class="secondary" data-c="1" title="Start 1 second later">1 s ▶</button>
-      <select title="Clip length">${lens.map(l => `<option value="${l}"${Math.abs(l - c.len) < 0.05 ? ' selected' : ''}>${l} s</option>`).join('')}</select>`}
-      <button class="secondary del" data-c="x" title="${c.done ? 'Take it off this list (it stays in the pack)' : 'Remove this clip'}">✕</button>`;
+    const ctl = (k, name) => `<div class="lrow"><span class="lbl">${name}</span><button class="secondary" data-c="${k}-1" title="1 second earlier">◀ 1 s</button><button class="secondary" data-c="${k}+1" title="1 second later">1 s ▶</button><button class="secondary" data-c="${k}now" title="Where the video is now">Set to now</button></div>`;
+    el.innerHTML = `<div class="t"><b>Clip ${i + 1}</b> ${clock(c.start)} to ${clock(c.start + c.len)}<br><span class="muted">${c.done ? '✓ in the pack as ' + esc(c.done) : c.err ? '<span class="err">' + esc(c.err) + '</span>' : c.len.toFixed(1) + ' s long'}</span></div>
+      ${c.done ? '' : `<button class="secondary" data-c="play" title="Watch this clip">▶ Watch</button>`}
+      <button class="secondary del" data-c="x" title="${c.done ? 'Take it off this list (it stays in the pack)' : 'Remove this clip'}">✕</button>
+      ${c.done ? '' : `<div class="ends">${ctl('s', 'Start')}${ctl('e', 'End')}</div>`}`;
     el.prepend(c.thumb);
     el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
       if (cut.busy) return;
-      const a = b.dataset.c, dur = cutVid.duration || 0;
+      const a = b.dataset.c, dur = cutVid.duration || 0, now = cutVid.currentTime;
       if (a === 'x') { cut.clips.splice(i, 1); renderClips(); return; }
       if (a === 'play') { cut.stopAt = c.start + c.len; cutVid.currentTime = c.start; cutVid.play().catch(() => {}); return; }
-      c.start = Math.max(0, Math.min(dur - 0.5, c.start + +a)); c.len = Math.min(c.len, dur - c.start);
-      cutVid.pause(); cutVid.currentTime = c.start;      // show the new first picture, then use it as the thumbnail
-      cutVid.addEventListener('seeked', () => { c.thumb = thumbOf(); renderClips(); }, { once: true });
+      // Start and End move on their own (the other stays put), within 0.5 to CLIP_MAX seconds and the video.
+      let st = c.start, en = c.start + c.len, msg = '';
+      const t = a.endsWith('now') ? now : (a[0] === 's' ? st : en) + +a.slice(1);
+      if (a[0] === 's') { st = Math.max(0, Math.min(dur - 0.5, t)); if (en < st + 0.5) en = Math.min(dur, st + 0.5); if (en - st > CLIP_MAX) { en = st + CLIP_MAX; msg = `A clip is up to ${CLIP_MAX} s, so the end moved too.`; } }
+      else {
+        en = Math.max(0.5, Math.min(dur, t));
+        if (en < st + 0.5) { cutSay('The end has to be after the start (' + clock(st) + ').', 'err'); return; }
+        if (en - st > CLIP_MAX) { en = st + CLIP_MAX; msg = `A clip is up to ${CLIP_MAX} s: the end is ${clock(en)}.`; }
+      }
+      c.start = st; c.len = Math.round((en - st) * 10) / 10; cutSay(msg, msg ? 'err' : '');
+      cutVid.pause();
+      if (a[0] === 's') {                              // show the new first picture, then use it as the thumbnail
+        cutVid.currentTime = c.start;
+        cutVid.addEventListener('seeked', () => { c.thumb = thumbOf(); renderClips(); }, { once: true });
+      } else if (!a.endsWith('now')) cutVid.currentTime = Math.max(c.start, en - 0.05);   // show the last picture
       renderClips();
     });
-    const sel = el.querySelector('select');
-    if (sel) sel.onchange = () => { c.len = Math.min(+sel.value, (cutVid.duration || 0) - c.start); renderClips(); };
     box.appendChild(el);
   });
   const n = cut.clips.filter(c => !c.done).length;
