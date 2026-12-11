@@ -588,6 +588,9 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
 #endif
+#ifdef H264_BENCH
+  h264BenchRoutes();                                     // H.264 speed test (wf2h264.ino, test builds only)
+#endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);
   web->on("/api/show", HTTP_POST, handleShowPost);

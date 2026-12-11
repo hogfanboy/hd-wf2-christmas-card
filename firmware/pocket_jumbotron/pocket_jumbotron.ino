@@ -99,6 +99,10 @@ extern bool soundOk;                                   // sensors.ino: ES8311 co
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 #endif
+#ifdef H264_BENCH
+bool h264BenchService();                               // wf2h264.ino: H.264 speed test (test builds only)
+void h264BenchRoutes();
+#endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
 #define gif (*gifp)
@@ -331,6 +335,9 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+#ifdef H264_BENCH
+  if (h264BenchService()) return;                    // H.264 speed test (wf2h264.ino), between items
+#endif
   if (holdPlayback || playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
