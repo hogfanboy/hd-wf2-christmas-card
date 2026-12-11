@@ -90,7 +90,7 @@ async function decodeVideo(file, it = {}) {
       const t0 = performance.now();
       const frames = await decodeVideoHq(v, it, start, len, once);
       it.readMs = Math.round(performance.now() - t0);   // H.264 test: how long reading + shrinking the frames took
-      it.audioWhy = ''; it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
+      it.audioWhy = ''; it.audio = it.noSound ? null : await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
       return frames;
     }
     const fps = Math.min(VIDEO_FPS, MAX_FRAMES / len), n = Math.max(1, Math.floor(len * fps)), delay = Math.round(1000 / fps);
@@ -454,13 +454,14 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 
-// ---------- H.264 video (Waveshare test, 2026-12-10) ----------
+// ---------- H.264 video ("Smaller video"; offered when /api/info says h264: Waveshare, and WF2 from 1.1.7) ----------
 // "PJV3" = the PJV header (w, h, frame ms, frames), u32 stream bytes, an H.264 constrained-baseline Annex-B stream, then
-// the same optional AUD1 sound. Made in the browser with WebCodecs (VideoEncoder): I420 that we fill ourselves with
-// full-range BT.601 (the card converts back with the same numbers), constant quantizer where the browser allows it,
-// an IDR every H264_GOP frames. H264_X2 encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
-// per panel pixel: no colour smear on edges. null (with it.h264Why) when this browser can't: the caller sends raw.
-const H264_QP = 22, H264_X2 = true, H264_GOP = 48;
+// the same optional AUD1 sound. Made in the page by minih264 (WebAssembly): I420 that we fill ourselves with
+// full-range BT.601 (the card converts back with the same numbers), constant quantizer,
+// an IDR every H264_GOP frames. it.h264x2 (Waveshare) encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
+// per panel pixel: no colour smear on edges; it.h264x2 === false (WF2) encodes 128x64. null (with it.h264Why) when this
+// browser can't: the caller sends raw (Waveshare) or GIF / full color (WF2).
+const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
 function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 ImageData bytes -> I420 at ew x eh
   const out = new Uint8Array(ew * eh * 3 / 2), Up = ew * eh, Vp = Up + ew * eh / 4;
   const cl = v => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
@@ -476,28 +477,36 @@ function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 ImageData b
   }
   return out;
 }
+// The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
+// where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
+// otherwise it comes from the website.
+let pjh264 = null;
+async function loadH264() {
+  if (pjh264) return pjh264;
+  for (const u of [location.protocol === 'file:' ? null : '/pjh264.wasm', typeof SITE === 'string' ? SITE + 'app/pjh264.wasm' : null]) {
+    if (!u) continue;
+    try {
+      const r = await fetch(u); if (!r.ok) continue;
+      return pjh264 = (await WebAssembly.instantiate(await r.arrayBuffer())).instance.exports;
+    } catch (e) { console.warn('H.264 encoder', u, e); }
+  }
+  return null;
+}
 async function encodeH264(frames, audio, it = {}) {
-  if (!('VideoEncoder' in window)) { it.h264Why = 'this browser has no video encoder'; return null; }
-  const t0 = performance.now(), EW = H264_X2 ? 2 * W : W, EH = H264_X2 ? 2 * H : H, delay = Math.round(frames[0].delay), fps = 1000 / delay;
-  const base = { codec: 'avc1.42E01F', width: EW, height: EH, framerate: fps, avc: { format: 'annexb' }, latencyMode: 'quality' };
-  const ok = async c => { try { return (await VideoEncoder.isConfigSupported(c)).supported; } catch { return false; } };
-  let cfg = { ...base, bitrateMode: 'quantizer' }, quant = true;
-  if (!(await ok(cfg))) { quant = false; cfg = { ...base, bitrateMode: 'variable', bitrate: H264_X2 ? 600000 : 250000 }; if (!(await ok(cfg))) { it.h264Why = 'this browser can’t make H.264'; return null; } }
-  const chunks = []; let err = null;
-  const enc = new VideoEncoder({ output: c => { const b = new Uint8Array(c.byteLength); c.copyTo(b); chunks.push(b); }, error: e => { err = e; } });
-  try {
-    enc.configure(cfg);
-    for (let i = 0; i < frames.length && !err; i++) {
-      const vf = new VideoFrame(toI420(frames[i].img.data, EW, EH, H264_X2), { format: 'I420', codedWidth: EW, codedHeight: EH, timestamp: i * delay * 1000, duration: delay * 1000,
-        colorSpace: { matrix: 'bt470bg', primaries: 'bt709', transfer: 'bt709', fullRange: true } });
-      enc.encode(vf, { keyFrame: i % H264_GOP === 0, ...(quant ? { avc: { quantizer: H264_QP } } : {}) });
-      vf.close();
-      if (enc.encodeQueueSize > 8) await new Promise(r => enc.addEventListener('dequeue', r, { once: true }));
-    }
-    await enc.flush();
-  } catch (e) { err = err || e; }
-  try { enc.close(); } catch {}
-  if (err || chunks.length !== frames.length) { console.warn('H.264 encode failed', err, chunks.length, frames.length); it.h264Why = 'the browser’s H.264 encoder failed'; return null; }
+  if (!('WebAssembly' in window)) { it.h264Why = 'this browser can’t run the video encoder'; return null; }
+  const e = await loadH264();
+  if (!e) { it.h264Why = 'couldn’t load the video encoder'; return null; }
+  const t0 = performance.now(), X2 = it.h264x2 !== false, EW = X2 ? 2 * W : W, EH = X2 ? 2 * H : H, FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
+  const inp = e.pj_init(EW, EH, H264_GOP);
+  if (!inp) { it.h264Why = 'the video encoder failed to start'; return null; }
+  const chunks = [];
+  for (let i = 0; i < frames.length; i++) {
+    new Uint8Array(e.memory.buffer, inp, FS).set(toI420(frames[i].img.data, EW, EH, X2));   // memory may grow: make the view each time
+    const n = e.pj_encode(H264_QP, 0);
+    if (n <= 0) { it.h264Why = 'the video encoder failed'; return null; }
+    chunks.push(new Uint8Array(e.memory.buffer, e.pj_out(), n).slice());
+    if (i % 24 === 23) { if (it.metaEl) it.metaEl.textContent = `Making the smaller video… ${Math.round(i * 100 / frames.length)}%`; await new Promise(r => setTimeout(r)); }
+  }
   const sb = chunks.reduce((a, c) => a + c.length, 0), h = new DataView(new ArrayBuffer(20));
   new TextEncoder().encodeInto('PJV3', new Uint8Array(h.buffer));
   h.setUint16(4, EW, true); h.setUint16(6, EH, true); h.setUint16(8, delay, true); h.setUint32(12, frames.length, true); h.setUint32(16, sb, true);
@@ -507,8 +516,8 @@ async function encodeH264(frames, audio, it = {}) {
     new TextEncoder().encodeInto('AUD1', new Uint8Array(ah.buffer)); ah.setUint32(4, audio.length, true); ah.setUint32(8, AUDIO_RATE, true);
     parts.push(new Uint8Array(ah.buffer), new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength));
   }
-  it.h264Ms = Math.round(performance.now() - t0); it.h264Mode = (quant ? 'QP ' + H264_QP : 'bitrate') + (H264_X2 ? ', 2x colour' : '');
-  console.log(`H.264: ${frames.length} frames, ${sb} bytes, ${it.h264Mode}, ${it.h264Ms} ms`);
+  it.h264Ms = Math.round(performance.now() - t0);
+  console.log(`H.264: ${frames.length} frames, ${sb} bytes, QP ${H264_QP}, ${it.h264Ms} ms`);
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 // PJV3 read back from the card: decoded with WebCodecs for the preview (colour converted with the card's own math).
