@@ -55,6 +55,51 @@ static void playClock(const ShowItem &item) {
   }
 }
 
+#if HAS_SENSORS
+// ---------- Kitchen timer (triple tap, sensors.ino gestureService) ----------
+// Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
+// 2 minutes. While it runs: tap = +1 minute, double tap = cancel, triple tap = +5 minutes.
+static void playTimer() {
+  ShowItem it; it.font = 12; it.type = 't';
+  uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0;
+  pjLabels = true;
+  shownValid = false;
+  while (timerEnd || timerRinging) {
+    uint32_t t0 = millis();
+    if (timerEnd && (int32_t)(timerEnd - t0) <= 0) { timerEnd = 0; timerRinging = true; }
+    paintBackground(it, frame);
+    if (timerRinging) {
+      if (!rangAt) rangAt = t0;
+      if (t0 - rangAt > 120000) { timerRinging = false; break; }
+      if (!lastChime || t0 - lastChime >= 2000) { soundAlarm(); lastChime = t0; }
+      bool on = (t0 - rangAt) % 1000 < 600;
+      fitBig(12, "DONE", W - 4, 0);
+      if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
+      labelC("TAP TO STOP", W / 2, 50, th().main);
+    } else {
+      uint32_t left = (timerEnd - t0 + 999) / 1000;  // whole seconds, rounded up (shows 5:00 right after starting)
+      if (left * 1000 > total) total = left * 1000;  // time was added: the bar starts over from full
+      char mmss[12];
+      if (left >= 3600) snprintf(mmss, sizeof(mmss), "%u:%02u:%02u", (unsigned)(left / 3600), (unsigned)(left / 60 % 60), (unsigned)(left % 60));
+      else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
+      fitBig(12, mmss, W - 4, 0);
+      int base = textBaseline(curFont, 4, 38);
+      printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);
+      int bw = total ? (int)((uint64_t)(W - 16) * (timerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
+      for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
+      labelC("TIMER", W / 2, 52, th().acc);
+    }
+    pushCanvas();
+    frame++;
+    int32_t wait = 40 - (int32_t)(millis() - t0);
+    if (waitMs(wait > 0 ? wait : 1)) {
+      if (buttonAction == BTN_NEXT) buttonAction = BTN_NONE;   // our own gestures (added time, cancel): keep going
+      else return;                                             // button, phone, address screen: loop() decides
+    }
+  }
+}
+#endif
+
 // ---------- US holidays: a countdown's date is MM-DD, a holiday key (thanksgiving, easter...) or "next" ----------
 // wd -1: fixed month/day. wd 7: Easter. Else the n-th weekday (0 = Sunday) of the month, n -1 = the last one.
 // Names have no apostrophes (label font). The page has the same list (web/app/3-weather.js HOLIDAYS).

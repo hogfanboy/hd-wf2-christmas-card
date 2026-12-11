@@ -106,11 +106,14 @@ extern volatile float imuAgit;                         // read by the snow globe
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 void soundTinkle();
+void soundAlarm();                                     // kitchen timer alarm (rings even when muted)
 // Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
 // until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
 void gestureService();
 bool soundMuted = false;                               // tap toggles it (NVS "mute"); every sound but the mute blips is silent
 bool motionAsleep = false;                             // laid down: screen dark, nothing plays (applyBrightness, loop)
+uint32_t timerEnd = 0;                                 // kitchen timer (triple tap): millis() when it rings; 0 = none
+bool timerRinging = false;                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
 void soundStreamWrite(const int16_t *d, uint32_t n);
@@ -372,6 +375,9 @@ void loop() {
   if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
     buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
   }
+  if (buttonAction == BTN_SHORT && (timerEnd || timerRinging)) {   // press during the kitchen timer: stop it
+    buttonAction = BTN_NONE; timerEnd = 0; timerRinging = false;
+  }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
     if (addrUntil) addrUntil = 1;               // already up: let it expire now
@@ -386,7 +392,12 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
-  if (holdPlayback || playlist.empty() || motionAsleep) { delay(5); return; }
+  if (holdPlayback) { delay(5); return; }
+#if HAS_SENSORS
+  if (timerEnd || timerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
+#endif
+  if (motionAsleep) { delay(5); return; }
+  if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   static size_t skipped = 0;                         // items in a row that are off schedule right now
