@@ -48,7 +48,7 @@ static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.10";
+static const char *FW_VERSION = "1.1.11";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
