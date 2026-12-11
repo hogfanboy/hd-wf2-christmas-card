@@ -1,13 +1,14 @@
 # PROGRESS
 
-## Working state (2026-12-11: main = 1.1.10, released, auto-update on)
-- **Released:** 1.1.10 clean-up + WF2 Sends ~37% faster (WiFi sleep off); 1.1.9 setup screens (address QR, WiFi-join QR, hotspot `Pocket Jumbo XXXX` + two-word password); 1.1.8 `board.h` feature flags, one video player for both boards; 1.1.7 WF2 H.264 1x + Waveshare H.264/SD/long videos; 1.1.6 upload progress bar; 1.1.5 stork; 1.1.4 skip re-send + picture cache. Older (1.1.0-1.1.3): see PROJECT-NOTES.md.
+## Working state (2026-12-11: main = 1.1.11, released, auto-update on)
+- **Released:** 1.1.11 setup screens in the app colors (logo + why to scan), new phone WiFi page, foolproof button; 1.1.10 clean-up + WF2 Sends ~37% faster (WiFi sleep off); 1.1.9 setup screens (address QR, WiFi-join QR, hotspot `Pocket Jumbo XXXX` + two-word password); 1.1.8 `board.h` feature flags, one video player for both boards; 1.1.7 WF2 H.264 1x + Waveshare H.264/SD/long videos; 1.1.6 upload progress bar; 1.1.5 stork; 1.1.4 skip re-send + picture cache. Older (1.1.0-1.1.3): see PROJECT-NOTES.md.
 - **Boards:** WF2 = no PSRAM: GIF/PJM pictures, PJV3 1x read frame by frame from LittleFS, no sound. Waveshare = PSRAM: raw PJV1/2, PJV3 1x/2x on a core-0 ring, PJV4 long videos with sound from SD or the flash video store; never takes website updates.
 - **Cards:** card 1 (FM6124C, dev) 192.168.50.16 / eed0 (USB COM10); card 2 (RUL6024) 192.168.50.199 / 5df8; Waveshare MAC 80:45:6b:61:c8:14 (32 MB flash, 16 MB PSRAM, build with `tools/build-waveshare.sh`, flash .merged.bin at 0x0).
 - **Flash (WF2):** app ~1.75 of 1.75 MB slot (~83 KB free). Reserve if a feature needs room: drop the built-in `/local` app copy (~116 KB, approved).
 - **Video formats:** PJV1 RGB888 / PJV2 RGB565 raw; PJV3 H.264 (app encodes with minih264 wasm, QP 20, VUI max_dec_frame_buffering=1); PJV4 = 32-byte header + still + 48-frame chunks with IMA ADPCM sound. PC tools: `make-pjv4.mjs`, `upload-to-card.mjs`, `make-video.mjs`.
 - **Pack video clips (PR 34/36, merged):** the pack builder cuts short clips (5-20 s, nudge ±1 s) from a long video with ffmpeg.wasm into 512x288 H.264 MP4s in the pack; phones add a pack clip in the card's best video format. Not yet tried on a card.
 - **Uploads:** WF2 `/api/upload` (multipart, `?size=` progress bar); Waveshare `/api/put` (raw body, X-Name/X-Size, `X-Append` for streaming long videos to SD). Send skips pictures the card already has (`/api/clear?keep=`).
+- **Setup screens in the app's colors (2026-12-11, PR 37, released 1.1.11):** fast scan (2-bit) shows only the low 2 bits of lumConvTab_8bit, so 5 = 1/3, 14 = 2/3 (FAST_* gold/sky/red in net.ino). Address screen: PJ logo + "Scan to add or change pictures" + IP (Hog: no steps, say why). Hotspot screen: logo + "Scan to set up home WiFi", name + password below. wifi.html: app header, numbered steps, 2.4 GHz hint, "not the screen's password".
 
 ## Verified pins
 - HD-WF2 HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17. 75EX2 mirror: R1/G1/B1 4/8/12, R2/G2/B2 5/9/13.
@@ -17,7 +18,7 @@
 - Card = display engine; the website = the app (loaded by the card's starter page). No bridge/popups, no https->card.
 - LEDs want crisp, high-contrast pixels with black around them: no soft edges, glows or shaded rims.
 - Pictures: GIF unless GIF visibly loses detail; full color only as 4:4:4 JPEG. Never WEBP on the card.
-- Fast-scan screens: draw with drawPixelRGB888 and 0/255 colors.
+- Fast-scan screens: draw with drawPixelRGB888 and the FAST_* colors (0/5/14/255 only).
 - New cards' first show = loose pictures + "install" packs, not hard-coded in the build.
 - One firmware and one panel setup for every WF2 card. Code checks `HAS_*` flags, never board names.
 - Structs used in function signatures go in the main .ino; no default arguments in other .ino files; parameter names must not match sketch function names.
