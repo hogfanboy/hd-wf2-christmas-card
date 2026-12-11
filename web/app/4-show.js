@@ -25,7 +25,7 @@ async function build(it) {
 }
 
 // ---------- Show list UI ----------
-const kb = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+const kb = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function select(it) {
   selected = it;
@@ -546,7 +546,7 @@ function datesShown(it, t) {
 }
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
-  const isVid = (i) => card.vtotal && i.ext === 'pjv';        // Waveshare: videos have their own store; the rest share the rest
+  const isVid = (i) => card.vtotal && card.sd !== 'ok' && i.ext === 'pjv';   // Waveshare without an SD card: videos have their own store; with one they go to the SD card
   const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil(i.blob.size / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
   const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + i.blob.size + 4096, 0) + vneed;
