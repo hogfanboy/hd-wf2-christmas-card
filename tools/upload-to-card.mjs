@@ -1,5 +1,5 @@
 // Replace all pictures on a card over WiFi, using the same API as the phone page's "Send" button.
-// Usage: node tools/upload-to-card.mjs <card-ip> <folder-or-gif>...
+// Usage: node tools/upload-to-card.mjs <card-ip> <folder-or-gif-or-pjv>...  (.pjv videos go to /api/put: Waveshare)
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -20,11 +20,18 @@ for (let tries = 0; ; tries++) {
 let n = 0, bytes = 0;
 const t0 = Date.now();
 for (const f of files) {
-  const fd = new FormData();
   const name = String(++n).padStart(2, '0') + '-' + path.basename(f).slice(0, 20);
-  fd.append('file', new Blob([fs.readFileSync(f)], { type: 'image/gif' }), name.endsWith('.gif') ? name : name + '.gif');
-  const r = await fetch(`${base}/api/upload`, { method: 'POST', body: fd });
   const size = fs.statSync(f).size; bytes += size;
+  let r;
+  if (/\.pjv$/i.test(f)) {                          // videos (Waveshare): raw body to /api/put, streamed from disk (can be 100+ MB)
+    const t1 = Date.now();
+    r = await fetch(`${base}/api/put`, { method: 'POST', body: await fs.openAsBlob(f), headers: { 'Content-Type': 'application/octet-stream', 'X-Name': name, 'X-Size': String(size) } });
+    console.log(`     ${(size / 1024 / ((Date.now() - t1) / 1000)).toFixed(0)} KB/s`);
+  } else {
+    const fd = new FormData();
+    fd.append('file', new Blob([fs.readFileSync(f)], { type: 'image/gif' }), name.endsWith('.gif') ? name : name + '.gif');
+    r = await fetch(`${base}/api/upload`, { method: 'POST', body: fd });
+  }
   console.log(`${String(n).padStart(3)}/${files.length} ${r.ok ? 'ok ' : 'ERR'} ${(size / 1024).toFixed(0).padStart(4)} KB ${path.basename(f)}${r.ok ? '' : ' -> ' + await r.text()}`);
   if (!r.ok) break;
 }
