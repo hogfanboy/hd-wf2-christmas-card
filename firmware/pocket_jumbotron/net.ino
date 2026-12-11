@@ -160,9 +160,9 @@ static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
     for (int x = 0; x < n; x++)
       if (esp_qrcode_get_module(q, x, y)) pfill(x0 + (qz + x) * px, y0 + (qz + y) * px, px, px, 0, 0, 0);
 }
-static bool drawQr(const String &text) {
+static bool drawQr(const String &s) {
   esp_qrcode_config_t cfg = {qrDraw, 5, ESP_QRCODE_ECC_LOW};
-  return esp_qrcode_generate(&cfg, text.c_str()) == ESP_OK;
+  return esp_qrcode_generate(&cfg, s.c_str()) == ESP_OK;
 }
 // 4x7 digits (and '.') so a whole IP address fits on one line in 60 px.
 static int digits47(const String &s, int x, int y, uint8_t r, uint8_t g, uint8_t b, bool draw) {
