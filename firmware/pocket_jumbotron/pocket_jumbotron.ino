@@ -347,7 +347,7 @@ void loop() {
   pollButton();
   netService();
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
-  if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
+  if (portalActive) { buttonAction = BTN_NONE; hotspotTick(); delay(2); return; }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
     if (addrUntil) addrUntil = 1;               // already up: let it expire now

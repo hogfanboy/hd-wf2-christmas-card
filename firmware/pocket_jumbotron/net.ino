@@ -134,21 +134,33 @@ void markAppValid() {
 
 // ---------- Panel screens ----------
 
-// Address screen: a white QR code of HTTP://<ip> on the left; at the right the product name, a phone whose camera
-// "beam" points at the code, and the address on one line.
+// Address screen: a white QR code of HTTP://<ip> on the left; at the right the product name in the app's colors,
+// one step at a time of what to do with the code (open the camera, point it at the code, tap the link), and the
+// address on one line for typing.
 // The panel is in fast scan while it's up (fewer color bits, much higher refresh), which is what lets phone cameras
-// read it (0.8.4). Everything here is drawn with drawPixelRGB888 in 0/255 colors: the library's color table maps
-// 255 to 255, so these come out right at any bit depth (565 colors lose their low bits and went wrong at 2-bit).
+// read it (0.8.4). Everything here is drawn with drawPixelRGB888 in the colors below: see FAST_GOLD.
 // The URL is upper case so the QR encoder uses alphanumeric mode: version 1 (21 modules) with a full 4-module
 // quiet zone. The screen switches every 2.5 s between a big code (2 LEDs per module, 58 px), which phones read
 // from about 4 to 7 ft, and a small one (1 LED per module, 29 px) for about 1.5 to 4 ft (QR probe, 2026-11-21).
 // Brightness made no difference to the distance, so it's not at full: half for the big code, a quarter for the small.
+
+// The app's colors in fast scan (2-bit). The library looks each value up in its CIE table (lumConvTab_8bit) and
+// at 2-bit the panel shows only the low 2 bits of the result, so only these inputs give a known level:
+// 0 = off, 5 = 1/3, 14 = 2/3, 255 = full (565 colors went wrong for this reason). Gold = the app's #ffbe3c,
+// sky = its #5ac8ff, red = the logo's rim.
+#define FAST_GOLD  255, 14, 0
+#define FAST_SKY   0, 14, 255
+#define FAST_RED   14, 0, 0
+#define FAST_WHITE 255, 255, 255
+#define FAST_GREEN 0, 255, 5
+#define FAST_PINK  255, 5, 5
 static void pfill(int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
   for (int j = y; j < y + h; j++) for (int i = x; i < x + w; i++) panel->drawPixelRGB888(i, j, r, g, b);
 }
 static int qrSize = 0, qrRight = 0;            // the big code's size (the text column goes to the right of it); the drawn code's right edge
 static bool qrSmall = false, addrHasQr = false;
 static uint32_t qrFlipAt = 0;
+static uint8_t addrStep = 0;                   // which of the three steps the address screen shows
 static int qrTop = -1;                         // the code's top row, or -1 = centered
 static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
   int n = esp_qrcode_get_size(q), qz = 4, big = (n + 2 * qz) * 2 <= 64 ? 2 : 1, px = qrSmall ? 1 : big;
@@ -189,24 +201,53 @@ static int pjPanel(const String &s, uint8_t font, int x, int base, uint8_t r, ui
   }
   return x - pjf->gap;
 }
-
+static int pjWidth(const String &s, uint8_t font) { return pjPanel(s, font, 0, 0, 0, 0, 0, false); }
 static void pjCenter(const String &s, uint8_t font, int cx, int base, uint8_t r, uint8_t g, uint8_t b) {
-  pjPanel(s, font, cx - pjPanel(s, font, 0, 0, 0, 0, 0, false) / 2, base, r, g, b, true);
+  pjPanel(s, font, cx - pjWidth(s, font) / 2, base, r, g, b, true);
 }
-// A phone seen from the back (white outline, 11x19), its camera lens (cyan) on the side facing the code.
-static void phoneIcon(int x, int y) {
-  pfill(x + 1, y, 9, 1, 255, 255, 255); pfill(x + 1, y + 18, 9, 1, 255, 255, 255);
-  pfill(x, y + 1, 1, 17, 255, 255, 255); pfill(x + 10, y + 1, 1, 17, 255, 255, 255);
-  pfill(x + 2, y + 2, 3, 3, 255, 255, 255);
-  panel->drawPixelRGB888(x + 3, y + 3, 0, 255, 255);
+// The app's icon (a gold P and a sky J in a red rounded frame), 18x14 LEDs.
+static void logoIcon(int x, int y) {
+  static const uint8_t P[5] = {7, 5, 7, 4, 4}, J[5] = {7, 1, 1, 5, 2};
+  pfill(x + 1, y, 16, 1, FAST_RED); pfill(x + 1, y + 13, 16, 1, FAST_RED);
+  pfill(x, y + 1, 1, 12, FAST_RED); pfill(x + 17, y + 1, 1, 12, FAST_RED);
+  for (int r = 0; r < 5; r++)
+    for (int c = 0; c < 3; c++) {
+      if (P[r] >> (2 - c) & 1) pfill(x + 2 + c * 2, y + 2 + r * 2, 2, 2, FAST_GOLD);
+      if (J[r] >> (2 - c) & 1) pfill(x + 10 + c * 2, y + 2 + r * 2, 2, 2, FAST_SKY);
+    }
+}
+// "Pocket Jumbotron" on one line, as the app writes it (gold + sky), centered on cx.
+static void brandLine(int cx, int base) {
+  int w = pjWidth("Pocket", 8) + 4 + pjWidth("Jumbotron", 8);
+  int x = pjPanel("Pocket", 8, cx - w / 2, base, FAST_GOLD, true) + 4;
+  pjPanel("Jumbotron", 8, x, base, FAST_SKY, true);
+}
+// A numbered step: a big gold number, then two lines of instructions.
+static void stepLines(int n, const char *a, const char *b, int x, int base) {
+  int tx = pjPanel(String(n), 10, x, base + 6, FAST_GOLD, true) + 3;
+  pjPanel(a, 8, tx, base, FAST_WHITE, true);
+  pjPanel(b, 8, tx, base + 11, FAST_WHITE, true);
+}
+// An arrow pointing left (at the code), its tip at (x, y).
+static void arrowLeft(int x, int y) {
+  panel->drawPixelRGB888(x, y, FAST_SKY);
+  pfill(x + 1, y - 1, 1, 3, FAST_SKY);
+  pfill(x + 2, y - 2, 1, 5, FAST_SKY);
 }
 
 // WiFi setup screen (hotspot on). Top left: a QR code that joins the hotspot (phone cameras offer to join the
-// network, then the setup page pops up by itself). Along the bottom: the name and password, for typing. The password
-// is two 4-letter words, see settingsLoad. The QR text has semicolons, so it is byte mode: version 3 (29 modules),
-// 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the address
-// screen; leaving the hotspot always restarts the card.
+// network, then the setup page pops up by itself). To its right, "WiFi setup" and one step at a time of what to do
+// (scan, join, pick the home WiFi). Along the bottom: the name and password, for phones that can't scan. The
+// password is two 4-letter words, see settingsLoad. The QR text has semicolons, so it is byte mode: version 3 (29
+// modules), 1 LED per module (37 px with the quiet zone), read from up to about 4 ft. Drawn in fast scan like the
+// address screen; leaving the hotspot always restarts the card. A status (Starting, Saved, Restarting) replaces the
+// steps; "" = show the steps (hotspotTick turns them every 3 s).
+static String hotspotStatus;
+static uint8_t hotspotStep = 0;
+static uint32_t hotspotStepAt = 0;
 static void showHotspotScreen(const char *status) {
+  hotspotStatus = status;
+  hotspotStepAt = millis();
   panelSetFast(true);
   panel->clearScreen();
   panel->setBrightness8(96);
@@ -214,74 +255,85 @@ static void showHotspotScreen(const char *status) {
   qrTop = 1;
   bool qr = drawQr("WIFI:T:WPA;S:" + apSsid + ";P:" + apPass + ";;");
   qrTop = -1;
-  int L = qr ? qrRight + 2 : 0, cx = L + (W - L) / 2;
-  pjCenter("WIFI SETUP", 9, cx, 12, 255, 255, 0);
-  pjCenter(qr ? "Scan to join" : "Join on phone", 8, cx, 24, 0, 255, 255);
-  pjCenter(status, 8, cx, 36, 0, 255, 0);
-  pjCenter(apSsid, 8, W / 2, 51, 255, 255, 255);
+  int L = qr ? qrRight + 3 : 0, cx = L + (W - L) / 2;
+  pjCenter("WiFi setup", 9, cx, 11, FAST_GOLD);
+  if (hotspotStatus.length()) pjCenter(hotspotStatus, 9, cx, 29, FAST_GREEN);
+  else if (hotspotStep == 0) stepLines(1, qr ? "Scan this" : "On your", qr ? "with camera" : "phone, join:", L, 25);
+  else if (hotspotStep == 1) stepLines(2, "Tap Join", "this WiFi", L, 25);
+  else stepLines(3, "Pick your", "home WiFi", L, 25);
+  pjCenter(apSsid, 8, W / 2, 51, FAST_WHITE);
   // The password's two words in two colors (typed together, no space).
   String p1 = apPass.substring(0, 4), p2 = apPass.substring(4);
-  int lw = pjPanel("Password", 8, 0, 0, 0, 0, 0, false) + 5;
-  int x = W / 2 - (lw + pjPanel(apPass, 8, 0, 0, 0, 0, 0, false)) / 2;
-  x = pjPanel("Password", 8, x, 62, 0, 255, 255, true) + 5;
-  x = pjPanel(p1, 8, x, 62, 255, 255, 255, true) + pjf->gap;
-  pjPanel(p2, 8, x, 62, 255, 255, 0, true);
+  int lw = pjWidth("Password", 8) + 5;
+  int x = W / 2 - (lw + pjWidth(apPass, 8)) / 2;
+  x = pjPanel("Password", 8, x, 62, FAST_SKY, true) + 5;
+  x = pjPanel(p1, 8, x, 62, FAST_WHITE, true) + pjf->gap;
+  pjPanel(p2, 8, x, 62, FAST_GOLD, true);
   if (doubleBuffered) panel->flipDMABuffer();
+}
+// While the hotspot is on (loop): the next step every 3 s.
+void hotspotTick() {
+  if (hotspotStatus.length() || millis() - hotspotStepAt < 3000) return;
+  hotspotStep = (hotspotStep + 1) % 3;
+  showHotspotScreen("");
 }
 
 // Shown at startup once WiFi connects, and on a short S1 press.
 void showAddress(uint32_t ms) {
   qrSmall = false;
+  addrStep = 0;
   drawAddress();
   qrFlipAt = millis();
   if (addrHasQr) Serial.printf("Address screen: %d-bit fast scan, big/small QR\n", fastBits);
   addrUntil = millis() + ms;
   if (!addrUntil) addrUntil = 1;
 }
-// While the address screen is up (loop): switch between the big and the small QR code.
+// While the address screen is up (loop): switch between the big and the small QR code, and to the next step.
 void addressTick() {
   if (!addrHasQr || millis() - qrFlipAt < 2500) return;
   qrSmall = !qrSmall;
+  addrStep = (addrStep + 1) % 3;
   qrFlipAt = millis();
   drawAddress();
 }
 static void drawAddress() {
   addrHasQr = false;
+  panelSetFast(true);                         // fast scan for phone cameras and the colors above (back to full color after)
   panel->clearScreen();
   panel->setTextSize(1);
   if (staSsid.isEmpty()) {
-    pjCenter("POCKET JUMBOTRON", 8, W / 2, 11, 255, 190, 60);
-    pjCenter("No home WiFi yet", 8, W / 2, 30, 255, 255, 255);
-    pjCenter("Hold the button", 8, W / 2, 46, 90, 200, 255);
-    pjCenter("2 sec to set up", 8, W / 2, 58, 90, 200, 255);
+    panel->setBrightness8(128);
+    logoIcon(55, 1);
+    brandLine(W / 2, 26);
+    pjCenter("Not on WiFi yet", 8, W / 2, 40, FAST_WHITE);
+    pjCenter("Hold the button", 8, W / 2, 51, FAST_GOLD);
+    pjCenter("for 2 seconds", 8, W / 2, 62, FAST_GOLD);
   } else if (WiFi.status() == WL_CONNECTED) {
     String ip = WiFi.localIP().toString();
-    panelSetFast(true);                       // fast scan for phone cameras (back to full color after)
-    panel->clearScreen();
     panel->setBrightness8(qrSmall ? 64 : 128);
     addrHasQr = drawQr("HTTP://" + ip);
     if (!addrHasQr) qrSize = 0;
     int L = qrSize ? 2 + qrSize + 2 : 0, cx = L + (W - L) / 2;       // the right-hand column is x L..127
-    pjCenter("POCKET", 8, cx, 11, 0, 255, 255);
-    pjCenter("JUMBOTRON", 8, cx, 24, 255, 255, 0);
-    if (qrSize) {                             // a phone at the right, its dotted camera beam ending in an arrow at the code
-      int px = cx - 1, py = 29, ay = py + 3, ax = qrRight + 1;
-      phoneIcon(px, py);
-      for (int x = ax + 1; x < px - 1; x += 2) panel->drawPixelRGB888(x, ay, 0, 255, 255);
-      panel->drawPixelRGB888(ax, ay, 0, 255, 255);
-      pfill(ax + 1, ay - 1, 1, 3, 0, 255, 255);
-      pfill(ax + 2, ay - 2, 1, 5, 0, 255, 255);
-    } else {
-      pjCenter("On your phone open", 8, cx, 42, 0, 255, 255);
+    pjCenter("Pocket", 8, cx, 10, FAST_GOLD);
+    pjCenter("Jumbotron", 8, cx, 21, FAST_SKY);
+    if (!qrSize) pjCenter("On your phone open", 8, cx, 40, FAST_WHITE);
+    else if (addrStep == 0) stepLines(1, "Open your", "camera", L + 1, 35);
+    else if (addrStep == 1) stepLines(2, "Point it", "at this", L + 1, 35);
+    else stepLines(3, "Tap the", "link", L + 1, 35);
+    if (addrStep == 1 && qrSize) {           // a dotted arrow from "this" to the code
+      int ay = 43;
+      for (int x = qrRight + 4; x < L + 9; x += 2) panel->drawPixelRGB888(x, ay, FAST_SKY);
+      arrowLeft(qrRight + 1, ay);
     }
     int iw = digits47(ip, 0, 0, 0, 0, 0, false) - 1;
-    digits47(ip, cx - iw / 2, 54, 255, 255, 255, true);
+    digits47(ip, cx - iw / 2, 56, FAST_WHITE, true);
   } else {
-    pjCenter("POCKET JUMBOTRON", 8, W / 2, 11, 255, 190, 60);
-    pjCenter("Can't join WiFi", 8, W / 2, 25, 255, 90, 110);
-    pjCenter(staSsid, 8, W / 2, 36, 255, 255, 255);
-    pjCenter("Hold the button", 8, W / 2, 48, 90, 200, 255);
-    pjCenter("2 sec to fix it", 8, W / 2, 59, 90, 200, 255);
+    panel->setBrightness8(128);
+    logoIcon(55, 1);
+    pjCenter("Can't join WiFi", 8, W / 2, 28, FAST_PINK);
+    pjCenter(staSsid, 8, W / 2, 39, FAST_WHITE);
+    pjCenter("Hold the button", 8, W / 2, 51, FAST_GOLD);
+    pjCenter("2 sec to fix it", 8, W / 2, 62, FAST_GOLD);
   }
   if (doubleBuffered) panel->flipDMABuffer();
 }
@@ -347,7 +399,8 @@ void portalStart() {
   portalActive = true;
   restartRequested = false;
   lastActivity = millis();
-  showHotspotScreen("Hold = cancel");
+  hotspotStep = 0;
+  showHotspotScreen("");                         // the steps (hotspotTick turns them)
   Serial.printf("WiFi setup hotspot %s / %s, free heap %u\n", apSsid.c_str(), apPass.c_str(), (unsigned)ESP.getFreeHeap());
 }
 

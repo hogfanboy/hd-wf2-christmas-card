@@ -18,36 +18,60 @@
   .net b { flex:1; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bars { font-size:12px; color:var(--muted); }
   input[type=text], input[type=password] { width:100%; font-size:17px; padding:12px; border-radius:10px; border:1px solid var(--line); background:#0f0f18; color:var(--text); margin-top:6px; }
-  label { display:block; margin-top:14px; font-weight:600; }
-  .show { font-weight:400; font-size:14px; color:var(--muted); display:flex; gap:6px; align-items:center; margin-top:8px; }
+    .show { font-weight:400; font-size:14px; color:var(--muted); display:flex; gap:6px; align-items:center; margin-top:8px; }
   button { font:600 17px system-ui,sans-serif; border:0; border-radius:12px; padding:14px; width:100%; margin-top:16px; background:var(--gold); color:#1a1300; cursor:pointer; }
   button:disabled { opacity:.45; }
+  .brand { display:flex; align-items:center; gap:10px; padding:6px 0 2px; }
+  .brand svg { width:30px; height:30px; flex:none; }
+  .brand h1 { margin:0; white-space:nowrap; }
+  .step { display:flex; gap:10px; align-items:flex-start; margin-top:12px; }
+  .step .n { flex:none; width:28px; height:28px; border-radius:50%; background:var(--gold); color:#1a1300; font-weight:700; display:flex; align-items:center; justify-content:center; }
+  .step h2 { font-size:17px; margin:2px 0 0; }
+  .hint { color:var(--muted); font-size:14px; margin-top:8px; }
+  .hint b { color:var(--text); }
   .ok { color:var(--green); } .err { color:var(--red); }
 </style>
 </head>
 <body>
 <main>
-  <h1>Pocket <span>Jumbotron</span></h1>
-  <div class="muted">Connect your screen to your home WiFi. You only do this once.</div>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="2" width="30" height="28" rx="5" fill="#0d0d14" stroke="#c8202f" stroke-width="2.5"/><path fill="#ffbe3c" d="M4 7.25h3.5v3.5h-3.5zM7.5 7.25h3.5v3.5h-3.5zM11 7.25h3.5v3.5h-3.5zM4 10.75h3.5v3.5h-3.5zM11 10.75h3.5v3.5h-3.5zM4 14.25h3.5v3.5h-3.5zM7.5 14.25h3.5v3.5h-3.5zM11 14.25h3.5v3.5h-3.5zM4 17.75h3.5v3.5h-3.5zM4 21.25h3.5v3.5h-3.5z"/><path fill="#4cc3ff" d="M17.5 7.25h3.5v3.5h-3.5zM21 7.25h3.5v3.5h-3.5zM24.5 7.25h3.5v3.5h-3.5zM24.5 10.75h3.5v3.5h-3.5zM24.5 14.25h3.5v3.5h-3.5zM17.5 17.75h3.5v3.5h-3.5zM24.5 17.75h3.5v3.5h-3.5zM21 21.25h3.5v3.5h-3.5z"/></svg>
+    <h1>Pocket <span>Jumbotron</span></h1>
+  </div>
+  <div class="muted">Let's put your screen on your home WiFi. You only do this once.</div>
   <div class="box" id="form">
-    <div style="font-weight:600">Pick your home WiFi</div>
+    <div class="step"><div class="n">1</div><div>
+      <h2>Tap your home WiFi</h2>
+      <div class="hint">The one your phone uses at home.</div>
+    </div></div>
     <div id="list" class="muted">Looking for networks…</div>
-    <label>Or type its name<input type="text" id="ssid" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <label>WiFi password<input type="password" id="pass" autocomplete="off"></label>
-    <div class="show"><input type="checkbox" id="showpw"> <span>Show password</span></div>
-    <button id="save">Connect</button>
+    <div class="hint">Don't see yours? The screen can only use <b>2.4 GHz</b> WiFi. Many routers have it under a
+      name ending in <b>2G</b> or <b>2.4</b>. You can also type the name:</div>
+    <input type="text" id="ssid" aria-label="WiFi name" placeholder="WiFi name" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="step" style="margin-top:20px"><div class="n">2</div><div>
+      <h2>Type your home WiFi password</h2>
+      <div class="hint">The password you'd give a guest, <b>not</b> the one on the screen.</div>
+    </div></div>
+    <input type="text" id="pass" aria-label="WiFi password" placeholder="Home WiFi password" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="show"><input type="checkbox" id="showpw" checked> <span>Show password (so you can check it)</span></div>
+    <div class="step" style="margin-top:20px"><div class="n">3</div><div><h2>Connect</h2></div></div>
+    <button id="save">Connect my screen</button>
     <div id="msg" class="muted" style="margin-top:10px"></div>
   </div>
   <div class="box" id="done" hidden>
-    <div class="ok" style="font-weight:700;font-size:18px">Saved!</div>
-    <p>Your screen is restarting and joining <b id="joined"></b>.</p>
-    <p><b>Next:</b> switch your phone back to your home WiFi. In a few seconds the screen shows its address,
-      like <b>http://192.168.1.57</b>. Open that in your browser to add pictures.</p>
-    <p class="muted">Missed it? Press the button on the back once to show the address again.</p>
+    <div class="ok" style="font-weight:700;font-size:18px">Saved! Your screen is joining <span id="joined"></span>.</div>
+    <div class="step"><div class="n">1</div><div>Put your phone back on your home WiFi. It usually does this by
+      itself; if not, pick it in your phone's WiFi settings.</div></div>
+    <div class="step"><div class="n">2</div><div>Look at the screen. In about 20 seconds it shows a square code.</div></div>
+    <div class="step"><div class="n">3</div><div>Open your phone's camera, point it at the code and tap the link
+      that pops up. That's where you add pictures.</div></div>
+    <p class="hint">Screen says <b>Can't join WiFi</b>? The password was probably mistyped. Hold the button on the
+      back for 2 seconds and do this again. Missed the code? Press the button once to show it again.</p>
   </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
+const openNets = new Set();                     // networks with no password
 $('showpw').onchange = (e) => { $('pass').type = e.target.checked ? 'text' : 'password'; };
 fetch('/api/scan').then(r => r.json()).then(nets => {
   if (!nets.length) { $('list').textContent = 'No networks found. Type the name below.'; return; }
@@ -56,7 +80,8 @@ fetch('/api/scan').then(r => r.json()).then(nets => {
     const d = document.createElement('div'); d.className = 'net';
     const bars = n.rssi > -60 ? '▂▄▆█' : n.rssi > -70 ? '▂▄▆' : n.rssi > -80 ? '▂▄' : '▂';
     d.innerHTML = '<b></b><span class="bars"></span>';
-    d.querySelector('b').textContent = n.ssid + (n.open ? ' (open)' : '');
+    if (n.open) openNets.add(n.ssid);
+    d.querySelector('b').textContent = n.ssid + (n.open ? ' (no password)' : '');
     d.querySelector('.bars').textContent = bars;
     d.onclick = () => { document.querySelectorAll('.net').forEach(x => x.classList.remove('on')); d.classList.add('on'); $('ssid').value = n.ssid; $('pass').focus(); };
     $('list').appendChild(d);
@@ -65,14 +90,15 @@ fetch('/api/scan').then(r => r.json()).then(nets => {
 
 $('save').onclick = async () => {
   const ssid = $('ssid').value.trim(), pass = $('pass').value;
-  if (!ssid) { $('msg').className = 'err'; $('msg').textContent = 'Pick or type your WiFi name.'; return; }
+  if (!ssid) { $('msg').className = 'err'; $('msg').textContent = 'First tap your home WiFi in the list (step 1).'; return; }
+  if (!pass && !openNets.has(ssid)) { $('msg').className = 'err'; $('msg').textContent = 'Type your home WiFi password (step 2).'; $('pass').focus(); return; }
   $('save').disabled = true; $('msg').className = 'muted'; $('msg').textContent = 'Saving…';
   try {
     const r = await fetch('/api/wifi', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass) });
     if (!r.ok) throw new Error(await r.text());
     $('joined').textContent = ssid; $('form').hidden = true; $('done').hidden = false;
-  } catch (e) { $('msg').className = 'err'; $('msg').textContent = 'Couldn\'t save: ' + e.message; $('save').disabled = false; }
+  } catch (e) { $('msg').className = 'err'; $('msg').textContent = 'That didn\'t work (' + e.message + '). Check you are still on the screen\'s WiFi and try again.'; $('save').disabled = false; }
 };
 </script>
 </body>
