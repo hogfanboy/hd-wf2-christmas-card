@@ -108,6 +108,7 @@ function picHash(b) {                     // cyrb53-style, 56 bits as 14 hex dig
 }
 const CONTENT_NAME = /^[0-9a-f]{14}\.(gif|pjm|pjv)$/;
 async function picName(it) {
+  if (it.cardFile && it.blob === it.cardFile && CONTENT_NAME.test(it.cardFile.name)) return it.picName = it.cardFile.name;   // already named by its bytes (and maybe only its start was read)
   if (it.picBlob !== it.blob) { it.picBlob = it.blob; it.picName = picHash(new Uint8Array(await it.blob.arrayBuffer())) + '.' + it.ext; }
   return it.picName;
 }
@@ -130,10 +131,19 @@ const cacheOnly = (names) => picStore('readwrite', (s) => {          // forget p
 });
 async function cardPicture(name) {       // a picture on the screen: from the browser's copy if it has one
   if (CONTENT_NAME.test(name)) { const buf = await cacheGet(name); if (buf) return new File([buf], name); }
-  const r = await fetch('/api/file?name=' + encodeURIComponent(name));
+  // Videos: only the start at first (a long video can be 100+ MB; its start holds the length and a still). Screens
+  // that know max= say X-Full-Size when they cut it; a short or older video is then read whole.
+  const vid = /\.pjv$/i.test(name);
+  let r = await fetch('/api/file?name=' + encodeURIComponent(name) + (vid ? '&max=' + PJV4_HDR : ''));
   if (!r.ok) return null;
-  const f = new File([await r.blob()], name);
-  if (CONTENT_NAME.test(name)) cachePut(name, f);
+  let b = await r.blob();
+  const full = +r.headers.get('X-Full-Size') || 0;
+  if (full) {
+    if (new Uint8Array(await b.slice(0, 4).arrayBuffer())[3] === 0x34) { const f = new File([b], name); f.fullSize = full; return f; }   // PJV4: the start is enough
+    r = await fetch('/api/file?name=' + encodeURIComponent(name)); if (!r.ok) return null; b = await r.blob();
+  }
+  const f = new File([b], name);
+  if (CONTENT_NAME.test(name) && b.size < 64 * 1048576) cachePut(name, f);
   return f;
 }
 
@@ -224,7 +234,7 @@ $('send').onclick = async () => {
   try {
     const pics = list.filter(i => i.kind === 'pic');
     for (const it of pics) await picName(it);
-    const sizes = new Map(pics.map(i => [i.picName, i.blob.size]));     // a picture used twice goes over once
+    const sizes = new Map(pics.map(i => [i.picName, i.fullSize || i.blob.size]));     // a picture used twice goes over once
     st.textContent = 'Clearing old pictures…';
     let have;
     for (let tries = 0; ; tries++) {          // the screen finishes its current frame first (503 = busy)
@@ -240,6 +250,7 @@ $('send').onclick = async () => {
       if (it.kind !== 'pic') { lines.push(showLine(it)); continue; }
       const name = it.picName;
       if (!have.has(name)) {
+        if (it.fullSize) throw new Error(`The long video “${it.name}” is no longer on the screen: add the video file again`);
         n++;
         st.textContent = `Sending picture ${n} of ${toSend}…`;
         const bar = st.querySelector('progress') || st.appendChild(document.createElement('progress'));
@@ -248,7 +259,7 @@ $('send').onclick = async () => {
         await uploadFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
         bar.remove();
         have.add(name);
-        cachePut(name, it.blob);
+        if (it.blob.size < 64 * 1048576) cachePut(name, it.blob);   // not long films: the browser would hold a second copy
       }
       lines.push(showLine(it, name));
     }

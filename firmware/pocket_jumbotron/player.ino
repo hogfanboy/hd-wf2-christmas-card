@@ -296,13 +296,15 @@ static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
   }
 }
 static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t fileBytes);
+static void playPjv4(const ShowItem &it, const uint8_t *h);
 void playPjv(const ShowItem &it) {
   pjvVs = vsReady() ? vsFind(it.file.substring(6)) : -1;           // it.file = "/gifs/<name>"
   pjvPos = 0;
   if (pjvVs < 0) pjvFile = (sdOk && SD_MMC.exists(it.file)) ? SD_MMC.open(it.file, "r") : LittleFS.open(it.file, "r");   // videos sit on the SD card when there is one
   uint8_t h[16];
-  if ((pjvVs < 0 && !pjvFile) || pjvRead(h, 16) != 16 || (memcmp(h, "PJV1", 4) && memcmp(h, "PJV2", 4) && memcmp(h, "PJV3", 4))) { Serial.printf("  bad pjv %s\n", it.file.c_str()); if (pjvFile) pjvFile.close(); return; }
+  if ((pjvVs < 0 && !pjvFile) || pjvRead(h, 16) != 16 || (memcmp(h, "PJV1", 4) && memcmp(h, "PJV2", 4) && memcmp(h, "PJV3", 4) && memcmp(h, "PJV4", 4))) { Serial.printf("  bad pjv %s\n", it.file.c_str()); if (pjvFile) pjvFile.close(); return; }
   if (h[3] == '3') { playPjvH264(it, h, 0); if (pjvFile) pjvFile.close(); return; }
+  if (h[3] == '4') { playPjv4(it, h); if (pjvFile) pjvFile.close(); return; }
   bool c565 = h[3] == '2';
   int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8, delayMs = h[8] | h[9] << 8;
   uint32_t n = h[12] | h[13] << 8 | h[14] << 16 | (uint32_t)h[15] << 24;
@@ -551,6 +553,187 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h, size_t) {
   free(aud);
   free(au);
   free(strm);
+  playing = false;
+}
+// ---------- Long H.264 video, streamed ("PJV4", 2026-12-11) ----------
+// Read a bit at a time (SD card or flash), so a clip can be as long as the storage holds; sound is IMA ADPCM
+// (4 bits a sample, a quarter of PCM) and rides next to the pictures it belongs to.
+// Header (32 bytes, little-endian): "PJV4", u16 w, u16 h (128x64 or 256x128 as PJV3), u32 frame time in us
+// (41667 = 24 fps exactly, so a movie's sound stays in step), u32 frames, u32 sound rate (24000, 0 = silent),
+// u32 chunks, u32 header bytes (where chunk 1 starts), u32 0. Then a 128x64 RGB565 still for the page (16 KB).
+// Each chunk (48 frames = 2 s, starts with a key frame): u32 video bytes, u32 frames, u32 sound samples,
+// u32 sound bytes, the Annex-B frames, then the sound: i16 first sample, u8 step index, u8 0, then the 4-bit codes
+// (low nibble first).
+static const int16_t IMA_STEP[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+  73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+  876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+  6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
+static const int8_t IMA_IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+static void imaDecode(const uint8_t *s, uint32_t n, int16_t *d) {
+  int pred = (int16_t)(s[0] | s[1] << 8), idx = s[2] > 88 ? 88 : s[2];
+  s += 4;
+  for (uint32_t i = 0; i < n; i++) {
+    int c = (s[i >> 1] >> ((i & 1) * 4)) & 15, st = IMA_STEP[idx], df = st >> 3;
+    if (c & 4) df += st; if (c & 2) df += st >> 1; if (c & 1) df += st >> 2;
+    pred += (c & 8) ? -df : df; pred = pred < -32768 ? -32768 : pred > 32767 ? 32767 : pred;
+    idx += IMA_IDX[c & 7]; idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+    d[i] = pred;
+  }
+}
+static const int PJV4_RING = 8;                          // pictures decoded ahead (1/3 s): covers reading the next chunk
+static const uint32_t PJV4_MAXCHUNK = 4u * 1024 * 1024, PJV4_SOUND_RING = 24000 * 8;   // 8 s of sound buffered
+struct Pjv4Chunk { uint8_t *buf; uint32_t cap, vb, nf, an, ab; uint32_t *au, nau; };
+struct Pjv4Dec {
+  h264bsd_hd_t dec; int vw, vh; uint32_t first, chunks, rate;
+  uint8_t *ring[PJV4_RING]; volatile uint32_t wr, rd; volatile bool stop, done, failed;
+  int16_t *pcm; uint32_t pcmCap; uint32_t errs, noPic, decMax, readMax, chunk; uint64_t decSum;
+};
+// Reads chunk header + data (core 0). Sound goes straight into the sound ring (waits for room).
+static bool pjv4Load(void *dp, void *cp) {              // (void *: Arduino's generated prototypes sit above these types)
+  Pjv4Dec &D = *(Pjv4Dec *)dp; Pjv4Chunk &c = *(Pjv4Chunk *)cp;
+  if (D.chunk >= D.chunks) { D.chunk = 0; pjvSeek(D.first); }       // loop: back to chunk 1
+  uint8_t ch[16];
+  if (pjvRead(ch, 16) != 16) return false;
+  c.vb = ch[0] | ch[1] << 8 | ch[2] << 16 | (uint32_t)ch[3] << 24; c.nf = ch[4] | ch[5] << 8 | ch[6] << 16 | (uint32_t)ch[7] << 24;
+  c.an = ch[8] | ch[9] << 8 | ch[10] << 16 | (uint32_t)ch[11] << 24; c.ab = ch[12] | ch[13] << 8 | ch[14] << 16 | (uint32_t)ch[15] << 24;
+  if (!c.vb || !c.nf || c.nf > 480 || c.vb + c.ab > PJV4_MAXCHUNK || c.an > 240000 || (c.an && c.ab < 4 + (c.an + 1) / 2)) return false;
+  if (c.vb + c.ab > c.cap) { free(c.buf); c.cap = c.vb + c.ab + 65536; c.buf = (uint8_t *)ps_malloc(c.cap); if (!c.buf) { c.cap = 0; return false; } }
+  if (pjvRead(c.buf, c.vb + c.ab) != c.vb + c.ab) return false;
+  free(c.au); c.au = h264Index(c.buf, c.vb, c.nau);
+  if (!c.au || !c.nau) return false;
+  D.chunk++;
+  if (c.an && c.an <= PJV4_SOUND_RING / 3 && D.pcm && D.rate) {   // (a chunk's sound must fit the ring with room to spare)
+    if (c.an > D.pcmCap) { free(D.pcm); D.pcm = (int16_t *)ps_malloc(c.an * 2); D.pcmCap = D.pcm ? c.an : 0; }
+    if (D.pcm) {
+      imaDecode(c.buf + c.vb, c.an, D.pcm);
+      while (soundStreamRoom() < c.an && !D.stop) vTaskDelay(5);
+      if (!D.stop) soundStreamWrite(D.pcm, c.an);
+    }
+  }
+  return true;
+}
+static void pjv4Task(void *arg) {
+  Pjv4Dec &D = *(Pjv4Dec *)arg;
+  Pjv4Chunk cur = {}, next = {};
+  u32 picW = 0, picH = 0;
+  // The next chunk is always loaded (and its sound queued) before the current one is decoded: the sound stays a
+  // whole chunk ahead of the pictures.
+  bool ok = pjv4Load(&D, &cur) && pjv4Load(&D, &next);     // a one-chunk clip simply loads chunk 1 again as "next"
+  if (!ok) D.failed = true;
+  while (ok && !D.stop) {
+    for (uint32_t k = 0; k < cur.nau && !D.stop; k++) {
+      while (D.wr - D.rd >= (uint32_t)PJV4_RING && !D.stop) vTaskDelay(1);
+      if (D.stop) break;
+      int64_t t0 = esp_timer_get_time();
+      u32 pw = 0, ph = 0;
+      uint8_t *pic = h264Frame(D.dec, cur.buf, cur.au, k, D.errs, pw, ph);
+      if (pw && ph) { picW = pw; picH = ph; }
+      uint8_t *slot = D.ring[D.wr % PJV4_RING];
+      if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
+      else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % PJV4_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }
+      uint32_t du = esp_timer_get_time() - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
+      __sync_synchronize();
+      D.wr++;
+      vTaskDelay(1);                                     // core 0's idle task and WiFi
+    }
+    if (D.stop) break;
+    if (!next.nau) break;                                // the next chunk couldn't be read
+    Pjv4Chunk t = cur; cur = next; next = t;
+    int64_t t0 = esp_timer_get_time();
+    if (!pjv4Load(&D, &next)) { D.failed = true; next.nau = 0; }
+    uint32_t rd = esp_timer_get_time() - t0; if (rd > D.readMax) D.readMax = rd;
+  }
+  free(cur.buf); free(cur.au); free(next.buf); free(next.au);
+  D.done = true;
+  vTaskDelete(nullptr);
+}
+static void playPjv4(const ShowItem &it, const uint8_t *h) {
+  uint8_t h2[16];
+  if (pjvRead(h2, 16) != 16) return;
+  auto u32at = [](const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); };
+  int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8;
+  uint32_t frameUs = u32at(h + 8), n = u32at(h + 12), rate = u32at(h2), chunks = u32at(h2 + 4), first = u32at(h2 + 8);
+  if (!((vw == W && vh == H) || (vw == 2 * W && vh == 2 * H)) || !n || !chunks || frameUs < 10000 || frameUs > 1000000 || first < 32) { Serial.println("  pjv4: bad header"); return; }
+  if (rate && rate != 24000) rate = 0;
+  if (!pjvSeek(first)) return;
+  Pjv4Dec *D = (Pjv4Dec *)calloc(1, sizeof(Pjv4Dec));
+  if (!D) return;
+  D->vw = vw; D->vh = vh; D->first = first; D->chunks = chunks;
+  bool snd = rate && soundStreamOpen(PJV4_SOUND_RING);
+  D->rate = snd ? rate : 0;
+  if (snd) { D->pcm = (int16_t *)ps_malloc(48000 * 2); D->pcmCap = D->pcm ? 48000 : 0; }
+  int32_t intBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  D->dec = h264Open();
+  bool ok = D->dec != nullptr;
+  for (int i = 0; ok && i < PJV4_RING; i++) ok = (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES)) != nullptr;
+  ok = ok && xTaskCreatePinnedToCore(pjv4Task, "pjv4", 8192, D, 5, nullptr, 0) == pdPASS;
+  if (!ok) {
+    Serial.println("  pjv4: no memory");
+    for (int i = 0; i < PJV4_RING; i++) free(D->ring[i]);
+    h264Close(D->dec); free(D->pcm); free(D); if (snd) soundStreamClose(); return;
+  }
+  Serial.printf("  pjv4 %dx%d, %u frames in %u chunks, %u us a frame, sound %s\n", vw, vh, (unsigned)n, (unsigned)chunks, (unsigned)frameUs, snd ? "on" : "off");
+  playing = true;
+  shownValid = false;
+  uint32_t start = millis(), frames = 0, loops = 0, late = 0, lastYield = millis();
+  uint64_t tPush = 0;
+  int64_t tNextUs = 0;
+  uint32_t limit = it.sec ? it.sec * 1000UL : 0;
+  bool quit = false;
+  for (uint32_t k = 0; !quit; k++) {
+    if (k >= n) {                                         // end of the clip: loop (the task loops the file itself) or stop
+      loops++;
+      uint32_t el = millis() - start;
+      if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
+      k = 0;
+    }
+    while (D->wr == D->rd) {                              // picture not ready: serve the page and the button meanwhile
+      if (D->done) { quit = true; break; }                // read error or end of a damaged file
+      if (waitMs(1)) { quit = true; break; }
+    }
+    if (quit) break;
+    if (!frames) {
+      if (snd) soundStreamPlay();
+      tNextUs = esp_timer_get_time();
+    }
+    int64_t now = esp_timer_get_time();
+    if (now > tNextUs + frameUs) { late++; tNextUs = now; }
+    int32_t waitMsLeft = (int32_t)((tNextUs - now) / 1000) - 2;
+    if (waitMs(waitMsLeft > 0 ? waitMsLeft : 0)) break;
+    if (waitMsLeft > 0) lastYield = millis();
+    else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }
+    while (esp_timer_get_time() < tNextUs) { }
+    int64_t t4 = esp_timer_get_time();
+    memcpy(canvas, D->ring[D->rd % PJV4_RING], CANVAS_BYTES);
+    __sync_synchronize();
+    D->rd++;
+    pushCanvas();
+    tPush += esp_timer_get_time() - t4;
+    frames++;
+    uint32_t el = millis() - start;
+    if (limit && el >= limit) break;
+    if (!limit && el > MAX_SHOW_MS && loops > 0) break;
+    tNextUs += frameUs;
+    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+  }
+  D->stop = true;
+  while (!D->done) delay(2);                              // (a task waiting for room in the sound ring sees stop too)
+  uint32_t under = snd ? soundStreamClose() : 0;
+  uint32_t ms = millis() - start, made = D->wr;
+  int32_t decInt = intBefore - (int32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  Serial.printf("  %-36s pjv4 %dx%d %u frames %u loops %5.2f fps (target %.2f), %u late, %u errors, %u no picture, decode avg %u us max %u us, "
+                "chunk read max %u ms, push %u us, sound ran dry %u times%s\n",
+                it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1e6f / frameUs, (unsigned)late,
+                (unsigned)D->errs, (unsigned)D->noPic, made ? (unsigned)(D->decSum / made) : 0, (unsigned)D->decMax, (unsigned)(D->readMax / 1000),
+                frames ? (unsigned)(tPush / frames) : 0, (unsigned)under, D->failed ? ", READ FAILED" : "");
+  vidStats = { vw == W ? "h264s" : "h264x2s", 0, frames, ms, late, made ? (uint32_t)(D->decSum / made) : 0, D->decMax,
+               ms && made ? (uint32_t)(D->decSum * frames / made / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), 0 };
+  strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
+  vidStats.errs = D->errs; vidStats.noPic = D->noPic;
+  for (int i = 0; i < PJV4_RING; i++) free(D->ring[i]);
+  h264Close(D->dec);
+  free(D->pcm);
+  free(D);
   playing = false;
 }
 // Bench (POST /api/h264bench?name=): decodes a stored PJV3 once from start to end with nothing else running (the web
