@@ -20,6 +20,7 @@ const datesFile = path.join(store, 'dates.txt');
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const log = (...a) => console.log(new Date().toISOString().slice(11, 19), req.method, url.pathname, ...a);
+  if (url.pathname === '/pjh264.wasm') { res.writeHead(200, { 'Content-Type': 'application/wasm' }); return res.end(fs.readFileSync(path.join(root, 'web/pjh264.wasm'))); }
   if (url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(fs.readFileSync(path.join(root, 'firmware/build/web/index.html'))); }
   if (url.pathname === '/wifi') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(fs.readFileSync(path.join(root, 'firmware/build/web/wifi.html'))); }
   if (url.pathname === '/api/scan') return json(res, [{ ssid: 'HomeNet', rssi: -48, open: false }, { ssid: 'Neighbor 5G', rssi: -77, open: false }, { ssid: 'CoffeeShop', rssi: -85, open: true }]);

@@ -93,6 +93,7 @@ bool doubleBuffered = false;
 #include <SD_MMC.h>
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
 #include <tinyh264.h>                           // player.ino: H.264 test videos (here so Arduino's generated prototypes see its types)
+#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)

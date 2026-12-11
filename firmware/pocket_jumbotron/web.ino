@@ -573,6 +573,11 @@ static void startHomeWeb() {
   web = new WebServer(80);
   web->on("/", HTTP_GET, handleShell);
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
+#ifdef BOARD_WAVESHARE
+  web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"), works with no internet
+    web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
+    web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
+#endif
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
   web->on("/api/info", HTTP_GET, handleInfo);
   web->on("/api/restart", HTTP_POST, handleRestart);
