@@ -109,9 +109,6 @@ struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, d
 extern VidStats vidStats;
 String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
 #else
-// digitalWrite() would pull in the RGB-LED driver (RMT, ~21 KB of flash, 3 KB of RAM) for the dev board's LED pin;
-// the WF2 has no RGB LED, so this empty one stands in for it.
-extern "C" void rgbLedWrite(uint8_t, uint8_t, uint8_t, uint8_t) {}
 #include <tinyh264_wf2.h>                       // player.ino: H.264 videos (PJV3 1x); the decoder runs from flash on the WF2
 #endif
 #ifdef H264_BENCH
