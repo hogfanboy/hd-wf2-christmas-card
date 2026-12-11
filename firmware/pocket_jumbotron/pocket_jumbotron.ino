@@ -99,19 +99,6 @@ bool sdOk = false;
 const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
-// After a failed mount: does a card answer at all? (yes = it is there but has no FAT file system it can read)
-static bool sdCardAnswers() {
-  sdmmc_host_t host = SDMMC_HOST_DEFAULT(); host.max_freq_khz = SDMMC_FREQ_PROBING;
-  sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-  slot.width = 1; slot.clk = (gpio_num_t)SD_CLK; slot.cmd = (gpio_num_t)SD_CMD; slot.d0 = (gpio_num_t)SD_D0;
-  slot.d1 = slot.d2 = slot.d3 = slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;
-  slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-  if (sdmmc_host_init() != ESP_OK) return false;
-  bool ok = false;
-  if (sdmmc_host_init_slot(host.slot, &slot) == ESP_OK) { sdmmc_card_t card; ok = sdmmc_card_init(&host, &card) == ESP_OK; }
-  sdmmc_host_deinit();
-  return ok;
-}
 uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
@@ -274,6 +261,19 @@ void setup() {
   // Try normal speed, then the slow 400 kHz probing speed (some cards and long traces only answer slowly).
   // sdWhy goes to /api/info: "ok", "none" (no answer: no card, not seated) or "unreadable" (answers but no FAT32/FAT
   // file system, e.g. a new big card that came as exFAT: format it as FAT32 on a PC).
+  // After a failed mount: does a card answer at all? (yes = it is there but has no FAT file system it can read)
+  auto sdCardAnswers = []() -> bool {
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT(); host.max_freq_khz = SDMMC_FREQ_PROBING;
+    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot.width = 1; slot.clk = (gpio_num_t)SD_CLK; slot.cmd = (gpio_num_t)SD_CMD; slot.d0 = (gpio_num_t)SD_D0;
+    slot.d1 = slot.d2 = slot.d3 = slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;
+    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+    if (sdmmc_host_init() != ESP_OK) return false;
+    bool ok = false;
+    if (sdmmc_host_init_slot(host.slot, &slot) == ESP_OK) { sdmmc_card_t card; ok = sdmmc_card_init(&host, &card) == ESP_OK; }
+    sdmmc_host_deinit();
+    return ok;
+  };
   SD_MMC.setPins(SD_CLK, SD_CMD, SD_D0);
   for (int f : {SDMMC_FREQ_DEFAULT, SDMMC_FREQ_PROBING}) {
     if (SD_MMC.begin("/sdcard", true, false, f)) { sdOk = true; Serial.printf("SD card mounted at %d kHz\n", f); break; }
