@@ -533,7 +533,8 @@ static void handleRestart() {
 static void handleSensors() {
   if (!touch()) return;
   if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
-  char b[320]; sensorsJson(b, sizeof(b)); sendJson(b);
+  if (web->hasArg("tap")) sensorsSetTap(web->arg("tap").toFloat());
+  char b[448]; sensorsJson(b, sizeof(b)); sendJson(b);
 }
 static void handleSoundTest() {
   if (!touch()) return;

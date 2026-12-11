@@ -64,7 +64,7 @@ static const float GAMMA = 1.0f;
 static const uint32_t MIN_SHOW_MS = 8000;     // short GIFs loop until this long
 static const uint32_t MAX_SHOW_MS = 20000;    // long GIFs get cut off here (at a loop end)
 
-enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG };
+enum ButtonAction { BTN_NONE, BTN_SHORT, BTN_LONG, BTN_NEXT };   // BTN_NEXT = end this item now (double tap, laid down)
 volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
@@ -106,6 +106,11 @@ extern volatile float imuAgit;                         // read by the snow globe
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 void soundTinkle();
+// Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
+// until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
+void gestureService();
+bool soundMuted = false;                               // tap toggles it (NVS "mute"); every sound but the mute blips is silent
+bool motionAsleep = false;                             // laid down: screen dark, nothing plays (applyBrightness, loop)
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
 void soundStreamWrite(const int16_t *d, uint32_t n);
@@ -326,6 +331,7 @@ void pollButton() {
   static bool down = false, longFired = false, armed = true;
   static uint32_t downAt = 0, upAt = 0, changeAt = 0;
   static bool raw = false;
+  gestureService();
   bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
   if (r != raw) { raw = r; changeAt = now; }
@@ -362,6 +368,10 @@ void loop() {
   netService();
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
+  if (buttonAction == BTN_NEXT) buttonAction = BTN_NONE;   // the item already ended: go on to the next one
+  if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
+    buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
+  }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
     if (addrUntil) addrUntil = 1;               // already up: let it expire now
@@ -376,7 +386,7 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
-  if (holdPlayback || playlist.empty()) { delay(5); return; }
+  if (holdPlayback || playlist.empty() || motionAsleep) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   static size_t skipped = 0;                         // items in a row that are off schedule right now

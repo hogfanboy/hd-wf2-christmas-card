@@ -2,8 +2,10 @@
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
 // builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (unused), RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
-// (chime on every shake, not saved). A shake is also a firmware event: sensorShakeCount / sensorShakeMs, for a
-// later snow-globe screen to read. Not hooked into the show yet.
+// (chime on every shake, not saved), POST /api/sensors?tap=0.4 (knock threshold in g, not saved; for tuning).
+// A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
+// Motion controls: tap the case = mute / unmute (saved), double tap = next item, lay it down flat (either face) = screen
+// off, stand it up = back on. Lying down only counts after it has stood up once, so a loose board on a desk never sleeps.
 #if HAS_SENSORS
 #include <Wire.h>
 #include <ESP_I2S.h>
@@ -20,6 +22,11 @@ volatile float imuAx = 0, imuAy = 0, imuAz = 0;  // latest acceleration in g
 bool imuOk = false, soundOk = false;
 uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
+static float tapG = 0.4f;                         // a knock = acceleration jumps this far (g) from gravity for <= 60 ms
+static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
+enum { GE_TAP = 1, GE_DOUBLE = 2, GE_DOWN = 4, GE_UP = 8 };
+static volatile float knockLastG = 0;             // for tuning (/api/sensors): the last knock and how many were seen
+static volatile uint32_t knockN = 0, tapN = 0, doubleN = 0;
 static volatile uint8_t sndReq = 0;              // 1 = chime, 2 = beep, set by anyone, played by the sound task
 static I2SClass i2s;
 static const int16_t *volatile pcmData = nullptr;   // video sound: 24 kHz mono 16-bit, owned by the player
@@ -93,13 +100,19 @@ static void soundTask(void *) {
     uint8_t r = sndReq;
     if (!r) { vTaskDelay(20); continue; }
     sndReq = 0;
-    digitalWrite(PIN_AMP, HIGH); delay(30);
-    if (r == 4) { sndNote(2093.0f, 90, 0.22f); sndNote(2637.0f, 90, 0.22f); sndNote(3136.0f, 90, 0.22f); sndNote(4186.0f, 260, 0.2f); }   // soft music-box tinkle (snow globe)
+    if (soundMuted && (r == 1 || r == 2 || r == 4)) continue;   // muted: chimes are skipped, video sound plays silently
+    bool ampOn = r >= 6 || !soundMuted;
+    digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); if (ampOn) delay(30);
+    auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
+    if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }          // muted: falling blip
+    else if (r == 7) { sndNote(880.0f, 90, 0.4f); sndNote(1318.5f, 160, 0.4f); }     // unmuted: rising blip
+    else if (r == 4) { sndNote(2093.0f, 90, 0.22f); sndNote(2637.0f, 90, 0.22f); sndNote(3136.0f, 90, 0.22f); sndNote(4186.0f, 260, 0.2f); }   // soft music-box tinkle (snow globe)
     else
     if (r == 3) {                                  // video sound, doubled to 48 kHz stereo (linear), in short chunks so Stop is quick
       const int16_t *d = pcmData; uint32_t n = pcmN;
       int16_t out[256 * 2];
       for (uint32_t i = 0; i < n && !pcmStop;) {
+        ampFollow();
         int k = 0;
         for (; k < 128 && i < n; k++, i++) {
           int16_t a = d[i], b = (i + 1 < n) ? d[i + 1] : a, m = (int16_t)(((int)a + b) / 2);
@@ -110,6 +123,7 @@ static void soundTask(void *) {
     } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
       int16_t out[128 * 4];
       while (!pcmStop) {
+        ampFollow();
         uint32_t have = pcmWr - pcmRd, k = have < 128 ? have : 128;
         if (!k) { memset(out, 0, sizeof(out)); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
         for (uint32_t j = 0; j < k; j++) {
@@ -165,7 +179,7 @@ static bool imuInit() {
     imuAddr = a;
     i2cWrite(a, 0x60, 0xB0); delay(15);          // soft reset
     i2cWrite(a, 0x02, 0x40);                     // auto-increment registers
-    i2cWrite(a, 0x03, 0x16);                     // accel +-4 g, 125 Hz
+    i2cWrite(a, 0x03, 0x15);                     // accel +-4 g, 250 Hz (taps are short)
     i2cWrite(a, 0x08, 0x01);                     // enable the accelerometer
     return true;
   }
@@ -182,27 +196,85 @@ static bool imuRead(float &x, float &y, float &z) {
   return true;
 }
 
-// 50 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
+// 250 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
+// Taps: gravity is followed slowly (g*); a knock is a short jump (<= 60 ms) of more than tapG away from it, after the
+// board was still for 0.5 s (picking it up or setting it down is not a tap). Knocks less than 0.4 s apart group:
+// 1 = tap, 2 = double tap, more = ignored (a shake). Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
 static void imuTask(void *) {
+  float gx = 0, gy = 0, gz = 0;
+  bool first = true, inKnock = false, seenUpright = false, asleep = false;
+  uint32_t stillSince = 0, knockStart = 0, knockEnd = 0, lastKnock = 0, uprightSince = 0, flatSince = 0, turnedAt = 0;
+  float peak = 0;
+  int knocks = 0;
   for (;;) {
     float x, y, z;
     if (imuRead(x, y, z)) {
       imuAx = x; imuAy = y; imuAz = z;
-      float d = sqrtf(x * x + y * y + z * z) - 1.0f, a = fabsf(d);
-      imuAgit = std::max(a, imuAgit * 0.92f);
       uint32_t now = millis();
+      float d = sqrtf(x * x + y * y + z * z) - 1.0f, a = fabsf(d);
+      imuAgit = std::max(a, imuAgit * 0.983f);        // same fade as before (~0.92 per 20 ms)
       if (a > 0.7f && now - sensorShakeMs > 500) {
         sensorShakeMs = now; sensorShakeG = a; sensorShakeCount++;
         Serial.printf("Shake %u (%.1f g)\n", (unsigned)sensorShakeCount, a);
         if (chimeOnShake) soundBeep();
       }
+      if (first) { gx = x; gy = y; gz = z; first = false; stillSince = now; }
+      float hx = x - gx, hy = y - gy, hz = z - gz, hp = sqrtf(hx * hx + hy * hy + hz * hz);
+      bool wasStill = now - stillSince >= 500;
+      if (!inKnock) { gx += 0.02f * hx; gy += 0.02f * hy; gz += 0.02f * hz; }   // ~0.2 s; held still during a knock
+      if (hp > 0.08f && !inKnock) stillSince = now;
+      // Knocks
+      if (!inKnock && hp > tapG && now - knockEnd > 60) {
+        bool ok = knocks || (wasStill && now - turnedAt > 1500 && !asleep);
+        inKnock = true; knockStart = now; peak = hp;
+        if (!ok) knocks = 99;                         // moving or just turned: not a tap
+      } else if (inKnock) {
+        peak = std::max(peak, hp);
+        if (hp < tapG * 0.5f) {
+          inKnock = false; knockEnd = now; stillSince = now;
+          knockLastG = peak; knockN++;
+          if (now - knockStart > 60) knocks = 99;     // too long for a tap
+          else if (knocks < 99) knocks++;
+          lastKnock = now;
+          Serial.printf("Knock %.2f g, %u ms%s\n", peak, (unsigned)(now - knockStart), knocks >= 99 ? " (ignored)" : "");
+        } else if (now - knockStart > 150) { inKnock = false; knockEnd = now; knocks = 99; lastKnock = now; }
+      }
+      if (knocks && !inKnock && now - lastKnock > 400) {
+        if (knocks == 1) { gestureEv |= GE_TAP; tapN++; }
+        else if (knocks == 2) { gestureEv |= GE_DOUBLE; doubleN++; }
+        knocks = 0;
+      }
+      // Orientation (from the slow gravity, so knocks and shakes don't count)
+      float az = fabsf(gz);
+      bool upright = az < 0.5f, flat = az > 0.85f;
+      if (!upright) uprightSince = now;
+      if (!flat) flatSince = now;
+      if (upright && now - uprightSince > 1000) seenUpright = true;
+      if (!asleep && seenUpright && flat && now - flatSince > 1500) { asleep = true; turnedAt = now; gestureEv |= GE_DOWN; Serial.println("Laid down: screen off"); }
+      if (asleep && upright && now - uprightSince > 500) { asleep = false; turnedAt = now; gestureEv |= GE_UP; Serial.println("Stood up: screen on"); }
     }
-    vTaskDelay(20 / portTICK_PERIOD_MS);
+    vTaskDelay(4 / portTICK_PERIOD_MS);
   }
+}
+
+// Runs on the main loop (from pollButton): turns the IMU task's gestures into actions.
+void gestureService() {
+  uint8_t e = __atomic_exchange_n(&gestureEv, 0, __ATOMIC_SEQ_CST);
+  if (!e) return;
+  if (e & GE_DOWN) { motionAsleep = true; buttonAction = BTN_NEXT; applyBrightness(); }
+  if (e & GE_UP) { motionAsleep = false; applyBrightness(); }
+  if (motionAsleep || portalActive || tuneUntil) return;
+  if (e & GE_TAP) {
+    soundMuted = !soundMuted; prefs.putBool("mute", soundMuted);
+    Serial.printf("Tap: sound %s\n", soundMuted ? "muted" : "on");
+    if (soundOk && !pcmBusy) sndReq = soundMuted ? 6 : 7;   // a blip to confirm (not during a video: you hear it there)
+  }
+  if (e & GE_DOUBLE) { Serial.println("Double tap: next"); buttonAction = BTN_NEXT; }
 }
 
 void sensorsBegin() {
   pinMode(PIN_AMP, OUTPUT); digitalWrite(PIN_AMP, LOW);
+  soundMuted = prefs.getBool("mute", false);       // settingsLoad() opened prefs already
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
   imuOk = imuInit();
   Serial.printf("IMU QMI8658: %s\n", imuOk ? (imuAddr == 0x6B ? "ok at 0x6B" : "ok at 0x6A") : "not found");
@@ -211,21 +283,25 @@ void sensorsBegin() {
   soundOk = codec && i2s.begin(I2S_MODE_STD, SND_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   Serial.printf("Sound ES8311: %s\n", soundOk ? "ok" : (codec ? "I2S failed" : "codec not found"));
   if (soundOk) xTaskCreate(soundTask, "snd", 4096, nullptr, 1, nullptr);
-  if (imuOk) xTaskCreate(imuTask, "imu", 4096, nullptr, 1, nullptr);
+  if (imuOk) xTaskCreate(imuTask, "imu", 4096, nullptr, 2, nullptr);
 }
 
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
-  snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s}",
+  snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
+           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
-           sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false");
+           sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false",
+           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
+void sensorsSetTap(float g) { if (g >= 0.1f && g <= 3.0f) tapG = g; }
 #else
 // No speaker or motion sensor: nothing to start, every sound is silent, the snow globe never shakes.
 bool imuOk = false, soundOk = false;
 volatile float imuAgit = 0;
 void sensorsBegin() {}
+void gestureService() {}
 void soundPlayPcm(const int16_t *, uint32_t) {}
 void soundStopPcm() {}
 void soundChime() {}
