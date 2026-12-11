@@ -21,7 +21,7 @@ async function build(it) {
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
   const snd = it.audio && !it.cardFile ? ' + sound' : it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '';
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? vidTag : (full ? 'Full color' : 'GIF') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '')}</span>`;
   updateSpace();
 }
 

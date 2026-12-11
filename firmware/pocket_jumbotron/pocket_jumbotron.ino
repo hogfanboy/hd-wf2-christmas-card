@@ -38,6 +38,7 @@
 #include "pj_font.h"
 #include "wx_icons.h"
 #include "fx_sprites.h"
+#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware ----
 // Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
@@ -93,7 +94,6 @@ bool doubleBuffered = false;
 #include <SD_MMC.h>
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
 #include <tinyh264.h>                           // player.ino: H.264 test videos (here so Arduino's generated prototypes see its types)
-#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
