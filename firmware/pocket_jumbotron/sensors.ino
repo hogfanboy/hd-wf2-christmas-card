@@ -2,7 +2,7 @@
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
 // builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (unused), RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
-// (chime on every shake, not saved), POST /api/sensors?tap=0.4 (knock threshold in g, not saved; for tuning).
+// (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
 // Motion controls: tap the case = mute / unmute (saved), double tap = next item, lay it down flat (either face) = screen
 // off, stand it up = back on. Lying down only counts after it has stood up once, so a loose board on a desk never sleeps.
@@ -22,7 +22,7 @@ volatile float imuAx = 0, imuAy = 0, imuAz = 0;  // latest acceleration in g
 bool imuOk = false, soundOk = false;
 uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
-static float tapG = 0.4f;                         // a knock = acceleration jumps this far (g) from gravity for <= 60 ms
+static float tapG = 0.15f;                        // a knock = the reading jumps this far (g) between two samples (4 ms)
 static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
 enum { GE_TAP = 1, GE_DOUBLE = 2, GE_DOWN = 4, GE_UP = 8 };
 static volatile float knockLastG = 0;             // for tuning (/api/sensors): the last knock and how many were seen
@@ -197,15 +197,17 @@ static bool imuRead(float &x, float &y, float &z) {
 }
 
 // 250 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
-// Taps: gravity is followed slowly (g*); a knock is a short jump (<= 60 ms) of more than tapG away from it, after the
-// board was still for 0.5 s (picking it up or setting it down is not a tap). Knocks less than 0.4 s apart group:
-// 1 = tap, 2 = double tap, more = ignored (a shake). Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
+// Taps: a knock starts when the reading jumps more than tapG between two samples (a sharp jolt; tilting or carrying
+// it changes slowly). The case rings after a knock, so the next knock counts only after 120 ms and 60 ms of quiet.
+// Knocks less than 0.45 s apart group: 1 = tap, 2 = double tap, more = ignored (a shake). A group is ignored if the
+// board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
+// Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
 static void imuTask(void *) {
-  float gx = 0, gy = 0, gz = 0;
-  bool first = true, inKnock = false, seenUpright = false, asleep = false;
-  uint32_t stillSince = 0, knockStart = 0, knockEnd = 0, lastKnock = 0, uprightSince = 0, flatSince = 0, turnedAt = 0;
-  float peak = 0;
-  int knocks = 0;
+  float gx = 0, gy = 0, gz = 0, px = 0, py = 0, pz = 0, peak = 0;
+  float hist[3][6] = {};                              // g* every 100 ms for the last 0.6 s (moving check)
+  bool first = true, seenUpright = false, asleep = false, armed = true, moved = false;
+  uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
+  int knocks = 0, hi = 0;
   for (;;) {
     float x, y, z;
     if (imuRead(x, y, z)) {
@@ -215,33 +217,33 @@ static void imuTask(void *) {
       imuAgit = std::max(a, imuAgit * 0.983f);        // same fade as before (~0.92 per 20 ms)
       if (a > 0.7f && now - sensorShakeMs > 500) {
         sensorShakeMs = now; sensorShakeG = a; sensorShakeCount++;
-        Serial.printf("Shake %u (%.1f g)\n", (unsigned)sensorShakeCount, a);
         if (chimeOnShake) soundBeep();
       }
-      if (first) { gx = x; gy = y; gz = z; first = false; stillSince = now; }
-      float hx = x - gx, hy = y - gy, hz = z - gz, hp = sqrtf(hx * hx + hy * hy + hz * hz);
-      bool wasStill = now - stillSince >= 500;
-      if (!inKnock) { gx += 0.02f * hx; gy += 0.02f * hy; gz += 0.02f * hz; }   // ~0.2 s; held still during a knock
-      if (hp > 0.08f && !inKnock) stillSince = now;
-      // Knocks
-      if (!inKnock && hp > tapG && now - knockEnd > 60) {
-        bool ok = knocks || (wasStill && now - turnedAt > 1500 && !asleep);
-        inKnock = true; knockStart = now; peak = hp;
-        if (!ok) knocks = 99;                         // moving or just turned: not a tap
-      } else if (inKnock) {
-        peak = std::max(peak, hp);
-        if (hp < tapG * 0.5f) {
-          inKnock = false; knockEnd = now; stillSince = now;
-          knockLastG = peak; knockN++;
-          if (now - knockStart > 60) knocks = 99;     // too long for a tap
-          else if (knocks < 99) knocks++;
-          lastKnock = now;
-          Serial.printf("Knock %.2f g, %u ms%s\n", peak, (unsigned)(now - knockStart), knocks >= 99 ? " (ignored)" : "");
-        } else if (now - knockStart > 150) { inKnock = false; knockEnd = now; knocks = 99; lastKnock = now; }
+      if (first) {
+        gx = px = x; gy = py = y; gz = pz = z; first = false;
+        for (int i = 0; i < 6; i++) { hist[0][i] = x; hist[1][i] = y; hist[2][i] = z; }
       }
-      if (knocks && !inKnock && now - lastKnock > 400) {
-        if (knocks == 1) { gestureEv |= GE_TAP; tapN++; }
-        else if (knocks == 2) { gestureEv |= GE_DOUBLE; doubleN++; }
+      float jx = x - px, jy = y - py, jz = z - pz, j = sqrtf(jx * jx + jy * jy + jz * jz);
+      px = x; py = y; pz = z;
+      gx += 0.02f * (x - gx); gy += 0.02f * (y - gy); gz += 0.02f * (z - gz);   // slow gravity, ~0.2 s
+      if (now - histAt >= 100) { histAt = now; hi = (hi + 1) % 6; hist[0][hi] = gx; hist[1][hi] = gy; hist[2][hi] = gz; }
+      float mv = 0;                                   // how far g* moved in the last 0.5 s
+      for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
+      bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
+      // Knocks
+      if (j < tapG * 0.6f) { if (!quietSince) quietSince = now; } else quietSince = 0;
+      if (!armed && now - lastKnock >= 120 && quietSince && now - quietSince >= 60) armed = true;
+      if (armed && j > tapG) {
+        armed = false; lastKnock = now; peak = j; knockN++;
+        if (!knocks) moved = false;
+        if (knocks < 99) knocks++;
+      } else if (!armed && now - lastKnock < 60) peak = std::max(peak, j);
+      if (knocks) moved |= moving;
+      if (knocks && now - lastKnock > 450 && armed) {
+        knockLastG = peak;
+        Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
+        if (!moved && knocks == 1) { gestureEv |= GE_TAP; tapN++; }
+        else if (!moved && knocks == 2) { gestureEv |= GE_DOUBLE; doubleN++; }
         knocks = 0;
       }
       // Orientation (from the slow gravity, so knocks and shakes don't count)
