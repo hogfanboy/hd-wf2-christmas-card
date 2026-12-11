@@ -133,7 +133,6 @@ void markAppValid() {
 }
 
 // ---------- Panel screens ----------
-static void showHotspotScreen(const char *status);   // further down: it uses the QR helpers
 
 // Address screen: a white QR code of HTTP://<ip> on the left; at the right the product name, a phone whose camera
 // "beam" points at the code, and the address on one line.
