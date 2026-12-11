@@ -340,7 +340,8 @@ void gestureService() {
   }
   uint32_t now = millis();
   if (kTimerEnd) {                                   // kitchen timer running
-    if (face == FACE_TOP) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }   // double: cancel
+    if (n == 2) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }   // any double tap: cancel (Hog)
+    else if (face == FACE_TOP) {}                    // single on top: mute, above
     else if (face == FACE_RIGHT) { if (kTimerPaused) kTimerPaused += 60000UL; else kTimerEnd += 60000UL; sndAck(9); }
     else if (face == FACE_LEFT) {
       uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;

@@ -58,7 +58,7 @@ static void playClock(const ShowItem &item) {
 #if HAS_SENSORS
 // ---------- Kitchen timer (double tap on top, sensors.ino gestureService) ----------
 // Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
-// 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute, front = pause, double tap top = cancel.
+// 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute, front = pause, any double tap = cancel.
 static void playTimer() {
   ShowItem it; it.font = 12; it.type = 't';
   uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
@@ -91,7 +91,7 @@ static void playTimer() {
       // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
       uint32_t since = t0 - hintFrom;
       bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
-      labelC(kTimerPaused ? "PAUSED" : hint ? "DOUBLE TAP TOP: CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+      labelC(kTimerPaused ? "PAUSED" : hint ? "DOUBLE TAP TO CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
     }
     pushCanvas();
     frame++;
