@@ -88,7 +88,11 @@ async function decodeVideo(file, it = {}) {
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
     const len = Math.max(0.2, Math.min(it.vLen || 10, it.longOk ? dur : VIDEO_MAX_S, dur - start));
     it.longBlob = null;
-    if (it.hq && it.longOk && len > HQ_MAX_S) return await decodeVideoLong(v, file, it, start, len);   // long: streamed PJV4, played through once
+    if (it.hq && it.longOk && len > HQ_MAX_S) {    // long: streamed PJV4. First choice: decode the file itself (fast, page may be hidden); else play it through once
+      try { return await decodeVideoFF(v, file, it, start, len); }
+      catch (err) { console.warn('ffmpeg reading failed, playing it through instead', err); it.ffWhy = (err && err.message) || 'error'; }
+      return await decodeVideoLong(v, file, it, start, len);
+    }
     if (it.hq) {
       const t0 = performance.now();
       const frames = await decodeVideoHq(v, it, start, len, once);
@@ -167,8 +171,6 @@ async function recordClipAudio(ac, v, start, len, it) {
 // Best-quality video: every frame is drawn at 4x the screen size (512x256, fit/fill as chosen), then averaged down
 // 4x4 in LINEAR light (an sRGB average greys and darkens fine detail) and sharpened a touch (LED pixels read soft).
 // Returns 128x64 canvases, already fitted. Same math as tools/make-video.mjs.
-const toLin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-const fromLinTab = new Uint8Array(4096).map((_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
 // The frame the <video> shows now, as a 128x64 ImageData (drawn 4x, averaged in linear light, sharpened a touch).
 function hqGrabber(v, fit) {
   const IW = W * SS, IH = H * SS, k = (fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
@@ -244,6 +246,87 @@ async function longRate(v, start) {
   console.log(`Long video trial at ${LONG_RATE}x: ${got.toFixed(1)} of ${want.toFixed(1)} pictures a second -> reading at ${rate}x`);
   v.playbackRate = 1;
   return rate;
+}
+// Long video, first choice: ffmpeg compiled to WebAssembly (ffmpeg.wasm core, ~32 MB, fetched once from FF_BASE and
+// cached by the browser) decodes the file in a worker, several times faster than real time, and the page can be in
+// the background. Pictures come out at 256x128 in 20 s pieces (hq2x makes the 128x64 frames), sound exactly from the
+// file. The worker runs the PJV4 part of this file plus the H.264 encoder, so the result is the same file.
+const FF_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/', FF_SEG = 20;
+const FF_WORKER = `
+onmessage = async (e) => {
+  const { file, start, len, fit, x2, qp, sharp, enc, base, seg } = e.data;
+  try {
+    importScripts(base + 'ffmpeg-core.js');
+    const core = await createFFmpegCore({ mainScriptUrlOrBlob: base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: base + 'ffmpeg-core.wasm', workerURL: '' })) });
+    core.FS.mkdir('/in'); core.FS.mount(core.FS.filesystems.WORKERFS, { files: [file] }, '/in');
+    const inp = '/in/' + file.name, FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS));
+    postMessage({ stage: 'sound' });
+    let audio = null;
+    try {
+      core.exec('-v', 'error', '-ss', String(start), '-t', String(len), '-i', inp, '-vn', '-ac', '1', '-ar', String(PJV4_RATE), '-f', 's16le', '/a.raw');
+      const a = core.FS.readFile('/a.raw'); core.FS.unlink('/a.raw');
+      const pcm = new Int16Array(a.buffer, a.byteOffset, a.length >> 1);
+      let peak = 0; for (let i = 0; i < pcm.length; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
+      if (peak > 100) { const g = Math.min(4, 0.9 * 32767 / peak); audio = { n: Math.min(pcm.length, Math.round(n * PJV4_RATE / FPS)), at: (i) => Math.max(-32767, Math.min(32767, Math.round(pcm[i] * g))) }; }
+    } catch (err) {}
+    const wr = new Pjv4Writer(new WebAssembly.Instance(new WebAssembly.Module(enc)).exports, { x2, qp, pack: (parts) => new Blob(parts) });
+    const vf = 'fps=' + FPS + ',' + (fit === 'fill' ? 'scale=256:128:force_original_aspect_ratio=increase:flags=area,crop=256:128'
+      : 'scale=256:128:force_original_aspect_ratio=decrease:flags=area,pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
+    const FB = 256 * 128 * 4; let last = null, t0 = Date.now();
+    for (let f = 0; f < n;) {
+      const want = Math.min(n - f, seg * FPS);       // whole pieces of 20 s: each piece starts exactly on its frame
+      core.exec('-v', 'error', '-ss', String(start + f / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
+      let v = null; try { v = core.FS.readFile('/v.raw'); core.FS.unlink('/v.raw'); } catch (err) {}
+      const got = v ? Math.floor(v.length / FB) : 0;
+      if (!got && !last) throw new Error('ffmpeg could not read the pictures');
+      for (let k = 0; k < want; k++, f++) {
+        if (k < got) last = hq2x(v.subarray(k * FB, (k + 1) * FB), sharp);
+        wr.add(last);
+        if (f < 10 * FPS) postMessage({ preview: last.slice(0) });
+      }
+      postMessage({ done: f, of: n, ms: Date.now() - t0 });
+    }
+    postMessage({ stage: 'join' });
+    const parts = wr.finish(audio);
+    postMessage({ blob: new Blob(parts, { type: 'application/octet-stream' }), frames: wr.frames, sound: !!audio });
+  } catch (err) { postMessage({ error: (err && err.message) || String(err) }); }
+};`;
+function pjv4Source() {                               // the PJV4 part of this file, as text (from the page's own script)
+  for (const sc of document.scripts) {
+    const m = '// ==== PJV4 ', t = sc.textContent, a = t.indexOf(m + 'begin'), b = t.indexOf(m + 'end');   // (split so this line doesn't match itself)
+    if (a >= 0 && b > a) return t.slice(a, b);
+  }
+  return null;
+}
+async function decodeVideoFF(v, file, it, start, len) {
+  if (!window.Worker || !window.WebAssembly) throw new Error('no workers');
+  const lib = pjv4Source(); if (!lib) throw new Error('page code not found');
+  if (!(await loadH264()) || !pjh264Bytes) throw new Error('couldn’t load the video encoder');
+  if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
+  const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
+  const wk = new Worker(url), preview = [], t0 = performance.now();
+  const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+  try {
+    const res = await new Promise((ok, bad) => {
+      wk.onerror = (e) => bad(new Error(e.message || 'worker failed'));
+      wk.onmessage = (e) => {
+        const m = e.data;
+        if (m.error) bad(new Error(m.error));
+        else if (m.preview) { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(m.preview, W, H), 0, 0); preview.push({ canvas: c, delay: 1000 / PJV4_FPS }); }
+        else if (m.stage && it.metaEl) it.metaEl.textContent = m.stage === 'sound' ? 'Reading the sound… (the first time, the video reader is downloaded: about 32 MB)' : 'Putting the video together…';
+        else if (m.done && it.metaEl) {
+          const left = m.ms / m.done * (m.of - m.done) / 1000;
+          it.metaEl.textContent = `Reading the video… ${mmss(m.done / PJV4_FPS)} of ${mmss(m.of / PJV4_FPS)} (about ${Math.max(1, Math.round(left / 60))} min left; you can use other windows)`;
+        }
+        else if (m.blob) ok(m);
+      };
+      wk.postMessage({ file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG });
+    });
+    it.longBlob = res.blob; it.longFrames = res.frames; it.longSecs = res.frames / PJV4_FPS; it.longMissed = 0; it.longDups = 0;
+    it.audio = res.sound ? true : null; it.audioWhy = res.sound ? '' : 'no sound track';
+    console.log(`Long video (ffmpeg): ${res.frames} frames, ${(res.blob.size / 1048576).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+    return preview;
+  } finally { wk.terminate(); URL.revokeObjectURL(url); }
 }
 // Long video (Waveshare with a card that streams PJV4, over HQ_MAX_S): the clip plays through ONCE, muted to the
 // speakers, and each picture is taken as it is shown (requestVideoFrameCallback), shrunk and H.264-encoded on the
@@ -628,14 +711,15 @@ const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
 // where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
 // otherwise it comes from the website.
-let pjh264 = null;
+let pjh264 = null, pjh264Bytes = null;
 async function loadH264() {
   if (pjh264) return pjh264;
   for (const u of [location.protocol === 'file:' ? null : '/pjh264.wasm', typeof SITE === 'string' ? SITE + 'app/pjh264.wasm' : null]) {
     if (!u) continue;
     try {
       const r = await fetch(u); if (!r.ok) continue;
-      return pjh264 = (await WebAssembly.instantiate(await r.arrayBuffer())).instance.exports;
+      const bytes = await r.arrayBuffer(); pjh264Bytes = bytes.slice(0);
+      return pjh264 = (await WebAssembly.instantiate(bytes)).instance.exports;
     } catch (e) { console.warn('H.264 encoder', u, e); }
   }
   return null;
@@ -672,6 +756,8 @@ async function encodeH264(frames, audio, it = {}) {
 // "PJV4" = long H.264 video, read by the board a bit at a time (player.ino playPjv4 has the byte layout): a 32-byte
 // header, a 128x64 RGB565 still (the page shows it when it reads the video back), then chunks of 48 frames (2 s,
 // each starts with a key frame) with their own sound next to them, IMA ADPCM (4 bits a sample: a quarter of PCM).
+const toLin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+const fromLinTab = new Uint8Array(4096).map((_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
 const PJV4_CHUNK = 48, PJV4_FPS = 24, PJV4_RATE = 24000, PJV4_HDR = 32 + 128 * 64 * 2;
 const IMA_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
   118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166,
@@ -761,6 +847,24 @@ class Pjv4Writer {
     }
     return parts;
   }
+}
+function hq2x(src, sharp) {                        // 256x128 RGBA -> 128x64 RGBA: 2x2 average in linear light, then a light unsharp mask
+  const lin = new Float32Array(128 * 64 * 3), out = new Uint8ClampedArray(128 * 64 * 4);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
+    const o = (y * 2 * 256 + x * 2) * 4, j = (y * 128 + x) * 3;
+    for (let c = 0; c < 3; c++) lin[j + c] = (toLin[src[o + c]] + toLin[src[o + 4 + c]] + toLin[src[o + 1024 + c]] + toLin[src[o + 1028 + c]]) / 4;
+  }
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) for (let c = 0; c < 3; c++) {
+    let sm = 0, w = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= 64 || xx < 0 || xx >= 128) continue;
+      const wt = (dx ? 1 : 2) * (dy ? 1 : 2); sm += lin[(yy * 128 + xx) * 3 + c] * wt; w += wt;
+    }
+    const v = lin[(y * 128 + x) * 3 + c], v2 = v + sharp * (v - sm / w);
+    out[(y * 128 + x) * 4 + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))];
+  }
+  for (let q = 3; q < out.length; q += 4) out[q] = 255;
+  return out;
 }
 function pjv4Info(buf) {                              // header + still of a PJV4 (only its first PJV4_HDR bytes needed)
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
