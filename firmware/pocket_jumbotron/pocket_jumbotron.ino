@@ -99,7 +99,7 @@ bool sdOk = false;
 const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
-uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB (the page counts in 32 bits)
+uint32_t sdTotal = 0;                                  // card size in bytes, capped at 2 GB for the page's 32-bit space math (/api/info sdMB = real size)
 extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
