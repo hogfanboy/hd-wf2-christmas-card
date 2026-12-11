@@ -12,7 +12,7 @@ async function build(it) {
     raw = it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
     it.h264 = false; it.h264Why = '';
-    let r = it.format === 'h264' ? await encodeH264(frames, it.audio, it) : null;   // H.264 (about 3x smaller); null = this browser can't, send raw
+    let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await encodeH264(frames, it.audio, it) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't, send raw
     if (r) it.h264 = true;
     else r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
@@ -218,7 +218,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
-  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? 'raw' : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
+  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
 
 // Message / clock / countdown items with their own little editor.
