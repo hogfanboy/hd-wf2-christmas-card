@@ -53,13 +53,13 @@ static int countPictures() {
 #endif
 // Storage helpers: videos live on the SD card when there is one.
 #ifdef BOARD_WAVESHARE
-uint32_t sdUsedByUs() { uint32_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
-uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
-uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
+uint64_t sdUsedByUs() { uint64_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
+uint64_t spaceTotal() { return (uint64_t)LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
+uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 #else
-uint32_t spaceTotal() { return LittleFS.totalBytes(); }
-uint32_t spaceUsed() { return LittleFS.usedBytes(); }
+uint64_t spaceTotal() { return LittleFS.totalBytes(); }
+uint64_t spaceUsed() { return LittleFS.usedBytes(); }
 bool pictureExists(const String &p) { return LittleFS.exists(p); }
 #endif
 static void handleInfo() {
@@ -68,11 +68,11 @@ static void handleInfo() {
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
-  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%u,\"used\":%u,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
+  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
-           FW_VERSION, hostName.c_str(), (unsigned)spaceTotal(), (unsigned)spaceUsed(), countPictures(),
+           FW_VERSION, hostName.c_str(), (unsigned long long)spaceTotal(), (unsigned long long)spaceUsed(), countPictures(),
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
            (unsigned)rtcQuietN, (unsigned)rtcCrashN, jsonEsc(tzString).c_str(), nightFrom, nightTo, nightLevel, (unsigned)hwMin,
@@ -190,7 +190,7 @@ static void handleUploadData() {
     upPath = "/gifs/" + name;
     upOnSd = false;
 #ifdef BOARD_WAVESHARE
-    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
+    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }   // videos go to the SD card
 #endif
 #ifdef BOARD_WAVESHARE
     upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
@@ -289,7 +289,7 @@ static void handlePutData() {
     }
     else {
       upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
-      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
+      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }
       upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
       if (!upFile) { upError = "can't create file"; return; }
     }
