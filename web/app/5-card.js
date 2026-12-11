@@ -30,6 +30,8 @@ function setConn(ok, name) {
 async function loadInfo() {
   try {
     card = await api('/api/info');
+    // What the card can play (raw video, 2x H.264, sound, shake = snow globe). Firmware before 1.1.8 names only its board.
+    for (const k of ['raw', 'x2', 'sound', 'shake']) card[k] ??= card.board === 'waveshare';
     $('diag').textContent = cardReport(card);
     setConn(true, card.name || 'your screen');
     const n = card.items ?? card.files;

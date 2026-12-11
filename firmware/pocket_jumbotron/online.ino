@@ -276,8 +276,8 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
 }
 // Reads info.json; installs a newer app if there is one. Returns the website's version ("" if unreachable).
 String updateCheck(bool install) {
-#ifdef BOARD_WAVESHARE
-  return "";                                     // the website only has the WF2 app: never fetch it on this board
+#if !HAS_WEB_UPDATES
+  return "";                                     // the website only has WF2 builds: never fetch one on this board
 #endif
   String body;
   if (!siteGet("firmware/info.json", body, 2000)) return "";

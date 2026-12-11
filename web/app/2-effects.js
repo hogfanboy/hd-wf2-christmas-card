@@ -8,7 +8,7 @@ const FX = { none: 'None', snow: 'Snow', sparkle: 'Sparkle', hearts: 'Hearts', c
   auto: 'Match the weather' };
 // "Match the weather" (snow or rain when it does) on a weather item or a clock (the clock uses the weather the screen
 // fetched last, or the weather where the screen is). On a countdown it means "match the holiday" (turkey for Thanksgiving...).
-const fxOptions = (kind) => Object.entries(FX).filter(([k]) => (k !== 'snowglobe' || (kind === undefined && card.board === 'waveshare')) && (k !== 'auto' || kind === 'weather' || kind === 'clock' || kind === 'countdown'))
+const fxOptions = (kind) => Object.entries(FX).filter(([k]) => (k !== 'snowglobe' || (kind === undefined && card.shake)) && (k !== 'auto' || kind === 'weather' || kind === 'clock' || kind === 'countdown'))
   .map(([k, v]) => `<option value="${k}">${k === 'auto' && kind === 'countdown' ? 'Match the holiday' : v}</option>`).join('');
 const rand = (n) => Math.floor(Math.random() * n);
 const sin8 = (a) => 128 + Math.trunc(127 * Math.sin((a & 255) * 6.2832 / 256));

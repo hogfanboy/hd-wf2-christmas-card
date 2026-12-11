@@ -1,6 +1,6 @@
-// Pocket Jumbotron firmware. Board: Huidu HD-WF2 (ESP32-S3, 8 MB flash, no PSRAM), one 128x64 1/32-scan
-// HUB75E panel. Arduino joins the .ino files into one program: this file first, then the others in name order,
-// so shared types, globals and includes live here. One file per job:
+// Pocket Jumbotron firmware. Boards (board.h): Huidu HD-WF2 (ESP32-S3, 8 MB flash, no PSRAM) and Waveshare
+// ESP32-S3-RGB-Matrix; one 128x64 1/32-scan HUB75E panel. Arduino joins the .ino files into one program: this file
+// first, then the others in name order, so shared types, globals and includes live here. One file per job:
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
@@ -10,7 +10,8 @@
 //   player.ino    GIF and full-color .pjm players, canvas push
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
-//   sensors.ino   Waveshare only: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
+//   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
+//   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
@@ -40,30 +41,16 @@
 #include "fx_sprites.h"
 #include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
-// ---- Hardware ----
-// Default board = Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md). Build with -DBOARD_WAVESHARE for the
-// Waveshare ESP32-S3-RGB-Matrix (pins from Waveshare's examples, NOT yet meter-verified; see PROGRESS.md).
-#ifdef BOARD_WAVESHARE
-static const HUB75_I2S_CFG::i2s_pins PINS = {
-  /*R1*/ 4, /*G1*/ 5, /*B1*/ 6, /*R2*/ 7, /*G2*/ 15, /*B2*/ 16,
-  /*A*/ 18, /*B*/ 8, /*C*/ 3, /*D*/ 42, /*E*/ 9, /*LAT*/ 40, /*OE*/ 2, /*CLK*/ 41};
-static const uint8_t BUTTON_PIN = 0;           // BOOT button, active LOW
-#else
-static const HUB75_I2S_CFG::i2s_pins PINS = {
-  /*R1*/ 2, /*G1*/ 6, /*B1*/ 10, /*R2*/ 3, /*G2*/ 7, /*B2*/ 11,
-  /*A*/ 39, /*B*/ 38, /*C*/ 37, /*D*/ 36, /*E*/ 21, /*LAT*/ 33, /*OE*/ 35, /*CLK*/ 34};
-static const uint8_t BUTTON_PIN = 17;          // S1 on the WF2 board, active LOW (found by pin scan)
-#endif
+// ---- Hardware (board.h: pins and features per board) ----
+#include "board.h"
+static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
+static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.7";
+static const char *FW_VERSION = "1.1.8";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
-#ifdef BOARD_WAVESHARE
-static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
-#else
-static const bool USE_DOUBLE_BUFFER = false;
-#endif
+static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
@@ -87,38 +74,48 @@ uint32_t addrUntil = 0;                        // showing the web address on the
 size_t playIdx = 0;
 MatrixPanel_I2S_DMA *panel = nullptr;
 bool doubleBuffered = false;
-#ifdef BOARD_WAVESHARE
-// microSD = extra room for videos (1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's DMA
-// starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
+// microSD = extra room for videos (HAS_SD; 1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's
+// DMA starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
 // stored in /gifs on the card when one is mounted, everything else stays in flash. Insert the card before power-on.
+// Boards without a slot get constants instead, so the storage code needs no board checks (the compiler drops it).
+#if HAS_SD
 #include <SD_MMC.h>
-#include <esp_partition.h>                      // vstore.ino: raw "video" partition
-#include <tinyh264.h>                           // player.ino: H.264 test videos (here so Arduino's generated prototypes see its types)
+#include "driver/sdmmc_host.h"
+#include "sdmmc_cmd.h"
 static const int SD_CLK = 1, SD_CMD = 44, SD_D0 = 17;
 bool sdOk = false;
 const char *sdWhy = "none";                            // /api/info "sd": ok / none / unreadable
-#include "driver/sdmmc_host.h"
-#include "sdmmc_cmd.h"
 uint64_t sdTotal = 0;                                  // card size in bytes
-extern bool soundOk;                                   // sensors.ino: ES8311 codec ready
+#define SD_FS SD_MMC
+#else
+static const bool sdOk = false;
+static const uint64_t sdTotal = 0;
+#define SD_FS LittleFS                                 // never used: sdOk is always false
+#endif
+#if HAS_VSTORE
+#include <esp_partition.h>                      // vstore.ino: raw "video" partition
+#endif
+#if HAS_PSRAM
+#include <tinyh264.h>                           // player.ino: H.264 from IRAM (here so Arduino's generated prototypes see its types)
+#else
+#include <tinyh264_wf2.h>                       // player.ino: H.264 (PJV3 1x); the decoder runs from flash
+#endif
+// sensors.ino (HAS_SENSORS; other boards get do-nothing stand-ins there): sound and shake detection.
+extern bool soundOk, imuOk;
+extern volatile float imuAgit;                         // read by the snow globe (effects.ino)
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
+void soundTinkle();
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
 void soundStreamWrite(const int16_t *d, uint32_t n);
 void soundStreamPlay();
 uint32_t soundStreamClose();                           // returns how many times the ring ran dry
+#if HAS_PSRAM
 // Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
 // time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
 struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs, noPic; };
 extern VidStats vidStats;
-String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
-#else
-#include <tinyh264_wf2.h>                       // player.ino: H.264 videos (PJV3 1x); the decoder runs from flash on the WF2
-#endif
-#ifdef H264_BENCH
-bool h264BenchService();                               // wf2h264.ino: H.264 speed test (test builds only)
-void h264BenchRoutes();
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
@@ -174,11 +171,6 @@ const char *const FX_NAMES[] = {"none", "snow", "sparkle", "hearts", "confetti",
                                // auto: weather items snow or rain to match; countdowns the holiday's own effect (baby: the stork)
 enum { FX_NONE, FX_SNOW, FX_SPARKLE, FX_HEARTS, FX_CONFETTI, FX_FIREWORKS, FX_STARS, FX_FIRE, FX_MATRIX,
        FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_SNOWGLOBE, FX_COUNT };
-#ifdef BOARD_WAVESHARE                         // sensors.ino, read by the snow globe (effects.ino)
-extern volatile float imuAgit;
-extern bool imuOk;
-void soundTinkle();
-#endif
 // ---------- Settings: time zone + night mode (NVS, see net.ino settingsLoad) ----------
 String tzString = "UTC0";
 String geoTz;                                  // the time zone that goes with the card's location (online.ino)
@@ -268,7 +260,7 @@ void setup() {
   Serial.println("\nPocket Jumbotron - GIF player");
   for (int i = 0; i < 256; i++) gammaLutR[i] = gammaLutG[i] = gammaLutB[i] = gammaLut[i] = (uint8_t)(powf(i / 255.0f, GAMMA) * 255.0f + 0.5f);
 
-#ifdef BOARD_WAVESHARE
+#if HAS_SD
   // Try normal speed, then the slow 400 kHz probing speed (some cards and long traces only answer slowly).
   // sdWhy goes to /api/info: "ok", "none" (no answer: no card, not seated) or "unreadable" (answers but no FAT32/FAT
   // file system, e.g. a new big card that came as exFAT: format it as FAT32 on a PC).
@@ -308,18 +300,14 @@ void setup() {
   Serial.printf("Panel ok, %d-bit color, double buffer: %s, free heap %u\n", PIXEL_COLOR_DEPTH_BITS,
                 doubleBuffered ? "yes" : "no", (unsigned)ESP.getFreeHeap());
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-#ifdef BOARD_WAVESHARE
   sensorsBegin();                  // sound + motion sensor (sensors.ino); never blocks the show if they are missing
-#endif
 
   if (!LittleFS.begin(true)) {   // formats an empty/blank storage area on first boot
     Serial.println("LittleFS mount failed");
     showMessage("NO STORAGE", "flash media");
     for (;;) delay(1000);
   }
-#ifdef BOARD_WAVESHARE
-  vsBegin();
-#endif
+  vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
   playerAlloc();
   loadPlaylist();
@@ -374,9 +362,6 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
-#ifdef H264_BENCH
-  if (h264BenchService()) return;                    // H.264 speed test (wf2h264.ino), between items
-#endif
   if (holdPlayback || playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)

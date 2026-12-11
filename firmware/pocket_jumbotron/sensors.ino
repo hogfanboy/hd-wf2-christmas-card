@@ -1,10 +1,10 @@
-// Waveshare only: sound (ES8311 codec over I2S, amp enable GPIO 11) and motion (QMI8658 IMU), both on I2C 47/48.
+// HAS_SENSORS boards (Waveshare): sound (ES8311 codec over I2S, amp enable GPIO 11) and motion (QMI8658 IMU), both on I2C 47/48.
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
-// builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (unused), RTC PCF85063 (unused). Nothing here runs on the HD-WF2.
+// builds), codec ES8311 @0x18, mic ADC ES7210 @0x40 (unused), RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
 // (chime on every shake, not saved). A shake is also a firmware event: sensorShakeCount / sensorShakeMs, for a
 // later snow-globe screen to read. Not hooked into the show yet.
-#ifdef BOARD_WAVESHARE
+#if HAS_SENSORS
 #include <Wire.h>
 #include <ESP_I2S.h>
 
@@ -221,4 +221,18 @@ void sensorsJson(char *b, size_t n) {
            sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false");
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
+#else
+// No speaker or motion sensor: nothing to start, every sound is silent, the snow globe never shakes.
+bool imuOk = false, soundOk = false;
+volatile float imuAgit = 0;
+void sensorsBegin() {}
+void soundPlayPcm(const int16_t *, uint32_t) {}
+void soundStopPcm() {}
+void soundChime() {}
+void soundTinkle() {}
+bool soundStreamOpen(uint32_t) { return false; }
+uint32_t soundStreamRoom() { return 0; }
+void soundStreamWrite(const int16_t *, uint32_t) {}
+void soundStreamPlay() {}
+uint32_t soundStreamClose() { return 0; }
 #endif

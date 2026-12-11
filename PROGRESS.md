@@ -10,25 +10,8 @@
   keep their bytes (no re-encode) and are cached in the browser (IndexedDB `pj-pictures`, content names only), so
   reopening the page reads nothing over WiFi. Verified on fake-card (`OLD=1` = older card). On card 1 (app 1.73 MB, 94%); phone Send test pending.
 - **First show order (2026-12-07, PR pending, not flashed):** clock, holiday countdown, install-pack pictures, then weather (alerts, rain on the way, 12 hours, 10 days). Weather "here" falls back to Naperville, IL when the IP lookup fails (weather.ino playWeather); cards with a saved city are untouched.
-- **1.1.3 first show:** clock, weather, countdown to the next holiday (Match the holiday, Jumbo huge, all year), starter pictures; new page countdowns default to next holiday + Match the holiday. Only the installer image changes: saved shows are untouched. Not flashed to a card yet.
-- **beta20 (better effect art + card report), on card 1:** sleigh scene, turkey, bunny + eggs, bats + pumpkins +
-  moon, shamrocks, balloons, fish, hearts use shaded sprites from `tools/make-fxsprites.mjs` (1 byte/pixel + palette
-  per sprite: 21 KB flash, no RAM; web/fxsprites.js for the page). App 1.64 of 1.75 MB (195 KB free). Art not
-  judged by eye yet. Card report: app → "Something wrong? Card report" (Copy / Share); /api/info adds id, rssi,
-  chip, app, appMax, boots, lifeCrashes, lastCrash (lifetime, NVS "pjlife"). Verified on card 1.
-- **beta19 (holidays):** countdown date can be MM-DD, a US holiday key or `next` (screens.ino HOLIDAYS = page
-  3-weather.js list); effect `auto` on a countdown = the holiday's effect; turkey, bunny, bats, shamrocks, flag.
-- **beta18 (memory safety):** quiet restart every night at 4 am (after 20 h up; every 3 days with no clock) and at
-  once if the biggest free block drops under 12 KB (normal ~32 KB). Quiet = no intro, no address screen, clock kept
-  through RTC memory so night mode stays dark. `/api/info` adds up, minHeap, block, boot (power/restart/crash/
-  nightly/lowmem), bootWhy, quietRestarts, crashes (since power-on). `POST /api/restart?quiet=1` tests it (verified
-  on card 1: boot nightly, count 1). Soak: `tools/soak-log.ps1` (CSV in `soak/`, git-ignored; `-Summary`). Card 1 ran 8.9 h clean (block 31.7 KB,
-  0 crashes), then the soak moved to card 2 (family room, 20 items, flash full) on 2026-11-22 10:45, 32 h, tab
-  "soak card 2". Loaded card: block 27.6 KB between items, ~17 KB while a .pjm plays; player freed 59 KB.
-- Card 1 (FM6124C): 192.168.50.16 / eed0 (USB COM10). Card 2 (RUL6024): 192.168.50.199 / 5df8. Rest: PROJECT-NOTES.md.
-
-- **1.1.2:** same picture on 75EX1 and 75EX2 (Kim, card ad04, blue top half: try 75EX2). Test versions by code
-  (About this screen > Install a software update file > Test code = `docs/test/<code>.bin`; "Go back" button).
+- **Board clean-up (2026-12-11, branch claude/project-thread-crwoa6, NOT flashed):** `board.h` = pins + features per board (HAS_PSRAM, HAS_SD, HAS_SENSORS, HAS_VSTORE, HAS_FAST_UPLOAD, HAS_WEB_UPDATES, HAS_75EX2, HAS_RGB_LED); code checks features, not `BOARD_WAVESHARE` (boards without SD/sensors/video store get constants or do-nothing stand-ins). One `playPjv` entry for both boards (shared file/SD/store reading, `h264Frame`, `yuvToRgb`); board parts: PSRAM = raw, PJV3 core-0 ring incl. 2x, PJV4; no PSRAM = PJV3 1x frame by frame. `/api/info` adds board, x2, raw, sound, shake, pjv4; the app uses those (older firmware: board name). Removed: H.264 bench (`/api/h264bench`, wf2h264.ino, h264-crc), STAB filter, pjv-filter/video-flicker/h264-ab. Next: test flash both boards (GIF, PJV3 1x on WF2; raw, PJV3 2x, PJV4 + sound on Waveshare).
+- **Older releases (1.1.0-1.1.3, betas 18-20: holidays, memory-safe nightly restart, card report, both panel headers):** see PROJECT-NOTES.md. Card 1 (FM6124C): 192.168.50.16 / eed0 (USB COM10). Card 2 (RUL6024): 192.168.50.199 / 5df8.
 
 ## Waveshare track (2026-12-10)
 - **Merged to main 2026-12-10:** board support (PR 10), raw video (11), sound + IMU (12), video sound (14), fast uploads + video partition (17), snow globe (15). All behind `BOARD_WAVESHARE`; the board never takes website updates. NOT merged: voice commands (PR 13, untested, switches the shared I2S to 16 kHz). SD video storage: see below.
@@ -59,29 +42,6 @@
 - No sports scores (2026-11-22): people who care have the game on TV.
 - Test uploads with curl: `-H "Content-Type: text/plain"` for /api/show, then POST /api/play.
 
-## Next (the user can answer with one of these commands)
-00000. **1.1.1 released 11-28 (1.1.5: stork flies the whole countdown)**: baby due date countdown (Holiday > 👶 Baby due date; date `baby:YYYY-MM-DD`, once;
-   effect `baby`: stork, footprints, rattles; due day stork behind "TODAY!", then "SOON! ANY DAY NOW" 21 days), names up
-   to 40 letters (label slides), new items scroll into view, clock "match the weather". OK'd on card 1. tools/baby-probe.ps1.
-0000. **1.1.0 released 11-24 (main = radar branch)**: radar ranges, birthdays & dates, night Off/10/25%, new cards 50%,
-   Color tune (defaults = card 2's tuning; details PROJECT-NOTES). Installer step 3 now says "No compatible devices
-   found" is normal. 11-24: tester 2 saw "Installing, Done" loop = step 6's example drawing (it repeats); drawing no
-   longer shows "Done", drawings captioned "Example drawing"; Connect/Cancel order = Windows; a failed install shows a
-   red box + "Copy the technical details"; window drawings use the real title and say "Not a button" (she may have
-   clicked the drawn Connect). Starter pictures now keep the pack builder's Fill/Fit (build-install.mjs passed
-   none) and GIF/Full color (make-gifs --format=full writes .pjm). New clock + weather (app and first show): theme
-   color, Jumbo huge, Match the weather (clock: last weather fetched, else where the screen is: weather.ino
-   wxMatchFx; firmware change, not on a card yet). Weather adds alerts + 24 h + 10 days. Item cards (app and pack
-   builder): labeled settings, then a bottom bar (Plays/When; Move + Done or Delete).
-   Next: tester 2 sends that copy; judge the new card layout on the phone; parked: share pictures.
-000. **Soak passed (card 2, 32.3 h, 11-23)**: 0 crashes, flat memory. Card 2's auto-update stays OFF on the beta.
-00. **Judge beta17 by eye** - message scrolling and the moons (sun & moon screen).
-00a. **"Weather screens look good" / "change X"** - card 1: now, 24 hours sliding, 10 days sliding, details, air,
-   sun & moon. Speed, hold times, column width and temperature colors are easy to change.
-00. **"QR works close and far" / "change X"** - press S1 on either card; try the phone at 1.5 ft, 4 ft and 7 ft.
-0. **"New effects look good" / "change X"** - run `tools/effects-probe.ps1` on card 1 (beta20): sleigh scene, turkey,
-   bunny, bats, shamrocks, flag, 3 holiday countdowns, text over the flag, balloons, fish, hearts, text over the
-   small sleigh. (Procedural effects like snow, fire, fireworks are already full color, not redone.)
-1. **"Fonts/icons look good" / "change X"** - weather + forecast and a Jumbo text item ("use the straight rays").
-2. **"Re-add the Christmas pack"** - on the phone page, ★ Get the latest pictures, add Christmas 2026, Send; they
-   should now come in as GIF and look like the originals. Try Shuffle at the same time.
+## Next
+1. Test flash the clean-up build on card 1/2 and the Waveshare, then PR + release.
+2. Open asks: judge new effects (`tools/effects-probe.ps1`), fonts/icons, QR distance; tester 2 install report.
