@@ -100,7 +100,15 @@
   .cutter { margin-top:14px; border-color:var(--cyan); }
   .cutter video { width:100%; max-height:50vh; background:#000; border-radius:10px; display:block; margin-top:8px; }
   .cutter .big { font-size:16px; padding:12px 16px; }
-  .steps { margin:6px 0 0; padding-left:22px; font-size:14px; color:var(--muted); } .steps b { color:var(--text); }
+  /* Timeline under the video: pictures from the video, the clip as a gold box with a big grip at each end */
+  .strip { position:relative; height:64px; margin:12px 26px 0; border-radius:4px; background:#000; touch-action:none; user-select:none; cursor:pointer; }
+  .strip canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:4px; }
+  .strip .shade { position:absolute; top:0; bottom:0; background:rgba(0,0,0,.6); pointer-events:none; }
+  .strip .selbox { position:absolute; top:0; bottom:0; border:3px solid var(--gold); border-left:0; border-right:0; cursor:grab; box-sizing:border-box; }
+  .strip .grip { position:absolute; top:0; bottom:0; width:26px; background:var(--gold); cursor:ew-resize; display:flex; align-items:center; justify-content:center; color:#222; font:700 15px system-ui; }
+  .strip .grip.s { left:-26px; border-radius:8px 0 0 8px; } .strip .grip.e { right:-26px; border-radius:0 8px 8px 0; }
+  .strip .now { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff; box-shadow:0 0 3px #000; pointer-events:none; }
+  .rlab { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin:3px 26px 0; gap:8px; }
   .fine { display:grid; gap:6px; margin-top:10px; justify-items:center; }
   .fine .lrow { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:center; }
   .fine .lbl { min-width:40px; font-size:13px; color:var(--muted); }
@@ -199,15 +207,15 @@
         <input type="file" id="refile" accept="video/*,.mp4,.mov,.m4v,.webm" hidden>
         <div class="box cutter" id="cutter" hidden>
           <div class="top"><h2 style="margin:0">✂️ Clips from <span id="cutName"></span></h2><span class="muted" id="cutLen"></span></div>
-          <ol class="steps">
-            <li>Play or drag the video to where your clip should begin, then click <b>Start here</b>.</li>
-            <li>Go to where it should end (up to 20 seconds later), then click <b>End here</b>.</li>
-            <li>Click <b>Watch</b> to check it. Nudge either end by 0.1 s if it's a little off.</li>
-            <li>Click <b>Add this clip</b>. Repeat for more clips, then <b>Make the clips</b> at the bottom.</li></ol>
+          <div class="muted">Find a moment with the video's own bar. The gold box on the strip under it is your clip: drag its
+            ends (or the whole box), nudge by 0.1 s if needed, <b>Watch</b>, then <b>Add this clip</b>. Up to 20 seconds each.</div>
           <video id="cutVid" controls playsinline preload="metadata"></video>
+          <div class="strip" id="strip"><canvas id="film"></canvas><div class="shade" id="shL"></div><div class="shade" id="shR"></div>
+            <div class="selbox" id="selBox"><span class="grip s" data-g="s">‹</span><span class="grip e" data-g="e">›</span></div><b class="now" id="stripNow"></b></div>
+          <div class="rlab"><span id="rngFrom"></span><span id="rngHint"></span><span id="rngTo"></span></div>
           <div class="fine">
-            <div class="lrow"><span class="lbl">Start</span><button class="secondary" data-f="s-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="sAt"></span><button class="secondary" data-f="s+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="primary" data-f="snow" title="The clip begins where the video is now">Start here</button></div>
-            <div class="lrow"><span class="lbl">End</span><button class="secondary" data-f="e-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="eAt"></span><button class="secondary" data-f="e+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="primary" data-f="enow" title="The clip ends where the video is now">End here</button></div>
+            <div class="lrow"><span class="lbl">Start</span><button class="secondary" data-f="s-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="sAt"></span><button class="secondary" data-f="s+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="secondary" data-f="snow" title="The clip begins where the video is now">Set to now</button></div>
+            <div class="lrow"><span class="lbl">End</span><button class="secondary" data-f="e-0.1" title="A tenth of a second earlier">◀ 0.1 s</button><span class="at" id="eAt"></span><button class="secondary" data-f="e+0.1" title="A tenth of a second later">0.1 s ▶</button><button class="secondary" data-f="enow" title="The clip ends where the video is now">Set to now</button></div>
           </div>
           <div class="row" style="margin-top:10px;justify-content:center"><button class="secondary" id="cutWatch">▶ Watch <span id="selLen"></span></button><button class="primary big" id="cutAdd">＋ Add this clip</button></div>
           <div class="clips" id="cutList"></div>
@@ -748,9 +756,11 @@ onmessage = async (e) => {
   } catch (err) { postMessage({ i: m.i, error: (err && err.message) || String(err) }); }
 };`;
 let cut = null;                                   // cut: { file, url, clips: [{ start, len, thumb, done, err, replaces }] }
-// Start here / End here mark the clip where the video is (found with the video's own bar), 0.1 s steps fine-tune.
+// The strip under the video shows the whole video when it is short, else a 2-minute part around the clip, with
+// pictures from that part. Using the video's own bar to go elsewhere moves the new clip (and the strip) there.
 // sel = the clip being shaped: a new one (not in the list yet), or selClip, a clip in the list being changed.
-let sel = null, selClip = null;
+let sel = null, selClip = null, win0 = 0, filmKey = '';
+const WIN = 120;
 const cutVid = $('cutVid');
 const clock = (t) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = (t % 60).toFixed(1).padStart(4, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
@@ -765,7 +775,7 @@ function openCutter(file, edit) {             // edit: { name, start, len } = ch
   $('cutName').textContent = file.name; $('cutLen').textContent = ''; cutSay('');
   $('cutter').hidden = false;
   cutVid.onerror = () => cutSay('This browser can’t play this video. Try it on a computer in Chrome, or save it as an MP4 first.', 'err');
-  sel = null; selClip = null;
+  sel = null; selClip = null; win0 = 0; filmKey = '';
   cutVid.onloadedmetadata = () => {
     $('cutLen').textContent = 'The video is ' + clock(cutVid.duration).replace(/\.\d$/, '') + ' long';
     sel = { start: 0, end: Math.min(10, cutVid.duration) }; renderRange();
@@ -786,7 +796,7 @@ function closeCutter(quiet) {                    // false = still open (busy, or
   if (!cut) { $('cutter').hidden = true; return true; }
   if (cut.busy) return false;
   if (!quiet && cut.clips.some(c => !c.done) && !confirm('Close without making the clips you picked?')) return false;
-  cutVid.pause(); cutVid.removeAttribute('src'); cutVid.load(); URL.revokeObjectURL(cut.url);
+  cutVid.pause(); cutVid.removeAttribute('src'); cutVid.load(); if (cut.film) { cut.film.removeAttribute('src'); cut.film.load(); } URL.revokeObjectURL(cut.url);
   cut = null; $('cutter').hidden = true; $('cutList').innerHTML = '';
   return true;
 }
@@ -854,16 +864,79 @@ async function cutClips(file, clips, onClip) {
     });
   } finally { wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
 }
-// ---- Start / End marks ----
+// ---- The strip ----
 const r1 = (t) => Math.round(t * 10) / 10;
+const winLen = () => Math.min(cutVid.duration || 0, WIN);
+function winAround(t) { const d = cutVid.duration || 0, W = winLen(); win0 = Math.max(0, Math.min(d - W, t - W / 4)); }
+const pctOf = (v) => Math.max(0, Math.min(100, (v - win0) / (winLen() || 1) * 100));
+function renderStrip() {
+  if (!sel || !cutVid.duration) return;
+  const W = winLen();
+  if (sel.start < win0 || sel.end > win0 + W) winAround(sel.start);
+  const a = pctOf(sel.start), b = pctOf(sel.end);
+  Object.assign($('selBox').style, { left: a + '%', width: (b - a) + '%' });
+  $('shL').style.left = '0'; $('shL').style.width = a + '%'; $('shR').style.left = b + '%'; $('shR').style.right = '0';
+  $('stripNow').style.left = pctOf(cutVid.currentTime || 0) + '%';
+  $('rngFrom').textContent = clock(win0).replace(/\.\d$/, ''); $('rngTo').textContent = clock(win0 + W).replace(/\.\d$/, '');
+  $('rngHint').textContent = cutVid.duration > WIN ? 'a 2-minute part: the video bar goes elsewhere' : '';
+  drawFilm();
+}
+// Pictures along the strip, taken from a second (hidden) copy of the video so the one you watch doesn't jump.
+async function drawFilm() {
+  const key = cut && cut.url + '@' + win0.toFixed(1);
+  if (!cut || key === filmKey) return;
+  filmKey = key;
+  const cv = $('film'), w = cv.clientWidth || 600, h = 64, n = Math.max(4, Math.round(w / 100));
+  cv.width = w; cv.height = h;
+  const x = cv.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+  if (!cut.film) { cut.film = document.createElement('video'); cut.film.muted = true; cut.film.preload = 'auto'; cut.film.src = cut.url; }
+  const v = cut.film, W = winLen();
+  for (let i = 0; i < n; i++) {
+    if (filmKey !== key) return;                   // the strip moved: start again
+    await new Promise((ok) => { const done = () => { v.removeEventListener('seeked', done); ok(); }; v.addEventListener('seeked', done); v.currentTime = win0 + (i + 0.5) * W / n; setTimeout(done, 3000); });
+    if (filmKey !== key) return;
+    const cw = w / n, k = Math.max(cw / (v.videoWidth || 1), h / (v.videoHeight || 1));
+    x.save(); x.beginPath(); x.rect(i * cw, 0, cw - 1, h); x.clip();
+    try { x.drawImage(v, i * cw + (cw - v.videoWidth * k) / 2, (h - v.videoHeight * k) / 2, v.videoWidth * k, v.videoHeight * k); } catch {}
+    x.restore();
+  }
+}
+{
+  const strip = $('strip'); let drag = null;
+  const timeAt = (e) => { const r = strip.getBoundingClientRect(); return win0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * winLen(); };
+  strip.onpointerdown = (e) => {
+    if (!sel || !cut || cut.busy) return;
+    const g = e.target.dataset && e.target.dataset.g, t = timeAt(e);
+    if (g) drag = { k: g };
+    else if (e.target === $('selBox')) drag = { k: 'm', off: t - sel.start, len: sel.end - sel.start };
+    else { seekTo(t); renderStrip(); return; }   // anywhere else: show that moment
+    strip.setPointerCapture(e.pointerId); e.preventDefault();
+  };
+  strip.onpointermove = (e) => {
+    if (!drag) return;
+    const t = timeAt(e);
+    if (drag.k === 'm') { const d = cutVid.duration || 0, st = Math.max(0, Math.min(d - drag.len, t - drag.off)); sel.start = r1(st); sel.end = r1(st + drag.len);
+      if (selClip) { selClip.start = sel.start; selClip.len = r1(sel.end - sel.start); } seekTo(sel.start); renderRange(); }
+    else setEnd(drag.k, t);
+  };
+  strip.onpointerup = strip.onpointercancel = () => {
+    if (!drag) return;
+    const k = drag.k; drag = null;
+    if (selClip && k !== 'e') cutVid.addEventListener('seeked', () => { if (selClip) { selClip.thumb = thumbOf(); renderClips(); } }, { once: true });
+    renderClips();
+  };
+  window.addEventListener('resize', () => { filmKey = ''; renderStrip(); });
+}
 function renderRange() {
   const d = cutVid.duration || 0, ok = !!(cut && d && sel);
+  $('strip').style.visibility = ok ? '' : 'hidden';
   [$('cutAdd'), $('cutWatch')].forEach(x => x.disabled = !ok || !!(cut && cut.busy));
   $('cutter').querySelectorAll('[data-f]').forEach(x => x.disabled = !ok || !!(cut && cut.busy));
   if (!ok) return;
   $('sAt').textContent = clock(sel.start); $('eAt').textContent = clock(sel.end);
   $('selLen').textContent = `(${(sel.end - sel.start).toFixed(1)} s)`;
   $('cutAdd').textContent = selClip ? `✓ Done changing clip ${cut.clips.indexOf(selClip) + 1}` : '＋ Add this clip';
+  renderStrip();
 }
 function pick(c) {                                // c = a listed clip to change, or null = shape a new one
   if (c) { selClip = c; sel = { start: c.start, end: r1(c.start + c.len) }; seekTo(c.start); }
@@ -910,6 +983,13 @@ $('cutAdd').onclick = () => {
 $('cutCancel').onclick = () => closeCutter();
 cutVid.addEventListener('timeupdate', () => {
   if (cut && cut.stopAt && cutVid.currentTime >= cut.stopAt) { cutVid.pause(); cut.stopAt = 0; }
+  if (sel) $('stripNow').style.left = pctOf(cutVid.currentTime || 0) + '%';
+});
+cutVid.addEventListener('seeked', () => {          // the video's own bar went past the strip: the new clip moves there
+  if (!cut || !sel) return;
+  const t = cutVid.currentTime, W = winLen();
+  if (!selClip && (t < win0 || t > win0 + W)) { const len = sel.end - sel.start; sel = { start: t, end: t + len }; clampSel(); renderRange(); }
+  else $('stripNow').style.left = pctOf(t) + '%';
 });
 $('cutGo').onclick = async () => {
   const c0 = cut, todo = c0.clips.filter(c => !c.done), pack = cur, long = (cutVid.duration || 0) >= 3600;
