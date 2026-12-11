@@ -5,7 +5,7 @@
 // (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
 // Motion controls (gestureService has the tap matrix): taps by face, right = next, left = previous, top = mute,
-// double on top = kitchen timer, front = hold this item, double on front = address QR. Laid flat = screen off, standing
+// double on top = kitchen timer, front = weather now, double on front = hold this item. Laid flat = screen off, standing
 // up = on (only after it stood up once, so a loose board on a desk never sleeps). On its side = tall clock. Picked up = hi.
 #if HAS_SENSORS
 #include <Wire.h>
@@ -330,7 +330,6 @@ void gestureService() {
     if (soundOk && !pcmBusy) sndReq = soundMuted ? 6 : 7;
     return;
   }
-  if (face == FACE_FRONT && n == 2) { buttonAction = BTN_ADDR; return; }   // the address QR, like the button
   uint32_t now = millis();
   if (kTimerEnd) {                                   // kitchen timer running
     if (face == FACE_TOP) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }   // double: cancel
@@ -349,7 +348,12 @@ void gestureService() {
     kTimerEnd = now + 5 * 60000UL; if (!kTimerEnd) kTimerEnd = 1; kTimerPaused = 0;
     sndAck(11); buttonAction = BTN_NEXT; return;
   }
-  if (face == FACE_FRONT) { holdItem = !holdItem; sndAck(holdItem ? 11 : 12); return; }
+  if (face == FACE_FRONT && n == 2) { holdItem = !holdItem; sndAck(holdItem ? 11 : 12); return; }   // double: hold this one
+  if (face == FACE_FRONT) {                          // single: weather now (Hog: people love the weather)
+    bool any = false; for (const ShowItem &w : playlist) any |= w.type == 'w';
+    if (any) { weatherPeek = true; sndAck(9); buttonAction = BTN_NEXT; } else sndAck(10);
+    return;
+  }
   if (motionSideways) return;                        // tall clock: left / right do nothing yet
   if (face == FACE_RIGHT) { sndAck(9); buttonAction = BTN_NEXT; }
   if (face == FACE_LEFT) { sndAck(10); goBack = true; buttonAction = BTN_NEXT; }
