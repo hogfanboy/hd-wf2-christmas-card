@@ -56,9 +56,9 @@ static void playClock(const ShowItem &item) {
 }
 
 #if HAS_SENSORS
-// ---------- Kitchen timer (triple tap, sensors.ino gestureService) ----------
+// ---------- Kitchen timer (double tap on top, sensors.ino gestureService) ----------
 // Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
-// 2 minutes. While it runs: tap = +1 minute, double tap = cancel, triple tap = +5 minutes.
+// 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute, front = pause, double tap top = cancel.
 static void playTimer() {
   ShowItem it; it.font = 12; it.type = 't';
   uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
@@ -66,6 +66,7 @@ static void playTimer() {
   shownValid = false;
   while (kTimerEnd || kTimerRinging) {
     uint32_t t0 = millis();
+    if (kTimerPaused) kTimerEnd = t0 + kTimerPaused;   // paused: the end moves along with the clock
     if (kTimerEnd && (int32_t)(kTimerEnd - t0) <= 0) { kTimerEnd = 0; kTimerRinging = true; }
     paintBackground(it, frame);
     if (kTimerRinging) {
@@ -84,13 +85,13 @@ static void playTimer() {
       else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
       fitBig(12, mmss, W - 4, 0);
       int base = textBaseline(curFont, 4, 38);
-      printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);
+      if (!kTimerPaused || (t0 / 500) % 2) printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);   // paused: blinks
       int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
       for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
       // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
       uint32_t since = t0 - hintFrom;
       bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
-      labelC(hint ? "DOUBLE TAP TO CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+      labelC(kTimerPaused ? "PAUSED" : hint ? "DOUBLE TAP TOP: CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
     }
     pushCanvas();
     frame++;

@@ -534,7 +534,8 @@ static void handleSensors() {
   if (!touch()) return;
   if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
   if (web->hasArg("tap")) sensorsSetTap(web->arg("tap").toFloat());
-  char b[448]; sensorsJson(b, sizeof(b)); sendJson(b);
+  if (web->arg("flip") == "1") sensorsFlip();      // swap left / right taps (testing, not saved)
+  char b[600]; sensorsJson(b, sizeof(b)); sendJson(b);
 }
 static void handleSoundTest() {
   if (!touch()) return;
