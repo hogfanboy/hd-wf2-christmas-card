@@ -11,5 +11,4 @@ find "$ROOT/firmware/pocket_jumbotron" -maxdepth 1 -type f -exec cp {} "$T"/ \; 
 cp "$ROOT/firmware/partitions_waveshare_32mb.csv" "$T/partitions.csv"
 "$A" compile -b "esp32:esp32:esp32s3:FlashMode=opi,FlashSize=32M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=opi" \
   --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE -DHTTP_RAW_BUFLEN=16384" --build-property upload.maximum_size=6291456 \
-  --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=heap_caps_malloc_prefer -Wl,--wrap=heap_caps_calloc_prefer" \
   --libraries "$ROOT/firmware/libraries" --output-dir "$ROOT/firmware/build/waveshare" "$T"

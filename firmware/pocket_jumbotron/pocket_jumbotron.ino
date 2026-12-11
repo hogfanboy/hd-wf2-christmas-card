@@ -59,7 +59,7 @@ static const int W = 128, H = 64;
 static const char *FW_VERSION = "1.1.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 #ifdef BOARD_WAVESHARE
-static const bool USE_DOUBLE_BUFFER = false;  // H.264 test: single buffer like the WF2 (frees ~66 KB of internal RAM for the decoder's IRAM code)
+static const bool USE_DOUBLE_BUFFER = false;  // single buffer like the WF2: frees ~66 KB of internal RAM for the H.264 decoder's IRAM code
 #else
 static const bool USE_DOUBLE_BUFFER = false;
 #endif
@@ -101,10 +101,10 @@ void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mo
 void soundStopPcm();
 // Last video played (player.ino), for /api/info "vid": format, file bytes, frames, ms, late frames, decode (or copy)
 // time per frame avg/max in us, CPU share in per mille, decoder RAM taken (internal / PSRAM bytes), decode errors.
-struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; uint8_t mode; uint32_t changed, noPic; uint32_t loopDiff, firstDiff, sizeSkip, zeroPush, pushPixAvg; };
+struct VidStats { const char *fmt; uint32_t bytes, frames, ms, late, decAvgUs, decMaxUs, cpuPm, decInt, decPs; char name[24]; uint32_t errs; uint8_t mode; uint32_t noPic; };
 extern VidStats vidStats;
-extern uint8_t h264Mode; extern volatile bool h264InDec;
-String h264Bench(const String &name, int crcs);   // player.ino                         // H.264 test (POST /api/h264?mode=): 0 normal, 1 dual-task decoder, 2 decoder memory all PSRAM, 3 all internal
+extern uint8_t h264Mode;
+String h264Bench(const String &name, int crcs);   // player.ino: POST /api/h264bench (decode speed, ?crcs=1 picture check)
 #endif
 // Player memory is allocated on the heap so setup mode can hand it to WiFi (which needs ~70 KB more).
 AnimatedGIF *gifp = nullptr;
@@ -179,7 +179,6 @@ void alertsBetweenItems();                      // weather.ino: warnings come ba
 // Player state (player.ino), here because the panel restart (panel.ino) resets it too.
 static PixRow *shown = nullptr;                // what the panel currently shows (single-buffer mode)
 static bool shownValid = false;
-static uint32_t pushDrawn = 0;                // pixels the last pushCanvas() wrote to the panel (H.264 test)
 static PixRow *saved = nullptr;                // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
 
 // ---------- Health: quiet restarts and the numbers for /api/info ----------
