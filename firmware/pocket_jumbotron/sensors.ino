@@ -345,12 +345,16 @@ void gestureService() {
   }
   uint32_t now = millis();
   if (kTimerEnd) {                                   // kitchen timer running
-    if (n == 2) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }   // any double tap: cancel (Hog)
+    // Double tap on top or front: cancel. Sides: every tap is a minute, so two quick taps = 2 minutes (Hog).
+    if (n == 2 && (face == FACE_TOP || face == FACE_FRONT)) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }
     else if (face == FACE_TOP) {}                    // single on top: mute, above
-    else if (face == FACE_RIGHT) { if (kTimerPaused) kTimerPaused += 60000UL; else kTimerEnd += 60000UL; sndAck(9); }
+    else if (face == FACE_RIGHT) { uint32_t add = 60000UL * n; if (kTimerPaused) kTimerPaused += add; else kTimerEnd += add; sndAck(9); }
     else if (face == FACE_LEFT) {
-      uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;
-      if (left > 61000UL) { if (kTimerPaused) kTimerPaused -= 60000UL; else kTimerEnd -= 60000UL; sndAck(10); }
+      for (uint8_t k = 0; k < n; k++) {
+        uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;
+        if (left > 61000UL) { if (kTimerPaused) kTimerPaused -= 60000UL; else kTimerEnd -= 60000UL; }
+      }
+      sndAck(10);
     } else if (face == FACE_FRONT) {                 // pause / resume
       if (kTimerPaused) { kTimerEnd = now + kTimerPaused; kTimerPaused = 0; sndAck(11); }
       else { kTimerPaused = kTimerEnd - now; if (!kTimerPaused) kTimerPaused = 1; sndAck(12); }
