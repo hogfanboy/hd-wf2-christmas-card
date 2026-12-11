@@ -24,7 +24,11 @@ uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
 static float tapG = 0.15f;                        // a knock = the reading jumps this far (g) between two samples (4 ms)
 static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
-enum { GE_TAP = 1, GE_DOUBLE = 2, GE_DOWN = 4, GE_UP = 8, GE_TRIPLE = 16 };
+enum { GE_TAP = 1, GE_DOUBLE = 2, GE_DOWN = 4, GE_UP = 8, GE_TRIPLE = 16, GE_SIDE = 32, GE_LEVEL = 64, GE_PICKUP = 128 };
+static volatile int8_t sideDir = 0;               // GE_SIDE: which way it was turned
+// The QMI8658 axis gravity runs along when the panel stands normally (0 = x, 1 = y); the other in-plane axis is
+// "on its side". Set from Hog's board (the board plugs onto the panel's HUB75 header, so it sits the same way on every panel).
+#define IMU_DOWN_AXIS 0
 static volatile float knockLastG = 0;             // for tuning (/api/sensors): the last knock and how many were seen
 static volatile uint32_t knockN = 0, tapN = 0, doubleN = 0, tripleN = 0;
 static volatile uint8_t sndReq = 0;              // 1 = chime, 2 = beep, set by anyone, played by the sound task
@@ -210,6 +214,8 @@ static void imuTask(void *) {
   bool first = true, seenUpright = false, asleep = false, armed = true, moved = false;
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
   int knocks = 0, hi = 0;
+  int8_t side = 0, sideSeen = 0;
+  uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
   for (;;) {
     float x, y, z;
     if (imuRead(x, y, z)) {
@@ -249,7 +255,16 @@ static void imuTask(void *) {
         else if (!moved && knocks == 3) { gestureEv |= GE_TRIPLE; tripleN++; }
         knocks = 0;
       }
+      // Picked up: it was still for 10 s and the slow gravity moves (at most every 30 s).
+      if (mv > 0.05f) { if (mv > 0.3f && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) { helloAt = now; gestureEv |= GE_PICKUP; } stillSince2 = now; }
       // Orientation (from the slow gravity, so knocks and shakes don't count)
+      float gDown = IMU_DOWN_AXIS ? gy : gx, gSide = IMU_DOWN_AXIS ? gx : gy;
+      int8_t sideNow = fabsf(gz) < 0.5f && fabsf(gSide) > 0.8f ? (gSide > 0 ? 1 : -1) : 0;
+      bool levelNow = fabsf(gz) < 0.5f && fabsf(gDown) > 0.8f;
+      if (sideNow != sideSeen) { sideSeen = sideNow; sideSince = now; }
+      if (sideNow && sideNow != side && now - sideSince > 1000) { side = sideNow; sideDir = side; gestureEv |= GE_SIDE; Serial.printf("On its side (%d): tall clock\n", side); }
+      if (side && levelNow && now - levelSince > 1000) { side = 0; gestureEv |= GE_LEVEL; Serial.println("Level again"); }
+      if (!levelNow) levelSince = now;
       float az = fabsf(gz);
       bool upright = az < 0.5f, flat = az > 0.85f;
       if (!upright) uprightSince = now;
@@ -268,20 +283,23 @@ void gestureService() {
   if (!e) return;
   if (e & GE_DOWN) { motionAsleep = true; buttonAction = BTN_NEXT; applyBrightness(); }
   if (e & GE_UP) { motionAsleep = false; applyBrightness(); }
+  if (e & GE_SIDE) { motionSideways = sideDir; helloUntil = 0; buttonAction = BTN_NEXT; }
+  if (e & GE_LEVEL) { motionSideways = 0; buttonAction = BTN_NEXT; }
   if (motionAsleep || portalActive || tuneUntil) return;
+  if ((e & GE_PICKUP) && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   // Kitchen timer: triple tap starts 5 minutes (or adds 5). While it runs, tap = +1 min, double tap = cancel; once it
   // rings, any tap stops it. buttonAction = BTN_NEXT makes the screen playing now give way to the timer.
-  if (timerRinging && (e & (GE_TAP | GE_DOUBLE | GE_TRIPLE))) { timerRinging = false; buttonAction = BTN_NEXT; return; }
+  if (kTimerRinging && (e & (GE_TAP | GE_DOUBLE | GE_TRIPLE))) { kTimerRinging = false; buttonAction = BTN_NEXT; return; }
   if (e & GE_TRIPLE) {
     uint32_t now = millis();
-    timerEnd = (timerEnd ? timerEnd : now) + 5 * 60000UL; if (!timerEnd) timerEnd = 1;
-    Serial.printf("Triple tap: timer %u s\n", (unsigned)((timerEnd - now) / 1000));
+    kTimerEnd = (kTimerEnd ? kTimerEnd : now) + 5 * 60000UL; if (!kTimerEnd) kTimerEnd = 1;
+    Serial.printf("Triple tap: timer %u s\n", (unsigned)((kTimerEnd - now) / 1000));
     buttonAction = BTN_NEXT;
     if (soundOk && !pcmBusy) sndReq = 7;
     return;
   }
-  if (timerEnd && (e & GE_TAP)) { timerEnd += 60000UL; if (!timerEnd) timerEnd = 1; buttonAction = BTN_NEXT; return; }
-  if (timerEnd && (e & GE_DOUBLE)) { timerEnd = 0; buttonAction = BTN_NEXT; if (soundOk && !pcmBusy) sndReq = 6; return; }
+  if (kTimerEnd && (e & GE_TAP)) { kTimerEnd += 60000UL; if (!kTimerEnd) kTimerEnd = 1; buttonAction = BTN_NEXT; return; }
+  if (kTimerEnd && (e & GE_DOUBLE)) { kTimerEnd = 0; buttonAction = BTN_NEXT; if (soundOk && !pcmBusy) sndReq = 6; return; }
   if (e & GE_TAP) {
     soundMuted = !soundMuted; prefs.putBool("mute", soundMuted);
     Serial.printf("Tap: sound %s\n", soundMuted ? "muted" : "on");
@@ -307,11 +325,11 @@ void sensorsBegin() {
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
   snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
-           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"tripleTaps\":%u,\"timerLeft\":%u}",
+           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"tripleTaps\":%u,\"timerLeft\":%u,\"sideways\":%d}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
            sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false",
            soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, (unsigned)tripleN,
-           timerEnd ? (unsigned)((timerEnd - millis()) / 1000) : 0u);
+           kTimerEnd ? (unsigned)((kTimerEnd - millis()) / 1000) : 0u, (int)motionSideways);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
 void sensorsSetTap(float g) { if (g >= 0.1f && g <= 3.0f) tapG = g; }

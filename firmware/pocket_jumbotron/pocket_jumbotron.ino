@@ -112,8 +112,10 @@ void soundAlarm();                                     // kitchen timer alarm (r
 void gestureService();
 bool soundMuted = false;                               // tap toggles it (NVS "mute"); every sound but the mute blips is silent
 bool motionAsleep = false;                             // laid down: screen dark, nothing plays (applyBrightness, loop)
-uint32_t timerEnd = 0;                                 // kitchen timer (triple tap): millis() when it rings; 0 = none
-bool timerRinging = false;                             // it rang: DONE screen until a tap, the button or 2 minutes
+uint32_t kTimerEnd = 0;                                 // kitchen timer (triple tap): millis() when it rings; 0 = none
+int8_t motionSideways = 0;                             // turned on its side: 1 / -1 (which way), 0 = normal; tall clock
+uint32_t helloUntil = 0;                               // picked up: the little character says hi until then
+bool kTimerRinging = false;                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
 void soundStreamWrite(const int16_t *d, uint32_t n);
@@ -375,8 +377,8 @@ void loop() {
   if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
     buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
   }
-  if (buttonAction == BTN_SHORT && (timerEnd || timerRinging)) {   // press during the kitchen timer: stop it
-    buttonAction = BTN_NONE; timerEnd = 0; timerRinging = false;
+  if (buttonAction == BTN_SHORT && (kTimerEnd || kTimerRinging)) {   // press during the kitchen timer: stop it
+    buttonAction = BTN_NONE; kTimerEnd = 0; kTimerRinging = false;
   }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
@@ -394,9 +396,13 @@ void loop() {
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
-  if (timerEnd || timerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
+  if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
   if (motionAsleep) { delay(5); return; }
+#if HAS_SENSORS
+  if (motionSideways) { playTallClock(); return; }   // on its side: tall clock (screens.ino)
+  if (helloUntil) { playHello(); return; }           // just picked up: hi!
+#endif
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
