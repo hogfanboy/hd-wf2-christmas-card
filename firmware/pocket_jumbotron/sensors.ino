@@ -227,6 +227,7 @@ static void imuTask(void *) {
   bool first = true, seenUpright = false, asleep = false, armed = true, moved = false;
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
   int knocks = 0, hi = 0, h3 = 0;
+  float peak1 = 0;
   float hx3[3] = {}, hy3[3] = {}, hz3[3] = {};
   int8_t side = 0, sideSeen = 0;
   float lift = 0;
@@ -274,21 +275,22 @@ static void imuTask(void *) {
         char f = fabsf(pu) >= fabsf(pr) && fabsf(pu) >= fabsf(pz) ? 'T' : fabsf(pr) >= fabsf(pz) ? (pr < 0 ? 'R' : 'L') : pz > 0 ? 'F' : 'R';
         // (Measured on Hog's panel 2026-12-11: front = +z; a tap on the right edge twists the panel and the board,
         // which sits left of centre, moves forward: -z. Nobody taps the back, so -z counts as right.)
-        bool soft = f == 'T' && j <= tapG && !knocks;  // too soft for the top: not a tap (still waits out the ringing)
-        if (soft) knockN--;
-        else {
+        {
         float ax = fabsf(jx) >= fabsf(jy) && fabsf(jx) >= fabsf(jz) ? jx : fabsf(jy) >= fabsf(jz) ? jy : jz;
         char rawA = fabsf(jx) >= fabsf(jy) && fabsf(jx) >= fabsf(jz) ? 'x' : fabsf(jy) >= fabsf(jz) ? 'y' : 'z';
         memmove(faceLog, faceLog + 1, sizeof(faceLog) - 2); faceLog[sizeof(faceLog) - 2] = f;
         memmove(rawLog, rawLog + 3, sizeof(rawLog) - 4); rawLog[sizeof(rawLog) - 4] = ax < 0 ? '-' : '+'; rawLog[sizeof(rawLog) - 3] = rawA; rawLog[sizeof(rawLog) - 2] = ' ';
-        if (!knocks) { groupFace = f; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
+        if (!knocks) { groupFace = f; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
         if (!knocks) moved = false;
         if (knocks < 99) knocks++;
         }
-      } else if (!armed && now - lastKnock < 60) peak = std::max(peak, j);
+      } else if (!armed && now - lastKnock < 60) { peak = std::max(peak, j); if (knocks == 1) peak1 = peak; }
       if (knocks) moved |= moving;
       if (knocks && now - lastKnock > 450 && armed) {
         knockLastG = peak;
+        // The top needs the full tapG (its first knock's peak), because a knock on the table also arrives as a top
+        // tap (a glass set down: 0.22 g); sides and front only 0.6 x tapG.
+        if (groupFace == 'T' && peak1 <= tapG) moved = true;
         Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
         uint8_t fi = groupFace == 'T' ? FACE_TOP : groupFace == 'L' ? FACE_LEFT : groupFace == 'R' ? FACE_RIGHT : FACE_FRONT;
         if (!moved && knocks == 1) { tapEv = 0x10 | fi; tapN++; }
