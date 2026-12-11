@@ -79,7 +79,7 @@ void settingsLoad() {
   uint64_t mac = ESP.getEfuseMac();                // bytes in order, lowest byte first
   char id[8];
   snprintf(id, sizeof(id), "%02X%02X", (unsigned)((mac >> 32) & 0xff), (unsigned)((mac >> 40) & 0xff));
-  apSsid = String("PocketJumbo-") + id;
+  apSsid = String("Pocket Jumbo ") + id;              // not "PocketJumbo-": phones remembered that name with the old 8-digit password
   hostName = String("pocketjumbo-") + id;
   hostName.toLowerCase();
 }
