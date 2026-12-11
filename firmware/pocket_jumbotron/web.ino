@@ -177,7 +177,7 @@ static void handleUploadData() {
     upError = ""; holdIdleMs = HOLD_IDLE_MS;
     if (!fromOwnPage()) { upError = "refused"; return; }
     if (!holdPlayback || playing) { upError = "not ready"; return; }
-    if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title   // first: wipe the last file's bar before the slow flash work below
+    snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
     panel->clearScreen();
     text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
