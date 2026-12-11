@@ -217,7 +217,7 @@ static bool imuRead(float &x, float &y, float &z) {
 
 // 1000 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
 // Taps: a knock starts when the reading jumps more than tapG away from the slow gravity (a sharp jolt; tilting or carrying
-// it changes slowly). The case rings after a knock, so the next knock counts only after 120 ms and 60 ms of quiet.
+// it changes slowly). The case rings after a knock: the next knock counts after 100 ms if it stands out from the ringing.
 // Knocks less than 0.45 s apart group: 1 = tap, 2 = double tap, more = ignored (a shake). The group's face is the first knock's. A group is ignored if the
 // board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
 // Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
@@ -226,9 +226,8 @@ static void imuTask(void *) {
   float hist[3][6] = {};                              // g* every 100 ms for the last 0.6 s (moving check)
   bool first = true, seenUpright = false, asleep = false, armed = true, moved = false;
   uint32_t lastKnock = 0, quietSince = 0, uprightSince = 0, flatSince = 0, turnedAt = 0, histAt = 0;
-  int knocks = 0, hi = 0, h3 = 0;
-  float peak1 = 0;
-  float hx3[3] = {}, hy3[3] = {}, hz3[3] = {};
+  int knocks = 0, hi = 0;
+  float peak1 = 0, env = 0;
   int8_t side = 0, sideSeen = 0;
   float lift = 0;
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
@@ -246,14 +245,12 @@ static void imuTask(void *) {
       if (first) {
         gx = px = x; gy = py = y; gz = pz = z; first = false;
         for (int i = 0; i < 6; i++) { hist[0][i] = x; hist[1][i] = y; hist[2][i] = z; }
-        for (int i = 0; i < 3; i++) { hx3[i] = x; hy3[i] = y; hz3[i] = z; }
       }
       float jx = x - gx, jy = y - gy, jz = z - gz, j = sqrtf(jx * jx + jy * jy + jz * jz);   // the jolt: away from gravity
-      // Sharp change over 3 ms: a second tap stands out from the panel still rocking after the first (a top tap
-      // rocks it for a while), so inside a tap group the knocks are found with this instead of j.
-      float kx = x - hx3[h3], ky = y - hy3[h3], kz = z - hz3[h3], k3 = sqrtf(kx * kx + ky * ky + kz * kz);
-      hx3[h3] = x; hy3[h3] = y; hz3[h3] = z; h3 = (h3 + 1) % 3;
-      float jk = knocks ? k3 : j;
+      // The panel rings and rocks after a knock (a hard top tap for a long time). A new knock must stand out from that:
+      // more than 1.6 x the ringing's envelope, which falls by half in ~70 ms.
+      float envPrev = env;
+      env = std::max(j, env * 0.99f);
       px = x; py = y; pz = z;
       gx += 0.005f * (x - gx); gy += 0.005f * (y - gy); gz += 0.005f * (z - gz);   // slow gravity, ~0.2 s
       if (now - histAt >= 100) { histAt = now; hi = (hi + 1) % 6; hist[0][hi] = gx; hist[1][hi] = gy; hist[2][hi] = gz; }
@@ -261,11 +258,10 @@ static void imuTask(void *) {
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
       // Knocks
-      if (jk < tapG * 0.6f) { if (!quietSince) quietSince = now; } else quietSince = 0;
-      if (!armed && now - lastKnock >= 120 && quietSince && now - quietSince >= 40) armed = true;
+      if (!armed && now - lastKnock >= 100) armed = true;
       // Sides and front are stiffer (the panel stands on its base): they need 0.6 x tapG. The top needs the full tapG,
       // because a knock on the table also arrives as a top tap (a glass set down: 0.22 g).
-      if (armed && jk > tapG * 0.6f) {
+      if (armed && j > tapG * 0.6f && j > envPrev * 1.6f) {
         armed = false; lastKnock = now; peak = j; knockN++;
         // Which face: the jolt pushes the panel away from the tapped face. Measured against how it stands now (up =
         // slow gravity), so left/right follow the viewer when it is on its side. faceR flips left/right.
