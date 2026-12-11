@@ -20,13 +20,14 @@ const datesFile = path.join(store, 'dates.txt');
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const log = (...a) => console.log(new Date().toISOString().slice(11, 19), req.method, url.pathname, ...a);
+  if (url.pathname === '/pjh264.wasm') { res.writeHead(200, { 'Content-Type': 'application/wasm' }); return res.end(fs.readFileSync(path.join(root, 'web/pjh264.wasm'))); }
   if (url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(fs.readFileSync(path.join(root, 'firmware/build/web/index.html'))); }
   if (url.pathname === '/wifi') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(fs.readFileSync(path.join(root, 'firmware/build/web/wifi.html'))); }
   if (url.pathname === '/api/scan') return json(res, [{ ssid: 'HomeNet', rssi: -48, open: false }, { ssid: 'Neighbor 5G', rssi: -77, open: false }, { ssid: 'CoffeeShop', rssi: -85, open: true }]);
   if (url.pathname === '/api/wifi' || url.pathname === '/api/forget-wifi') { let b = ''; req.on('data', c => b += c); req.on('end', () => { log(b); json(res, { ok: true }); }); return; }
   if (url.pathname === '/api/info') {
     const used = files().reduce((s, f) => s + fs.statSync(path.join(store, f)).size, 0);
-    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
+    return json(res, { fw: '1.1.0', ...(process.env.BOARD ? { board: process.env.BOARD, ...(process.env.BOARD === 'waveshare' ? { h264: true } : {}) } : {}), hwMin: 12, name: 'pocketjumbo-fake', place: 'Springfield', tzAuto: true, total: TOTAL, used, files: files().length, items: fs.existsSync(showFile) ? fs.readFileSync(showFile, 'utf8').split(String.fromCharCode(10)).filter(Boolean).length : files().length, brightness, ...settings, night: false, time: Math.floor(Date.now() / 1000), id: 'fa4e', rssi: -58, chip: 'ESP32-S3 rev 2', app: 1640000, appMax: 1835008, up: Math.floor(process.uptime()), boot: 'power', bootWhy: 'power on', crashes: 0, quietRestarts: 0, boots: 7, lifeCrashes: 1, lastCrash: 'watchdog, 1.0.0-beta18', heap: 120000, block: 31700, minHeap: 18000 });
   }
   if (url.pathname === '/api/clear' && (globalThis.busy = !globalThis.busy)) { log('503 busy'); res.writeHead(503); return res.end('busy'); }
   if (url.pathname === '/api/clear') {          // ?keep=name:size,... keeps those (like the card, web.ino handleClear); OLD=1 acts like a card before 1.1.4

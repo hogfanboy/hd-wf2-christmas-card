@@ -6,21 +6,26 @@ async function build(it) {
   it.fi = -1; it.next = 0;
   let full, raw = false;
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
-    full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name);
+    full = /\.pjm$/i.test(it.cardFile.name); raw = /\.pjv$/i.test(it.cardFile.name); it.h264 = it.format === 'h264';
     it.blob = it.cardFile; it.frames = frames;
   } else {
-    raw = it.format === 'raw' || (it.format === 'auto' && it.hq);
+    raw = it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq);
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
-    const r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
+    it.h264 = false; it.h264Why = '';
+    let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await encodeH264(frames, it.audio, it) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't, send raw
+    if (r) it.h264 = true;
+    else r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
     it.blob = r.blob; it.frames = r.shown;
   }
   it.ext = raw ? 'pjv' : full ? 'pjm' : 'gif';
-  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? (it.audio && !it.cardFile ? 'Raw video + sound' : 'Raw video' + (it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '')) : full ? 'Full color' : 'GIF'}</span>`;
+  const snd = it.audio && !it.cardFile ? ' + sound' : it.audioWhy && !it.cardFile ? ', no sound: ' + esc(it.audioWhy) : '';
+  const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
+  it.metaEl.innerHTML = `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''} · ${kb(it.blob.size)}<span class="tag">${raw ? vidTag : full ? 'Full color' : 'GIF'}</span>`;
   updateSpace();
 }
 
 // ---------- Show list UI ----------
-const kb = (b) => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+const kb = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function select(it) {
   selected = it;
@@ -174,7 +179,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
   row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Raw video</button>' : ''}</span></div>`;
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? '<button class="chip" data-fmt="raw">Best video</button>' + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
     if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
@@ -198,7 +203,10 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
     it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
-    if (fromCard) { it.format = /\.pjv$/i.test(file.name) ? 'raw' : /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file; }
+    if (fromCard) {                                // a .pjv read back from the screen: "PJV3" = H.264 (smaller), else raw
+      const pjv3 = /\.pjv$/i.test(file.name) && new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] === 0x33;
+      it.format = pjv3 ? 'h264' : /\.pjv$/i.test(file.name) ? 'raw' : /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file;
+    }
     await build(it);
     marks(it);
     if (!selected) select(it);
@@ -210,7 +218,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
-  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? 'raw' : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
+  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
 
 // Message / clock / countdown items with their own little editor.
@@ -538,7 +546,7 @@ function datesShown(it, t) {
 }
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
-  const isVid = (i) => card.vtotal && i.ext === 'pjv';        // Waveshare: videos have their own store; the rest share the rest
+  const isVid = (i) => card.vtotal && card.sd !== 'ok' && i.ext === 'pjv';   // Waveshare without an SD card: videos have their own store; with one they go to the SD card
   const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil(i.blob.size / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
   const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + i.blob.size + 4096, 0) + vneed;

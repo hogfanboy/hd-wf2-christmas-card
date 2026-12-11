@@ -47,32 +47,32 @@ static int countPictures() {
   return n;
 }
 #ifdef BOARD_WAVESHARE
-#define BOARD_JSON ",\"board\":\"waveshare\""
+#define BOARD_JSON ",\"board\":\"waveshare\",\"h264\":true"   // h264: plays PJV3, so the app offers "Smaller video"
 #else
 #define BOARD_JSON ""
 #endif
 // Storage helpers: videos live on the SD card when there is one.
 #ifdef BOARD_WAVESHARE
-uint32_t sdUsedByUs() { uint32_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
-uint32_t spaceTotal() { return LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
-uint32_t spaceUsed() { return LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
+uint64_t sdUsedByUs() { uint64_t n = 0; File d = SD_MMC.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
+uint64_t spaceTotal() { return (uint64_t)LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
+uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_MMC.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 #else
-uint32_t spaceTotal() { return LittleFS.totalBytes(); }
-uint32_t spaceUsed() { return LittleFS.usedBytes(); }
+uint64_t spaceTotal() { return LittleFS.totalBytes(); }
+uint64_t spaceUsed() { return LittleFS.usedBytes(); }
 bool pictureExists(const String &p) { return LittleFS.exists(p); }
 #endif
 static void handleInfo() {
   if (!touch()) return;
-  char buf[1400], cardId[8];
+  char buf[1800], cardId[8];
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
-  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%u,\"used\":%u,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
+  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
-           FW_VERSION, hostName.c_str(), (unsigned)spaceTotal(), (unsigned)spaceUsed(), countPictures(),
+           FW_VERSION, hostName.c_str(), (unsigned long long)spaceTotal(), (unsigned long long)spaceUsed(), countPictures(),
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
            (unsigned)rtcQuietN, (unsigned)rtcCrashN, jsonEsc(tzString).c_str(), nightFrom, nightTo, nightLevel, (unsigned)hwMin,
@@ -83,8 +83,15 @@ static void handleInfo() {
            (unsigned)lifeCrashes, lifeLast);
 #ifdef BOARD_WAVESHARE
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
-                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
+                                             sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
+                                             (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes(), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs);
+    n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
+    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
+      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
+      (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
+      (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
+      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
 #endif
   sendJson(buf);
 }
@@ -183,7 +190,7 @@ static void handleUploadData() {
     upPath = "/gifs/" + name;
     upOnSd = false;
 #ifdef BOARD_WAVESHARE
-    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }   // videos go to the SD card
+    if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }   // videos go to the SD card
 #endif
 #ifdef BOARD_WAVESHARE
     upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
@@ -275,12 +282,14 @@ static void handlePutData() {
     upTotal = (uint32_t)web->header("X-Size").toInt();
     upPath = "/gifs/" + name;
     upOnSd = false; putOnVs = false;
-    if (vsReady() && low.endsWith(".pjv") && upTotal) {          // videos go to the raw video store
+    bool isVid = low.endsWith(".pjv");                 // videos: SD card first (when one is in), else the raw flash video store
+    if (isVid && !sdOk && vsReady() && upTotal) {
       if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
       putOnVs = true; upFree = 0xFFFFFFFFu;
-    } else {
+    }
+    else {
       upFree = LittleFS.totalBytes() - LittleFS.usedBytes();
-      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; upFree = sdTotal > sdUsedByUs() ? sdTotal - sdUsedByUs() : 0; }
+      if (sdOk && low.endsWith(".pjv")) { upOnSd = true; { uint64_t u = sdUsedByUs(), f = sdTotal > u ? sdTotal - u : 0; upFree = f > 0xFFFFFFF0ULL ? 0xFFFFFFF0UL : (uint32_t)f; } }
       upFile = upOnSd ? SD_MMC.open(upPath, "w") : LittleFS.open(upPath, "w");
       if (!upFile) { upError = "can't create file"; return; }
     }
@@ -567,6 +576,11 @@ static void startHomeWeb() {
   web = new WebServer(80);
   web->on("/", HTTP_GET, handleShell);
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
+#ifdef BOARD_WAVESHARE
+  web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"), works with no internet
+    web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
+    web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
+#endif
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
   web->on("/api/info", HTTP_GET, handleInfo);
   web->on("/api/restart", HTTP_POST, handleRestart);
@@ -587,6 +601,7 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_GET, handleSensors);
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
+  web->on("/api/h264bench", HTTP_POST, []() { if (!touch()) return; sendJson(h264Bench(web->arg("name"), web->arg("crcs").toInt())); });
 #endif
 #ifdef H264_BENCH
   h264BenchRoutes();                                     // H.264 speed test (wf2h264.ino, test builds only)

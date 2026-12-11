@@ -12,7 +12,7 @@ function sniffType(buf, fallback) {
   if (s(0, 4) === 'RIFF' && s(8, 12) === 'WEBP') return 'image/webp';
   if (buf[0] === 0x89 && s(1, 4) === 'PNG') return 'image/png';
   if (s(0, 4) === 'PJM1') return 'pjm';
-  if (s(0, 4) === 'PJV1' || s(0, 4) === 'PJV2') return 'pjv';
+  if (s(0, 4) === 'PJV1' || s(0, 4) === 'PJV2' || s(0, 4) === 'PJV3') return 'pjv';
   return fallback || 'image/jpeg';
 }
 function keepFrames(n, delayOf, grab) {
@@ -87,7 +87,9 @@ async function decodeVideo(file, it = {}) {
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
     const len = Math.max(0.2, Math.min(it.vLen || 10, VIDEO_MAX_S, dur - start));
     if (it.hq) {
+      const t0 = performance.now();
       const frames = await decodeVideoHq(v, it, start, len, once);
+      it.readMs = Math.round(performance.now() - t0);   // H.264 test: how long reading + shrinking the frames took
       it.audioWhy = ''; it.audio = await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
       return frames;
     }
@@ -286,6 +288,7 @@ function decodeGif(buf) {
   });
 }
 async function decodePjv(buf) {           // raw video (Waveshare, RGB888 "PJV1" or RGB565 "PJV2"): frames for the preview, no re-encoding
+  if (buf[3] === 0x33) return decodePjv3(buf);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), c565 = buf[3] === 0x32, bpp = c565 ? 2 : 3;
   const w = dv.getUint16(4, true), h = dv.getUint16(6, true), delay = dv.getUint16(8, true), n = dv.getUint32(12, true), out = [];
   for (let i = 0; i < n && 16 + (i + 1) * w * h * bpp <= buf.length; i++) {
@@ -449,4 +452,108 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
     parts.push(new Uint8Array(ah.buffer), new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength));   // little-endian on every phone/PC
   }
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
+}
+
+// ---------- H.264 video (Waveshare, "Smaller video"; offered when /api/info says h264) ----------
+// "PJV3" = the PJV header (w, h, frame ms, frames), u32 stream bytes, an H.264 constrained-baseline Annex-B stream, then
+// the same optional AUD1 sound. Made in the page by minih264 (WebAssembly): I420 that we fill ourselves with
+// full-range BT.601 (the card converts back with the same numbers), constant quantizer,
+// an IDR every H264_GOP frames. H264_X2 encodes at 256x128 (each pixel doubled) so the half-size colour planes are one
+// per panel pixel: no colour smear on edges. null (with it.h264Why) when this browser can't: the caller sends raw.
+const H264_QP = 20, H264_X2 = true, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
+function toI420(rgba, ew, eh, x2) {                  // rgba: 128x64 ImageData bytes -> I420 at ew x eh
+  const out = new Uint8Array(ew * eh * 3 / 2), Up = ew * eh, Vp = Up + ew * eh / 4;
+  const cl = v => v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+  for (let y = 0; y < eh; y++) for (let x = 0; x < ew; x++) {
+    const q = ((x2 ? y >> 1 : y) * W + (x2 ? x >> 1 : x)) * 4;
+    out[y * ew + x] = cl(0.299 * rgba[q] + 0.587 * rgba[q + 1] + 0.114 * rgba[q + 2]);
+  }
+  for (let y = 0; y < eh / 2; y++) for (let x = 0; x < ew / 2; x++) {
+    let u = 0, v = 0;
+    const px = x2 ? [[x, y]] : [[2 * x, 2 * y], [2 * x + 1, 2 * y], [2 * x, 2 * y + 1], [2 * x + 1, 2 * y + 1]];
+    for (const [a, b] of px) { const q = (b * W + a) * 4; u += -0.168736 * rgba[q] - 0.331264 * rgba[q + 1] + 0.5 * rgba[q + 2]; v += 0.5 * rgba[q] - 0.418688 * rgba[q + 1] - 0.081312 * rgba[q + 2]; }
+    out[Up + y * ew / 2 + x] = cl(u / px.length + 128); out[Vp + y * ew / 2 + x] = cl(v / px.length + 128);
+  }
+  return out;
+}
+// The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
+// where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
+// otherwise it comes from the website.
+let pjh264 = null;
+async function loadH264() {
+  if (pjh264) return pjh264;
+  for (const u of [location.protocol === 'file:' ? null : '/pjh264.wasm', typeof SITE === 'string' ? SITE + 'app/pjh264.wasm' : null]) {
+    if (!u) continue;
+    try {
+      const r = await fetch(u); if (!r.ok) continue;
+      return pjh264 = (await WebAssembly.instantiate(await r.arrayBuffer())).instance.exports;
+    } catch (e) { console.warn('H.264 encoder', u, e); }
+  }
+  return null;
+}
+async function encodeH264(frames, audio, it = {}) {
+  if (!('WebAssembly' in window)) { it.h264Why = 'this browser can’t run the video encoder'; return null; }
+  const e = await loadH264();
+  if (!e) { it.h264Why = 'couldn’t load the video encoder'; return null; }
+  const t0 = performance.now(), EW = H264_X2 ? 2 * W : W, EH = H264_X2 ? 2 * H : H, FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
+  const inp = e.pj_init(EW, EH, H264_GOP);
+  if (!inp) { it.h264Why = 'the video encoder failed to start'; return null; }
+  const chunks = [];
+  for (let i = 0; i < frames.length; i++) {
+    new Uint8Array(e.memory.buffer, inp, FS).set(toI420(frames[i].img.data, EW, EH, H264_X2));   // memory may grow: make the view each time
+    const n = e.pj_encode(H264_QP, 0);
+    if (n <= 0) { it.h264Why = 'the video encoder failed'; return null; }
+    chunks.push(new Uint8Array(e.memory.buffer, e.pj_out(), n).slice());
+    if (i % 24 === 23) { if (it.metaEl) it.metaEl.textContent = `Making the smaller video… ${Math.round(i * 100 / frames.length)}%`; await new Promise(r => setTimeout(r)); }
+  }
+  const sb = chunks.reduce((a, c) => a + c.length, 0), h = new DataView(new ArrayBuffer(20));
+  new TextEncoder().encodeInto('PJV3', new Uint8Array(h.buffer));
+  h.setUint16(4, EW, true); h.setUint16(6, EH, true); h.setUint16(8, delay, true); h.setUint32(12, frames.length, true); h.setUint32(16, sb, true);
+  const parts = [new Uint8Array(h.buffer), ...chunks];
+  if (audio && audio.length) {
+    const ah = new DataView(new ArrayBuffer(12));
+    new TextEncoder().encodeInto('AUD1', new Uint8Array(ah.buffer)); ah.setUint32(4, audio.length, true); ah.setUint32(8, AUDIO_RATE, true);
+    parts.push(new Uint8Array(ah.buffer), new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength));
+  }
+  it.h264Ms = Math.round(performance.now() - t0);
+  console.log(`H.264: ${frames.length} frames, ${sb} bytes, QP ${H264_QP}, ${it.h264Ms} ms`);
+  return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
+}
+// PJV3 read back from the card: decoded with WebCodecs for the preview (colour converted with the card's own math).
+async function decodePjv3(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const ew = dv.getUint16(4, true), eh = dv.getUint16(6, true), delay = dv.getUint16(8, true), sb = dv.getUint32(16, true);
+  const blank = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [{ canvas: c, delay: STILL_MS }]; };
+  if (!('VideoDecoder' in window)) return blank();
+  const s = buf.subarray(20, 20 + sb), starts = [];
+  for (let i = 0; i + 3 < s.length; i++) if (s[i] === 0 && s[i + 1] === 0 && (s[i + 2] === 1 || (s[i + 2] === 0 && s[i + 3] === 1))) { starts.push(i); i += 2; }
+  const aus = []; let from = 0;                       // access units: everything up to and including each slice NAL
+  for (let k = 0; k < starts.length; k++) {
+    const o = starts[k], hdr = s[o + 2] === 1 ? o + 3 : o + 4, t = s[hdr] & 31;
+    if (t === 1 || t === 5) { const end = k + 1 < starts.length ? starts[k + 1] : s.length; aus.push({ data: s.slice(from, end), key: t === 5 }); from = end; }
+  }
+  const out = [], got = [];
+  const dec = new VideoDecoder({ output: f => got.push(f), error: e => console.warn('H.264 preview', e) });
+  try {
+    dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true });
+    aus.forEach((a, i) => dec.decode(new EncodedVideoChunk({ type: a.key ? 'key' : 'delta', timestamp: i * delay * 1000, data: a.data })));
+    await dec.flush(); dec.close();
+  } catch (e) { console.warn('H.264 preview failed', e); }
+  for (const f of got) {
+    const img = new ImageData(W, H), p = img.data, n = f.allocationSize(), b = new Uint8Array(n);
+    const lay = await f.copyTo(b); const Y = lay[0], fmt = f.format; f.close();
+    const yAt = (x, y) => b[Y.offset + y * Y.stride + x];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const sx = ew === 2 * W ? 2 * x : x, sy = eh === 2 * H ? 2 * y : y;
+      const yy = ew === 2 * W ? (yAt(sx, sy) + yAt(sx + 1, sy) + yAt(sx, sy + 1) + yAt(sx + 1, sy + 1) + 2) >> 2 : yAt(sx, sy);
+      const cx = sx >> 1, cy = sy >> 1; let u, v;
+      if (fmt === 'NV12') { u = b[lay[1].offset + cy * lay[1].stride + 2 * cx]; v = b[lay[1].offset + cy * lay[1].stride + 2 * cx + 1]; }
+      else { u = b[lay[1].offset + cy * lay[1].stride + cx]; v = b[lay[2].offset + cy * lay[2].stride + cx]; }
+      u -= 128; v -= 128; const o = (y * W + x) * 4;
+      p[o] = yy + ((359 * v) >> 8); p[o + 1] = yy - ((88 * u + 183 * v) >> 8); p[o + 2] = yy + ((454 * u) >> 8); p[o + 3] = 255;
+    }
+    const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0);
+    out.push({ canvas: c, delay });
+  }
+  return out.length ? out : blank();
 }
