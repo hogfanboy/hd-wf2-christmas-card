@@ -596,6 +596,7 @@ static void startHomeWeb() {
   web->on("/api/put", HTTP_POST, handleUploadDone, handlePutData);   // fast raw-body upload (see handlePutData)
 #endif
   web->on("/api/play", HTTP_POST, handlePlay);
+  windowRoutes();                                   // living window test (window.ino)
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
 #if HAS_WEB_UPDATES

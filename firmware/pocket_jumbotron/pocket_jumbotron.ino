@@ -14,6 +14,7 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
+//   window.ino    living window weather scene (test demo; renderer in window_core.h)
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 #include <LittleFS.h>
@@ -48,7 +49,7 @@ static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.12";
+static const char *FW_VERSION = "1.1.13-beta50";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -150,6 +151,7 @@ static const uint8_t CAL_N = 5;
 static const float CAL_LEVEL[CAL_N] = {7.0f, 17.5f, 35.0f, 70.0f, 140.0f};
 static const uint8_t CAL_DEFAULT[CAL_N][3] = {{95, 100, 156}, {95, 100, 113}, {100, 100, 100}, {100, 100, 100}, {100, 100, 100}};   // card 2, 11-25
 uint8_t calGain[CAL_N][3];
+bool windowReq = false;                        // living window test demo asked for (window.ino)
 uint32_t tuneUntil = 0;                        // a Color tune screen is up until then: tune.ino
 int8_t tuneLevel = -1;                         // the level being tuned, shown on the panel whatever the time of day
 uint8_t hwMin = 12;                            // lowest panel level used; dimmer than that is done in the colors: NVS hwmin
@@ -427,6 +429,7 @@ void loop() {
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
+  if (windowReq) { windowReq = false; playWindow(); return; }   // living window test (window.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
