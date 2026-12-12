@@ -1,7 +1,7 @@
 // Living window weather scene, TEST BUILD (card 2): a 3D lake scene baked offline (tools/window-bake -> /window.pjw)
 // and re-lit on the card each frame (window_core.h). For now it runs as a demo from the API, not as a show item:
 //   POST /api/window (raw body = window.pjw)   store the scene file
-//   POST /api/window?play=1[&min=10][&day=30][&hour=H][&wx=0-7]   play: a 24 h time-lapse in `day` seconds with the
+//   POST /api/window-play?min=10[&day=30][&hour=H][&wx=0-7]   play: a 24 h time-lapse in `day` seconds with the
 //        demo weather (or a still hour H, weather preset wx: 0 clear 1 mist 2 partly 3 cloudy 4 rain 5 storm 6 snow 7 fog)
 //   GET  /api/window   memory and frame time of the last run (also printed on the serial log every 5 s)
 // The S1 button ends it. Needs the scene file in LittleFS (190 KB).
@@ -46,6 +46,7 @@ static String winHourLabel(int h) { h = ((h % 24) + 24) % 24; return String(h % 
 
 void playWindow() {
   if (!playerAlloc()) return;
+  free(shown); shown = nullptr; shownValid = false;   // every pixel changes each frame anyway: its 24 KB goes to the scene
   uint32_t free0 = ESP.getFreeHeap(), big0 = ESP.getMaxAllocHeap();
   File f = LittleFS.open("/window.pjw", "r");
   win::Scene *s = f ? (win::Scene *)calloc(1, sizeof(win::Scene)) : nullptr;
@@ -124,8 +125,12 @@ static void handleWindowData() {                   // raw body: the scene file
 }
 static void handleWindowPost() {
   if (!touch()) return;
-  if (windowUpBytes) { sendJson(String("{\"ok\":true,\"stored\":") + windowUpBytes + "}"); windowUpBytes = 0; return; }
-  if (web->hasArg("play")) {
+  sendJson(String("{\"ok\":") + (windowUpBytes ? "true" : "false") + ",\"stored\":" + windowUpBytes + "}");
+  windowUpBytes = 0;
+}
+static void handleWindowPlay() {                   // own route: the server skips URL arguments on routes with a raw body
+  if (!touch()) return;
+  {
     windowMin = constrain((int)(web->hasArg("min") ? web->arg("min").toInt() : 10), 1, 600);
     windowDay = constrain((int)(web->hasArg("day") ? web->arg("day").toInt() : 30), 5, 86400);
     windowHour = web->hasArg("hour") ? constrain(web->arg("hour").toFloat(), 0.0f, 23.99f) : -1;
@@ -139,4 +144,5 @@ static void handleWindowPost() {
 void windowRoutes() {
   web->on("/api/window", HTTP_GET, handleWindowGet);
   web->on("/api/window", HTTP_POST, handleWindowPost, handleWindowData);
+  web->on("/api/window-play", HTTP_POST, handleWindowPlay);
 }

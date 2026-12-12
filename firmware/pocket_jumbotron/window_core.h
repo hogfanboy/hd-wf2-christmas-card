@@ -74,7 +74,7 @@ static void freeScene(Scene &s) {
 static bool loadScene(Scene &s, ReadFn rd, void *ctx) {
   s.rd = rd; s.rctx = ctx;
   uint8_t h[96];
-  if (!rd(ctx, 0, h, 96) || memcmp(h, "PJW1", 4) || rdv<uint16_t>(h + 4) != W || rdv<uint16_t>(h + 6) != H) return false;
+  if (!rd(ctx, 0, h, 96) || memcmp(h, "PJW2", 4) || rdv<uint16_t>(h + 4) != W || rdv<uint16_t>(h + 6) != H) return false;
   s.nT = rdv<uint16_t>(h + 8); s.nLit = rdv<uint16_t>(h + 10); s.GA = h[12]; s.GE = h[13];
   s.cloudN = rdv<uint16_t>(h + 14); s.tsz = rdv<uint16_t>(h + 16); s.nVill = (uint8_t)rdv<uint16_t>(h + 18);
   float f[10]; memcpy(f, h + 20, 40);
@@ -84,6 +84,14 @@ static bool loadScene(Scene &s, ReadFn rd, void *ctx) {
   s.offTime = o[2]; s.offLit = o[3];
   uint16_t lens[H];
   if (!rd(ctx, o[0], lens, sizeof(lens))) return false;
+  // the bigger pieces first, while the heap still has room for them; then the rows (small pieces)
+  uint32_t cn = (uint32_t)s.cloudN * s.cloudN;
+  s.cloud = (uint8_t *)malloc(cn);
+  s.tbuf = (uint8_t *)malloc(2 * s.tsz);
+  s.grid = (float *)malloc(s.GE * s.GA * 3 * sizeof(float));
+  s.lit = (uint8_t *)malloc(2 * W * H / 8);
+  if (!s.cloud || !s.tbuf || !s.grid || !s.lit || !rd(ctx, o[4], s.cloud, cn)) { freeScene(s); return false; }
+  s.bytes = cn + 2 * s.tsz + s.GE * s.GA * 12 + W * H / 4;
   uint32_t at = o[1];
   for (int y = 0; y < H; y++) {
     s.rowLen[y] = lens[y];
@@ -91,13 +99,6 @@ static bool loadScene(Scene &s, ReadFn rd, void *ctx) {
     if (!s.rows[y] || !rd(ctx, at, s.rows[y], lens[y])) { freeScene(s); return false; }
     at += lens[y]; s.bytes += lens[y];
   }
-  uint32_t cn = (uint32_t)s.cloudN * s.cloudN;
-  s.cloud = (uint8_t *)malloc(cn);
-  s.tbuf = (uint8_t *)malloc(2 * s.tsz);
-  s.grid = (float *)malloc(s.GE * s.GA * 3 * sizeof(float));
-  s.lit = (uint8_t *)malloc(2 * W * H / 8);
-  if (!s.cloud || !s.tbuf || !s.grid || !s.lit || !rd(ctx, o[4], s.cloud, cn)) { freeScene(s); return false; }
-  s.bytes += cn + 2 * s.tsz + s.GE * s.GA * 12 + W * H / 4;
   if (s.nVill > 8) s.nVill = 8;
   if (s.nVill && !rd(ctx, o[5], s.vill, s.nVill * 20)) s.nVill = 0;
   s.tA = s.tB = s.litA = s.litB = -1;
@@ -120,7 +121,7 @@ static bool loadScene(Scene &s, ReadFn rd, void *ctx) {
 
 // ---- sampling ----
 static inline float noise2(const Scene &s, float x, float z) {   // tiling fbm 0..1; 1 unit = one base lattice cell
-  const int N = s.cloudN; float u = x * 32, v = z * 32;
+  const int N = s.cloudN; float u = x * (N / 4), v = z * (N / 4);   // 4 base lattice cells per tile
   int iu = (int)floorf(u), iv = (int)floorf(v); float fu = u - iu, fv = v - iv;
   int x0 = iu & (N - 1), x1 = (iu + 1) & (N - 1), y0 = iv & (N - 1), y1 = (iv + 1) & (N - 1);
   const uint8_t *c = s.cloud;
@@ -300,13 +301,14 @@ static void render(Scene &s, uint8_t (*img)[W][3]) {
       float out[3] = {0, 0, 0};
       if (sk > 0) { float sc[3]; sky(s, d, sc, true); for (int k = 0; k < 3; k++) out[k] = sc[k] * sk; }
       if (c) {
-        float a[3] = {p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f};
+        uint16_t c565 = p[0] | p[1] << 8;
+        float a[3] = {(c565 >> 11) / 31.0f, ((c565 >> 5) & 63) / 63.0f, (c565 & 31) / 31.0f};
         for (int k = 0; k < 3; k++) a[k] *= a[k];
-        float ox = p[3] / 127.5f - 1, oy = p[4] / 127.5f - 1, ony = 1 - fabsf(ox) - fabsf(oy);
+        float ox = p[2] / 127.5f - 1, oy = p[3] / 127.5f - 1, ony = 1 - fabsf(ox) - fabsf(oy);
         if (ony < 0) { float tx = ox; ox = (1 - fabsf(oy)) * (ox >= 0 ? 1 : -1); oy = (1 - fabsf(tx)) * (oy >= 0 ? 1 : -1); }
         float nl = 1.0f / sqrtf(ox * ox + ony * ony + oy * oy); float N[3] = {ox * nl, ony * nl, oy * nl};
-        uint8_t dq = p[5]; float fol = (p[6] >> 4) / 15.0f, snw = (p[6] & 15) / 15.0f; uint8_t em = p[7];
-        p += 8;
+        uint8_t dq = p[4]; float fol = (p[5] >> 5) / 7.0f, snw = ((p[5] >> 2) & 7) / 7.0f; uint8_t em = p[5] & 3;
+        p += 6;
         float T = distDecode(dq), P[3] = {d[0] * T, CAMY + d[1] * T, d[2] * T};
         float lit = 0;
         if (s.litOn && sunUp) {
@@ -376,7 +378,7 @@ static void render(Scene &s, uint8_t (*img)[W][3]) {
     const uint8_t *p = s.rows[y];
     for (int x = 0; x < W; x++) {
       uint8_t cw = *p++; int c = cw >> 4, wq = cw & 15;
-      if (c) p += 8;
+      if (c) p += 6;
       if (!wq) continue;
       uint8_t mu = p[0], mv = p[1]; p += 2;
       float d[3]; pixelDir(x, y, d);

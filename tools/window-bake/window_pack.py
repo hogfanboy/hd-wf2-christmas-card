@@ -72,12 +72,13 @@ def rows():
             if c + w > 15: w = 15 - c
             b.append(c << 4 | w)
             if c:
-                a = np.sqrt(np.clip(alb[y, x], 0, 1)) * 255
-                b += bytes(int(round(v)) for v in a)
+                a = np.sqrt(np.clip(alb[y, x], 0, 1))   # RGB565 of sqrt(albedo)
+                v = int(round(a[0] * 31)) << 11 | int(round(a[1] * 63)) << 5 | int(round(a[2] * 31))
+                b += struct.pack('<H', v)
                 b += bytes(octa(N[y, x]))
                 b.append(dist_q(T[y, x]))
-                b.append(int(round(min(fol[y, x], 1) * 15)) << 4 | int(round(min(snow[y, x], 1) * 15)))
-                b.append(1 if e1[y, x] > 0.25 else 2 if e2[y, x] > 0.25 else 0)
+                em = 1 if e1[y, x] > 0.25 else 2 if e2[y, x] > 0.25 else 0
+                b.append(int(round(min(fol[y, x], 1) * 7)) << 5 | int(round(min(snow[y, x], 1) * 7)) << 2 | em)
             if w:
                 if mir[y, x, 2] > 0.5 or mir[y, x, 0] < 0: b += b'\xff\xff'
                 else: b += bytes([int(np.clip(round(mir[y, x, 0] * 2), 0, 254)), int(np.clip(round(mir[y, x, 1] * 2), 0, 254))])
@@ -92,7 +93,7 @@ def lit_planes():
         planes.append(np.packbits(full.reshape(-1), bitorder='little').tobytes())
     return planes
 
-def cloud_tex(n=128, octaves=5, seed=20):
+def cloud_tex(n=64, octaves=4, seed=20):
     rng = np.random.RandomState(seed); acc = np.zeros((n, n)); amp = 0.5; tot = 0
     for o in range(octaves):
         L = 4 << o; g = rng.rand(L, L)
@@ -116,8 +117,8 @@ def main():
     tsz = len(times[0]); off_lit = off_time + NT * tsz
     off_cloud = off_lit + len(lp) * len(lp[0]); off_vill = off_cloud + len(ct)
     se = R.SEASON
-    hdr = struct.pack('<4sHHHHBBHHH', b'PJW1', W, H, NT, len(lp), GA, GE, 128, tsz, len(vill))
-    hdr += struct.pack('<10f', AZMAX, ELMAX, SKYMAX, se['rise'], se['set'], float(S[0]), float(S[-1]), su, sv, 2.84)
+    hdr = struct.pack('<4sHHHHBBHHH', b'PJW2', W, H, NT, len(lp), GA, GE, int(math.isqrt(len(ct))), tsz, len(vill))
+    hdr += struct.pack('<10f', AZMAX, ELMAX, SKYMAX, se['rise'], se['set'], float(S[0]), float(S[-1]), su, sv, 4 / 0.011 / int(math.isqrt(len(ct))))
     hdr += struct.pack('<6I', off_rowlen, off_rows, off_time, off_lit, off_cloud, off_vill)
     hdr = hdr.ljust(HDR, b'\0')
     body = b''.join(struct.pack('<H', len(r)) for r in rr) + b''.join(rr) + b''.join(times) + b''.join(lp) + ct
