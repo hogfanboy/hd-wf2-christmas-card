@@ -193,123 +193,179 @@ function drawSun(it, w, ms, f) {
   if (w.sunrise != null && w.sunset > w.sunrise) { const d = w.sunset - w.sunrise; L(`DAY ${Math.trunc(d / 60)}H ${d % 60}M`, 52, 37, TH().dim); }
   LC(MOON_NAME[phase], W / 2, 55, TH().acc);
 }
-// Weather time-lapse scene (copy of the card's wxscene.ino: change both): the sky at one hour, with the sun
-// and moon at their real times, stars, clouds in the wind, rain or snow as hard as it falls, lightning, fog, snowy
-// ground, a house whose window lights up at night, and the temperature top left.
+// Weather time-lapse scene (copy of the card's wxscene.ino: change both). A soft, smooth landscape: gradient sky
+// through dawn, day, dusk and night, a glowing sun and moon on real-time arcs, soft clouds that drift and fade in
+// and out, two layers of hills, fine rain and snow, fog, lightning; weather blends smoothly from hour to hour.
 const scHash = (x) => { x = Math.imul(x, 0x9E3779B1) >>> 0; x = (x ^ (x >>> 15)) >>> 0; x = Math.imul(x, 0x85EBCA77) >>> 0; return (x ^ (x >>> 13)) >>> 0; };
-const scDim = (c, k) => mixC(0, c, k);
-const SC_HZ = 50, scHill = Array.from({ length: W }, (_, x) => Math.round(53 - 4 * Math.sin(x * 0.045 + 0.6) - 2 * Math.sin(x * 0.11)));
-const scP = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < H) P(x, y, hexC(c)); };
-const scDisc = (cx, cy, r, c) => { for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r) scP(cx + x, cy + y, c); };
-function scMoon(cx, cy, lat) {
-  const SYN = 29.530588853, age = (((Date.now() / 1000 - 947182440) / 86400) % SYN + SYN) % SYN, p = age / SYN, k = Math.cos(p * 6.2832), r = 5;
-  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-    if (x * x + y * y > r * r + r) continue;
-    const e = k * Math.sqrt(r * r + r - y * y), xs = lat < 0 ? -x : x;
-    scP(cx + x, cy + y, (p < 0.5 ? xs > e : xs < -e) ? 0xF0F0D2 : 0x10141E);
+const scClamp = (v, a, b) => v < a ? a : v > b ? b : v;
+// What a weather code looks like: cover (grey sky), clouds (how many), dark (cloud darkness), rain, snow, fog, storm (0..1).
+function scState(c) {
+  const k = wxKind(c), s = { cover: 0, clouds: 0, dark: 0, rain: 0, snow: 0, fog: 0, storm: 0 };
+  if (c === 1) { s.cover = 0.05; s.clouds = 1.5; }
+  else if (k === 'partly') { s.cover = 0.25; s.clouds = 3.5; }
+  else if (k === 'cloud') { s.cover = 0.8; s.clouds = 7; s.dark = 0.3; }
+  else if (k === 'fog') { s.cover = 0.7; s.clouds = 4; s.dark = 0.2; s.fog = 1; }
+  else if (k === 'snow') { s.cover = 0.8; s.clouds = 7; s.dark = 0.3; s.snow = c === 73 ? 0.6 : c === 75 || c === 86 ? 1 : 0.35; }
+  else if (k === 'rain' || k === 'storm') {
+    s.cover = 0.85; s.clouds = 7; s.dark = 0.6; s.rain = c >= 51 && c <= 57 ? 0.25 : c === 63 || c === 81 ? 0.65 : [65, 82, 66, 67].includes(c) ? 1 : 0.45;
+    if (k === 'storm') { s.storm = 1; s.dark = 0.9; s.rain = 0.9; s.cover = 0.95; }
+  }
+  return s;
+}
+const scLerp = (a, b, t) => { const r = {}; for (const k in a) r[k] = a[k] + (b[k] - a[k]) * t; return r; };
+let scBuf = null;
+function scPx(x, y, c, a) {                         // blend color c over the pixel with alpha a (0..1)
+  if (x < 0 || x >= W || y < 0 || y >= H || a <= 0) return;
+  const i = (y * W + x) * 4; if (a > 1) a = 1;
+  scBuf[i] += (((c >> 16) & 255) - scBuf[i]) * a; scBuf[i + 1] += (((c >> 8) & 255) - scBuf[i + 1]) * a; scBuf[i + 2] += ((c & 255) - scBuf[i + 2]) * a;
+}
+function scAdd(x, y, c, a) {                        // add light
+  if (x < 0 || x >= W || y < 0 || y >= H || a <= 0) return;
+  const i = (y * W + x) * 4;
+  scBuf[i] = Math.min(255, scBuf[i] + ((c >> 16) & 255) * a); scBuf[i + 1] = Math.min(255, scBuf[i + 1] + ((c >> 8) & 255) * a); scBuf[i + 2] = Math.min(255, scBuf[i + 2] + (c & 255) * a);
+}
+function scSplat(x, y, c, a) {                      // a dot at a sub-pixel position, shared over 4 pixels
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  scPx(x0, y0, c, a * (1 - fx) * (1 - fy)); scPx(x0 + 1, y0, c, a * fx * (1 - fy)); scPx(x0, y0 + 1, c, a * (1 - fx) * fy); scPx(x0 + 1, y0 + 1, c, a * fx * fy);
+}
+function scGlow(cx, cy, r, c, a) {                  // soft round glow, brightest in the middle
+  for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+    const d = Math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r; if (d < 1) scAdd(x, y, c, a * (1 - d) * (1 - d));
   }
 }
-function scCloud(cx, cy, s, top, body) {
-  const B = [[[-4, 0, 3], [0, -1, 4], [4, 0, 3]], [[-6, 0, 4], [0, -2, 5], [6, 0, 4]], [[-9, 0, 5], [0, -3, 7], [9, 0, 5]]];
-  for (const [bx, by, r] of B[s]) for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-    if (x * x + y * y > r * r + r || by + y > 2) continue;
-    scP(cx + bx + x, cy + by + y, by + y < -2 - s ? top : body);
+function scDisc(cx, cy, r, c, a, lit) {             // smooth-edged disc; lit(dx, dy) = 0..1 for the moon's phase
+  for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
+    const dx = x - cx, dy = y - cy, e = scClamp(r + 0.5 - Math.sqrt(dx * dx + dy * dy), 0, 1);
+    if (e > 0) scPx(x, y, lit ? mixC(0x141820, c, lit(dx, dy)) : c, a * e);
   }
 }
-function sceneAt(it, w, c, m, temp, day, f, corner) {
-  const kind = wxKind(c), sr = w.sunrise ?? -1, ss = w.sunset ?? -1;
-  const cover = c === 0 ? 0 : c === 1 ? 0.1 : kind === 'partly' ? 0.3 : kind === 'fog' ? 0.7 : kind === 'storm' ? 0.95 : 0.85;
-  let light = day ? 1 : 0, glow = 0;
-  if (sr >= 0 && ss > sr) {
-    light = Math.min(1, Math.max(0, (Math.min(m - sr, ss - m) + 30) / 60));
-    glow = Math.max(0, 1 - Math.min(Math.abs(m - sr), Math.abs(m - ss)) / 50);
+const scFarHill = (x) => 43 - 3 * Math.sin(x * 0.06 + 1) - 2 * Math.sin(x * 0.021 + 3);
+const scHillF = (x) => 54 - 4 * Math.sin(x * 0.045 + 0.6) - 2 * Math.sin(x * 0.11);
+function sceneAt(it, w, s, m, temp, f, corner) {
+  if (!scBuf || scBuf.length !== W * H * 4) scBuf = new Float32Array(W * H * 4);
+  const sr = w.sunrise ?? 400, ss = w.sunset ?? 1000;
+  const near = Math.min(m - sr, ss - m), light = scClamp((near + 35) / 70, 0, 1);
+  const glow = Math.max(0, 1 - Math.min(Math.abs(m - sr), Math.abs(m - ss)) / 60) * (1 - s.cover * 0.8);
+  // Lightning: a flash every 2-4 s in storms, fading over 8 frames.
+  const cyc = tr(f / 60), ph = f % 60, flash = s.storm > 0.5 && (scHash(cyc) & 1) && ph < 8 ? (1 - ph / 8) * s.storm : 0;
+  // Sky
+  let top = mixC(0x010208, 0x1550C0, light), hor = mixC(0x0A1230, 0x78B4F0, light);
+  const grey = mixC(0x07090D, mixC(0x6E7A8A, 0x2E3440, s.dark), light), greyH = mixC(0x0C0F16, mixC(0x96A0AE, 0x485060, s.dark), light);
+  top = mixC(top, grey, s.cover); hor = mixC(hor, greyH, s.cover);
+  hor = mixC(hor, 0xFF7A30, glow * 0.85); top = mixC(top, 0x3A2A80, glow * 0.5);
+  // the sun and moon
+  let sunX = -99, sunY = 0, sunA = 0, moonX = -99, moonY = 0, moonA = 0;
+  if (m > sr - 25 && m < ss + 25) {
+    const fr = (m - sr) / (ss - sr), alt = Math.sin(scClamp(fr, 0, 1) * Math.PI);
+    sunX = 4 + fr * 120; sunY = 52 - alt * 40; sunA = 1 - s.cover * 0.9;
+  } else {
+    const fr = (((m - ss) % 1440 + 1440) % 1440) / (sr + 1440 - ss);
+    if (fr <= 1) { moonX = 4 + fr * 120; moonY = 50 - Math.sin(fr * Math.PI) * 36; moonA = 1 - s.cover * 0.9; }
   }
-  const cyc = tr(f / 75), ph = f % 75, bolt = kind === 'storm' && (scHash(cyc) & 1) && ph < 4;
-  let top = mixC(0, 0x0A3C9C, light), hor = mixC(0x02061A, 0x4A8CD8, light);
-  const wet = kind === 'rain' || kind === 'storm', grey = mixC(0x06080C, wet ? 0x262C36 : 0x5A6470, light);
-  top = mixC(top, grey, cover * 0.9); hor = mixC(hor, mixC(0x0A0C12, wet ? 0x3C4450 : 0x7A8492, light), cover * 0.9);
-  hor = mixC(hor, 0xFF6A28, glow * 0.8 * (1 - cover)); top = mixC(top, 0x2A2068, glow * 0.5 * (1 - cover));
-  if (bolt && ph < 2) { top = mixC(top, 0xB4BEDC, 0.5); hor = mixC(hor, 0xB4BEDC, 0.5); }
-  for (let y = 0; y < H; y++) { tctx.fillStyle = hexC(mixC(top, hor, Math.min(1, y / SC_HZ))); tctx.fillRect(0, y, W, 1); }
-  if (light < 0.6 && cover < 0.8) for (let i = 0, n = cover > 0.2 ? 14 : 28; i < n; i++) {
-    const h = scHash(i + 7), v = tr(sin8(f * 2 + i * 37) * (1 - light) * 200 / 255) + 40;
-    scP(h % W, (h >>> 8) % 40, v * 0x010101);
+  for (let y = 0; y < H; y++) {
+    const t = Math.min(1, y / 48), c = mixC(top, hor, t * t * (3 - 2 * t));
+    for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; scBuf[i] = (c >> 16) & 255; scBuf[i + 1] = (c >> 8) & 255; scBuf[i + 2] = c & 255; }
   }
-  if (cover < 0.8 && sr >= 0 && ss > sr) {
-    if (m > sr - 20 && m < ss + 20) {
-      const fr = (m - sr) / (ss - sr), alt = Math.sin(Math.min(1, Math.max(0, fr)) * 3.1416);
-      scDisc(4 + tr(fr * 120), SC_HZ + 2 - tr(alt * 40), 4, mixC(0xFF7828, 0xFFDC50, Math.min(1, alt * 3)));
-    } else {
-      const fr = (((m - ss) % 1440 + 1440) % 1440) / (sr + 1440 - ss);
-      if (fr <= 1) scMoon(4 + tr(fr * 120), SC_HZ - tr(Math.sin(fr * 3.1416) * 36), +it.lat);
+  if (glow > 0.05 && sunX > -50) scGlow(sunX, 50, 40, 0xFF6020, glow * 0.45);   // the warm patch where the sun is low
+  // stars
+  const starA = (1 - light) * (1 - s.cover);
+  if (starA > 0.02) for (let i = 0; i < 40; i++) {
+    const h = scHash(i + 7), tw = sin8(f * 3 + i * 37) / 255;
+    scPx(h % W, (h >>> 8) % 42, 0xFFFFFF, starA * (0.25 + 0.75 * tw) * (0.4 + (h >>> 20 & 7) / 12));
+  }
+  if (sunA > 0.02) { scGlow(sunX, sunY, 18, 0xFFB040, 0.8 * sunA); scGlow(sunX, sunY, 8, 0xFFE080, 0.6 * sunA); scDisc(sunX, sunY, 4, mixC(0xFF7020, 0xFFF4B0, scClamp((52 - sunY) / 15, 0, 1)), sunA); }
+  if (moonA > 0.02) {
+    const SYN = 29.530588853, age = (((Date.now() / 1000 - 947182440) / 86400) % SYN + SYN) % SYN, p = age / SYN, k = Math.cos(p * 6.2832), south = +it.lat < 0;
+    scGlow(moonX, moonY, 11, 0x8090C0, 0.25 * moonA * (1 - Math.abs(k)) + 0.08 * moonA);
+    scDisc(moonX, moonY, 4.5, 0xF4F0DC, moonA, (dx, dy) => {
+      const r2 = 4.5 * 4.5 - dy * dy, e = k * Math.sqrt(Math.max(0, r2)), xs = south ? -dx : dx;
+      return scClamp(p < 0.5 ? xs - e + 0.5 : -e - xs + 0.5, 0, 1);
+    });
+  }
+  // far hills, misty
+  const farC = mixC(mixC(0x0A1410, 0x3C6E5A, light), hor, 0.45), farSnow = mixC(mixC(0x30364A, 0xC8D2E6, light), hor, 0.3);
+  const snowG = scClamp(s.snow * 2 + (w.snowGround || 0), 0, 1);
+  for (let x = 0; x < W; x++) { const hy = scFarHill(x), y0 = Math.floor(hy); scPx(x, y0, mixC(farC, farSnow, snowG), 1 - (hy - y0)); for (let y = y0 + 1; y < H; y++) scPx(x, y, mixC(farC, farSnow, snowG), 1); }
+  // clouds: soft puffs, lighter on top, fading in and out as the sky fills
+  const wind = w.wind == null ? 5 : w.F ? w.wind * 1.609 : w.wind, dir = w.windDir != null && Math.sin(w.windDir * 0.01745) > 0.2 ? -1 : 1;
+  const pps = Math.min(10, 1.2 + wind * 0.12), lit = 0.25 + 0.75 * light + flash * 0.6;
+  const cTop = mixC(mixC(0xF4F6FA, 0x8A92A0, s.dark), 0xFFC090, glow * 0.5), cBot = mixC(mixC(0xB8C2D0, 0x3A404C, s.dark), 0xB06070, glow * 0.4);
+  for (let i = 0; i < 8; i++) {
+    const a = scClamp(s.clouds - i, 0, 1); if (a <= 0) continue;
+    const sz = 0.8 + ((scHash(i + 90) >>> 4) % 10) / 12, span = W + 60, sp = pps * (0.6 + 0.12 * (i % 4));
+    const cx = ((((scHash(i + 50) % span) + dir * f * sp / 25) % span) + span) % span - 30, cy = 7 + (i * 7) % 18 - i % 2;
+    const blobs = [[-7, 1, 4.5], [-1, -2, 6], [6, 0, 5], [11, 2, 3.5]];
+    const x0 = Math.floor(cx - 13 * sz), x1 = Math.ceil(cx + 16 * sz), y0 = Math.floor(cy - 9 * sz), y1 = Math.ceil(cy + 5 * sz);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      let d = 0;
+      for (const [bx, by, r] of blobs) { const dx = x - cx - bx * sz, dy = (y - cy - by * sz) * 1.3, e = r * sz - Math.sqrt(dx * dx + dy * dy); if (e > d) d = e; }
+      const bottom = cy + 4 * sz - y; if (bottom < d) d = bottom;
+      if (d <= 0) continue;
+      const t = scClamp((y - (cy - 8 * sz)) / (12 * sz), 0, 1);
+      scPx(x, y, scDim(mixC(cTop, cBot, t), Math.min(1, lit)), a * scClamp(d / 1.6, 0, 1) * 0.95);
     }
   }
-  const wind = w.wind == null ? 5 : w.F ? w.wind * 1.609 : w.wind;
-  const dir = w.windDir != null && w.windDir >= 0 && Math.sin(w.windDir * 0.01745) > 0.2 ? -1 : 1, pps = Math.min(12, 1.5 + wind * 0.15);
-  const clouds = c === 0 ? 0 : c === 1 ? 1 : kind === 'partly' ? 3 : kind === 'storm' ? 7 : 6;
-  let [cTop, cBody] = ['cloud', 'fog', 'snow'].includes(kind) ? [0xA0AAB9, 0x7D8796] : kind === 'rain' ? [0x6E7887, 0x4A5462]
-    : kind === 'storm' ? (bolt ? [0xC8D2E6, 0x8C96AA] : [0x5A6070, 0x3C424E]) : [0xE6EBF5, 0xB4BECD];
-  const ck = 0.3 + 0.7 * light;
-  cTop = scDim(cTop, ck); cBody = scDim(cBody, ck);
-  for (let i = 0; i < clouds; i++) {
-    const span = W + 40, s = clouds > 3 ? 1 + (i & 1) : i % 3;
-    let x = tr((scHash(i + 50) % span) + dir * f * pps * (0.7 + 0.15 * (i % 3)) / 25) % span;
-    if (x < 0) x += span;
-    scCloud(x - 20, 6 + (i * 5) % 14, s, cTop, cBody);
-  }
-  if (bolt) { let x = 20 + scHash(cyc * 3) % 88; for (let y = 14; y < scHill[x]; y++) { if (y % 4 === 0) x += (scHash(cyc + y) & 1) ? 1 : -1; scP(x, y, 0xFFF5B4); } }
-  const tc = w.F ? (temp - 32) / 1.8 : temp;
-  const snowy = kind === 'snow' || (w.fc?.length && wxKind(w.fc[0][0]) === 'snow' && tc <= 1);
-  const gk = 0.35 + 0.65 * light, gTop = scDim(snowy ? 0xFFFFFF : 0x3CA03C, gk), gBody = scDim(snowy ? 0xB4BED2 : 0x1E6E28, gk);
-  for (let x = 0; x < W; x++) { scP(x, scHill[x], gTop); tctx.fillStyle = hexC(gBody); tctx.fillRect(x, scHill[x] + 1, 1, H); }
-  const tx = 22, ty = scHill[tx];
-  for (let l = 0; l < 3; l++) for (let j = 0; j < 5; j++) { const half = j + l, y = ty - 15 + l * 4 + j; for (let x = -half; x <= half; x++) scP(tx + x, y, scDim(snowy && j === 0 ? 0xFFFFFF : 0x146428, gk)); }
-  scP(tx, ty - 1, scDim(0x6E461E, gk)); scP(tx, ty - 2, scDim(0x6E461E, gk));
-  const hx = 94, hb = scHill[hx + 6], rect = (x, y, rw, rh, col) => { for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) scP(x + i, y + j, col); };
-  rect(hx, hb - 8, 12, 8, scDim(0xC8A06E, gk));
-  for (let j = 0; j < 6; j++) for (let x = j - 1; x <= 12 - j; x++) scP(hx + x, hb - 9 - j, scDim(snowy && j >= 4 ? 0xFFFFFF : 0xB43228, gk));
+  if (flash > 0) { for (let i = 0; i < W * H * 4; i += 4) { scBuf[i] += 90 * flash; scBuf[i + 1] += 95 * flash; scBuf[i + 2] += 120 * flash; }
+    if (ph < 3) { let x = 20 + scHash(cyc * 3) % 88; for (let y = 16; y < scHillF(x); y++) { if (y % 3 === 0) x += (scHash(cyc + y) & 1) ? 1 : -1; scPx(x, y, 0xFFFFF0, 1); scAdd(x - 1, y, 0x8090FF, 0.4); scAdd(x + 1, y, 0x8090FF, 0.4); } } }
+  // near hills, a tree and a house
+  const gk = 0.2 + 0.8 * light, gTop = scDim(mixC(0x5AB43C, 0xFFFFFF, snowG), gk), gBot = scDim(mixC(0x0E461A, 0x8C96AA, snowG), gk);
+  for (let x = 0; x < W; x++) { const hy = scHillF(x), y0 = Math.floor(hy); for (let y = y0; y < H; y++) scPx(x, y, mixC(gTop, gBot, scClamp((y - hy) / 9, 0, 1)), y === y0 ? 1 - (hy - y0) : 1); }
+  const tx = 22, ty = Math.round(scHillF(tx));
+  for (let l = 0; l < 3; l++) for (let j = 0; j < 5; j++) { const half = j + l, y = ty - 15 + l * 4 + j; for (let x = -half; x <= half; x++) scPx(tx + x, y, scDim(snowG > 0.5 && j === 0 ? 0xF0F4FF : x < 0 ? 0x1E7832 : 0x145A26, gk), 1); }
+  scPx(tx, ty - 1, scDim(0x6E461E, gk), 1); scPx(tx, ty - 2, scDim(0x6E461E, gk), 1);
+  const hx = 94, hb = Math.round(scHillF(hx + 6)), rect = (x, y, rw, rh, col) => { for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) scPx(x + i, y + j, col, 1); };
+  rect(hx, hb - 8, 12, 8, scDim(0xC8A06E, gk)); rect(hx + 8, hb - 8, 4, 8, scDim(0xA88050, gk));
+  for (let j = 0; j < 6; j++) for (let x = j - 1; x <= 12 - j; x++) scPx(hx + x, hb - 9 - j, scDim(snowG > 0.5 && j >= 4 ? 0xF0F4FF : 0xB43228, gk), 1);
   rect(hx + 9, hb - 16, 2, 5, scDim(0x8C3C28, gk)); rect(hx + 2, hb - 4, 2, 4, scDim(0x5A3214, gk));
-  rect(hx + 6, hb - 6, 4, 3, light < 0.5 ? 0xFFC83C : scDim(0x283C5A, gk));
-  if (tc <= 10 && kind !== 'rain' && kind !== 'storm') for (let k = 0; k < 4; k++) {
-    const up = (tr(f / 3) + k * 6) % 24;
-    scP(hx + 9 + tr(dir * up / 5) + (sin8(f * 4 + k * 60) > 160 ? 1 : 0), hb - 17 - up, scDim(0x9AA0AA, ck * (1 - up / 30)));
+  const night = 1 - light;
+  rect(hx + 6, hb - 6, 3, 3, mixC(scDim(0x283C5A, gk), 0xFFC850, night));
+  if (night > 0.3) scGlow(hx + 7, hb - 5, 6, 0xFFA030, 0.35 * night);
+  const tc = w.F ? (temp - 32) / 1.8 : temp;
+  if (tc <= 10 && s.rain < 0.2) for (let k = 0; k < 6; k++) {   // chimney smoke
+    const up = ((f / 2 + k * 5) % 30), a = (1 - up / 30) * 0.5 * (0.4 + 0.6 * light);
+    scSplat(hx + 9.5 + dir * up / 4 + Math.sin(f * 0.08 + k) * 0.8, hb - 17 - up, 0xB4BAC4, a);
   }
-  const n = kind === 'snow' ? (c === 73 ? 45 : c === 75 || c === 86 ? 70 : 25)
-    : kind === 'rain' || kind === 'storm' ? (c >= 95 ? 55 : c >= 51 && c <= 57 ? 14 : c === 63 || c === 81 ? 40 : [65, 82, 66, 67].includes(c) ? 60 : 24) : 0;
-  const slant = wind > 25 ? 3 : 8;
-  for (let i = 0; i < n; i++) {
-    const h = scHash(i + 100);
-    if (kind === 'snow') {
-      const y = 10 + (tr(f * (1 + i % 2) / 3) + h % 54) % 54;
-      let x = (h >>> 8) % W + tr((sin8(f * 2 + i * 40) - 128) / 48) + dir * tr(f * pps / 50);
-      x = ((x % W) + W) % W;
-      if (y >= scHill[x]) continue;
-      const fc = scDim(0xFFFFFF, 0.5 + 0.5 * light);
-      scP(x, y, fc);
-      if (i % 5 === 0) { scP(x - 1, y, fc); scP(x + 1, y, fc); scP(x, y - 1, fc); scP(x, y + 1, fc); }
-    } else {
-      const y = 12 + (f * (3 + i % 3) + h % 52) % 52, x = (h >>> 8) % (W + 20) - 10 + tr(dir * y / slant);
-      if (x < 0 || x >= W || y >= scHill[x]) continue;
-      scP(x, y, 0x64B4FF); scP(x, y - 1, 0x64B4FF); scP(x, y - 2, 0x2D6EB4);
-    }
+  // rain: thin fading streaks at three depths; snow: soft flakes drifting at sub-pixel speeds
+  const nRain = Math.round(s.rain * 70), slant = (wind > 25 ? 0.35 : 0.15) * dir;
+  for (let i = 0; i < nRain; i++) {
+    const h = scHash(i + 100), depth = 0.45 + (i % 3) * 0.25, sp = 2.2 + depth * 2.5;
+    const y = 10 + (f * sp + h % 60) % 60, x = (h >>> 8) % (W + 20) - 10 + y * slant;
+    if (y >= scHillF(x)) continue;
+    for (let k = 0; k < 4; k++) scSplat(x - k * slant, y - k, 0xA0C8FF, depth * (0.75 - k * 0.17));
   }
-  if (kind === 'fog') for (let b = 0; b < 6; b++) {
-    const y = 28 + b * 5, off = tr(f / 4) * (b & 1 ? 1 : -1) + b * 13, fc = scDim(b & 1 ? 0xA0A8B8 : 0x8C94A4, 0.45 + 0.55 * light);
-    for (let x = 0; x < W; x++) if (((x + off) % 24 + 24) % 24 < 16) scP(x, y, fc);
+  const nSnow = Math.round(s.snow * 80);
+  for (let i = 0; i < nSnow; i++) {
+    const h = scHash(i + 300), depth = 0.4 + (i % 3) * 0.3, sp = 0.15 + depth * 0.3;
+    const y = 8 + (f * sp + h % 58) % 58, xr = (h >>> 8) % W + Math.sin(f * 0.05 + i) * 1.5 + dir * f * pps / 60 * depth;
+    const x = ((xr % W) + W) % W;
+    if (y >= scHillF(x) + 1) continue;
+    scSplat(x, y, 0xFFFFFF, depth * (0.5 + 0.5 * light) + 0.2);
+    if (depth > 0.9) { scSplat(x + 1, y, 0xFFFFFF, 0.35); scSplat(x, y + 1, 0xFFFFFF, 0.35); }
   }
+  if (s.fog > 0) for (let y = 24; y < H; y++) {   // fog: soft drifting bands
+    const band = 0.5 + 0.5 * Math.sin(y * 0.55 + f * 0.02);
+    for (let x = 0; x < W; x++) scPx(x, y, mixC(0x30343C, 0xB4BAC4, light), s.fog * 0.55 * band * (0.6 + 0.4 * Math.sin(x * 0.09 + y + f * 0.04 * (y & 1 ? 1 : -1))));
+  }
+  const img = tctx.createImageData(W, H);
+  for (let i = 0; i < W * H * 4; i += 4) { img.data[i] = scBuf[i]; img.data[i + 1] = scBuf[i + 1]; img.data[i + 2] = scBuf[i + 2]; img.data[i + 3] = 255; }
+  tctx.putImageData(img, 0, 0);
   const t = Math.round(temp) + (curLabels ? '\x7f' : ''), cx = W - 2 - (corner ? LW(corner) : 0);
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) { L(t, 2 + dx, 1 + dy, '#000'); if (corner) L(corner, cx + dx, 1 + dy, '#000'); }
   L(t, 2, 1, '#fff');
   if (corner) L(corner, cx, 1, TH().acc);
 }
-// The day ahead (copy of the card's drawTimelapse): the next 24 hours of the hourly forecast in 15 s, hour top right.
+const scDim = (c, k) => mixC(0, c, Math.min(1, k));
+// The day ahead (copy of the card's drawTimelapse): the next 24 hours of the hourly forecast in 15 s, the weather
+// blending smoothly from hour to hour, the hour top right.
 const TL_MS = 15000;
 function drawTimelapse(it, w, ms, f) {
-  const n = Math.min(w.hr?.length || 0, 25);
-  if (n < 2) return sceneAt(it, w, w.code, townMin(w), w.temp, w.day, f, 'NOW');
-  const h = Math.min(n - 1, ms * 24 / TL_MS), i = Math.min(n - 1, tr(h)), m = ((w.hr0 * 60 + tr(h * 60)) % 1440 + 1440) % 1440, hr = w.hr0 + i;
-  const [temp, code, , day] = w.hr[i];
-  sceneAt(it, w, code, m, temp, day, f, i === 0 ? 'NOW' : hr % 24 === 0 ? ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][(new Date().getDay() + 1) % 7] : wxHourName(hr, w.F));
+  const n = Math.min(w.hr?.length || 0, 25), now = townMin(w);
+  if (n < 2) return sceneAt(it, w, scState(w.code), now, w.temp, f, 'NOW');
+  const h = Math.min(n - 1, ms * 24 / TL_MS), i = Math.min(n - 2, tr(h)), t = h - i, e = t * t * (3 - 2 * t);
+  const s = scLerp(scState(w.hr[i][1]), scState(w.hr[i + 1][1]), e), temp = w.hr[i][0] + (w.hr[i + 1][0] - w.hr[i][0]) * t;
+  const hr = w.hr0 + Math.round(h), m = ((w.hr0 * 60 + h * 60) % 1440 + 1440) % 1440;
+  w.snowGround = w.fc?.length && wxKind(w.fc[0][0]) === 'snow' && (w.F ? (w.temp - 32) / 1.8 : w.temp) <= 1 ? 1 : 0;
+  sceneAt(it, w, s, m, temp, f, h < 0.5 ? 'NOW' : hr % 24 === 0 ? ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][(new Date().getDay() + 1) % 7] : wxHourName(hr, w.F));
 }
 // ---------- Radar (the card's radar.ino screen) ----------
 // The card fetches the RainViewer radar itself. The map under it (shores, interstates, state lines, counties) is made

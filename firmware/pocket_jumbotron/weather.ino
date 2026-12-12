@@ -770,7 +770,11 @@ static void playWeather(const ShowItem &item) {
     bool stop = false;
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
-      case S_TIMELAPSE: wxMinMs = TL_MS + 2000; stop = wxScreen(it, frame, drawTimelapse); break;
+      case S_TIMELAPSE: {                         // soft shades: pushed with the dark-shade dither, like pictures
+        bool d = pushDither; pushDither = true;
+        wxMinMs = TL_MS + 2000; stop = wxScreen(it, frame, drawTimelapse);
+        pushDither = d; break;
+      }
       case S_RAINSOON: stop = wxScreen(it, frame, drawRainSoon); break;
       case S_RADAR: {
         int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
