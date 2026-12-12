@@ -154,7 +154,10 @@ static srmodel_list_t *voiceLoadModels() {
     for (uint32_t j = 0; j < keep[i].nf; j++) {
       F &f = keep[i].f[j];
       memcpy(img + h, f.name, 32); h += 32; w32(d); w32(f.size);
-      esp_partition_read(vmPart, f.off, img + d, f.size);
+      for (uint32_t o = 0; o < f.size; o += 16384) {   // small reads with a pause: each one stops the other core's
+        esp_partition_read(vmPart, f.off + o, img + d + o, std::min<uint32_t>(16384, f.size - o));   // flash access
+        vTaskDelay(1);
+      }
       d += (f.size + 15) & ~15u;
     }
   }
@@ -162,8 +165,10 @@ static srmodel_list_t *voiceLoadModels() {
   return srmodel_load(img);                        // the image stays: the recognizers read their weights from it
 }
 
-static void voiceStart() {
-  if (voiceRunning || !voiceOn || !voiceModelOk || !micOk) return;
+// Runs in its own short-lived task on core 0 (voiceStart): copying 3 MB of models and building the recognizers took
+// ~2 s, and on the main loop that froze the panel.
+static volatile bool voiceStarting = false;
+static void voiceStartWork() {
   int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   prefs.putBool("vtry", true);                     // cleared 30 s after a good start; still set at boot = it crashed
   voiceFilterInit();
@@ -191,6 +196,15 @@ static void voiceStart() {
   voiceRunning = xTaskCreatePinnedToCoreWithCaps(voiceTask, "voice", 8192, nullptr, 1, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
   Serial.printf("Voice: %s %s + %s, internal RAM used %d, free %u, PSRAM free %u\n", voiceRunning ? "listening," : "task FAILED,", wnName, mnName,
                 before - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
+}
+static void voiceStartTask(void *) { voiceStartWork(); voiceStarting = false; vTaskDelete(nullptr); }
+static void voiceStart() {
+  if (voiceRunning || voiceStarting || !voiceOn || !voiceModelOk || !micOk) return;
+  voiceStarting = true;
+  // Stack in internal RAM (this task reads flash); low priority, so drawing, WiFi and video decoding come first.
+  if (xTaskCreatePinnedToCore(voiceStartTask, "vstart", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
+    voiceStarting = false; Serial.println("Voice: start task FAILED");
+  }
 }
 
 void voiceBegin() {

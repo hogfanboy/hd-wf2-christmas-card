@@ -128,6 +128,7 @@ bool inWeather = false;                                // a weather item is play
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 bool weatherNow = false;                               // voice: like weatherPeek, but plays local weather if the show has none
+void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
 void voiceBegin();                                     // voice.ino (HAS_VOICE; do-nothing stand-ins elsewhere)
 void voiceService();                                   // from pollButton(): acts on a heard command
@@ -293,6 +294,7 @@ void setup() {
   Serial.begin(115200);
   delay(300);
   Serial.println("\nPocket Jumbotron - GIF player");
+  tlsMemBegin();
   for (int i = 0; i < 256; i++) gammaLutR[i] = gammaLutG[i] = gammaLutB[i] = gammaLut[i] = (uint8_t)(powf(i / 255.0f, GAMMA) * 255.0f + 0.5f);
 
 #if HAS_SD
