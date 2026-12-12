@@ -178,8 +178,8 @@ struct ShowItem {
   bool themed = false;            // color "theme": fg follows the card's theme
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
-enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_CHART = 4, WXP_DAYS5 = 8, WXP_DAYS10 = 16, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_TIMELAPSE = 1024 };
-static const uint32_t TL_MS = 15000;          // the weather time-lapse plays 24 hours in this long (wxscene.ino)   // radar=always: testing
+enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_CHART = 4, WXP_DAYS5 = 8, WXP_DAYS10 = 16, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_TIMELAPSE = 1024 };   // radar=always: testing
+static const uint32_t TL_MS = 15000;          // the weather time-lapse plays 24 hours in this long (wxscene.ino)
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
