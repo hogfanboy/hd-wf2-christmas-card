@@ -46,6 +46,7 @@ Direction (spitballing, 11-24): a family kitchen display that feels **alive and 
 - **Sound = gentle chimes only** (timers, nudges, the character's little noises), plus a kitchen timer from the button or phone.
 
 ## Parking Lot
+- Living window weather scene (tabled 2026-12-12): baked 3D lake re-lit live from the weather. Branch claude/project-thread-vydtdo runs it at 15.5 fps on the WF2 (memory tight). The family preferred the scrolling numbers because it was too slow to read at a glance.
 - Installer: choose the panel (128x64 P2.5, P3, P4, P5, 64x32, 64x64...: size and resolution) and several panels joined into one display (chain length, rows x columns, which way each panel faces). Firmware would read W/H/layout from NVS instead of constants.
 - 2nd HUB75 port on the WF2: find its pins and whether the DMA library can drive two outputs (or chain through it). Long-term goal: a 2x2 panel display (256x128).
 - Bring soft font edges back for the huge font only, if it looks better there (`SOFT = { 34: 1 }` in web/pjfont.js).
