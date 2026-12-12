@@ -187,6 +187,23 @@ static void sndClip(uint8_t c) {
   }
 }
 
+// A spoken prompt during a video (Hog: a top double tap while a video played started the timer silently): the sound
+// task mixes it into the video's sound, which drops to a third while the words play. Muted video stays silent.
+static volatile int8_t mixReq = -1;               // SAY_* waiting to be mixed in
+static const uint8_t *mixD = nullptr;
+static uint32_t mixN = 0, mixPos = 0;             // clip length and position in 48 kHz samples (each 16 kHz sample x3)
+static void mixStart() {
+  int8_t c = mixReq;
+  if (c >= 0) { mixReq = -1; mixD = voiceData + voiceClipAt[c][0]; mixN = voiceClipAt[c][1] * 3; mixPos = 0; }   // newest wins
+}
+static inline int16_t mixOne(int16_t v) {
+  if (soundMuted) v = 0;
+  if (!mixN) return v;
+  int o = v / 3 + ulaw(mixD[mixPos / 3]) * 15 / 16;
+  if (++mixPos >= mixN) mixN = 0;
+  return (int16_t)(o > 32767 ? 32767 : o < -32768 ? -32768 : o);
+}
+
 static void soundTask(void *) {
   bool ampWarm = false;                            // the amp is still on from the sound just before
   for (;;) {
@@ -202,7 +219,11 @@ static void soundTask(void *) {
       int16_t z[128 * 2] = {0}; for (int i = 0; i < 23; i++) i2s.write((uint8_t *)z, sizeof(z));
     } else if (!ampOn) digitalWrite(PIN_AMP, LOW);
     ampWarm = false;
-    auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
+    auto ampFollow = [&ampOn]() {                  // tap during a video: mute / unmute, or a prompt to speak
+      mixStart();
+      bool want = !soundMuted || mixN;
+      if (want != ampOn) { ampOn = want; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); }
+    };
     if (r >= 0x80) sndClip(r - 0x80);                                              // spoken prompt
     else if (r == 13) { sndNote(1318.5f, 110, 0.45f); sndNote(1760.0f, 110, 0.45f); sndNote(2093.0f, 180, 0.45f); }   // voice: "Hi ESP" heard, say a command
     else if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }     // muted: falling blip
@@ -223,25 +244,27 @@ static void soundTask(void *) {
         int k = 0;
         for (; k < 128 && i < n; k++, i++) {
           int16_t a = d[i], b = (i + 1 < n) ? d[i + 1] : a, m = (int16_t)(((int)a + b) / 2);
-          out[4 * k] = out[4 * k + 1] = a; out[4 * k + 2] = out[4 * k + 3] = m;
+          out[4 * k] = out[4 * k + 1] = mixOne(a); out[4 * k + 2] = out[4 * k + 3] = mixOne(m);
         }
         i2s.write((uint8_t *)out, k * 8);
       }
+      mixN = 0;
     } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
       int16_t out[128 * 4];
       while (!pcmStop) {
         ampFollow();
         uint32_t have = pcmWr - pcmRd, k = have < 128 ? have : 128;
-        if (!k) { memset(out, 0, sizeof(out)); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
+        if (!k) { for (int j = 0; j < 128 * 2; j++) out[2 * j] = out[2 * j + 1] = mixOne(0); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
         for (uint32_t j = 0; j < k; j++) {
           uint32_t i = pcmRd + j;
           int16_t a = pcmRing[i % pcmRingN], b = j + 1 < k ? pcmRing[(i + 1) % pcmRingN] : a, m = (int16_t)(((int)a + b) / 2);
-          out[4 * j] = out[4 * j + 1] = a; out[4 * j + 2] = out[4 * j + 3] = m;
+          out[4 * j] = out[4 * j + 1] = mixOne(a); out[4 * j + 2] = out[4 * j + 3] = mixOne(m);
         }
         __sync_synchronize();
         pcmRd += k;
         i2s.write((uint8_t *)out, k * 8);
       }
+      mixN = 0;
     } else if (r == 1) { sndNote(1318.5f, 160, 0.5f); sndNote(1760.0f, 160, 0.5f); sndNote(2093.0f, 320, 0.5f); }   // E6 A6 C7
     else sndNote(880.0f, 250, 0.5f);
     int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
@@ -289,7 +312,7 @@ void soundAlarm() {
 }
 void soundVoiceChime() { if (soundOk && !pcmBusy) sndReq = 13; }   // voice.ino: heard "Hi ESP" (Hog: prompts ignore mute)
 static void sndAck(uint8_t r) { if (soundOk && !pcmBusy) sndReq = r; }   // tap acknowledgement (silent during a video)
-static void sndSay(uint8_t c) { sndAck(0x80 + c); }                         // spoken prompt (voice_clips.h)
+static void sndSay(uint8_t c) { if (soundOk && pcmBusy) mixReq = c; else sndAck(0x80 + c); }   // spoken prompt (voice_clips.h); over a video: mixed in
 static void sayMinutesLeft(uint32_t ms) {                                     // "7 minutes" after a timer change
   uint32_t m = (ms + 30000) / 60000; if (!m) m = 1;
   sndSay(m > 60 ? SAY_OVER_HOUR : SAY_MIN_1 + m - 1);
