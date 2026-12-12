@@ -73,10 +73,12 @@ void pushCanvas() {
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
   }
+  dmaWriteBackBegin();   // PSRAM panel: one cache flush for the whole fallback draw (dma_writeback.cpp)
   if (full) {
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
+    dmaWriteBackEnd();
     if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
@@ -88,6 +90,7 @@ void pushCanvas() {
       panel->drawPixelRGB888(x, y, gammaLutR[c[0]], gammaLutG[c[1]], gammaLutB[c[2]]);
       o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
     }
+  dmaWriteBackEnd();
 }
 
 void showMessage(const char *line1, const char *line2) {
