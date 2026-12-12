@@ -107,8 +107,8 @@ static void voiceTask(void *) {
       Serial.printf("Voice: command %d (%.2f)\n", id, r && r->num > 0 ? r->prob[0] : 0.0f);
       if (id == VC_WEATHER) { voiceHeardN++; voiceHeardMs = millis(); voiceReq = VC_WEATHER; }
     } else voiceTimeouts++;                        // nothing understood: back to waiting for "Hi ESP"
-    wn->clean(wnData);
-    listening = false;
+    listening = false;                             // (no wn->clean(): WakeNet resets itself after a detection, and its
+                                                   // clean() crashed in dl_convq_queue_bzero on the board)
   }
 }
 
