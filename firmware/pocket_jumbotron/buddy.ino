@@ -1,8 +1,8 @@
 // Weather buddy: a little golden character slides in for about 3.4 s and acts out the weather.
-// The poses are hand-placed pixel art, one dot per LED (tools/make-buddy.py -> bud_sprites.h, ~6 KB), and are only
-// ever moved by whole LEDs, never scaled, so they stay sharp. The small live bits (rain, flakes, breath, sweat,
-// sparkles) are single LEDs too. On the weather screen it slides in from the right edge beside the temperature; on the
-// clock and stocks it bobs up from the bottom right corner. Which mood and when: budPick (weather.ino).
+// The poses are hand-placed pixel art, one dot per LED, shaded to look round (tools/make-buddy.py -> bud_sprites.h,
+// ~7 KB). They are only ever moved by whole LEDs, never scaled, so they stay sharp. The small live bits (rain, flakes,
+// breath, sweat, sparkles) are single LEDs too. On the weather screen it slides in from the right edge beside the
+// temperature; on the clock and stocks it bobs up from the bottom right corner. Which mood and when: budPick (weather.ino).
 #include "bud_sprites.h"
 enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD, BUD_DEMO };
 static const uint32_t BUD_DELAY = 1200;          // after the screen starts
@@ -35,13 +35,13 @@ static void budUnpack(int id) {   // (no BudSprite in signatures: Arduino lists 
     budPix[i] = lit ? pgm_read_byte(p++) : 0;
   }
 }
-// Draws pose id with the body's bottom centre at (ax, ay).
-static void budSprite(int id, int ax, int ay) {
+// Draws pose id with the body's bottom centre at (ax, ay); rows at or below clipY are left out.
+static void budSprite(int id, int ax, int ay, int clipY) {
   budUnpack(id); const BudSprite &s = BUD_SPR[id];
   for (int r = 0; r < s.h; r++)
     for (int c = 0; c < s.w; c++) {
       uint8_t ix = budPix[r * s.w + c]; int x = ax - s.ax + c, y = ay - s.ay + r;
-      if (!ix || (unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) continue;
+      if (!ix || (unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || y >= clipY) continue;
       for (int k = 0; k < 3; k++) canvas[y][x][k] = pgm_read_byte(&BUD_PAL[ix][k]);
     }
 }
@@ -79,10 +79,11 @@ static void budCameo(uint8_t k, float t) {
       for (float b0 : {1.0f, 1.45f, 1.9f}) if (in_(b0, b0 + 0.16f)) dy = -1;
       pose = in_(1.1f, 1.6f) ? BS_SUN_GLINT : t >= 2.05f ? BS_SUN_GRIN : BS_SUN_SHADES;
       break;
-    case BUD_CLOUD:                              // looks up at its cloud, then around
+    case BUD_CLOUD: {                            // peeks up from behind a cloud, looks around, ducks back down
+      float up = budSpring(t - 0.45f) - (t > 2.45f ? budSmooth((t - 2.45f) / 0.3f) : 0);
+      dy = (int)lroundf(12 * (1 - up));
       pose = in_(0.95f, 1.45f) ? BS_CLOUD_LEFT : in_(1.5f, 2.0f) ? BS_CLOUD_RIGHT : in_(2.25f, 2.4f) ? BS_CLOUD_BLINK : BS_CLOUD_UP;
-      if (in_(2.45f, 2.65f)) dy = -1;
-      break;
+      break; }
     case BUD_HOT:                                // pants, squeezes its eyes, tongue out
       pose = in_(1.55f, 2.15f) ? BS_HOT_LICK : in_(0.5f, 1.5f) && ((int)(t * 4) & 1) ? BS_HOT_SHUT : BS_HOT_PANT;
       break;
@@ -105,7 +106,8 @@ static void budCameo(uint8_t k, float t) {
       if (y <= by) budDrop(x, y, 0x78BEFF, 0x2A64D2, 1);
     }
   }
-  budSprite(pose, bx, by);
+  budSprite(pose, bx, by, k == BUD_CLOUD ? ay - 2 : 999);   // the cloud hides the body's lower half
+  if (k == BUD_CLOUD) budSprite(BS_CLOUD_FRONT, ax, ay, 999);
   if (!live) return;
   switch (k) {
     case BUD_COLD:
