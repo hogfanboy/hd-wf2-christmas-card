@@ -24,23 +24,34 @@ static void budPx(int x, int y, uint32_t c, float a = 1) {
   p[1] = (uint8_t)(p[1] * (1 - a) + ((c >> 8) & 255) * a);
   p[2] = (uint8_t)(p[2] * (1 - a) + (c & 255) * a);
 }
-// Calls f(x, y, palette index) for every lit LED of pose id drawn with the body's bottom centre at (ax, ay).
-template <class F> static void budEach(int id, int ax, int ay, F f) {
+// Unpacks pose id into budPix (one palette index per LED, row by row; 0 = see-through).
+static uint8_t budPix[40 * 40];
+static const BudSprite &budUnpack(int id) {
   const BudSprite &s = BUD_SPR[id];
   const uint8_t *p = s.d; int run = 0; bool lit = false;
+  for (int i = 0; i < s.w * s.h; i++) {
+    if (!run) { uint8_t n = pgm_read_byte(p++); lit = n < 128; run = lit ? n + 1 : n - 127; }
+    run--;
+    budPix[i] = lit ? pgm_read_byte(p++) : 0;
+  }
+  return s;
+}
+// Draws pose id with the body's bottom centre at (ax, ay).
+static void budSprite(int id, int ax, int ay) {
+  const BudSprite &s = budUnpack(id);
   for (int r = 0; r < s.h; r++)
     for (int c = 0; c < s.w; c++) {
-      if (!run) { uint8_t n = pgm_read_byte(p++); lit = n < 128; run = lit ? n + 1 : n - 127; }
-      run--;
-      if (lit) f(ax - s.ax + c, ay - s.ay + r, pgm_read_byte(p++));
+      uint8_t ix = budPix[r * s.w + c]; int x = ax - s.ax + c, y = ay - s.ay + r;
+      if (!ix || (unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) continue;
+      for (int k = 0; k < 3; k++) canvas[y][x][k] = pgm_read_byte(&BUD_PAL[ix][k]);
     }
 }
-// Draws pose id; rows at or below clipY are left out.
-static void budSprite(int id, int ax, int ay, int clipY = 999) {
-  budEach(id, ax, ay, [&](int x, int y, uint8_t ix) {
-    if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || y >= clipY) return;
-    for (int k = 0; k < 3; k++) canvas[y][x][k] = pgm_read_byte(&BUD_PAL[ix][k]);
-  });
+// The top edge of pose id drawn at (ax, ay), in screen column x (99 = nothing there).
+static int budTop(int id, int ax, int ay, int x) {
+  const BudSprite &s = BUD_SPR[id]; int c = x - (ax - s.ax);
+  if (c < 0 || c >= s.w) return 99;
+  for (int r = 0; r < s.h; r++) if (budPix[r * s.w + c]) return ay - s.ay + r;
+  return 99;
 }
 // A falling streak: bright head at (x, y), dimmer tail above.
 static void budDrop(int x, int y, uint32_t head, uint32_t tail, float a) { budPx(x, y, head, a); budPx(x, y - 1, tail, a); }
@@ -83,12 +94,11 @@ static void budCameo(uint8_t k, float t) {
   }
   int bx = ax + dx, by = ay + dy;                // the body's bottom centre; body = bx-8..bx+7, by-15..by-1
   if (k == BUD_RAIN && live > 0) {               // rain falls around the umbrella and splashes off it
-    int8_t top[32]; for (int i = 0; i < 32; i++) top[i] = 99;   // the pose's top edge, per column bx-16..bx+15
-    budEach(pose, bx, by, [&](int x, int y, uint8_t) { int i = x - bx + 16; if (i >= 0 && i < 32 && y < top[i]) top[i] = y; });
+    budUnpack(pose);
     for (int i = 0; i < 9; i++) {
       int x = bx - 13 + i * 3 + (i & 1), sp = 34 + (i % 3) * 7;
       int y = by - 30 + (int)fmodf((t + i * 0.29f) * sp, 34);
-      int ti = x - bx + 16, tp = ti >= 0 && ti < 32 ? top[ti] : 99;
+      int tp = budTop(pose, bx, by, x);
       if (y >= tp) {                             // hit the umbrella: a two-dot splash for a moment
         if (y - tp < 3) { budPx(x - 1, tp - 1, 0xC8E6FF, 0.9f); budPx(x + 1, tp - 1, 0xC8E6FF, 0.9f); }
         continue;

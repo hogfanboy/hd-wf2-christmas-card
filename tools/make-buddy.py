@@ -261,6 +261,7 @@ def main():
         ys = [y for y in range(CH) if any(c != '.' for c in g[y])]
         xs = [x for x in range(CW) if any(g[y][x] != '.' for y in range(CH))]
         y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
+        assert (x1 - x0) * (y1 - y0) <= 1600, name + ' is too big for budPix in buddy.ino'
         flat = [index.get(g[y][x], 0) for y in range(y0, y1) for x in range(x0, x1)]
         bs = []; i = 0; n = len(flat)
         while i < n:
