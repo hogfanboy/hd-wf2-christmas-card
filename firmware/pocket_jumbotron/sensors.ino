@@ -157,18 +157,19 @@ static void sndNote(float hz, int ms, float vol) {
   }
 }
 
-// One spoken prompt (voice_clips.h): mu-law 16 kHz, expanded and tripled to 48 kHz stereo (linear). A new request cuts it
-// short, so quick taps don't queue up a string of words (the newest one plays).
+// One spoken prompt (voice_clips.h): mu-law 16 kHz, expanded and tripled to 48 kHz stereo (linear). Only a newer prompt
+// or a video's sound cuts it short (quick taps don't queue up a string of words); chimes and beeps wait for it to
+// finish, so prompts aren't cut off by the next screen's sound.
 static int16_t ulaw(uint8_t u) { u = ~u; int t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4); return (u & 0x80) ? 0x84 - t : t - 0x84; }
 static void sndClip(uint8_t c) {
   if (c >= SAY_COUNT) return;
   const uint8_t *d = voiceData + voiceClipAt[c][0]; uint32_t n = voiceClipAt[c][1];
   int16_t out[128 * 6];
-  int prev = ulaw(d[0]) * 9 / 16;                  // a bit under full scale: the speaker is small
-  for (uint32_t i = 0; i < n && !sndReq;) {
+  int prev = ulaw(d[0]) * 15 / 16;                 // near full scale (Hog: 9/16 was too quiet)
+  for (uint32_t i = 0; i < n && !(sndReq & 0x80) && sndReq != 3 && sndReq != 5;) {
     int k = 0;
     for (; k < 128 && i < n; k++, i++) {
-      int cur = ulaw(d[i]) * 9 / 16;
+      int cur = ulaw(d[i]) * 15 / 16;
       for (int j = 0; j < 3; j++) { int16_t v = (int16_t)(prev + (cur - prev) * (j + 1) / 3); out[6 * k + 2 * j] = out[6 * k + 2 * j + 1] = v; }
       prev = cur;
     }

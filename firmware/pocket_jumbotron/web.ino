@@ -154,6 +154,7 @@ static void upProgress(uint32_t got) {
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
   char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
+  dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end, so wipe + redraw land together
   // Double buffered (Waveshare): each flip shows the OTHER buffer, which still holds an older screen ("Receiving
   // pictures"), so redraw it all or the two take turns. Single buffered (WF2): only the changing strip, no flicker.
   if (doubleBuffered) { panel->clearScreen(); text(22, upTitle, C(78, 224, 138)); }
@@ -163,6 +164,7 @@ static void upProgress(uint32_t got) {
   // Never fillRect with width 0: library 3.1.0's fillRectDMA then wraps around and paints the whole row,
   // x 0..127 (the "long green bar" big files showed at 0%). Width 1 or more is drawn correctly.
   if (pc > 0) panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
+  dmaWriteBackEnd();
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void handleUploadData() {
