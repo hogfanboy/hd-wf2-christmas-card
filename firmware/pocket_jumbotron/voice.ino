@@ -174,9 +174,7 @@ static srmodel_list_t *voiceLoadModels() {
   return srmodel_load(img);                        // the image stays: the recognizers read their weights from it
 }
 
-// Normally runs during boot (voiceBegin). Only when voice is switched on later does it run in its own short-lived task
-// on core 0 (voiceStart): copying 3 MB of models and building the recognizers takes ~2 s, which froze the panel.
-static volatile bool voiceStarting = false;
+// Runs during boot (voiceBegin): copying 3 MB of models and building the recognizers takes ~2.5 s.
 static uint32_t voiceStartLow = 0;                 // lowest free internal RAM seen up to the end of the start (for /api/voice)
 static void voiceMemLog(const char *step, uint32_t lowBefore) {
   uint32_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
@@ -217,16 +215,6 @@ static void voiceStartWork() {
   Serial.printf("Voice: %s %s + %s, internal RAM used %d, free %u, PSRAM free %u\n", voiceRunning ? "listening," : "task FAILED,", wnName, mnName,
                 before - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
 }
-static void voiceStartTask(void *) { voiceStartWork(); voiceStarting = false; vTaskDelete(nullptr); }
-static void voiceStart() {
-  if (voiceRunning || voiceStarting || !voiceOn || !voiceModelOk || !micOk) return;
-  voiceStarting = true;
-  // Stack in internal RAM (this task reads flash); low priority, so drawing, WiFi and video decoding come first.
-  if (xTaskCreatePinnedToCore(voiceStartTask, "vstart", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
-    voiceStarting = false; Serial.println("Voice: start task FAILED");
-  }
-}
-
 void voiceBegin() {
   vmPart = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
   voiceModelOk = voiceModelPresent();
@@ -252,8 +240,9 @@ void voiceService() {
 
 static void voiceSetOn(bool on) {
   voiceOn = on; prefs.putBool("voice", on);
-  if (on && !voiceRunning) voiceStart();           // off: the task stops reading the mics. (Turned on later = background
-                                                   // start with less RAM to spare; the next restart starts it at boot.)
+  // Switched on while not listening: restart quietly (no intro), so the recognizers are set up at boot with RAM to
+  // spare. Set up later, their setup peak left 32 bytes free and cut off a playing video. Off: the task stops reading.
+  if (on && !voiceRunning && voiceModelOk && micOk) { quietArm(BOOT_NIGHTLY); restartRequested = true; }
 }
 
 void voiceJson(char *b, size_t n) {
