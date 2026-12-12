@@ -754,9 +754,10 @@ static void playWeather(const ShowItem &item) {
   // show. Right / left taps step through them (sensors.ino sets wxNav); past the last or before the first goes on to
   // the next or previous show item.
   uint16_t pg = it.wxPages;
-  enum { S_NOW, S_SCENE, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_DETAILS, S_AIR, S_SUN };
+  enum { S_NOW, S_SCENE, S_TIMELAPSE, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_DETAILS, S_AIR, S_SUN };
   std::vector<uint8_t> steps = {S_NOW};
   if (pg & WXP_SCENE) steps.push_back(S_SCENE);
+  if ((pg & WXP_TIMELAPSE) && wx.hrN >= 2) steps.push_back(S_TIMELAPSE);
   if ((pg & WXP_RAINSOON) && rainSoon(&snow, &ends) >= 0) steps.push_back(S_RAINSOON);
   if ((pg & WXP_RADAR) && ((pg & WXP_RADAR_ALWAYS) || rainSoon(&snow, &ends) >= 0)) steps.push_back(S_RADAR);   // only when rain/snow is on the way
   if ((pg & (WXP_HOURLY | WXP_CHART)) && wx.hrN) steps.push_back(S_HOURS);   // chart = 24 hours (both on, from an old show: 24)
@@ -771,6 +772,7 @@ static void playWeather(const ShowItem &item) {
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
       case S_SCENE: stop = wxScreen(it, frame, drawScene); break;
+      case S_TIMELAPSE: wxMinMs = TL_MS + 2000; stop = wxScreen(it, frame, drawTimelapse); break;
       case S_RAINSOON: stop = wxScreen(it, frame, drawRainSoon); break;
       case S_RADAR: {
         int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);

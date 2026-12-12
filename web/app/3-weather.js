@@ -84,6 +84,7 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
 // ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
 const WX_PAGES = [
   ['scene', 'scene', 'Live weather window: a little picture of the sky outside now (sun and moon at their real times, stars, clouds, rain, snow)'],
+  ['timelapse', 'timelapse', 'The day ahead: the next 24 hours in that picture, as a 15-second time-lapse'],
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
   ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours', 'chart']],
@@ -216,10 +217,10 @@ function scCloud(cx, cy, s, top, body) {
     scP(cx + bx + x, cy + by + y, by + y < -2 - s ? top : body);
   }
 }
-function drawScene(it, w, ms, f) {
-  const c = w.code, kind = wxKind(c), m = townMin(w), sr = w.sunrise ?? -1, ss = w.sunset ?? -1;
+function sceneAt(it, w, c, m, temp, day, f, corner) {
+  const kind = wxKind(c), sr = w.sunrise ?? -1, ss = w.sunset ?? -1;
   const cover = c === 0 ? 0 : c === 1 ? 0.1 : kind === 'partly' ? 0.3 : kind === 'fog' ? 0.7 : kind === 'storm' ? 0.95 : 0.85;
-  let light = w.day ? 1 : 0, glow = 0;
+  let light = day ? 1 : 0, glow = 0;
   if (sr >= 0 && ss > sr) {
     light = Math.min(1, Math.max(0, (Math.min(m - sr, ss - m) + 30) / 60));
     glow = Math.max(0, 1 - Math.min(Math.abs(m - sr), Math.abs(m - ss)) / 50);
@@ -258,7 +259,7 @@ function drawScene(it, w, ms, f) {
     scCloud(x - 20, 6 + (i * 5) % 14, s, cTop, cBody);
   }
   if (bolt) { let x = 20 + scHash(cyc * 3) % 88; for (let y = 14; y < scHill[x]; y++) { if (y % 4 === 0) x += (scHash(cyc + y) & 1) ? 1 : -1; scP(x, y, 0xFFF5B4); } }
-  const tc = w.F ? (w.temp - 32) / 1.8 : w.temp;
+  const tc = w.F ? (temp - 32) / 1.8 : temp;
   const snowy = kind === 'snow' || (w.fc?.length && wxKind(w.fc[0][0]) === 'snow' && tc <= 1);
   const gk = 0.35 + 0.65 * light, gTop = scDim(snowy ? 0xFFFFFF : 0x3CA03C, gk), gBody = scDim(snowy ? 0xB4BED2 : 0x1E6E28, gk);
   for (let x = 0; x < W; x++) { scP(x, scHill[x], gTop); tctx.fillStyle = hexC(gBody); tctx.fillRect(x, scHill[x] + 1, 1, H); }
@@ -297,9 +298,20 @@ function drawScene(it, w, ms, f) {
     const y = 28 + b * 5, off = tr(f / 4) * (b & 1 ? 1 : -1) + b * 13, fc = scDim(b & 1 ? 0xA0A8B8 : 0x8C94A4, 0.45 + 0.55 * light);
     for (let x = 0; x < W; x++) if (((x + off) % 24 + 24) % 24 < 16) scP(x, y, fc);
   }
-  const t = Math.round(w.temp) + (curLabels ? '\x7f' : '');
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) L(t, 2 + dx, 1 + dy, '#000');
+  const t = Math.round(temp) + (curLabels ? '\x7f' : ''), cx = W - 2 - (corner ? LW(corner) : 0);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) { L(t, 2 + dx, 1 + dy, '#000'); if (corner) L(corner, cx + dx, 1 + dy, '#000'); }
   L(t, 2, 1, '#fff');
+  if (corner) L(corner, cx, 1, TH().acc);
+}
+const drawScene = (it, w, ms, f) => sceneAt(it, w, w.code, townMin(w), w.temp, w.day, f, '');
+// The day ahead (copy of the card's drawTimelapse): the next 24 hours of the hourly forecast in 15 s, hour top right.
+const TL_MS = 15000;
+function drawTimelapse(it, w, ms, f) {
+  const n = Math.min(w.hr?.length || 0, 25);
+  if (n < 2) return drawScene(it, w, ms, f);
+  const h = Math.min(n - 1, ms * 24 / TL_MS), i = Math.min(n - 1, tr(h)), m = ((w.hr0 * 60 + tr(h * 60)) % 1440 + 1440) % 1440, hr = w.hr0 + i;
+  const [temp, code, , day] = w.hr[i];
+  sceneAt(it, w, code, m, temp, day, f, i === 0 ? 'NOW' : hr % 24 === 0 ? ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][(new Date().getDay() + 1) % 7] : wxHourName(hr, w.F));
 }
 // ---------- Radar (the card's radar.ino screen) ----------
 // The card fetches the RainViewer radar itself. The map under it (shores, interstates, state lines, counties) is made
@@ -450,10 +462,10 @@ function wxSay(w, pj) {
 }
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
-  details: () => true, air: (w) => w.aqi >= 0, sun: () => true, scene: () => true };
+  details: () => true, air: (w) => w.aqi >= 0, sun: () => true, scene: () => true, timelapse: (w) => w.hr?.length >= 2 };
 const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: drawHourStrip, fc: (it, w, ms, f, t) => drawForecast(it, w, t, ms),
-  details: drawDetails, air: drawAir, sun: drawSun, scene: drawScene };
-const WX_MINMS = { hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+  details: drawDetails, air: drawAir, sun: drawSun, scene: drawScene, timelapse: drawTimelapse };
+const WX_MINMS = { timelapse: () => TL_MS + 2000, hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes and toggles use (for loading a show from the card).

@@ -36,13 +36,15 @@ static void scCloud(int cx, int cy, int s, uint32_t top, uint32_t body) {   // s
     }
   }
 }
-void drawScene(const ShowItem &it, uint32_t frame, uint32_t) {
+// One scene: weather code c at minute m of the day (sun and moon placed from today's sunrise and sunset), temperature
+// temp top left, corner = text top right (the time-lapse's hour). day = is it day, when there is no sunrise.
+static void sceneAt(int c, int m, float temp, bool day, uint32_t frame, const String &corner) {
   if (!scHill[0]) for (int x = 0; x < W; x++) scHill[x] = (uint8_t)lroundf(53 - 4 * sinf(x * 0.045f + 0.6f) - 2 * sinf(x * 0.11f));
-  int kind = wxKind(wx.code), c = wx.code;
+  int kind = wxKind(c);
   float cover = c == 0 ? 0 : c == 1 ? 0.1f : kind == WX_PARTLY ? 0.3f : kind == WX_FOG ? 0.7f : kind == WX_STORM ? 0.95f : 0.85f;
   // How light it is: 0 night .. 1 day, from the real sunrise and sunset (half light at each); glow = dawn / dusk.
-  int m = nowMin(), sr = wx.sunrise, ss = wx.sunset;
-  float light = wx.day ? 1 : 0, glow = 0;
+  int sr = wx.sunrise, ss = wx.sunset;
+  float light = day ? 1 : 0, glow = 0;
   if (sr >= 0 && ss > sr && timeValid()) {
     int near = std::min(m - sr, ss - m);          // minutes inside the day (negative = night)
     light = constrain((near + 30) / 60.0f, 0.0f, 1.0f);
@@ -104,7 +106,7 @@ void drawScene(const ShowItem &it, uint32_t frame, uint32_t) {
     for (int y = 14; y < scHill[x]; y++) { if (y % 4 == 0) x += (scHash(cyc + y) & 1) ? 1 : -1; px(x, y, 0xFFF5B4); }
   }
   // Ground: green hills, white when snow lies (snowing now, or today is a snow day and it is freezing).
-  float tc = wxF() ? (wx.temp - 32) / 1.8f : wx.temp;
+  float tc = wxF() ? (temp - 32) / 1.8f : temp;
   bool snowy = kind == WX_SNOW || (wx.fcN && wxKind(wx.fcCode[0]) == WX_SNOW && tc <= 1);
   uint32_t gTop = snowy ? 0xFFFFFF : 0x3CA03C, gBody = snowy ? 0xB4BED2 : 0x1E6E28;
   float gk = 0.35f + 0.65f * light;
@@ -159,7 +161,21 @@ void drawScene(const ShowItem &it, uint32_t frame, uint32_t) {
       for (int x = 0; x < W; x++) if (((x + off) % 24 + 24) % 24 < 16) px(x, y, fc);
     }
   // The temperature, top left, with a black outline so it reads over anything.
-  String t = String((int)lroundf(wx.temp)) + (pjLabels ? "\x7f" : "");
-  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (dx || dy) label(t, 2 + dx, 1 + dy, 0);
+  String t = String((int)lroundf(temp)) + (pjLabels ? "\x7f" : "");
+  int cx = W - 2 - labelW(corner);
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (dx || dy) { label(t, 2 + dx, 1 + dy, 0); if (corner.length()) label(corner, cx + dx, 1 + dy, 0); }
   label(t, 2, 1, 0xFFFFFF);
+  if (corner.length()) label(corner, cx, 1, th().acc);
+}
+void drawScene(const ShowItem &, uint32_t frame, uint32_t) { sceneAt(wx.code, nowMin(), wx.temp, wx.day, frame, ""); }
+// The day ahead (weather screen "timelapse"): the next 24 hours of the hourly forecast as the same scene in 15 s,
+// about 0.6 s an hour, with the hour top right. Then it holds the last hour until the screen ends.
+static const uint32_t TL_MS = 15000;
+void drawTimelapse(const ShowItem &, uint32_t frame, uint32_t ms) {
+  int n = std::min(wx.hrN, 25);
+  if (n < 2) { drawScene(ShowItem(), frame, ms); return; }
+  float h = std::min((float)(n - 1), (float)ms * 24 / TL_MS);
+  int i = std::min(n - 1, (int)h), m = ((wx.hr0 * 60 + (int)(h * 60)) % 1440 + 1440) % 1440;
+  int hr = wx.hr0 + i;
+  sceneAt(wx.hrCode[i], m, wx.hrT[i], wx.hrDay[i], frame, i == 0 ? String("NOW") : (hr % 24 == 0 ? String(WX_DOW[(wxToday() + 1) % 7]) : hourName(hr)));
 }
