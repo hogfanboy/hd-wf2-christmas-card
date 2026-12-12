@@ -26,7 +26,7 @@ static void budPx(int x, int y, uint32_t c, float a = 1) {
 }
 // Unpacks pose id into budPix (one palette index per LED, row by row; 0 = see-through).
 static uint8_t budPix[40 * 40];
-static const BudSprite &budUnpack(int id) {
+static void budUnpack(int id) {   // (no BudSprite in signatures: Arduino lists them before the include)
   const BudSprite &s = BUD_SPR[id];
   const uint8_t *p = s.d; int run = 0; bool lit = false;
   for (int i = 0; i < s.w * s.h; i++) {
@@ -34,11 +34,10 @@ static const BudSprite &budUnpack(int id) {
     run--;
     budPix[i] = lit ? pgm_read_byte(p++) : 0;
   }
-  return s;
 }
 // Draws pose id with the body's bottom centre at (ax, ay).
 static void budSprite(int id, int ax, int ay) {
-  const BudSprite &s = budUnpack(id);
+  budUnpack(id); const BudSprite &s = BUD_SPR[id];
   for (int r = 0; r < s.h; r++)
     for (int c = 0; c < s.w; c++) {
       uint8_t ix = budPix[r * s.w + c]; int x = ax - s.ax + c, y = ay - s.ay + r;
