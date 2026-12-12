@@ -128,6 +128,7 @@ bool inWeather = false;                                // a weather item is play
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 bool weatherNow = false;                               // voice: like weatherPeek, but plays local weather if the show has none
+void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
 void voiceBegin();                                     // voice.ino (HAS_VOICE; do-nothing stand-ins elsewhere)
 void voiceService();                                   // from pollButton(): acts on a heard command
 extern float geoLat, geoLon;                           // online.ino: where the screen is (for weatherNow)
