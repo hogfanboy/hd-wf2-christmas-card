@@ -83,8 +83,7 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
 // [item key, off text, on text, show.txt option when on] is a choice next to the checkbox: hourly = 12 hours
 // ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
 const WX_PAGES = [
-  ['scene', 'scene', 'Live weather window: a little picture of the sky outside now (sun and moon at their real times, stars, clouds, rain, snow)'],
-  ['timelapse', 'timelapse', 'The day ahead: the next 24 hours in that picture, as a 15-second time-lapse'],
+  ['timelapse', 'timelapse', 'The day ahead: the next 24 hours as a 15-second picture time-lapse (sunrise and sunset at their real times, clouds, rain, snow, stars and moon)'],
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
   ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours', 'chart']],
@@ -194,7 +193,7 @@ function drawSun(it, w, ms, f) {
   if (w.sunrise != null && w.sunset > w.sunrise) { const d = w.sunset - w.sunrise; L(`DAY ${Math.trunc(d / 60)}H ${d % 60}M`, 52, 37, TH().dim); }
   LC(MOON_NAME[phase], W / 2, 55, TH().acc);
 }
-// Live weather window (copy of the card's wxscene.ino drawScene: change both): the sky outside now, with the sun
+// Weather time-lapse scene (copy of the card's wxscene.ino: change both): the sky at one hour, with the sun
 // and moon at their real times, stars, clouds in the wind, rain or snow as hard as it falls, lightning, fog, snowy
 // ground, a house whose window lights up at night, and the temperature top left.
 const scHash = (x) => { x = Math.imul(x, 0x9E3779B1) >>> 0; x = (x ^ (x >>> 15)) >>> 0; x = Math.imul(x, 0x85EBCA77) >>> 0; return (x ^ (x >>> 13)) >>> 0; };
@@ -303,12 +302,11 @@ function sceneAt(it, w, c, m, temp, day, f, corner) {
   L(t, 2, 1, '#fff');
   if (corner) L(corner, cx, 1, TH().acc);
 }
-const drawScene = (it, w, ms, f) => sceneAt(it, w, w.code, townMin(w), w.temp, w.day, f, '');
 // The day ahead (copy of the card's drawTimelapse): the next 24 hours of the hourly forecast in 15 s, hour top right.
 const TL_MS = 15000;
 function drawTimelapse(it, w, ms, f) {
   const n = Math.min(w.hr?.length || 0, 25);
-  if (n < 2) return drawScene(it, w, ms, f);
+  if (n < 2) return sceneAt(it, w, w.code, townMin(w), w.temp, w.day, f, 'NOW');
   const h = Math.min(n - 1, ms * 24 / TL_MS), i = Math.min(n - 1, tr(h)), m = ((w.hr0 * 60 + tr(h * 60)) % 1440 + 1440) % 1440, hr = w.hr0 + i;
   const [temp, code, , day] = w.hr[i];
   sceneAt(it, w, code, m, temp, day, f, i === 0 ? 'NOW' : hr % 24 === 0 ? ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][(new Date().getDay() + 1) % 7] : wxHourName(hr, w.F));
@@ -462,9 +460,9 @@ function wxSay(w, pj) {
 }
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
-  details: () => true, air: (w) => w.aqi >= 0, sun: () => true, scene: () => true, timelapse: (w) => w.hr?.length >= 2 };
+  details: () => true, air: (w) => w.aqi >= 0, sun: () => true, timelapse: (w) => w.hr?.length >= 2 };
 const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: drawHourStrip, fc: (it, w, ms, f, t) => drawForecast(it, w, t, ms),
-  details: drawDetails, air: drawAir, sun: drawSun, scene: drawScene, timelapse: drawTimelapse };
+  details: drawDetails, air: drawAir, sun: drawSun, timelapse: drawTimelapse };
 const WX_MINMS = { timelapse: () => TL_MS + 2000, hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);

@@ -1,9 +1,9 @@
-// ---------- Live weather window (weather screen "scene"): a little pixel landscape of the sky outside right now ----------
+// ---------- Weather time-lapse (weather screen "timelapse"): the next 24 hours as a little pixel landscape ----------
 // The sun crosses the sky between the real sunrise and sunset and sets behind the hills; dawn and dusk glow orange;
 // at night stars twinkle and the moon (in today's phase) crosses the sky. Clouds drift with the wind (more and darker
 // for cloudy, rain and storms), rain or snow falls as hard as it does outside, lightning flashes in storms, fog
 // drifts, and the ground turns white when snow lies. The house window lights up at night and its chimney smokes
-// when it is cold. The temperature sits in the top left corner. web/app/3-weather.js drawScene is a copy for the
+// when it is cold. The temperature sits in the top left corner. web/app/3-weather.js sceneAt/drawTimelapse are a copy for the
 // phone preview: change both.
 static uint32_t scHash(uint32_t x) { x *= 0x9E3779B1u; x ^= x >> 15; x *= 0x85EBCA77u; x ^= x >> 13; return x; }
 static uint32_t scDim(uint32_t c, float k) { return mix(0, c, k); }
@@ -167,13 +167,12 @@ static void sceneAt(int c, int m, float temp, bool day, uint32_t frame, const St
   label(t, 2, 1, 0xFFFFFF);
   if (corner.length()) label(corner, cx, 1, th().acc);
 }
-void drawScene(const ShowItem &, uint32_t frame, uint32_t) { sceneAt(wx.code, nowMin(), wx.temp, wx.day, frame, ""); }
 // The day ahead (weather screen "timelapse"): the next 24 hours of the hourly forecast as the same scene in 15 s,
 // about 0.6 s an hour, with the hour top right. Then it holds the last hour until the screen ends.
 static const uint32_t TL_MS = 15000;
 void drawTimelapse(const ShowItem &, uint32_t frame, uint32_t ms) {
   int n = std::min(wx.hrN, 25);
-  if (n < 2) { drawScene(ShowItem(), frame, ms); return; }
+  if (n < 2) { sceneAt(wx.code, nowMin(), wx.temp, wx.day, frame, "NOW"); return; }
   float h = std::min((float)(n - 1), (float)ms * 24 / TL_MS);
   int i = std::min(n - 1, (int)h), m = ((wx.hr0 * 60 + (int)(h * 60)) % 1440 + 1440) % 1440;
   int hr = wx.hr0 + i;

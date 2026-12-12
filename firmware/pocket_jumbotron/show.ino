@@ -22,8 +22,7 @@
 //     hours=H-H        only from the first hour up to (not including) the second; may wrap past midnight
 //     lead=N           countdown: only in the last N days before the date (a reminder)
 //     forecast         weather: then a 5-day forecast screen
-//     scene            weather: right after "now", the live weather window (wxscene.ino; fw 1.1.13)
-//     timelapse        weather: then the next 24 hours as that scene in 15 s (fw 1.1.13)
+//     timelapse        weather: right after "now", the next 24 hours as a little pixel scene in 15 s (wxscene.ino; fw 1.1.13)
 //     rainsoon hourly chart days10 details air sun   (fw 1.0.0-beta11) more weather screens, played in this order
 //                      around forecast: rain/snow in the next 2 hours (only when some is coming), next 12 hours
 //                      or 24 (every hour, sliding; fw 1.0.0-beta15), [5 days], 10 days (replaces forecast; fw 1.0.0-beta14, the
@@ -82,8 +81,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "details") it.wxPages |= WXP_DETAILS;
     else if (k == "air") it.wxPages |= WXP_AIR;
     else if (k == "sun") it.wxPages |= WXP_SUN;
-    else if (k == "scene") it.wxPages |= WXP_SCENE;
-    else if (k == "timelapse") it.wxPages |= WXP_TIMELAPSE;
+    else if (k == "timelapse" || k == "scene") it.wxPages |= WXP_TIMELAPSE;   // scene: a 1.1.13 test build
     else if (k == "radar") it.wxPages |= v == "always" ? WXP_RADAR | WXP_RADAR_ALWAYS : WXP_RADAR;
     else if (k == "rzoom") it.rzoom = constrain((int)v.toInt(), 4, 7);
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;

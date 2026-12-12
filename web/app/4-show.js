@@ -554,7 +554,7 @@ function wxRemember(it) {
   card.wxHome = v;
   api('/api/settings?wx=' + encodeURIComponent(v), { method: 'POST' }).catch(() => {});
 }
-$('addWx').onclick = () => addDrawn('weather', { alerts: true, scene: true, timelapse: true, hourly: true, hours24: true, fc: true, days10: true, effect: 'auto', ...wxDefault() });   // new: alerts, live window, 24 hours, 10 days, match the weather (theme color + Jumbo huge like every new item)
+$('addWx').onclick = () => addDrawn('weather', { alerts: true, timelapse: true, hourly: true, hours24: true, fc: true, days10: true, effect: 'auto', ...wxDefault() });   // new: alerts, time-lapse, 24 hours, 10 days, match the weather (theme color + Jumbo huge like every new item)
 $('addStocks').onclick = () => addDrawn('stocks');
 
 const ready = () => items.filter(i => i.kind === 'pic' ? i.blob && !i.failed : i.kind === 'weather' ? i.lat : i.kind === 'stocks' ? i.syms : i.kind === 'dates' ? i.dates.length : true);
