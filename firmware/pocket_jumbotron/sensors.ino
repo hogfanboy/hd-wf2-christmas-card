@@ -132,9 +132,9 @@ static void soundTask(void *) {
     uint8_t r = sndReq;
     if (!r) { vTaskDelay(20); continue; }
     sndReq = 0;
-    // Mute blips, the timer alarm and the timer and sound prompts play even when muted (Hog: a cook needs to hear them).
-    bool always = r == 6 || r == 7 || r == 8 || (r >= 0x80 && r - 0x80 != VC_HOLDING && r - 0x80 != VC_BACK_TO_SHOW && r - 0x80 != VC_WEATHER && r - 0x80 != VC_NO_WEATHER);
-    if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes and ticks are skipped, video sound plays silently
+    // Tap feedback (ticks, mute blips, spoken prompts) and the timer alarm ignore mute (Hog): mute is for content sound.
+    bool always = r >= 6;
+    if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes are skipped, video sound plays silently
     bool ampOn = always || !soundMuted;
     digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); if (ampOn) delay(30);
     auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
