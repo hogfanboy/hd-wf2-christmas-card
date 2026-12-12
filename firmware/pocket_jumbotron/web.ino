@@ -148,38 +148,30 @@ static bool upOnSd = false;
 static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // size announced by the page (?size=), last bar redraw, start, ms spent writing flash
 static char upTitle[24];
 // Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second).
-// Drawn in the canvas and pushed with pushCanvas, which rebuilds each panel row in one go from the old picture to the
-// new one: the screen never passes through a wiped (black) state. Wiping and redrawing straight on the panel strobed
-// on the Waveshare, whose panel memory is in PSRAM: while a video upload keeps PSRAM busy, the wiped rows reached
-// the panel before the redraw did.
-static void upDraw(int pc) {                               // pc < 0: title only
-  if (!canvas) {                                           // (player memory lent out) plain panel text, no bar
-    if (pc < 0) { panel->clearScreen(); text(upTotal ? 22 : 28, upTitle, C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
-    return;
-  }
-  const GFXfont *f0 = cg.font(); uint8_t s0 = cg.size();
-  cg.setFont(nullptr); cg.setTextSize(1); cg.setTextWrap(false);   // the panel's own font, as text() uses
-  memset(canvas, 0, CANVAS_BYTES);
-  cg.rgb(0x4EE08A); cg.setCursor(1, upTotal ? 22 : 28); cg.print(upTitle);
-  if (pc >= 0) {
-    char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
-    cg.rgb(0xFFFFFF); cg.setCursor(1, 36); cg.print(b);
-    for (int x = 13; x < 115; x++) { px(x, 48, 0x5A5A5A); px(x, 53, 0x5A5A5A); }   // bar frame
-    for (int y = 48; y < 54; y++) { px(13, y, 0x5A5A5A); px(114, y, 0x5A5A5A); }
-    for (int y = 49; y < 53; y++) for (int x = 14; x < 14 + pc; x++) px(x, y, 0x4EE08A);
-  }
-  cg.setFont(f0); cg.setTextSize(s0);
-  bool d = pushDither; pushDither = false;                 // plain colors, no picture dithering
-  shownValid = false;                                      // full push: the panel may show a screen drawn outside the canvas
-  pushCanvas();
-  pushDither = d;
-  shownValid = false;                                      // the next screens are drawn outside the canvas again
+// Never wiped and redrawn: wiping strobed on the Waveshare (panel memory in PSRAM, which a video upload keeps busy, so
+// the wiped strip reached the LEDs before the redraw). Instead every pixel goes straight from its old value to the new
+// one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
+// bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
+static void upTitleScreen() {
+  panel->clearScreen();
+  text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+  if (upTotal) panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  if (doubleBuffered) panel->flipDMABuffer();
 }
 static void upProgress(uint32_t got) {
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
-  upDraw(constrain((int)(got * 100ULL / upTotal), 0, 99));   // always inside the frame
+  int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
+  char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
+  dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
+  panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
+  panel->setTextColor(C(255, 255, 255));                    // back to transparent text for other screens
+  // Never fillRect with width 0: library 3.1.0's fillRectDMA then wraps around and paints the whole row,
+  // x 0..127 (the "long green bar" big files showed at 0%). Width 1 or more is drawn correctly.
+  if (pc > 0) panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
+  dmaWriteBackEnd();
+  if (doubleBuffered) panel->flipDMABuffer();               // (not used: both boards are single buffered)
 }
 static void handleUploadData() {
   lastActivity = millis();
@@ -190,7 +182,7 @@ static void handleUploadData() {
     if (!holdPlayback || playing) { upError = "not ready"; return; }
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
-    upDraw(-1);
+    upTitleScreen();
     String name = up.filename;
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
@@ -308,7 +300,7 @@ static void handlePutData() {
     xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
     if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
-    upDraw(-1);
+    upTitleScreen();
   } else if (raw.status == RAW_WRITE) {
     if (!putActive || upError.length()) return;
     if (putWriterFailed) { upError = "write failed"; return; }
