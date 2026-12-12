@@ -14,6 +14,42 @@ static String windowStats = "{\"run\":false}";
 static File windowUp;
 static uint32_t windowUpBytes = 0;
 
+// Second core: pass 1 and pass 2 of each frame are split in rows; core 0 takes the odd rows.
+static win::Scene *winS = nullptr;
+static uint8_t (*winImg)[W][3] = nullptr;
+static SemaphoreHandle_t winGo = nullptr, winDone = nullptr;
+static volatile int8_t winJob = 0;                 // 1 pass 1, 2 pass 2, -1 stop
+static void winWorker(void *) {
+  for (;;) {
+    xSemaphoreTake(winGo, portMAX_DELAY);
+    int j = winJob;
+    if (j == 1) win::pass1(*winS, winImg, 1, 2);
+    else if (j == 2) win::pass2(*winS, winImg, 1, 2);
+    xSemaphoreGive(winDone);
+    if (j < 0) vTaskDelete(nullptr);
+  }
+}
+static void winBoth(int job) {
+  bool two = winGo != nullptr;
+  if (two) { winJob = job; xSemaphoreGive(winGo); }
+  if (job == 1) win::pass1(*winS, winImg, 0, two ? 2 : 1); else win::pass2(*winS, winImg, 0, two ? 2 : 1);
+  if (two) xSemaphoreTake(winDone, portMAX_DELAY);
+}
+static void winStartWorker() {
+  winGo = xSemaphoreCreateBinary(); winDone = xSemaphoreCreateBinary();
+  if (winGo && winDone && xTaskCreatePinnedToCore(winWorker, "window", 4096, nullptr, 2, nullptr, 0) == pdPASS) return;
+  if (winGo) vSemaphoreDelete(winGo);
+  if (winDone) vSemaphoreDelete(winDone);
+  winGo = winDone = nullptr;                       // no room: one core
+  Serial.println("window: no second core worker, rendering on one core");
+}
+static void winStopWorker() {
+  if (!winGo) return;
+  winJob = -1; xSemaphoreGive(winGo); xSemaphoreTake(winDone, portMAX_DELAY);
+  vTaskDelay(2);                                   // let it delete itself before its semaphores go
+  vSemaphoreDelete(winGo); vSemaphoreDelete(winDone); winGo = winDone = nullptr;
+}
+
 static bool winRead(void *ctx, uint32_t off, void *dst, uint32_t n) {
   File *f = (File *)ctx;
   return f->seek(off) && f->read((uint8_t *)dst, n) == n;
@@ -64,7 +100,10 @@ void playWindow() {
                 (unsigned)free0, (unsigned)free1, (unsigned)big0, (unsigned)big1);
   pushDither = true;                               // smooth dark shades (night)
   shownValid = false;
+  winS = s; winImg = (uint8_t (*)[W][3])canvas;
+  winStartWorker();
   uint32_t start = millis(), total = windowMin * 60000UL, frames = 0, renderUs = 0, renderMax = 0, pushUs = 0, last = start;
+  uint32_t stUs[4] = {0, 0, 0, 0};                 // setFrame, pass 1, pass 2, lights + finish
   while (millis() - start < total) {
     uint32_t t0 = millis();
     float tsec = (t0 - start) / 1000.0f;
@@ -73,7 +112,15 @@ void playWindow() {
     if (windowWx == 6) w.snowcover = 0.85f;
     uint32_t a = micros();
     win::setFrame(*s, hh, tsec, w);
-    win::render(*s, (uint8_t (*)[W][3])canvas);
+    uint32_t u1 = micros(); stUs[0] += u1 - a;
+    winBoth(1);
+    uint32_t u2 = micros(); stUs[1] += u2 - u1;
+    win::lights(*s, winImg);
+    uint32_t u3 = micros();
+    winBoth(2);
+    uint32_t u4 = micros(); stUs[2] += u4 - u3;
+    win::finish(*s, winImg);
+    stUs[3] += micros() - u4 + u3 - u2;
     uint32_t ru = micros() - a; renderUs += ru; if (ru > renderMax) renderMax = ru;
     // temperature (top left) and the hour (top right), the hour fading into the next one
     setFont(10);
@@ -91,10 +138,12 @@ void playWindow() {
     uint32_t fr = ESP.getFreeHeap(); if (fr < minFree) minFree = fr;
     if (millis() - last >= 5000 || frames == 1) {
       last = millis();
-      char b[300];
-      snprintf(b, sizeof(b), "{\"run\":true,\"frames\":%u,\"fps\":%.1f,\"renderMs\":%.1f,\"renderMaxMs\":%.1f,\"pushMs\":%.1f,\"sceneRam\":%u,"
+      char b[400];
+      snprintf(b, sizeof(b), "{\"run\":true,\"cores\":%d,\"frames\":%u,\"fps\":%.1f,\"renderMs\":%.1f,\"renderMaxMs\":%.1f,\"setMs\":%.1f,"
+               "\"pass1Ms\":%.1f,\"pass2Ms\":%.1f,\"restMs\":%.1f,\"pushMs\":%.1f,\"sceneRam\":%u,"
                "\"freeBefore\":%u,\"largestBefore\":%u,\"freeAfterLoad\":%u,\"largestAfterLoad\":%u,\"minFree\":%u,\"hour\":%.2f}",
-               (unsigned)frames, frames * 1000.0f / (millis() - start + 1), renderUs / 1000.0f / frames, renderMax / 1000.0f,
+               winGo ? 2 : 1, (unsigned)frames, frames * 1000.0f / (millis() - start + 1), renderUs / 1000.0f / frames, renderMax / 1000.0f,
+               stUs[0] / 1000.0f / frames, stUs[1] / 1000.0f / frames, stUs[2] / 1000.0f / frames, stUs[3] / 1000.0f / frames,
                pushUs / 1000.0f / frames, (unsigned)(s->bytes + sizeof(win::Scene)), (unsigned)free0, (unsigned)big0,
                (unsigned)free1, (unsigned)big1, (unsigned)minFree, hh);
       windowStats = b;
@@ -104,6 +153,7 @@ void playWindow() {
     if (waitMs(wait > 0 ? wait : 1)) break;
   }
   pushDither = false;
+  winStopWorker();
   win::freeScene(*s); free(s);
   f.close();
 }
