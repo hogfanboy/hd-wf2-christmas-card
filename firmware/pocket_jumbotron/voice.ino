@@ -167,21 +167,25 @@ static void voiceStart() {
   int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   prefs.putBool("vtry", true);                     // cleared 30 s after a good start; still set at boot = it crashed
   voiceFilterInit();
+  // While the recognizers set up, every malloc() over 32 bytes goes to PSRAM first (normally only over 4 KB): their
+  // buffers would otherwise take ~16 KB of the internal RAM (measured), which the WiFi and the panel need.
+  heap_caps_malloc_extmem_enable(32);
   srmodel_list_t *models = voiceLoadModels();
   char *wnName = models ? esp_srmodel_filter(models, ESP_WN_PREFIX, "hiesp") : nullptr;
   char *mnName = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_ENGLISH) : nullptr;
-  if (!wnName || !mnName) { Serial.println("Voice: models not found in the partition"); prefs.putBool("vtry", false); return; }
+  if (!wnName || !mnName) { heap_caps_malloc_extmem_enable(4096); Serial.println("Voice: models not found in the partition"); prefs.putBool("vtry", false); return; }
   wn = esp_wn_handle_from_name(wnName);
   wnData = wn ? wn->create(wnName, DET_MODE_95) : nullptr;
   mn = esp_mn_handle_from_name(mnName);
   mnData = mn ? mn->create(mnName, 6000) : nullptr;
-  if (!wnData || !mnData) { Serial.println("Voice: recognizer start FAILED"); prefs.putBool("vtry", false); return; }
+  if (!wnData || !mnData) { heap_caps_malloc_extmem_enable(4096); Serial.println("Voice: recognizer start FAILED"); prefs.putBool("vtry", false); return; }
   esp_mn_commands_alloc(mn, mnData);
   for (const VoicePhrase &p : VOICE_PHRASES) {
     char *ph = flite_g2p(p.say, 1);
     if (ph) { esp_mn_commands_phoneme_add(p.id, p.say, ph); free(ph); }
   }
   esp_mn_commands_update();
+  heap_caps_malloc_extmem_enable(4096);            // back to the core's setting (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL)
   // Stack in PSRAM (the recognizer never touches flash itself): keeps the internal RAM for the panel and video.
   voiceStartedMs = millis();
   voiceRunning = xTaskCreatePinnedToCoreWithCaps(voiceTask, "voice", 8192, nullptr, 1, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
