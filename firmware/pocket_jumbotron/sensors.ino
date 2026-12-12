@@ -33,9 +33,11 @@ static volatile int8_t sideDir = 0;               // GE_SIDE: which way it was t
 static volatile float knockLastG = 0;             // for tuning (/api/sensors): the last knock and how many were seen
 static volatile uint32_t knockN = 0, tapN = 0, doubleN = 0;
 enum { FACE_TOP = 1, FACE_LEFT, FACE_RIGHT, FACE_FRONT };
-static volatile uint8_t tapEv = 0;                // a tap group: count << 4 | FACE_*, handled by gestureService()
+static volatile uint8_t tapEv = 0;                // a tap group: count << 4 | TAP_UNSURE | FACE_*, handled by gestureService()
+#define TAP_UNSURE 8
 static float faceR = 1;                           // left/right sign (/api/sensors?flip=1 for testing)
 static char groupFace = 'T';
+static bool groupUnsure = false;                  // the group's side (L/R) was a close call (see imuTask)
 static char faceLog[11] = "          ";           // the last 10 knocks' faces (T L R F), newest last: for the tap probe
 static char rawLog[31] = "                              ";   // the same knocks as the board's strongest axis and sign
 static volatile uint8_t sndReq = 0;              // 1 = chime, 2 = beep, set by anyone, played by the sound task
@@ -269,6 +271,9 @@ static void imuTask(void *) {
         float ux = gx / un, uy = gy / un, uz = gz / un, rx = -uy * faceR, ry = ux * faceR;
         float pu = jx * ux + jy * uy + jz * uz, pr = jx * rx + jy * ry, pz = jz;
         char f = fabsf(pu) >= fabsf(pr) && fabsf(pu) >= fabsf(pz) ? 'T' : fabsf(pr) >= fabsf(pz) ? (pr < 0 ? 'R' : 'L') : pz > 0 ? 'F' : 'R';
+        // A side call is unsure when it came from the -z rule below or the sideways push barely won: a panel still
+        // rocking from the last tap can tip those either way (Hog: the second left tap on the timer sometimes went up).
+        bool unsure = (f == 'L' || f == 'R') && (fabsf(pr) < fabsf(pz) || fabsf(pr) < 1.5f * std::max(fabsf(pu), fabsf(pz)));
         // (Measured on Hog's panel 2026-12-11: front = +z; a tap on the right edge twists the panel and the board,
         // which sits left of centre, moves forward: -z. Nobody taps the back, so -z counts as right.)
         {
@@ -276,7 +281,7 @@ static void imuTask(void *) {
         char rawA = fabsf(jx) >= fabsf(jy) && fabsf(jx) >= fabsf(jz) ? 'x' : fabsf(jy) >= fabsf(jz) ? 'y' : 'z';
         memmove(faceLog, faceLog + 1, sizeof(faceLog) - 2); faceLog[sizeof(faceLog) - 2] = f;
         memmove(rawLog, rawLog + 3, sizeof(rawLog) - 4); rawLog[sizeof(rawLog) - 4] = ax < 0 ? '-' : '+'; rawLog[sizeof(rawLog) - 3] = rawA; rawLog[sizeof(rawLog) - 2] = ' ';
-        if (!knocks) { groupFace = f; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
+        if (!knocks) { groupFace = f; groupUnsure = unsure; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
         if (!knocks) moved = false;
         if (knocks < 99) knocks++;
         }
@@ -289,8 +294,9 @@ static void imuTask(void *) {
         if (groupFace == 'T' && peak1 <= tapG) moved = true;
         Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
         uint8_t fi = groupFace == 'T' ? FACE_TOP : groupFace == 'L' ? FACE_LEFT : groupFace == 'R' ? FACE_RIGHT : FACE_FRONT;
-        if (!moved && knocks == 1) { tapEv = 0x10 | fi; tapN++; }
-        else if (!moved && knocks == 2) { tapEv = 0x20 | fi; doubleN++; }
+        uint8_t us = groupUnsure ? TAP_UNSURE : 0;
+        if (!moved && knocks == 1) { tapEv = 0x10 | us | fi; tapN++; }
+        else if (!moved && knocks == 2) { tapEv = 0x20 | us | fi; doubleN++; }
         knocks = 0;
       }
       // Picked up: it was still for 10 s, then it tilts or is lifted (the jolt averaged over ~0.1 s, so a tap's short
@@ -334,8 +340,10 @@ void gestureService() {
   if ((e & GE_PICKUP) && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   uint8_t t = __atomic_exchange_n(&tapEv, 0, __ATOMIC_SEQ_CST);
   if (!t) return;
-  uint8_t face = t & 15, n = t >> 4;
-  Serial.printf("Tap x%u on %s\n", n, face == FACE_TOP ? "top" : face == FACE_LEFT ? "left" : face == FACE_RIGHT ? "right" : "front");
+  uint8_t face = t & 7, n = t >> 4;
+  bool unsure = t & TAP_UNSURE;
+  static uint8_t lastSide = 0; static uint32_t lastSideAt = 0;   // the last side tap on the timer
+  Serial.printf("Tap x%u on %s%s\n", n, unsure ? "(unsure) " : "", face == FACE_TOP ? "top" : face == FACE_LEFT ? "left" : face == FACE_RIGHT ? "right" : "front");
   // The tap matrix (Hog, 2026-12-11): right = forward / more, left = back / less, top = sound, front = hold this one.
   if (kTimerRinging || helloUntil) { kTimerRinging = false; if (helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; return; }   // any tap stops these
   if (face == FACE_TOP && n == 1) {
@@ -346,6 +354,11 @@ void gestureService() {
   uint32_t now = millis();
   if (kTimerEnd) {                                   // kitchen timer running
     // Double tap on top or front: cancel. Sides: every tap is a minute, so two quick taps = 2 minutes (Hog).
+    if (face == FACE_LEFT || face == FACE_RIGHT) {
+      // Taps in a row on the timer go the same way: an unsure side tap within 2.5 s of the last one repeats its side.
+      if (unsure && lastSide && face != lastSide && now - lastSideAt < 2500) { Serial.println("  same side as the last tap"); face = lastSide; }
+      lastSide = face; lastSideAt = now;
+    }
     if (n == 2 && (face == FACE_TOP || face == FACE_FRONT)) { kTimerEnd = 0; kTimerPaused = 0; sndAck(12); buttonAction = BTN_NEXT; }
     else if (face == FACE_TOP) {}                    // single on top: mute, above
     else if (face == FACE_RIGHT) { uint32_t add = 60000UL * n; if (kTimerPaused) kTimerPaused += add; else kTimerEnd += add; sndAck(9); }
