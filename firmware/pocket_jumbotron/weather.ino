@@ -150,15 +150,47 @@ static int wxKind(int c) {                       // WMO weather codes
   if (c >= 95) return WX_STORM;
   return WX_RAIN;
 }
-// "Match the weather": snow or rain while it does, else no effect. A weather item uses its own town's weather; a
-// clock uses the weather the show fetched last (up to 2 hours old), or else fetches the weather where the screen is.
-uint8_t wxMatchFx() {
+// ---------- Weather buddy (drawn by buddy.ino): which mood, and when ----------
+// Over the weather "now" screen, the clock and stocks, 1.2 s after the screen starts; everything under it keeps going.
+// Never over pictures or video. Weather screen: every time; clock and stocks: at most once every 2 minutes (shared).
+// One mood, first that fits: rain or storm = under a teal and white umbrella, rain splashing off it; snow = beanie and scarf,
+// holds a snowflake, catches one on its tongue; hot (feels like 85°F / 29°C or more) = sweatband, ice pop, sweating;
+// cold (feels like 40°F / 4°C or less) = earmuffs and scarf, shivers, breath puffs; sunny daytime = shades and a juice,
+// grooves, glint, grin; cloudy or fog = peeks up from behind a cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
+// cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=0 back to the real weather (not saved).
+static uint8_t budForce = 0;
+static uint32_t budLast = 0;
+void budTest(int k) { budForce = constrain(k, 0, (int)BUD_DEMO); budLast = 0; }
+// The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
+// weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
+static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     ShowItem here; here.type = 'w';
     here.extra = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
     weatherFetch(here);
   }
-  if (!wx.ok || millis() - wx.at > 2UL * 3600 * 1000) return FX_NONE;
+  return wx.ok && millis() - wx.at <= 2UL * 3600 * 1000;
+}
+// Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
+uint8_t budPick(bool weatherItem) {
+  budSlot = weatherItem;
+  if (budForce == BUD_DEMO) return BUD_DEMO;
+  if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
+  uint8_t k = budForce;
+  if (!k && (weatherItem || wxHere())) {
+    int kind = wxKind(wx.code);
+    bool f = wx.key.startsWith("F");
+    k = (kind == WX_RAIN || kind == WX_STORM) ? BUD_RAIN : kind == WX_SNOW ? BUD_SNOW :
+        wx.feels >= (f ? 85 : 29) ? BUD_HOT : wx.feels <= (f ? 40 : 4) ? BUD_COLD :
+        kind == WX_SUN || kind == WX_PARTLY ? (wx.day ? BUD_SUN : BUD_NONE) : BUD_CLOUD;
+  }
+  if (k) budLast = millis();
+  return k;
+}
+// "Match the weather": snow or rain while it does, else no effect. A weather item uses its own town's weather; a
+// clock uses the weather the show fetched last (up to 2 hours old), or else fetches the weather where the screen is.
+uint8_t wxMatchFx() {
+  if (!wxHere()) return FX_NONE;
   int k = wxKind(wx.code);
   return k == WX_SNOW ? FX_SNOW : (k == WX_RAIN || k == WX_STORM) ? FX_RAIN : FX_NONE;
 }
@@ -723,6 +755,7 @@ static void playWeather(const ShowItem &item) {
   uint32_t total = std::max<uint32_t>((it.sec ? it.sec : 10) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
   uint32_t per = total / say.size();
   bool warn = alertsTop() >= 3;
+  uint8_t bud = budPick(true);
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
   shownValid = false;
@@ -751,6 +784,7 @@ static void playWeather(const ShowItem &item) {
         if (k == 0 || (int)k == lPos) x++;
       }
     }
+    budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
     int32_t wait = 40 - (int32_t)(millis() - t0);

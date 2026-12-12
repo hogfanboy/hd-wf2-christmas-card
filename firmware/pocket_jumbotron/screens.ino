@@ -31,6 +31,8 @@ static void playClock(const ShowItem &item) {
   uint32_t total = (it.sec ? it.sec : 8) * 1000UL, start = millis(), frame = 0;
   bool h12 = it.extra != "24";
   pjLabels = isPJ(it.font);
+  uint8_t bud = budPick(false);                  // weather buddy cameo (weather.ino)
+  start = millis();
   shownValid = false;
   while (millis() - start < total) {
     uint32_t t0 = millis();
@@ -48,6 +50,7 @@ static void playClock(const ShowItem &item) {
     drawText(hm, x, base, it, millis());
     if (h12) label(lt.tm_hour < 12 ? "AM" : "PM", x + tw + 2, top, it.rainbow ? 0xFFFFFF : it.fg);
     labelC(upcase(date), W / 2, 50, th().acc);     // accent, not dim: the brown-ish dims read muddy on LEDs
+    budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
     int32_t wait = 40 - (int32_t)(millis() - t0);
