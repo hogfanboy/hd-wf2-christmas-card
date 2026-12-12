@@ -95,6 +95,12 @@ float panelLevel() {                               // the panel level (of 255) w
   if (tuneUntil && tuneLevel >= 0) return CAL_LEVEL[tuneLevel];
   return (float)MAX_BRIGHTNESS * brightnessPct * (nightNow ? nightLevel : 100) / 10000.0f;
 }
+// The library's CIE 1931 curve (lumConvTab_8bit) without its rounding: panel level x 256 for an input 0..255.
+static uint16_t cieLin(float v) {
+  float L = std::min(255.0f, v) / 255.0f * 100.0f;
+  float Y = L <= 8 ? L / 902.3f : powf((L + 16) / 116.0f, 3);
+  return (uint16_t)std::min(65280.0f, Y * 255.0f * 256.0f + 0.5f);
+}
 void applyBrightness() {
   float E = panelLevel();
   // The panel dims by shortening each row's on-time; at a few steps out of 255 the rows no longer match and
@@ -116,6 +122,7 @@ void applyBrightness() {
       gammaLutR[i] = (uint8_t)std::min(255.0f, g * k[0] + 0.5f);
       gammaLutG[i] = (uint8_t)std::min(255.0f, g * k[1] + 0.5f);
       gammaLutB[i] = (uint8_t)std::min(255.0f, g * k[2] + 0.5f);
+      linR[i] = cieLin(g * k[0]); linG[i] = cieLin(g * k[1]); linB[i] = cieLin(g * k[2]);
     }
     shownValid = false;                            // redraw everything with the new colors
   }

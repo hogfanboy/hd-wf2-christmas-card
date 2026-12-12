@@ -1,0 +1,77 @@
+// Fast canvas push: builds the panel's DMA rows directly instead of drawing pixel by pixel.
+// drawPixelRGB888 does 8 read-modify-writes and a table lookup per pixel through a function call: ~9 ms for a full
+// picture on the WF2, so a scrolling strip was often caught half drawn. Here each panel row pair (top + bottom
+// half, 8 bit planes x 128) is rebuilt in one go with the library's own math (lumConvTab, bit d of the level in
+// plane d, RGB1 = bits 0-2, RGB2 = bits 3-5), and row pairs whose pixels did not change are skipped. Control bits
+// (address, latch, OE/brightness) are kept as they are.
+// Dark shades (pictures and video only): the library's 8-bit table jumps 0, 1, 2, 3 at the dark end, so soft dark
+// areas came out as flat grey patches with tinted edges. With lin != nullptr the exact level (8.8 fixed point, from
+// applyBrightness) is spread over a fixed 4x4 pattern of the two nearest levels, so the area's average is right.
+// Below half a level stays black (no dots in black areas from codec noise).
+// Returns false (caller draws pixel by pixel) unless the panel is the plain 8-bit, unrotated 128-wide layout with
+// its buffers in internal RAM.
+#include <stdint.h>
+#include <string.h>
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
+extern MatrixPanel_I2S_DMA *panel;
+
+// The library keeps its frame buffer pointer private: reach it with the explicit-instantiation access trick
+// (like panel.ino's dma_bus), so CI keeps using the stock library.
+template <typename Tag, typename Tag::type M> struct PrReach { friend typename Tag::type get(Tag) { return M; } };
+struct PrFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(PrFbTag); };
+template struct PrReach<PrFbTag, &MatrixPanel_I2S_DMA::fb>;
+
+static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+                   const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
+#ifdef SPIRAM_DMA_BUFFER
+  return false;                                   // PSRAM buffers need cache flushes: not handled here
+#else
+  static uint64_t spread[256];                    // level -> bit d of the CIE level in byte d (all 8 planes at once)
+  static bool spreadOk = false;
+  if (!spreadOk) {
+    for (int i = 0; i < 256; i++) { uint64_t v = 0; for (int d = 0; d < 8; d++) v |= (uint64_t)((lumConvTab[i] >> d) & 1) << (8 * d); spread[i] = v; }
+    spreadOk = true;
+  }
+  static const int w = 128, h = 64, half = 32;
+  frameStruct *f = panel ? panel->*get(PrFbTag()) : nullptr;
+  if (!f || panel->getCfg().getPixelColorDepthBits() != 8 || panel->getRotation() != 0 || (int)f->rowBits.size() != half) return false;
+  for (int r = 0; r < half; r++) {
+    rowBitStruct &rb = *f->rowBits[r];
+    if (rb.width != (size_t)w || rb.colour_depth != 8) return false;
+  }
+  const size_t rowBytes = (size_t)w * 3;
+  bool dither = linR && linG && linB;
+  for (int r = 0; r < half; r++) {
+    const uint8_t *top = rgb + r * rowBytes, *bot = rgb + (r + half) * rowBytes;
+    if (prev && !memcmp(top, prev + r * rowBytes, rowBytes) && !memcmp(bot, prev + (r + half) * rowBytes, rowBytes)) continue;
+    uint16_t *row = f->rowBits[r]->getDataPtr(0);
+    for (int x = 0; x < w; x++, top += 3, bot += 3) {
+      uint64_t v;
+      if (!dither) {
+        v = spread[lr[top[0]]] | spread[lg[top[1]]] << 1 | spread[lb[top[2]]] << 2
+          | spread[lr[bot[0]]] << 3 | spread[lg[bot[1]]] << 4 | spread[lb[bot[2]]] << 5;
+      } else {
+        uint32_t tt = BAYER[r & 3][x & 3] * 16 + 8, tb = BAYER[(r + half) & 3][x & 3] * 16 + 8;
+        uint8_t c[6];
+        const uint16_t *lin[3] = {linR, linG, linB};
+        for (int k = 0; k < 3; k++) {
+          uint32_t a = lin[k][top[k]], b = lin[k][bot[k]];
+          uint32_t la = a < 128 ? 0 : (a + tt) >> 8, lb2 = b < 128 ? 0 : (b + tb) >> 8;
+          c[k] = la > 255 ? 255 : la; c[k + 3] = lb2 > 255 ? 255 : lb2;
+        }
+        v = 0;                                    // c = final panel levels (no lumConvTab): spread them directly
+        for (int d = 0; d < 8; d++) {
+          uint64_t bits = ((c[0] >> d) & 1) | ((c[1] >> d) & 1) << 1 | ((c[2] >> d) & 1) << 2
+                        | ((c[3] >> d) & 1) << 3 | ((c[4] >> d) & 1) << 4 | ((c[5] >> d) & 1) << 5;
+          v |= bits << (8 * d);
+        }
+      }
+      uint16_t *p = row + x;
+      for (int d = 0; d < 8; d++, p += w, v >>= 8) *p = (*p & 0xFFC0) | (uint16_t)(v & 0x3F);
+    }
+  }
+  return true;
+#endif
+}
