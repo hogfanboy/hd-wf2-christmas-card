@@ -11,7 +11,6 @@
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
-//   voice.ino     HAS_VOICE boards: voice commands ("Hi ESP", then "weather")
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -96,10 +95,6 @@ static const uint64_t sdTotal = 0;
 #if HAS_VSTORE
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
 #endif
-#if HAS_VOICE
-#include <freertos/idf_additions.h>             // voice.ino: xTaskCreatePinnedToCoreWithCaps (recognizer stack in PSRAM)
-#include "model_path.h"                         // voice.ino: here so Arduino's generated prototypes see srmodel_list_t
-#endif
 #if HAS_PSRAM
 #include <tinyh264.h>                           // player.ino: H.264 from IRAM (here so Arduino's generated prototypes see its types)
 #else
@@ -127,15 +122,8 @@ bool weatherPeek = false;                              // front tap: show the sh
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
-bool weatherNow = false;                               // voice: like weatherPeek, but plays local weather if the show has none
 void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
-void voiceBegin();                                     // voice.ino (HAS_VOICE; do-nothing stand-ins elsewhere)
-void voiceService();                                   // from pollButton(): acts on a heard command
-extern float geoLat, geoLon;                           // online.ino: where the screen is (for weatherNow)
-extern bool geoOk;
-bool geoUsesF();
-bool micOk = false;                                    // sensors.ino: ES7210 microphones answered (HAS_VOICE)
 bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
@@ -338,7 +326,6 @@ void setup() {
                 doubleBuffered ? "yes" : "no", (unsigned)ESP.getFreeHeap());
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   sensorsBegin();                  // sound + motion sensor (sensors.ino); never blocks the show if they are missing
-  voiceBegin();                    // voice commands (voice.ino): listens only once its models were sent
 
   if (!LittleFS.begin(true)) {   // formats an empty/blank storage area on first boot
     Serial.println("LittleFS mount failed");
@@ -365,7 +352,6 @@ void pollButton() {
   static uint32_t downAt = 0, upAt = 0, changeAt = 0;
   static bool raw = false;
   gestureService();
-  voiceService();
   bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
   if (r != raw) { raw = r; changeAt = now; }
@@ -439,15 +425,9 @@ void loop() {
 #if HAS_SENSORS
   if (motionSideways) { playTallClock(); return; }   // on its side: tall clock (screens.ino)
   if (helloUntil) { playHello(); return; }           // just picked up: hi!
-  if (weatherPeek) {                                 // front tap or voice: the first weather item of the show, now
+  if (weatherPeek) {                                 // front tap: the first weather item of the show, now
     weatherPeek = false;
-    bool asked = weatherNow; weatherNow = false;
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
-    if (asked && geoOk) {                            // voice, and the show has no weather: the weather where the screen is
-      ShowItem c; c.type = 'w'; c.sec = 15;
-      c.extra = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
-      weatherQuick = true; playItem(c); weatherQuick = false; return;
-    }
   }
 #endif
   if (playlist.empty()) { delay(5); return; }

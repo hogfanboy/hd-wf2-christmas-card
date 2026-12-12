@@ -554,39 +554,6 @@ static void handleSoundTest() {
 }
 #endif
 
-#if HAS_VOICE
-// Voice commands (voice.ino). GET /api/voice, POST /api/voice?on=0|1 (saved) &test=1 (act as if "weather" was heard).
-static void handleVoice() {
-  if (!touch()) return;
-  if (web->method() == HTTP_POST) {
-    if (web->hasArg("on")) voiceSetOn(web->arg("on") == "1");
-    if (web->arg("test") == "1") voiceTest();
-  }
-  char b[320]; voiceJson(b, sizeof(b)); sendJson(b);
-}
-// POST /api/voice-model (multipart, field "model"): the recognizer's srmodels.bin, once; the card restarts to start listening.
-static void handleVoiceModelData() {
-  lastActivity = millis();
-  HTTPUpload &up = web->upload();
-  if (up.status == UPLOAD_FILE_START) {
-    upError = fromOwnPage() ? voiceModelBegin() : String("refused");
-    if (!upError.length()) holdPlayback = true;
-  } else if (up.status == UPLOAD_FILE_WRITE && !upError.length()) {
-    upError = voiceModelWrite(up.buf, up.currentSize);
-  } else if (up.status == UPLOAD_FILE_ABORTED) {
-    upError = "upload interrupted";
-  }
-}
-static void handleVoiceModelDone() {
-  if (!touch()) return;
-  holdPlayback = false;
-  if (upError.length()) { web->send(500, "text/plain", upError); return; }
-  if (!voiceModelEnd()) { web->send(500, "text/plain", "that is not srmodels.bin"); return; }
-  sendJson("{\"ok\":true}");
-  restartRequested = true;                         // the recognizer starts on the next boot
-}
-#endif
-
 static void handleForgetWifi() {
   if (!touch()) return;
   prefs.remove("ssid"); prefs.remove("pass");
@@ -644,11 +611,6 @@ static void startHomeWeb() {
   web->on("/api/sensors", HTTP_GET, handleSensors);
   web->on("/api/sensors", HTTP_POST, handleSensors);
   web->on("/api/sound-test", HTTP_POST, handleSoundTest);
-#endif
-#if HAS_VOICE
-  web->on("/api/voice", HTTP_GET, handleVoice);
-  web->on("/api/voice", HTTP_POST, handleVoice);
-  web->on("/api/voice-model", HTTP_POST, handleVoiceModelDone, handleVoiceModelData);
 #endif
   web->on("/api/forget-wifi", HTTP_POST, handleForgetWifi);
   web->on("/api/show", HTTP_GET, handleShowGet);

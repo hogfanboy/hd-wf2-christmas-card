@@ -1,6 +1,6 @@
 // HTTPS memory on boards with PSRAM. The core's TLS library takes all its memory from fast internal RAM, and a
-// connection needs two ~17 KB blocks in one piece. With voice listening the largest free internal block is ~31 KB,
-// so the weather-alerts connection failed at once (HTTP -1). Here blocks of 4 KB and up go to PSRAM (as the core's
+// connection needs two ~17 KB blocks in one piece. When fast RAM runs low (it did with voice listening,
+// largest block ~31 KB) the weather-alerts connection failed at once (HTTP -1). Here blocks of 4 KB and up go to PSRAM (as the core's
 // own "external memory" option would do), smaller ones stay internal. Boards without PSRAM keep the core's default.
 #include "board.h"
 #include <stddef.h>
