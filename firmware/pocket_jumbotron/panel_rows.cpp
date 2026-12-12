@@ -28,9 +28,14 @@ static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}
 bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
                    const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
   static uint64_t spread[256];                    // level -> bit d of the CIE level in byte d (all 8 planes at once)
+  static uint64_t spreadRaw[256];                 // the same without the CIE table (dithered levels are final)
   static bool spreadOk = false;
   if (!spreadOk) {
-    for (int i = 0; i < 256; i++) { uint64_t v = 0; for (int d = 0; d < 8; d++) v |= (uint64_t)((lumConvTab[i] >> d) & 1) << (8 * d); spread[i] = v; }
+    for (int i = 0; i < 256; i++) {
+      uint64_t v = 0, u = 0;
+      for (int d = 0; d < 8; d++) { v |= (uint64_t)((lumConvTab[i] >> d) & 1) << (8 * d); u |= (uint64_t)((i >> d) & 1) << (8 * d); }
+      spread[i] = v; spreadRaw[i] = u;
+    }
     spreadOk = true;
   }
   static const int w = 128, h = 64, half = 32;
@@ -66,12 +71,9 @@ bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, c
           uint32_t la = a < 128 ? 0 : (a + tt) >> 8, lb2 = b < 128 ? 0 : (b + tb) >> 8;
           c[k] = la > 255 ? 255 : la; c[k + 3] = lb2 > 255 ? 255 : lb2;
         }
-        v = 0;                                    // c = final panel levels (no lumConvTab): spread them directly
-        for (int d = 0; d < 8; d++) {
-          uint64_t bits = ((c[0] >> d) & 1) | ((c[1] >> d) & 1) << 1 | ((c[2] >> d) & 1) << 2
-                        | ((c[3] >> d) & 1) << 3 | ((c[4] >> d) & 1) << 4 | ((c[5] >> d) & 1) << 5;
-          v |= bits << (8 * d);
-        }
+        // c = final panel levels (no lumConvTab): spread them with the plain table, all 8 planes at once
+        v = spreadRaw[c[0]] | spreadRaw[c[1]] << 1 | spreadRaw[c[2]] << 2
+          | spreadRaw[c[3]] << 3 | spreadRaw[c[4]] << 4 | spreadRaw[c[5]] << 5;
       }
       uint16_t *p = row + x;
       for (int d = 0; d < 8; d++, p += w, v >>= 8) *p = (*p & 0xFFC0) | (uint16_t)(v & 0x3F);
