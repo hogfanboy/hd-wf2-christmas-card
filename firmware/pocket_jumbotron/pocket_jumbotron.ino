@@ -129,6 +129,7 @@ int8_t wxNav = 0;                                      // +1 / -1: the tap's ste
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 bool weatherNow = false;                               // voice: like weatherPeek, but plays local weather if the show has none
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
+bool panelPushRows(const uint8_t *rgb, int w, int h, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb);   // dma_writeback.cpp
 void voiceBegin();                                     // voice.ino (HAS_VOICE; do-nothing stand-ins elsewhere)
 void voiceService();                                   // from pollButton(): acts on a heard command
 extern float geoLat, geoLon;                           // online.ino: where the screen is (for weatherNow)

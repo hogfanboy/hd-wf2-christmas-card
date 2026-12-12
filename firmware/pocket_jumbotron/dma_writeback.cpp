@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <esp_attr.h>
+#include <string.h>
 extern MatrixPanel_I2S_DMA *panel;
 // The library keeps its frame buffer pointer private; reach it with the explicit-instantiation access trick
 // (as panel.ino does for dma_bus), so CI keeps using the stock library.
@@ -37,7 +38,43 @@ void dmaWriteBackEnd() {
     }
   wbLo = 0xFFFFFFFF; wbHi = 0;
 }
+
+// Whole-picture push for PSRAM panel buffers. Even with the flush deferred, drawing pixel by pixel costs 8
+// read-modify-writes in PSRAM per pixel (51 ms for a video frame). Instead each panel row (2 KB: 8 bit planes x 128)
+// is copied to fast RAM, all its colour bits are rebuilt there (same math as the library's updateMatrixDMABuffer:
+// lumConvTab, bit d of the value in plane d, RGB1 = bits 0-2 for the top half, RGB2 = bits 3-5 for the bottom half),
+// then copied back and flushed once. Control bits (address, latch, OE/brightness) are kept as they are.
+// Returns false (caller draws pixel by pixel) unless the panel is the plain full-colour, unrotated layout.
+bool panelPushRows(const uint8_t *rgb, int w, int h, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb) {
+  static uint16_t tmp[8 * 128];
+  frameStruct *f = panel ? panel->*get(WbFbTag()) : nullptr;
+  if (!f || panel->getCfg().getPixelColorDepthBits() != 8 || panel->getRotation() != 0 || w != 128
+      || (int)f->rowBits.size() * 2 != h) return false;
+  int half = h / 2;
+  for (int r = 0; r < half; r++) {
+    rowBitStruct &rb = *f->rowBits[r];
+    if (rb.width != (size_t)w || rb.colour_depth != 8) return false;
+    uint16_t *row = rb.getDataPtr(0);
+    size_t n = rb.getColorDepthSize(false);
+    memcpy(tmp, row, n);
+    const uint8_t *top = rgb + (size_t)r * w * 3, *bot = rgb + (size_t)(r + half) * w * 3;
+    for (int x = 0; x < w; x++, top += 3, bot += 3) {
+      uint8_t r1 = lumConvTab[lr[top[0]]], g1 = lumConvTab[lg[top[1]]], b1 = lumConvTab[lb[top[2]]];
+      uint8_t r2 = lumConvTab[lr[bot[0]]], g2 = lumConvTab[lg[bot[1]]], b2 = lumConvTab[lb[bot[2]]];
+      uint16_t *p = tmp + x;
+      for (int d = 0; d < 8; d++, p += 128) {
+        uint16_t bits = ((r1 >> d) & 1) | (((g1 >> d) & 1) << 1) | (((b1 >> d) & 1) << 2)
+                      | (((r2 >> d) & 1) << 3) | (((g2 >> d) & 1) << 4) | (((b2 >> d) & 1) << 5);
+        *p = (*p & 0xFFC0) | bits;
+      }
+    }
+    memcpy(row, tmp, n);
+    __real_Cache_WriteBack_Addr((uint32_t)row, n);
+  }
+  return true;
+}
 #else
 void dmaWriteBackBegin() {}
 void dmaWriteBackEnd() {}
+bool panelPushRows(const uint8_t *, int, int, const uint8_t *, const uint8_t *, const uint8_t *) { return false; }
 #endif
