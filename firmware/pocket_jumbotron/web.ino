@@ -597,6 +597,7 @@ static void startHomeWeb() {
 #endif
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
+  web->on("/api/buddy", HTTP_POST, []() { if (!touch()) return; budTest(web->arg("k").toInt()); sendJson("{\"ok\":true}"); });   // weather buddy test
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
 #if HAS_WEB_UPDATES
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself

@@ -161,6 +161,8 @@ static void playStocks(const ShowItem &it) {
   pjLabels = isPJ(it.font);
   effectInit(it); FxGuard fxg;
   uint32_t per = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / pick.size()) : 5000, frame = 0;
+  uint8_t bud = budPick(false);                  // weather buddy cameo (weather.ino), once over the first symbols
+  uint32_t itemStart = millis();
   shownValid = false;
   for (auto &l : pick) {
     String name = field(l, 1), price = withCommas(field(l, 2)), chg = field(l, 3), pct = field(l, 4), sp = field(l, 5);
@@ -186,6 +188,7 @@ static void playStocks(const ShowItem &it) {
         int x0 = 2 + (i - 1) * (W - 4) / (n - 1), x1 = 2 + i * (W - 4) / (n - 1);
         cg.drawLine(x0, 63 - v[i - 1] * 14 / 15, x1, 63 - v[i] * 14 / 15, 0);
       }
+      budDraw(bud, millis() - itemStart);
       pushCanvas();
       frame++;
       int32_t wait = 40 - (int32_t)(millis() - t0);
