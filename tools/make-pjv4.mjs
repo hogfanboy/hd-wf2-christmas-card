@@ -1,6 +1,6 @@
 // Long H.264 video for the Waveshare board (.pjv "PJV4", streamed from the SD card), made on a PC with ffmpeg and the
 // page's own encoder code (the PJV4 part of web/convert.js + web/pjh264.wasm), so it's the same file the phone makes.
-//   node tools/make-pjv4.mjs <in.mp4> <out.pjv> [--start=S] [--len=S] [--fit=fill|fit] [--qp=20] [--x1] [--mute]
+//   node tools/make-pjv4.mjs <in.mp4> <out.pjv> [--start=S] [--len=S] [--fit=fill|fit] [--qp=20 (16 with --x1)] [--x1] [--mute]
 // Needs ffmpeg on PATH. Frames: 24 fps, 128x64 (area-averaged), fill crops to the screen, fit adds black bars.
 // Sound: 24 kHz mono, lifted like the page does (peak to 90%, at most 4x). Upload: tools/upload-to-card.mjs or
 // curl -H "X-Name: movie.pjv" -H "X-Size: <bytes>" --data-binary @out.pjv http://<ip>/api/put (after /api/clear).
@@ -14,7 +14,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const a = args.find(a => a === `--${k}` || a.startsWith(`--${k}=`)); return a ? (a.includes('=') ? a.split('=')[1] : true) : d; };
 const [inp, out] = args.filter(a => !a.startsWith('--'));
 if (!inp || !out) { console.error('usage: node tools/make-pjv4.mjs in.mp4 out.pjv [--start=S] [--len=S] [--fit=fill|fit] [--qp=20] [--x1] [--mute]'); process.exit(1); }
-const start = +opt('start', 0), len = +opt('len', 0), fit = opt('fit', 'fill'), qp = +opt('qp', 20), x2 = !opt('x1', false), mute = !!opt('mute', false);
+const start = +opt('start', 0), len = +opt('len', 0), fit = opt('fit', 'fill'), x2 = !opt('x1', false), qp = +opt('qp', x2 ? 20 : 16), mute = !!opt('mute', false);
 
 // The PJV4 section of the page's converter, run here as is.
 const src = fs.readFileSync(path.join(root, 'web/convert.js'), 'utf8');
