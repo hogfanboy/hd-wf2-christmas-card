@@ -222,6 +222,21 @@ static void updateScreen(const String &ver, int pct) {
   if (pct > 0) panel->fillRect(3, 44, (W - 6) * pct / 100, 4, C(60, 200, 110));
   text(54, "DON'T UNPLUG", C(140, 140, 160));
 }
+// An update bigger than this card's app slot can't go over WiFi: the card says so in plain words for 20 s
+// (instead of failing quietly) and /api/info "updTooBig" lets the app point to the USB installer.
+String updTooBig;
+static bool updateManual = false;                // updateCheck runs for the page's "Update now"                                // the version that didn't fit ("" = none)
+static void textC(int y, const char *s, uint16_t color) { panel->setTextColor(color); panel->setCursor((W - 6 * (int)strlen(s)) / 2, y); panel->print(s); }
+void showTooBig() {
+  panel->fillScreen(0);
+  panel->setFont(nullptr); panel->setTextSize(1);
+  textC(12, "NEW VERSION IS", C(255, 190, 60));
+  textC(24, "TOO BIG FOR WIFI", C(255, 190, 60));
+  textC(42, "REINSTALL OVER USB", C(230, 230, 230));
+  if (doubleBuffered) panel->flipDMABuffer();
+  shownValid = false;
+  holdPlayback = true; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on
+}
 static bool otaFromSite(const String &ver, const String &file, int size, const String &sha) {
   Serial.printf("Update: %s -> %s (%d bytes)\n", FW_VERSION, ver.c_str(), size);
   playerFree();
@@ -289,13 +304,19 @@ String updateCheck(bool install) {
   int sz = rest.indexOf("\"size\""), colon = sz < 0 ? -1 : rest.indexOf(':', sz);
   int size = colon >= 0 ? rest.substring(colon + 1).toInt() : 0;
   Serial.printf("Update check: website has %s, this card %s\n", ver.c_str(), FW_VERSION);
-  if (install && verNum(ver) > verNum(FW_VERSION) && file.length() && sha.length() == 64 && size > 100000) otaFromSite(ver, file, size, sha);
+  if (install && verNum(ver) > verNum(FW_VERSION) && file.length() && sha.length() == 64 && size > 100000) {
+    if ((uint32_t)size > ESP.getFreeSketchSpace()) {   // = the other app slot's size
+      Serial.printf("Update: %s is %d bytes, slot %u: too big for WiFi\n", ver.c_str(), size, (unsigned)ESP.getFreeSketchSpace());
+      updTooBig = ver;
+      if (updateManual) showTooBig();            // the nightly check stays quiet (3 am); the app tells the user
+    } else otaFromSite(ver, file, size, sha);
+  }
   return ver;
 }
 bool updateNow = false;                          // the page's "Update now" (web.ino): install from the website next turn
 void updateService() {
   static int doneDay = -1;
-  if (updateNow) { updateNow = false; updateCheck(true); return; }
+  if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
   if (!autoUpdate || WiFi.status() != WL_CONNECTED || !timeValid()) return;
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);

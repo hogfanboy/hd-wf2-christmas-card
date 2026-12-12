@@ -60,10 +60,20 @@ void gifDraw(GIFDRAW *d) {
   }
 }
 
-// Single-buffered: only pixels that changed since the last push are redrawn, which keeps each update
+// Single-buffered: only rows that changed since the last push are redrawn, which keeps each update
 // short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
+// panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
-  if (doubleBuffered || !shown || !shownValid) {
+  static bool lastDither = false;
+  if (pushDither != lastDither) { lastDither = pushDither; shownValid = false; }
+  bool full = doubleBuffered || !shown || !shownValid;
+  if (panelPushFast((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
+                    pushDither ? linR : nullptr, linG, linB)) {
+    if (doubleBuffered) panel->flipDMABuffer();
+    if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
+    return;
+  }
+  if (full) {
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
