@@ -49,7 +49,7 @@ static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.11";
+static const char *FW_VERSION = "1.1.12";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -129,7 +129,6 @@ int8_t wxNav = 0;                                      // +1 / -1: the tap's ste
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 bool weatherNow = false;                               // voice: like weatherPeek, but plays local weather if the show has none
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
-bool panelPushRows(const uint8_t *rgb, const uint8_t *prev, int w, int h, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb);   // dma_writeback.cpp
 void voiceBegin();                                     // voice.ino (HAS_VOICE; do-nothing stand-ins elsewhere)
 void voiceService();                                   // from pollButton(): acts on a heard command
 extern float geoLat, geoLon;                           // online.ino: where the screen is (for weatherNow)
@@ -154,6 +153,10 @@ AnimatedGIF *gifp = nullptr;
 #define gif (*gifp)
 uint8_t gammaLut[256];
 uint8_t gammaLutR[256], gammaLutG[256], gammaLutB[256];   // per color, from the color balance: applyBrightness
+uint16_t linR[256], linG[256], linB[256];      // same, as exact panel levels (8.8 fixed, after the CIE curve): dark-shade smoothing
+bool pushDither = false;                       // pictures and video: smooth dark shades (panel_rows.cpp)
+bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+                   const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // panel_rows.cpp
 // Color balance per brightness, tuned by eye on the Color tune screens: red, green, blue percent at 5 panel levels
 // out of 255, blended in between. NVS "cal". Levels: night 10% and 25% of 50%, normal 25%, 50%, 100%.
 static const uint8_t CAL_N = 5;

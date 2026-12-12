@@ -60,25 +60,26 @@ void gifDraw(GIFDRAW *d) {
   }
 }
 
-// Single-buffered: only pixels that changed since the last push are redrawn, which keeps each update
+// Single-buffered: only rows that changed since the last push are redrawn, which keeps each update
 // short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
+// panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
-  if (panelPushRows((const uint8_t *)canvas, (!doubleBuffered && shown && shownValid) ? (const uint8_t *)shown : nullptr, W, H, gammaLutR, gammaLutG, gammaLutB)) {   // PSRAM panel: row by row
+  static bool lastDither = false;
+  if (pushDither != lastDither) { lastDither = pushDither; shownValid = false; }
+  bool full = doubleBuffered || !shown || !shownValid;
+  if (panelPushFast((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
+                    pushDither ? linR : nullptr, linG, linB)) {
     if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
   }
-  dmaWriteBackBegin();
-  pushCanvasPixels();
-  dmaWriteBackEnd();
-}
-
-void pushCanvasPixels() {
-  if (doubleBuffered || !shown || !shownValid) {
+  dmaWriteBackBegin();   // PSRAM panel: one cache flush for the whole fallback draw (dma_writeback.cpp)
+  if (full) {
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
-    if (doubleBuffered) { dmaWriteBackEnd(); panel->flipDMABuffer(); }
+    dmaWriteBackEnd();
+    if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
   }
@@ -89,6 +90,7 @@ void pushCanvasPixels() {
       panel->drawPixelRGB888(x, y, gammaLutR[c[0]], gammaLutG[c[1]], gammaLutB[c[2]]);
       o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
     }
+  dmaWriteBackEnd();
 }
 
 void showMessage(const char *line1, const char *line2) {

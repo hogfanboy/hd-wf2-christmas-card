@@ -359,10 +359,24 @@ $('packBtn').onclick = async () => {
 
 // ---------- Software updates from the website ----------
 let latest = null;
+// An update bigger than the screen's app space can't go over WiFi (the screen says so too): point to the USB installer.
+const USB_FIX = 'it is too big to install over WiFi. Reinstall it with a USB cable from a computer: ' + SITE + 'install.html';
+async function sendFirmware(blob, name) {
+  if (card.appMax && blob.size > card.appMax) throw new Error(USB_FIX);
+  const fd = new FormData(); fd.append('firmware', blob, name);
+  try { await api('/api/update', { method: 'POST', body: fd }); }
+  catch (err) { throw /too big/i.test(err.message) ? new Error(USB_FIX) : err; }
+}
 async function checkUpdate() {
   try {
     latest = await (await fetch(SITE + 'firmware/info.json', { cache: 'no-store' })).json();
-    if (card.fw && newer(latest.version, card.fw)) { $('updVer').textContent = 'version ' + latest.version; $('updBox').hidden = false; }
+    if (card.fw && newer(latest.version, card.fw)) {
+      $('updVer').textContent = 'version ' + latest.version; $('updBox').hidden = false;
+      if (card.appMax && latest.app.size > card.appMax) {        // too big for this screen's space: USB only
+        $('updBtn').hidden = true;
+        $('updStatus').innerHTML = `It's too big to install over WiFi. Plug the screen into a computer with a USB cable and use the <a href="${SITE}install.html" target="_blank">installer</a>.`;
+      }
+    }
     const test = /\+|test/i.test(card.fw || '');                 // a test version (e.g. 1.1.0+ex2): offer the normal one back
     $('fwBack').hidden = $('fwTestNote').hidden = !test;
     if (test) { $('fwBackVer').textContent = card.fw; $('fwBackBtn').textContent = 'Go back to the normal version (' + latest.version + ')'; }
@@ -376,8 +390,7 @@ $('updBtn').onclick = async () => {
     const bin = await (await fetch(SITE + 'firmware/' + latest.app.file, { cache: 'no-store' })).blob();
     if (bin.size !== latest.app.size) throw new Error('download incomplete');
     st.textContent = 'Installing… keep this page open.';
-    const fd = new FormData(); fd.append('firmware', bin, latest.app.file);
-    await api('/api/update', { method: 'POST', body: fd });
+    await sendFirmware(bin, latest.app.file);
     st.className = 'status ok'; st.textContent = 'Installed. The screen is restarting; this page reloads in 20 seconds.';
     setTimeout(() => location.reload(), 20000);
   } catch (err) { st.className = 'status err'; st.textContent = 'Update failed: ' + err.message; $('updBtn').disabled = false; }
@@ -425,8 +438,7 @@ $('fw').onchange = async (e) => {
   if (!confirm(`Install update "${f.name}"? The screen restarts when it's done.`)) { e.target.value = ''; return; }
   st.textContent = 'Installing… keep this page open.';
   try {
-    const fd = new FormData(); fd.append('firmware', f, f.name);
-    await api('/api/update', { method: 'POST', body: fd });
+    await sendFirmware(f, f.name);
     st.className = 'status ok'; st.textContent = 'Update installed. The screen is restarting.';
   } catch (err) { st.className = 'status err'; st.textContent = 'Update failed: ' + err.message; }
   e.target.value = '';
@@ -445,8 +457,7 @@ $('fwCodeBtn').onclick = async () => {
     const bin = await r.blob();
     if (bin.size < 100000) throw new Error('download incomplete');
     st.textContent = 'Installing… keep this page open.';
-    const fd = new FormData(); fd.append('firmware', bin, code + '.bin');
-    await api('/api/update', { method: 'POST', body: fd });
+    await sendFirmware(bin, code + '.bin');
     st.className = 'status ok'; st.textContent = 'Installed. The screen is restarting; this page reloads in 20 seconds.';
     setTimeout(() => location.reload(), 20000);
   } catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t install it: ' + err.message; }
@@ -462,8 +473,7 @@ $('fwBackBtn').onclick = async () => {
     const bin = await (await fetch(SITE + 'firmware/' + latest.app.file, { cache: 'no-store' })).blob();
     if (bin.size !== latest.app.size) throw new Error('download incomplete');
     st.textContent = 'Installing… keep this page open.';
-    const fd = new FormData(); fd.append('firmware', bin, latest.app.file);
-    await api('/api/update', { method: 'POST', body: fd });
+    await sendFirmware(bin, latest.app.file);
     st.className = 'status ok'; st.textContent = 'Installed version ' + latest.version + '. The screen is restarting; this page reloads in 20 seconds.';
     setTimeout(() => location.reload(), 20000);
   } catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t install it: ' + err.message; }
