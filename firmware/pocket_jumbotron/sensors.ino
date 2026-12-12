@@ -158,12 +158,13 @@ static void soundTask(void *) {
     uint8_t r = sndReq;
     if (!r) { vTaskDelay(20); continue; }
     sndReq = 0;
-    bool always = r == 6 || r == 7 || r == 8;      // mute blips and the timer alarm play even when muted
+    bool always = r == 6 || r == 7 || r == 8 || r == 13;   // mute blips, timer alarm, voice "listening" play even when muted
     if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes and ticks are skipped, video sound plays silently
     bool ampOn = always || !soundMuted;
     digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); if (ampOn) delay(30);
     auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
-    if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }          // muted: falling blip
+    if (r == 13) { sndNote(1318.5f, 110, 0.45f); sndNote(1760.0f, 110, 0.45f); sndNote(2093.0f, 180, 0.45f); }   // voice: "Hi ESP" heard, say a command
+    else if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }          // muted: falling blip
     else if (r == 7) { sndNote(880.0f, 90, 0.4f); sndNote(1318.5f, 160, 0.4f); }     // unmuted: rising blip
     else if (r == 9) sndNote(2637.0f, 40, 0.35f);                                   // tap ack: forward / more
     else if (r == 10) sndNote(1760.0f, 40, 0.35f);                                  // tap ack: back / less
@@ -236,6 +237,7 @@ void soundChime() { if (soundOk) sndReq = 1; }
 void soundBeep() { if (soundOk) sndReq = 2; }
 void soundTinkle() { if (soundOk) sndReq = 4; }       // the snow globe's shake sound
 void soundAlarm() { if (soundOk && !pcmBusy) sndReq = 8; }
+void soundVoiceChime() { if (soundOk && !pcmBusy) sndReq = 13; }   // voice.ino: heard "Hi ESP" (Hog: prompts ignore mute)
 static void sndAck(uint8_t r) { if (soundOk && !pcmBusy) sndReq = r; }   // tap acknowledgement (silent when muted or during a video)   // kitchen timer: rings even when muted
 
 // QMI8658: WHO_AM_I (reg 0) = 0x05. Accelerometer only, +-4 g (8192 LSB/g), 125 Hz.

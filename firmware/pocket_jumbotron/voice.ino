@@ -93,7 +93,7 @@ static void voiceTask(void *) {
       if (wn->detect(wnData, buf) == WAKENET_DETECTED) {
         voiceWakes++;
         Serial.println("Voice: Hi ESP");
-        soundChime();
+        soundVoiceChime();                         // plays even when muted (Hog's rule for prompts)
         mn->clean(mnData);
         listening = true;
       }
