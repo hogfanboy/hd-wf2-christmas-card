@@ -150,20 +150,17 @@ static int wxKind(int c) {                       // WMO weather codes
   if (c >= 95) return WX_STORM;
   return WX_RAIN;
 }
-// ---------- Weather buddy: a little orange character drops in for a few seconds ----------
-// Drawn at 2x over the weather "now" screen, the clock and stocks, 1.2 s after the screen starts; everything under it
-// keeps going. Never over pictures or video. Weather screen: every time; clock and stocks: at most once every
-// 2 minutes (shared). One mood, first that fits: rain or storm = walks across under a yellow umbrella (4.5 s);
-// snow = peeks in at the right, snow piling on its beanie, catches a flake on its tongue; hot (feels like 85°F /
-// 29°C or more) = peeks in fanning itself, sweating; cold (feels like 40°F / 4°C or less) = peeks in with beanie and
-// scarf, shivers, teeth chatter, breath puffs; sunny daytime = struts across in sunglasses, stops for a glint;
-// cloudy or fog = pops up at the bottom right and looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
-// cloudy) forces one for testing, k=0 back to the real weather (not saved).
-enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD };
+// ---------- Weather buddy (drawn by buddy.ino): which mood, and when ----------
+// Over the weather "now" screen, the clock and stocks, 1.2 s after the screen starts; everything under it keeps going.
+// Never over pictures or video. Weather screen: every time; clock and stocks: at most once every 2 minutes (shared).
+// One mood, first that fits: rain or storm = under a striped umbrella, rain splashing off it; snow = beanie, catches
+// a flake on its tongue; hot (feels like 85°F / 29°C or more) = melting ice pop, sweating; cold (feels like 40°F /
+// 4°C or less) = earmuffs and scarf, shivers, breath puff; sunny daytime = sunglasses, grooves, glint, wink;
+// cloudy or fog = rises from behind a cloud and looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
+// cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=0 back to the real weather (not saved).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
-static const uint32_t BUD_DELAY = 1200;
-void budTest(int k) { budForce = constrain(k, 0, 6); budLast = 0; }
+void budTest(int k) { budForce = constrain(k, 0, (int)BUD_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
 // weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
 static bool wxHere() {
@@ -176,6 +173,8 @@ static bool wxHere() {
 }
 // Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
 uint8_t budPick(bool weatherItem) {
+  budSlot = weatherItem;
+  if (budForce == BUD_DEMO) return BUD_DEMO;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
   uint8_t k = budForce;
   if (!k && (weatherItem || wxHere())) {
@@ -187,118 +186,6 @@ uint8_t budPick(bool weatherItem) {
   }
   if (k) budLast = millis();
   return k;
-}
-static uint32_t budColor(char ch) {
-  switch (ch) {
-    case 'O': return 0xFF9628; case 'o': return 0xC86414; case 'W': return 0xFFFFFF; case 'K': return 0x14141E;
-    case 'P': return 0xFF5A6E; case 'M': return 0x781E1E; case 'd': return 0xA05014; case 'B': return 0x286EFF;
-    case 'b': return 0x8CBEFF; case 'R': return 0xE61E28; case 'r': return 0x960F19; case 'Y': return 0xFFDC00;
-    case 'y': return 0xDC3CA0; default: return 0xAAAAAA;
-  }
-}
-static void budRow(const char *r, int x, int y) {   // one sprite row at 2x, '.' = see-through
-  for (int i = 0; r[i]; i++)
-    if (r[i] != '.') { uint32_t c = budColor(r[i]); px(x + 2 * i, y, c); px(x + 2 * i + 1, y, c); px(x + 2 * i, y + 1, c); px(x + 2 * i + 1, y + 1, c); }
-}
-static float budEase(float t) { t = constrain(t, 0.0f, 1.0f); return 0.5f - 0.5f * cosf(PI * t); }
-// The plain body (12 x 12), looking ahead; each mood swaps a few rows (eyes 3-5, mouth 6, feet 11).
-static const char *const BUD_BODY[12] = {
-  "...OOOOOO...", "..OOOOOOOO..", ".OOOOOOOOOO.", ".OWWOOOOWWO.", "OOKWOOOOKWOO", "OOKWOOOOKWOO",
-  "OPOOOMMOOOPO", "OOOOOOOOOOOO", "OOOOOOOOOOOO", ".OOOOOOOOOO.", "..OOOOOOOO..", "..dd....dd.."};
-static void budBody(int x, int y, const char *r3, const char *r4, const char *r5, const char *r6, const char *r11) {
-  for (int r = 0; r < 12; r++)
-    budRow(r == 3 && r3 ? r3 : r == 4 && r4 ? r4 : r == 5 && r5 ? r5 : r == 6 && r6 ? r6 : r == 11 && r11 ? r11 : BUD_BODY[r], x, y + 2 * r);
-}
-static const char *const BUD_HAT[4] = {"....WW......", "...BBBB.....", "..BBBBBB....", ".bbbbbbbbbb."};
-static const char *const BUD_UMBRELLA[5] = {
-  "....YYYYYyyYYYY...", "..YYYYYyyYYYYYYY..", ".YYYYYyyyyYYYYYYY.", "YYyYYYyyyyYYYYyYYY", "Y.Y..Y.Y..Y.Y..Y.Y"};
-static void budPuff(int bx, int by, uint32_t c) {  // 3 x 3 minus a corner
-  for (int dy = -2; dy <= 0; dy++) for (int dx = -2; dx <= 0; dx++) if (dx > -2 || dy > -2) px(bx + dx, by + dy, c);
-}
-// Draws the cameo over the canvas; ms = time since the screen started (nothing before BUD_DELAY or after the end).
-void budDraw(uint8_t k, uint32_t ms) {
-  if (!k || ms < BUD_DELAY) return;
-  uint32_t t = ms - BUD_DELAY, f = t / 50;       // f: 20 steps a second
-  if (k == BUD_COLD || k == BUD_SNOW || k == BUD_HOT) {   // peeks in at the right edge, bottom, ~3.4 s
-    if (t >= 3400) return;
-    float vis = t < 600 ? budEase(t / 600.0f) : t > 2800 ? budEase((3400 - t) / 600.0f) : 1;
-    int jit = k == BUD_COLD ? ((f % 4) < 2 ? 1 : -1) : 0;   // the cold one shivers a pixel left and right
-    int ox = W - 1 - (int)(19 * vis) + jit, oy = H - 24;
-    if (k == BUD_HOT) {
-      budBody(ox, oy, ".OOOOOOOOOO.", "OKKWOOOOKKWO", "OOOOOOOOOOOO",                 // droopy eyes
-              (f / 3) % 2 ? "OROOOMMOOORO" : "OROOPPPPOORO", nullptr);              // red cheeks, panting
-      int d = (int)(f % 12);                       // a sweat drop slides down the forehead
-      px(ox + 5, oy + 3 + d, 0x8CBEFF); px(ox + 5, oy + 4 + d, 0x8CBEFF); px(ox + 4, oy + 4 + d, 0x46AAFF);
-      int fnx = ox - 7, fny = oy + 9;                // a round hand fan in front of the face, blades spinning
-      for (int y = fny + 5; y <= oy + 17; y++) px(fnx, y, 0xAAAAAA);
-      for (int dx = -1; dx < ox - fnx; dx++) { px(fnx + dx, oy + 16, 0xFF9628); px(fnx + dx, oy + 17, 0xFF9628); }   // its arm
-      for (int a8 = 0; a8 < 16; a8++) { float an = a8 * PI / 8; px(fnx + (int)lroundf(4 * cosf(an)), fny + (int)lroundf(4 * sinf(an)), 0x8C8C96); }
-      bool plus = f % 2;
-      for (int i = 1; i <= 3; i++) {
-        uint32_t c = 0x8CBEFF;
-        if (plus) { px(fnx + i, fny, c); px(fnx - i, fny, c); px(fnx, fny + i, c); px(fnx, fny - i, c); }
-        else { int j = i < 3 ? i : 2; px(fnx + j, fny + j, c); px(fnx - j, fny - j, c); px(fnx + j, fny - j, c); px(fnx - j, fny + j, c); }
-      }
-      px(fnx, fny, 0xFFFFFF);
-            return;
-    }
-    oy = H - 32;                                   // hat on: 4 rows taller
-    if (k == BUD_SNOW) {                           // snow piles up on the beanie over the visit
-      int pile = std::min<int>(3, t / 800);
-      for (int r = 0; r < 4; r++) budRow(BUD_HAT[r], ox, oy + 2 * r);
-      if (pile >= 1) budRow("...WWWW.....", ox, oy);
-      if (pile >= 2) budRow("..WWWWWW....", ox, oy);
-      if (pile >= 3) budRow("...WWWW.....", ox, oy - 2);
-      budBody(ox, oy + 8, ".OKWOOOOKWO.", "OOWWOOOOWWOO", "OOWWOOOOWWOO",   // looking up
-              (f / 6) % 2 ? "OPOOOPPOOOPO" : "OPOOOMMOOOPO", nullptr);       // tongue out to catch a flake
-      for (int i = 0; i < 6; i++) {               // flakes drifting down around it
-        int x = ox - 22 + i * 7 + ((f / 4 + i) % 3) - 1, y = (int)((f + i * 9) % 40) + 18;
-        px(x, y, 0xFFFFFF); px(x - 1, y, 0xFFFFFF); px(x + 1, y, 0xFFFFFF); px(x, y - 1, 0xFFFFFF); px(x, y + 1, 0xFFFFFF);
-      }
-      return;
-    }
-    for (int r = 0; r < 4; r++) budRow(BUD_HAT[r], ox, oy + 2 * r);
-    budBody(ox, oy + 8, ".OWWOOOOWWO.", "OKWWOOOOKWWO", "OKWWOOOOKWWO",   // looking left
-            (f / 2) % 2 ? "OPOOWWWWOOPO" : nullptr, nullptr);            // chattering teeth
-    budRow("RRRRRRRRRRRR", ox, oy + 24); budRow(".OOOOOOOOORr", ox, oy + 26); budRow("..OOOOOOOORr", ox, oy + 28);   // scarf
-    int ph = f % 16;                               // a puff of breath every 0.8 s, drifting up and left, fading
-    if (ph < 10 && vis > 0.9f) budPuff(ox - 3 - ph, oy + 21 - ph / 2, ph < 6 ? 0x96AABE : 0x505A64);
-  } else if (k == BUD_RAIN) {                      // walks across the bottom under an umbrella, 4.5 s
-    if (t >= 4500) return;
-    int cx = -40 + (int)((W + 80) * t / 4500), bob = (f / 3) % 2, oy = H - 24 - bob, uy = oy - 11, ux = cx - 6;
-    for (int i = 0; i < 6; i++) {                  // rain falling onto the umbrella, splashing on top
-      int x = ux + 3 + i * 6, y = uy - 14 + (int)((f * 3 + i * 5) % 14);
-      px(x, y, 0x3C82FF); px(x, y + 1, 0x3C82FF);
-      if ((f + i) % 4 == 0) { px(x - 1, uy - 1, 0x8CBEFF); px(x + 1, uy - 2, 0x8CBEFF); }
-    }
-    for (int r = 0; r < 5; r++) budRow(BUD_UMBRELLA[r], ux, uy + 2 * r);
-    for (int y = uy + 10; y < oy + 14; y++) px(cx + 12, y, 0xAAAAAA);   // the handle
-    budBody(cx, oy, ".OOWWOOOOWWO", "OOOKWOOOOKWO", "OOOKWOOOOKWO", "OPOOOMMMOOPO",   // looking right
-            (f / 3) % 2 == 0 ? "...dd..dd..." : nullptr);                             // walking feet
-    for (int a = 11; a <= 13; a++) { px(cx + a, oy + 13, 0xC86414); px(cx + a, oy + 14, 0xC86414); }   // hand on the handle
-  } else if (k == BUD_SUN) {                       // struts in from the left in sunglasses, stops, glint, struts out; 4.6 s
-    if (t >= 4600) return;
-    const int mid = 80;                            // stops right of center, under the temperature
-    bool walking = t < 1600 || t >= 3000;
-    int cx = t < 1600 ? -24 + (int)((mid + 24) * t / 1600) : t < 3000 ? mid : mid + (int)((W - mid) * (t - 3000) / 1600);
-    int oy = H - 24 - (walking ? (int)((f / 3) % 2) : 0);
-    budBody(cx, oy, "OKKKKKKKKKKO", "OKWKKOOKWKKO", "OOKKOOOOKKOO",   // sunglasses
-            "OPOMOOOOMOPO", walking && (f / 3) % 2 == 0 ? "...dd..dd..." : nullptr);   // grin
-    budRow("OOOOMMMMOOOO", cx, oy + 14);
-    if (!walking && t >= 2000 && t < 2600) {     // a glint runs over the left lens
-      int gx = cx + 3, gy = oy + 8, s = (int)((t - 2000) / 100) % 3 + 1;
-      for (int i = -s; i <= s; i++) { px(gx + i, gy, 0xFFFFFF); px(gx, gy + i, 0xFFFFFF); }
-    }
-  } else if (k == BUD_CLOUD) {                     // pops up at the bottom right, looks up, left, right, sinks; 3.4 s
-    if (t >= 3400) return;
-    float vis = t < 500 ? budEase(t / 500.0f) : t > 2900 ? budEase((3400 - t) / 500.0f) : 1;
-    int ox = W - 30, oy = H - (int)(18 * vis);
-    int look = t < 1100 ? 0 : t < 1800 ? 1 : t < 2500 ? 2 : 0;   // up, left, right, up
-    static const char *const EYE3[3] = {".OKWOOOOKWO.", ".OWWOOOOWWO.", ".OWWOOOOWWO."};
-    static const char *const EYE4[3] = {"OOWWOOOOWWOO", "OKWWOOOOKWWO", "OOWKOOOOWKOO"};
-    budBody(ox, oy, EYE3[look], EYE4[look], EYE4[look], "OPOOOOOOOOPO", nullptr);   // no mouth line: an "o" below
-    budRow(".....MM.....", ox, oy + 14);
-  }
 }
 // "Match the weather": snow or rain while it does, else no effect. A weather item uses its own town's weather; a
 // clock uses the weather the show fetched last (up to 2 hours old), or else fetches the weather where the screen is.
