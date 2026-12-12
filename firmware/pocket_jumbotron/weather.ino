@@ -150,15 +150,94 @@ static int wxKind(int c) {                       // WMO weather codes
   if (c >= 95) return WX_STORM;
   return WX_RAIN;
 }
-// "Match the weather": snow or rain while it does, else no effect. A weather item uses its own town's weather; a
-// clock uses the weather the show fetched last (up to 2 hours old), or else fetches the weather where the screen is.
-uint8_t wxMatchFx() {
+// ---------- Weather buddy: a little orange character drops in for a few seconds ----------
+// Cold (feels like 40°F / 4°C or less, or snow): it peeks in at the right edge in a beanie and scarf, shivers, its
+// teeth chatter and breath puffs out (3.4 s). Rain or storm: it walks across the bottom under a yellow umbrella that
+// the rain bounces off (4.5 s). Drawn at 2x over the weather "now" screen, the clock and stocks, 1.2 s after the
+// screen starts; everything underneath keeps going. Never over pictures or video. Weather screen: every time;
+// clock and stocks: at most once every 2 minutes (shared). POST /api/buddy?k=1 (cold) / 2 (rain) forces it for
+// testing, k=0 back to the real weather (not saved).
+enum { BUD_NONE, BUD_COLD, BUD_RAIN };
+static uint8_t budForce = 0;
+static uint32_t budLast = 0;
+static const uint32_t BUD_DELAY = 1200;
+void budTest(int k) { budForce = constrain(k, 0, 2); budLast = 0; }
+// The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
+// weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
+static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     ShowItem here; here.type = 'w';
     here.extra = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
     weatherFetch(here);
   }
-  if (!wx.ok || millis() - wx.at > 2UL * 3600 * 1000) return FX_NONE;
+  return wx.ok && millis() - wx.at <= 2UL * 3600 * 1000;
+}
+// Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
+uint8_t budPick(bool weatherItem) {
+  if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
+  uint8_t k = budForce;
+  if (!k && (weatherItem || wxHere())) {
+    int kind = wxKind(wx.code);
+    k = (kind == WX_RAIN || kind == WX_STORM) ? BUD_RAIN : (kind == WX_SNOW || wx.feels <= (wx.key.startsWith("F") ? 40 : 4)) ? BUD_COLD : BUD_NONE;
+  }
+  if (k) budLast = millis();
+  return k;
+}
+static uint32_t budColor(char ch) {
+  switch (ch) {
+    case 'O': return 0xFF9628; case 'o': return 0xC86414; case 'W': return 0xFFFFFF; case 'K': return 0x14141E;
+    case 'P': return 0xFF5A6E; case 'M': return 0x781E1E; case 'd': return 0xA05014; case 'B': return 0x286EFF;
+    case 'b': return 0x8CBEFF; case 'R': return 0xE61E28; case 'r': return 0x960F19; case 'Y': return 0xFFDC00;
+    case 'y': return 0xDC3CA0; default: return 0xAAAAAA;
+  }
+}
+static void budRow(const char *r, int x, int y) {   // one sprite row at 2x, '.' = see-through
+  for (int i = 0; r[i]; i++)
+    if (r[i] != '.') { uint32_t c = budColor(r[i]); px(x + 2 * i, y, c); px(x + 2 * i + 1, y, c); px(x + 2 * i, y + 1, c); px(x + 2 * i + 1, y + 1, c); }
+}
+static float budEase(float t) { t = constrain(t, 0.0f, 1.0f); return 0.5f - 0.5f * cosf(PI * t); }
+static const char *const BUD_COLD_ROWS[16] = {
+  "....WW......", "...BBBB.....", "..BBBBBB....", ".bbbbbbbbbb.",   // beanie
+  "...OOOOOO...", "..OOOOOOOO..", ".OOOOOOOOOO.", ".OWWOOOOWWO.", "OKWWOOOOKWWO", "OKWWOOOOKWWO",
+  "OPOOOMMOOOPO", "OOOOOOOOOOOO", "RRRRRRRRRRRR", ".OOOOOOOOORr", "..OOOOOOOORr", "..dd....dd.."};   // scarf
+static const char *const BUD_RAIN_ROWS[12] = {
+  "...OOOOOO...", "..OOOOOOOO..", ".OOOOOOOOOO.", ".OOWWOOOOWWO", "OOOKWOOOOKWO", "OOOKWOOOOKWO",
+  "OPOOOMMMOOPO", "OOOOOOOOOOOO", "OOOOOOOOOOOO", ".OOOOOOOOOO.", "..OOOOOOOO..", "..dd....dd.."};
+static const char *const BUD_UMBRELLA[5] = {
+  "....YYYYYyyYYYY...", "..YYYYYyyYYYYYYY..", ".YYYYYyyyyYYYYYYY.", "YYyYYYyyyyYYYYyYYY", "Y.Y..Y.Y..Y.Y..Y.Y"};
+// Draws the cameo over the canvas; ms = time since the screen started (nothing before BUD_DELAY or after the end).
+void budDraw(uint8_t k, uint32_t ms) {
+  if (!k || ms < BUD_DELAY) return;
+  uint32_t t = ms - BUD_DELAY, f = t / 50;       // f: the previews' 20 steps a second
+  if (k == BUD_COLD) {
+    if (t >= 3400) return;
+    float vis = t < 600 ? budEase(t / 600.0f) : t > 2800 ? budEase((3400 - t) / 600.0f) : 1;
+    int ox = W - 1 - (int)(19 * vis) + ((f % 4) < 2 ? 1 : -1), oy = H - 32;   // shivers a pixel left and right
+    for (int r = 0; r < 16; r++) budRow(r == 10 && (f / 2) % 2 ? "OPOOWWWWOOPO" : BUD_COLD_ROWS[r], ox, oy + 2 * r);   // chattering teeth
+    int ph = f % 16;                               // a puff of breath every 0.8 s, drifting up and left, fading
+    if (ph < 10 && vis > 0.9f) {
+      int bx = ox - 3 - ph, by = oy + 21 - ph / 2;
+      uint32_t c = ph < 6 ? 0x96AABE : 0x505A64;
+      for (int dy = -2; dy <= 0; dy++) for (int dx = -2; dx <= 0; dx++) if (dx > -2 || dy > -2) px(bx + dx, by + dy, c);
+    }
+  } else {
+    if (t >= 4500) return;
+    int cx = -40 + (int)((W + 80) * t / 4500), bob = (f / 3) % 2, oy = H - 24 - bob, uy = oy - 11, ux = cx - 6;
+    for (int i = 0; i < 6; i++) {                  // rain falling onto the umbrella, splashing on top
+      int x = ux + 3 + i * 6, y = uy - 14 + (int)((f * 3 + i * 5) % 14);
+      px(x, y, 0x3C82FF); px(x, y + 1, 0x3C82FF);
+      if ((f + i) % 4 == 0) { px(x - 1, uy - 1, 0x8CBEFF); px(x + 1, uy - 2, 0x8CBEFF); }
+    }
+    for (int r = 0; r < 5; r++) budRow(BUD_UMBRELLA[r], ux, uy + 2 * r);
+    for (int y = uy + 10; y < oy + 14; y++) px(cx + 12, y, 0xAAAAAA);   // the handle
+    for (int r = 0; r < 12; r++) budRow(r == 11 && (f / 3) % 2 == 0 ? "...dd..dd..." : BUD_RAIN_ROWS[r], cx, oy + 2 * r);   // walking feet
+    for (int a = 11; a <= 13; a++) { px(cx + a, oy + 13, 0xC86414); px(cx + a, oy + 14, 0xC86414); }   // hand on the handle
+  }
+}
+// "Match the weather": snow or rain while it does, else no effect. A weather item uses its own town's weather; a
+// clock uses the weather the show fetched last (up to 2 hours old), or else fetches the weather where the screen is.
+uint8_t wxMatchFx() {
+  if (!wxHere()) return FX_NONE;
   int k = wxKind(wx.code);
   return k == WX_SNOW ? FX_SNOW : (k == WX_RAIN || k == WX_STORM) ? FX_RAIN : FX_NONE;
 }
@@ -715,6 +794,7 @@ static void playWeather(const ShowItem &item) {
   uint32_t total = std::max<uint32_t>((it.sec ? it.sec : 10) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
   uint32_t per = total / say.size();
   bool warn = alertsTop() >= 3;
+  uint8_t bud = budPick(true);
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
   shownValid = false;
@@ -743,6 +823,7 @@ static void playWeather(const ShowItem &item) {
         if (k == 0 || (int)k == lPos) x++;
       }
     }
+    budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
     int32_t wait = 40 - (int32_t)(millis() - t0);
