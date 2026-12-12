@@ -192,9 +192,10 @@ static void sndClip(uint8_t c) {
 static volatile int8_t mixReq = -1;               // SAY_* waiting to be mixed in
 static const uint8_t *mixD = nullptr;
 static uint32_t mixN = 0, mixPos = 0;             // clip length and position in 48 kHz samples (each 16 kHz sample x3)
+static uint8_t mixClip = 0;
 static void mixStart() {
   int8_t c = mixReq;
-  if (c >= 0) { mixReq = -1; mixD = voiceData + voiceClipAt[c][0]; mixN = voiceClipAt[c][1] * 3; mixPos = 0; }   // newest wins
+  if (c >= 0) { mixReq = -1; mixClip = c; mixD = voiceData + voiceClipAt[c][0]; mixN = voiceClipAt[c][1] * 3; mixPos = 0; }   // newest wins
 }
 static inline int16_t mixOne(int16_t v) {
   if (soundMuted) v = 0;
@@ -204,9 +205,18 @@ static inline int16_t mixOne(int16_t v) {
   return (int16_t)(o > 32767 ? 32767 : o < -32768 ? -32768 : o);
 }
 
+// The video stopped before its prompt was said (the tap itself usually ends the video, e.g. starting the timer): say
+// it on its own right after.
+static void mixLeftover() {
+  int8_t c = mixReq; if (c < 0 && mixN) c = mixClip;
+  mixReq = -1; mixN = 0;
+  if (c >= 0 && !sndReq) sndReq = 0x80 + c;
+}
+
 static void soundTask(void *) {
   bool ampWarm = false;                            // the amp is still on from the sound just before
   for (;;) {
+    if (!sndReq && !pcmBusy && mixReq >= 0) { sndReq = 0x80 + mixReq; mixReq = -1; }   // asked for just as a video ended
     uint8_t r = sndReq;
     if (!r) { if (ampWarm) { ampWarm = false; digitalWrite(PIN_AMP, LOW); } vTaskDelay(20); continue; }
     sndReq = 0;
@@ -248,7 +258,7 @@ static void soundTask(void *) {
         }
         i2s.write((uint8_t *)out, k * 8);
       }
-      mixN = 0;
+      mixLeftover();
     } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
       int16_t out[128 * 4];
       while (!pcmStop) {
@@ -264,7 +274,7 @@ static void soundTask(void *) {
         pcmRd += k;
         i2s.write((uint8_t *)out, k * 8);
       }
-      mixN = 0;
+      mixLeftover();
     } else if (r == 1) { sndNote(1318.5f, 160, 0.5f); sndNote(1760.0f, 160, 0.5f); sndNote(2093.0f, 320, 0.5f); }   // E6 A6 C7
     else sndNote(880.0f, 250, 0.5f);
     int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
