@@ -83,6 +83,7 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
 // [item key, off text, on text, show.txt option when on] is a choice next to the checkbox: hourly = 12 hours
 // ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
 const WX_PAGES = [
+  ['scene', 'scene', 'Live weather window: a little picture of the sky outside now (sun and moon at their real times, stars, clouds, rain, snow)'],
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
   ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours', 'chart']],
@@ -191,6 +192,114 @@ function drawSun(it, w, ms, f) {
   if (w.sunset != null) { sunGlyph(52, 20, false); L(hhmm(w.sunset, w.F), 67, 21, TH().main); }
   if (w.sunrise != null && w.sunset > w.sunrise) { const d = w.sunset - w.sunrise; L(`DAY ${Math.trunc(d / 60)}H ${d % 60}M`, 52, 37, TH().dim); }
   LC(MOON_NAME[phase], W / 2, 55, TH().acc);
+}
+// Live weather window (copy of the card's wxscene.ino drawScene: change both): the sky outside now, with the sun
+// and moon at their real times, stars, clouds in the wind, rain or snow as hard as it falls, lightning, fog, snowy
+// ground, a house whose window lights up at night, and the temperature top left.
+const scHash = (x) => { x = Math.imul(x, 0x9E3779B1) >>> 0; x = (x ^ (x >>> 15)) >>> 0; x = Math.imul(x, 0x85EBCA77) >>> 0; return (x ^ (x >>> 13)) >>> 0; };
+const scDim = (c, k) => mixC(0, c, k);
+const SC_HZ = 50, scHill = Array.from({ length: W }, (_, x) => Math.round(53 - 4 * Math.sin(x * 0.045 + 0.6) - 2 * Math.sin(x * 0.11)));
+const scP = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < H) P(x, y, hexC(c)); };
+const scDisc = (cx, cy, r, c) => { for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r) scP(cx + x, cy + y, c); };
+function scMoon(cx, cy, lat) {
+  const SYN = 29.530588853, age = (((Date.now() / 1000 - 947182440) / 86400) % SYN + SYN) % SYN, p = age / SYN, k = Math.cos(p * 6.2832), r = 5;
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    if (x * x + y * y > r * r + r) continue;
+    const e = k * Math.sqrt(r * r + r - y * y), xs = lat < 0 ? -x : x;
+    scP(cx + x, cy + y, (p < 0.5 ? xs > e : xs < -e) ? 0xF0F0D2 : 0x10141E);
+  }
+}
+function scCloud(cx, cy, s, top, body) {
+  const B = [[[-4, 0, 3], [0, -1, 4], [4, 0, 3]], [[-6, 0, 4], [0, -2, 5], [6, 0, 4]], [[-9, 0, 5], [0, -3, 7], [9, 0, 5]]];
+  for (const [bx, by, r] of B[s]) for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    if (x * x + y * y > r * r + r || by + y > 2) continue;
+    scP(cx + bx + x, cy + by + y, by + y < -2 - s ? top : body);
+  }
+}
+function drawScene(it, w, ms, f) {
+  const c = w.code, kind = wxKind(c), m = townMin(w), sr = w.sunrise ?? -1, ss = w.sunset ?? -1;
+  const cover = c === 0 ? 0 : c === 1 ? 0.1 : kind === 'partly' ? 0.3 : kind === 'fog' ? 0.7 : kind === 'storm' ? 0.95 : 0.85;
+  let light = w.day ? 1 : 0, glow = 0;
+  if (sr >= 0 && ss > sr) {
+    light = Math.min(1, Math.max(0, (Math.min(m - sr, ss - m) + 30) / 60));
+    glow = Math.max(0, 1 - Math.min(Math.abs(m - sr), Math.abs(m - ss)) / 50);
+  }
+  const cyc = tr(f / 75), ph = f % 75, bolt = kind === 'storm' && (scHash(cyc) & 1) && ph < 4;
+  let top = mixC(0, 0x0A3C9C, light), hor = mixC(0x02061A, 0x4A8CD8, light);
+  const wet = kind === 'rain' || kind === 'storm', grey = mixC(0x06080C, wet ? 0x262C36 : 0x5A6470, light);
+  top = mixC(top, grey, cover * 0.9); hor = mixC(hor, mixC(0x0A0C12, wet ? 0x3C4450 : 0x7A8492, light), cover * 0.9);
+  hor = mixC(hor, 0xFF6A28, glow * 0.8 * (1 - cover)); top = mixC(top, 0x2A2068, glow * 0.5 * (1 - cover));
+  if (bolt && ph < 2) { top = mixC(top, 0xB4BEDC, 0.5); hor = mixC(hor, 0xB4BEDC, 0.5); }
+  for (let y = 0; y < H; y++) { tctx.fillStyle = hexC(mixC(top, hor, Math.min(1, y / SC_HZ))); tctx.fillRect(0, y, W, 1); }
+  if (light < 0.6 && cover < 0.8) for (let i = 0, n = cover > 0.2 ? 14 : 28; i < n; i++) {
+    const h = scHash(i + 7), v = tr(sin8(f * 2 + i * 37) * (1 - light) * 200 / 255) + 40;
+    scP(h % W, (h >>> 8) % 40, v * 0x010101);
+  }
+  if (cover < 0.8 && sr >= 0 && ss > sr) {
+    if (m > sr - 20 && m < ss + 20) {
+      const fr = (m - sr) / (ss - sr), alt = Math.sin(Math.min(1, Math.max(0, fr)) * 3.1416);
+      scDisc(4 + tr(fr * 120), SC_HZ + 2 - tr(alt * 40), 4, mixC(0xFF7828, 0xFFDC50, Math.min(1, alt * 3)));
+    } else {
+      const fr = (((m - ss) % 1440 + 1440) % 1440) / (sr + 1440 - ss);
+      if (fr <= 1) scMoon(4 + tr(fr * 120), SC_HZ - tr(Math.sin(fr * 3.1416) * 36), +it.lat);
+    }
+  }
+  const wind = w.wind == null ? 5 : w.F ? w.wind * 1.609 : w.wind;
+  const dir = w.windDir != null && w.windDir >= 0 && Math.sin(w.windDir * 0.01745) > 0.2 ? -1 : 1, pps = Math.min(12, 1.5 + wind * 0.15);
+  const clouds = c === 0 ? 0 : c === 1 ? 1 : kind === 'partly' ? 3 : kind === 'storm' ? 7 : 6;
+  let [cTop, cBody] = ['cloud', 'fog', 'snow'].includes(kind) ? [0xA0AAB9, 0x7D8796] : kind === 'rain' ? [0x6E7887, 0x4A5462]
+    : kind === 'storm' ? (bolt ? [0xC8D2E6, 0x8C96AA] : [0x5A6070, 0x3C424E]) : [0xE6EBF5, 0xB4BECD];
+  const ck = 0.3 + 0.7 * light;
+  cTop = scDim(cTop, ck); cBody = scDim(cBody, ck);
+  for (let i = 0; i < clouds; i++) {
+    const span = W + 40, s = clouds > 3 ? 1 + (i & 1) : i % 3;
+    let x = tr((scHash(i + 50) % span) + dir * f * pps * (0.7 + 0.15 * (i % 3)) / 25) % span;
+    if (x < 0) x += span;
+    scCloud(x - 20, 6 + (i * 5) % 14, s, cTop, cBody);
+  }
+  if (bolt) { let x = 20 + scHash(cyc * 3) % 88; for (let y = 14; y < scHill[x]; y++) { if (y % 4 === 0) x += (scHash(cyc + y) & 1) ? 1 : -1; scP(x, y, 0xFFF5B4); } }
+  const tc = w.F ? (w.temp - 32) / 1.8 : w.temp;
+  const snowy = kind === 'snow' || (w.fc?.length && wxKind(w.fc[0][0]) === 'snow' && tc <= 1);
+  const gk = 0.35 + 0.65 * light, gTop = scDim(snowy ? 0xFFFFFF : 0x3CA03C, gk), gBody = scDim(snowy ? 0xB4BED2 : 0x1E6E28, gk);
+  for (let x = 0; x < W; x++) { scP(x, scHill[x], gTop); tctx.fillStyle = hexC(gBody); tctx.fillRect(x, scHill[x] + 1, 1, H); }
+  const tx = 22, ty = scHill[tx];
+  for (let l = 0; l < 3; l++) for (let j = 0; j < 5; j++) { const half = j + l, y = ty - 15 + l * 4 + j; for (let x = -half; x <= half; x++) scP(tx + x, y, scDim(snowy && j === 0 ? 0xFFFFFF : 0x146428, gk)); }
+  scP(tx, ty - 1, scDim(0x6E461E, gk)); scP(tx, ty - 2, scDim(0x6E461E, gk));
+  const hx = 94, hb = scHill[hx + 6], rect = (x, y, rw, rh, col) => { for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) scP(x + i, y + j, col); };
+  rect(hx, hb - 8, 12, 8, scDim(0xC8A06E, gk));
+  for (let j = 0; j < 6; j++) for (let x = j - 1; x <= 12 - j; x++) scP(hx + x, hb - 9 - j, scDim(snowy && j >= 4 ? 0xFFFFFF : 0xB43228, gk));
+  rect(hx + 9, hb - 16, 2, 5, scDim(0x8C3C28, gk)); rect(hx + 2, hb - 4, 2, 4, scDim(0x5A3214, gk));
+  rect(hx + 6, hb - 6, 4, 3, light < 0.5 ? 0xFFC83C : scDim(0x283C5A, gk));
+  if (tc <= 10 && kind !== 'rain' && kind !== 'storm') for (let k = 0; k < 4; k++) {
+    const up = (tr(f / 3) + k * 6) % 24;
+    scP(hx + 9 + tr(dir * up / 5) + (sin8(f * 4 + k * 60) > 160 ? 1 : 0), hb - 17 - up, scDim(0x9AA0AA, ck * (1 - up / 30)));
+  }
+  const n = kind === 'snow' ? (c === 73 ? 45 : c === 75 || c === 86 ? 70 : 25)
+    : kind === 'rain' || kind === 'storm' ? (c >= 95 ? 55 : c >= 51 && c <= 57 ? 14 : c === 63 || c === 81 ? 40 : [65, 82, 66, 67].includes(c) ? 60 : 24) : 0;
+  const slant = wind > 25 ? 3 : 8;
+  for (let i = 0; i < n; i++) {
+    const h = scHash(i + 100);
+    if (kind === 'snow') {
+      const y = 10 + (tr(f * (1 + i % 2) / 3) + h % 54) % 54;
+      let x = (h >>> 8) % W + tr((sin8(f * 2 + i * 40) - 128) / 48) + dir * tr(f * pps / 50);
+      x = ((x % W) + W) % W;
+      if (y >= scHill[x]) continue;
+      const fc = scDim(0xFFFFFF, 0.5 + 0.5 * light);
+      scP(x, y, fc);
+      if (i % 5 === 0) { scP(x - 1, y, fc); scP(x + 1, y, fc); scP(x, y - 1, fc); scP(x, y + 1, fc); }
+    } else {
+      const y = 12 + (f * (3 + i % 3) + h % 52) % 52, x = (h >>> 8) % (W + 20) - 10 + tr(dir * y / slant);
+      if (x < 0 || x >= W || y >= scHill[x]) continue;
+      scP(x, y, 0x64B4FF); scP(x, y - 1, 0x64B4FF); scP(x, y - 2, 0x2D6EB4);
+    }
+  }
+  if (kind === 'fog') for (let b = 0; b < 6; b++) {
+    const y = 28 + b * 5, off = tr(f / 4) * (b & 1 ? 1 : -1) + b * 13, fc = scDim(b & 1 ? 0xA0A8B8 : 0x8C94A4, 0.45 + 0.55 * light);
+    for (let x = 0; x < W; x++) if (((x + off) % 24 + 24) % 24 < 16) scP(x, y, fc);
+  }
+  const t = Math.round(w.temp) + (curLabels ? '\x7f' : '');
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) L(t, 2 + dx, 1 + dy, '#000');
+  L(t, 2, 1, '#fff');
 }
 // ---------- Radar (the card's radar.ino screen) ----------
 // The card fetches the RainViewer radar itself. The map under it (shores, interstates, state lines, counties) is made
@@ -341,9 +450,9 @@ function wxSay(w, pj) {
 }
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
-  details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
+  details: () => true, air: (w) => w.aqi >= 0, sun: () => true, scene: () => true };
 const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: drawHourStrip, fc: (it, w, ms, f, t) => drawForecast(it, w, t, ms),
-  details: drawDetails, air: drawAir, sun: drawSun };
+  details: drawDetails, air: drawAir, sun: drawSun, scene: drawScene };
 const WX_MINMS = { hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
