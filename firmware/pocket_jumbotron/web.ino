@@ -74,8 +74,8 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u}}",
-                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\"}",
+                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str()); }
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
@@ -491,6 +491,7 @@ static void handleBrightness() {
 }
 
 // Firmware update: written to the other app slot; the bootloader switches to it on restart.
+#define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
 static void handleUpdateData() {
   lastActivity = millis();
   HTTPUpload &up = web->upload();
@@ -502,10 +503,14 @@ static void handleUpdateData() {
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
     holdPlayback = true;
-    Serial.printf("Firmware update: %s\n", up.filename.c_str());
-    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) upError = Update.errorString();
+    Serial.printf("Firmware update: %s (%u bytes sent, slot %u)\n", up.filename.c_str(), (unsigned)web->clientContentLength(), (unsigned)ESP.getFreeSketchSpace());
+    // The request is the file plus a few hundred bytes of form fields: more than 1 KB over the slot can't fit.
+    if (web->clientContentLength() > 0 && (uint32_t)web->clientContentLength() > ESP.getFreeSketchSpace() + 1024) upError = UPD_TOO_BIG;
+    else if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) upError = Update.errorString();
   } else if (up.status == UPLOAD_FILE_WRITE && !upError.length()) {
-    if (Update.write(up.buf, up.currentSize) != up.currentSize) { upError = Update.errorString(); Update.abort(); }
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      upError = Update.getError() == UPDATE_ERROR_SPACE ? String(UPD_TOO_BIG) : Update.errorString(); Update.abort();
+    }
   } else if (up.status == UPLOAD_FILE_END) {
     if (!upError.length() && !Update.end(true)) upError = Update.errorString();
   } else if (up.status == UPLOAD_FILE_ABORTED) {
@@ -515,6 +520,7 @@ static void handleUpdateData() {
 }
 static void handleUpdateDone() {
   if (!touch()) return;
+  if (upError == UPD_TOO_BIG) { showTooBig(); web->send(500, "text/plain", upError); return; }
   if (upError.length()) { holdPlayback = false; web->send(500, "text/plain", upError); return; }
   sendJson("{\"ok\":true}");
   restartRequested = true;
