@@ -197,9 +197,9 @@ static void soundTask(void *) {
     bool always = r >= 6;
     if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes are skipped, video sound plays silently
     bool ampOn = always || !soundMuted;
-    if (ampOn && !ampWarm) {                       // amp waking up: 80 ms of silence first so the first word isn't lost
+    if (ampOn && !ampWarm) {                       // amp waking up: 120 ms of silence first so the first word isn't lost
       digitalWrite(PIN_AMP, HIGH); delay(30);
-      int16_t z[128 * 2] = {0}; for (int i = 0; i < 15; i++) i2s.write((uint8_t *)z, sizeof(z));
+      int16_t z[128 * 2] = {0}; for (int i = 0; i < 23; i++) i2s.write((uint8_t *)z, sizeof(z));
     } else if (!ampOn) digitalWrite(PIN_AMP, LOW);
     ampWarm = false;
     auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
