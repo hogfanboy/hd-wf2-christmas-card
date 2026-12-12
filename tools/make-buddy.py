@@ -10,7 +10,9 @@ ys, xs = np.mgrid[0:RH * SS, 0:RW * SS].astype(np.float32)
 X = (xs + 0.5) / SS; Y = (ys + 0.5) / SS
 Lv = np.array([-0.5, -0.72, 0.48]); Lv /= np.linalg.norm(Lv)
 Hv = Lv + np.array([0, 0, 1.]); Hv /= np.linalg.norm(Hv)
-ORANGE = np.array([1.0, 0.55, 0.16]); SHADOW = np.array([0.62, 0.16, 0.10]); HI = np.array([1.0, 0.86, 0.58])
+# golden body: bright on LEDs and never red (the panel turns dark orange shading red); amber shadow, warm white shine
+ORANGE = np.array([1.0, 0.80, 0.22]); SHADOW = np.array([0.72, 0.44, 0.10]); HI = np.array([1.0, 0.97, 0.82])
+Z = 0.625   # poses are drawn at this size (48 x 64 box -> 30 x 40), supersampled, for crisp small sprites
 TEAL = np.array([0.05, 0.78, 0.72]); TEALD = np.array([0.0, 0.30, 0.38]); CREAM = np.array([1.0, 0.95, 0.85])
 EYE = np.array([0.07, 0.05, 0.16]); MOUTH_IN = np.array([0.45, 0.06, 0.12]); TONGUE = np.array([1.0, 0.42, 0.52])
 BX, BOT, RX, RY = 24.0, 50.5, 12.6, 13.4
@@ -32,7 +34,7 @@ def shade(u, v, base, dark, spec=0.55, rimc=(0.45, 0.7, 1.0), rim=0.7):
     nz = np.sqrt(np.clip(1 - u * u - v * v, 0, 1)); n = np.stack([u, v, nz], -1)
     n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-6
     dif = np.clip(n @ Lv, 0, 1)[..., None]
-    c = dark + (base - dark) * (0.25 + 0.75 * dif)
+    c = dark + (base - dark) * (0.4 + 0.6 * dif)
     c = c + (HI - c) * np.clip(n @ Hv, 0, 1)[..., None] ** 14 * spec
     rl = ((1 - nz) ** 2.2 * np.clip(0.3 + 0.8 * u + 0.3 * v, 0, 1))[..., None]
     return c + np.asarray(rimc) * rl * rim
@@ -42,7 +44,7 @@ PW = np.where(V > 0, 2.35, 2.0)
 R = (np.abs(U) ** PW + np.abs(V) ** PW) ** (1 / PW)
 INB = (R < 1).astype(np.float32)
 
-def body(L, cheek=(1.0, 0.36, 0.46), cheek_a=0.7):
+def body(L, cheek=(1.0, 0.45, 0.5), cheek_a=0.55):
     L.over(shade(U * 0.95, V * 0.95, ORANGE, SHADOW), INB)
     for sgn in (-1, 1):
         L.over(np.array(cheek), gauss(BX + sgn * 0.62 * RX, CY + 0.12 * RY, 1.5) * cheek_a * INB)
@@ -63,22 +65,22 @@ def eyes(L, kind='open', lx=0., ly=0., which=(-1, 1)):
                 cl = ((X - (ex + ox)) ** 2 + (Y - (ey + oy)) ** 2) < rr ** 2
                 L.over(np.array([1, 1, 1.]), (cl & e).astype(np.float32))
             if k == 'droopy':   # heavy lid line
-                lid = (np.abs(Y - (ey - 0.15 * ery)) < 0.45) & (np.abs(X - ex) < erx * 1.05)
+                lid = (np.abs(Y - (ey - 0.15 * ery)) < 0.7) & (np.abs(X - ex) < erx * 1.05)
                 L.over(SHADOW * 0.8, lid.astype(np.float32))
         elif k == 'blink':
-            m = (np.abs(Y - (ey + 0.6 + 0.35 * ((X - ex) / 2.2) ** 2 * -1)) < 0.5) & (np.abs(X - ex) < 2.3)
+            m = (np.abs(Y - (ey + 0.6 + 0.35 * ((X - ex) / 2.2) ** 2 * -1)) < 0.8) & (np.abs(X - ex) < 2.3)
             L.over(EYE, m.astype(np.float32))
         elif k == 'happy':      # ^ shapes
-            dd = np.hypot(X - ex, Y - (ey + 1.4)); m = (np.abs(dd - 2.1) < 0.55) & (Y < ey + 1.1)
+            dd = np.hypot(X - ex, Y - (ey + 1.4)); m = (np.abs(dd - 2.1) < 0.8) & (Y < ey + 1.1)
             L.over(EYE, m.astype(np.float32))
 
 def mouth(L, kind='smile'):
     mx, my = BX, CY + 0.24 * RY
     if kind == 'smile':
-        dd = np.hypot(X - mx, Y - (my - 2.0)); m = (np.abs(dd - 2.1) < 0.55) & (Y > my - 0.6)
+        dd = np.hypot(X - mx, Y - (my - 2.0)); m = (np.abs(dd - 2.1) < 0.8) & (Y > my - 0.6)
         L.over(EYE, m.astype(np.float32) * INB)
     elif kind == 'wavy':
-        m = (np.abs(Y - (my + 0.5 * np.sin((X - mx) * 2.4))) < 0.5) & (np.abs(X - mx) < 2.5)
+        m = (np.abs(Y - (my + 0.5 * np.sin((X - mx) * 2.4))) < 0.8) & (np.abs(X - mx) < 2.5)
         L.over(EYE, m.astype(np.float32) * INB)
     elif kind == 'o':
         m = ((X - mx) / 1.15) ** 2 + ((Y - my) / 1.4) ** 2 < 1
@@ -149,10 +151,10 @@ def sunglasses(L, dy=0.):
         L.over(np.array([1, 1, 1.]), st.astype(np.float32) * 0.75)
         st2 = lens & (np.abs((X - ex) + (Y - ey) * 0.9 + 2.2) < 0.3)
         L.over(np.array([1, 1, 1.]), st2.astype(np.float32) * 0.5)
-        arm = (np.abs(Y - (ey - 1.2)) < 0.45) & (sgn * (X - ex) > w) & (R < 0.99)
+        arm = (np.abs(Y - (ey - 1.2)) < 0.7) & (sgn * (X - ex) > w) & (R < 0.99)
         L.over(FR, arm.astype(np.float32))
     ey = eye_pos(1)[1] + dy + 0.3
-    br = (np.abs(X - BX) < 1.6) & (np.abs(Y - (ey - 0.9)) < 0.5)
+    br = (np.abs(X - BX) < 1.6) & (np.abs(Y - (ey - 0.9)) < 0.7)
     L.over(FR, br.astype(np.float32))
 
 def umbrella(L):
@@ -160,7 +162,7 @@ def umbrella(L):
     YEL = np.array([1.0, 0.82, 0.12]); YELD = np.array([0.62, 0.25, 0.02]); RED = np.array([1.0, 0.33, 0.22]); REDD = np.array([0.5, 0.05, 0.08])
     # shaft from the canopy down to the hand on the right side of the body
     sx = 34.6
-    sh = (np.abs(X - sx) < 0.5) & (Y > cy - 2) & (Y < CY + 0.45 * RY)
+    sh = (np.abs(X - sx) < 0.8) & (Y > cy - 2) & (Y < CY + 0.45 * RY)
     L.over(np.array([0.35, 0.3, 0.4]), sh.astype(np.float32))
     hk = np.hypot(X - (sx - 1.6), Y - (CY + 0.45 * RY)); hook = (np.abs(hk - 1.6) < 0.5) & (Y > CY + 0.45 * RY)
     L.over(np.array([0.55, 0.2, 0.1]), hook.astype(np.float32))
@@ -169,7 +171,7 @@ def umbrella(L):
     edge = cy - 1.3 * np.abs(np.sin(np.pi * (X - (cx - rx)) / (2 * rx / 6)))
     can = (u * u + v * v < 1) & (Y < edge + 0.01)
     stripe = (seg % 2 == 0)[..., None]
-    c = np.where(stripe, shade(u, v * 1.4 - 0.2, YEL, YELD, spec=0.7), shade(u, v * 1.4 - 0.2, RED, REDD, spec=0.6))
+    c = np.where(stripe, shade(u, v * 1.4 - 0.2, TEAL, TEALD, spec=0.6), shade(u, v * 1.4 - 0.2, CREAM, np.array([0.45, 0.5, 0.7]), spec=0.5))
     L.over(c, can.astype(np.float32))
     tip = (np.abs(X - cx) < 0.5) & (Y > cy - ry - 2) & (Y < cy - ry + 0.5)
     L.over(np.array([0.35, 0.3, 0.4]), tip.astype(np.float32))
@@ -206,7 +208,7 @@ def pose(mood, eye='open', mth='smile', lx=0., ly=0.):
     L = Layer()
     if mood == 'cold': earmuffs(L, True)
     if mood == 'rain': umbrella(L)       # behind the body; the hand is drawn again on top below
-    body(L, cheek=(1.0, 0.2, 0.25) if mood == 'hot' else (1.0, 0.36, 0.46), cheek_a=0.95 if mood == 'hot' else 0.7)
+    body(L, cheek=(1.0, 0.3, 0.3) if mood == 'hot' else (1.0, 0.45, 0.5), cheek_a=0.85 if mood == 'hot' else 0.55)
     if mood == 'sun' and isinstance(eye, str) and eye.startswith('shades'):
         if eye == 'shades_low': eyes(L, 'open', 0, -0.6); sunglasses(L, 2.2)
         else: sunglasses(L)
@@ -251,6 +253,11 @@ def down(img):
     h, w = img.shape[0] // SS, img.shape[1] // SS
     return img.reshape(h, SS, w, SS, *img.shape[2:]).mean(axis=(1, 3))
 
+def small(c, a):   # area-average the supersampled layer down to Z size
+    w, h = round(RW * Z), round(RH * Z)
+    def rs(ch): return np.asarray(Image.fromarray(ch.astype(np.float32), 'F').resize((w, h), Image.BOX))
+    return np.stack([rs(c[..., i]) for i in range(3)], -1), rs(a)
+
 def kmeans(data, k, iters=25, seed=1):
     rng = np.random.default_rng(seed)
     cent = data[rng.choice(len(data), k, replace=False)].copy()
@@ -270,7 +277,7 @@ def main():
     sprites = []
     for name, fn in POSES:
         L = fn()
-        c = down(L.c); a = down(L.a)
+        c, a = small(L.c, L.a)
         c = np.clip(c, 0, 1); a = np.clip(a, 0, 1)
         a[a < 1.5 / 255] = 0
         ys_, xs_ = np.nonzero(a)
@@ -314,7 +321,7 @@ def main():
     lines.append('enum { %s };' % ', '.join('BS_' + s[0] for s in sprites))
     lines.append('static const BudSprite BUD_SPR[] = {')
     for name, c, a, x0, y0 in sprites:
-        lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (a.shape[1], a.shape[0], round((BX - x0) * 4), round((BOT - y0) * 4), name))
+        lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (a.shape[1], a.shape[0], round((BX * Z - x0) * 4), round((BOT * Z - y0) * 4), name))
     lines.append('};')
     open(out, 'w').write('\n'.join(lines) + '\n')
     print('wrote', out, 'about', total, 'bytes of flash for', len(sprites), 'poses')

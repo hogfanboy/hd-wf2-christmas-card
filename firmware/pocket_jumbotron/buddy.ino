@@ -1,14 +1,15 @@
 // Weather buddy: a soft, shaded little character pops in for about 3.4 s and acts out the weather.
-// Poses are pre-rendered (tools/make-buddy.py -> bud_sprites.h, ~18 KB); here they are scaled with a springy pop,
+// Poses are pre-rendered (tools/make-buddy.py -> bud_sprites.h, ~8 KB); here they are scaled with a springy pop,
 // squashed, shaken and moved, and the small live bits (rain, flakes, breath, sweat, sparkles) are drawn on top.
-// On the weather screen it sits in the icon's spot (the icon dims behind it) so the numbers are never covered;
-// on the clock and stocks it peeks up, smaller, from the bottom right corner. Which mood and when: budPick (weather.ino).
+// It's small: on the weather screen it slides in from the right edge beside the temperature, on the clock and stocks
+// it pops up from the bottom right corner. Which mood and when: budPick (weather.ino).
 #include "bud_sprites.h"
 enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD, BUD_DEMO };
 static const uint32_t BUD_DELAY = 1200;          // after the screen starts
 static const uint32_t BUD_LEN = 3400;            // one cameo
-static bool budSlot = true;                      // true = weather screen (icon spot), false = bottom right corner
-static float budOx = 0, budOy = 0, budZ = 1;     // corner: everything drawn at budZ size around (budOx, budOy)
+static bool budSlot = true;                      // true = weather screen (slides in), false = clock/stocks (pops up)
+static float budOx = 0, budOy = 0;               // live bits are laid out at full size and drawn at BUD_Z
+static const float budZ = 0.625f;                // around (budOx, budOy): the size make-buddy.py draws the poses at
 
 static float budClamp(float x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
 static float budSmooth(float t) { t = budClamp(t); return t * t * (3 - 2 * t); }
@@ -57,7 +58,7 @@ struct BudRows {
 // Draws pose id with its bottom centre at (ax, ay), scaled sx by sy, bilinear; rows at or below clipY are skipped, fade 0..1.
 static void budSprite(int id, float ax, float ay, float sx, float sy, float clipY, float fade) {
   const BudSprite &s = BUD_SPR[id];
-  ax = budOx + (ax - budOx) * budZ; ay = budOy + (ay - budOy) * budZ; sx *= budZ; sy *= budZ;
+  ax = budOx + (ax - budOx) * budZ; ay = budOy + (ay - budOy) * budZ;   // the poses are already drawn small
   if (clipY < 999) clipY = budOy + (clipY - budOy) * budZ;
   if (sx < 0.02f || sy < 0.02f || s.w > 64) return;
   float sax = s.ax4 / 4.0f, say = s.ay4 / 4.0f;
@@ -89,13 +90,6 @@ static void budSprite(int id, float ax, float ay, float sx, float sy, float clip
     }
   }
 }
-// Darkens the weather icon behind the buddy (v = 0..1 of the way).
-static void budDimIcon(float v) {
-  if (v <= 0) return;
-  uint16_t k = (uint16_t)(256 * (1 - 0.68f * budClamp(v)));
-  for (int y = 0; y < 42; y++) for (int x = 0; x < 48; x++) for (int c = 0; c < 3; c++) canvas[y][x][c] = canvas[y][x][c] * k >> 8;
-}
-
 // One cameo of mood k at t seconds (0..3.4).
 static void budCameo(uint8_t k, float t) {
   const float T_IN = 0.15f, T_OUT = 2.75f;
@@ -110,10 +104,16 @@ static void budCameo(uint8_t k, float t) {
     float dp = (budSpring(t - T_IN + 0.01f) - scale) / 0.01f;
     st = std::max(-0.18f, std::min(0.22f, dp * 0.022f));
   }
-  float ax = budSlot ? 24 : W - 13, ay = budSlot ? 50.5f : H + 4;   // the body's bottom centre
-  budOx = ax; budOy = ay; budZ = budSlot ? 1 : 0.6f;   // smaller in the corner: the clock's digits stay clear
-  if (budSlot && k != BUD_RAIN) budDimIcon(scale);
-  else if (budSlot) budDimIcon(scale * 1.3f);
+  float ax = budSlot ? W - 11 : W - 13, ay = budSlot ? 41 : H + 4;   // body's bottom centre: right of the temperature /
+                                                 // clock corner (live bits below are in full-size units)
+  float slide = 0;                               // weather screen: slides in from the right instead of popping
+  if (budSlot) {
+    float in = budSpring((t - T_IN) * 0.8f), out = t > T_OUT ? budSmooth((t - T_OUT) / 0.5f) : 0;
+    slide = (1 - in) * 48 + out * out * 48;
+    st = t > T_OUT ? 0 : std::max(-0.12f, std::min(0.12f, (in - 1) * 0.6f));   // leans as it brakes
+    scale = 1;
+  }
+  budOx = ax; budOy = ay;
   if (scale <= 0.01f && t < T_OUT) return;
   float breathe = 0.015f * sinf(2 * PI * 0.9f * t);
   float dx = 0, dy = 0, clip = 999;
@@ -148,9 +148,9 @@ static void budCameo(uint8_t k, float t) {
       break;
   }
   float sy = scale * (1 + st) * (1 + breathe), sx = scale * (1 - 0.7f * st) * (1 - 0.6f * breathe);
-  float bx = ax + dx, by = ay + dy;
+  float bx = ax + dx + slide, by = ay + dy;
   // the body's centre and size on screen (for the live bits)
-  float cx = bx, cy = by - 13.4f * sy, live = budClamp(scale * 2);
+  float cx = bx, cy = by - 13.4f * sy, live = budClamp(scale * 2) * (1 - budClamp(slide / 30));
   if (k == BUD_RAIN) {                           // rain falls around the umbrella, splashing off it
     for (int i = 0; i < 9; i++) {
       float x = ax - 22 + i * 5.3f + (i % 3) * 0.7f, sp = 46 + (i % 4) * 5;
@@ -165,8 +165,8 @@ static void budCameo(uint8_t k, float t) {
   }
   if (k == BUD_CLOUD) {                           // behind the cloud, clipped at its middle
     budSprite(pose, bx, by, sx, sy, clip, 1);
-    float cs = budSpring(t - 0.05f) * (t > T_OUT ? scale : 1);
-    budSprite(BS_CLOUD_FRONT, ax, ay, cs, cs, 999, 1);
+    float cs = budSlot ? 1 : budSpring(t - 0.05f) * (t > T_OUT ? scale : 1);
+    budSprite(BS_CLOUD_FRONT, ax + slide, ay, cs, cs, 999, 1);
   } else budSprite(pose, bx, by, sx, sy, 999, 1);
   switch (k) {
     case BUD_COLD:
@@ -200,7 +200,7 @@ static void budCameo(uint8_t k, float t) {
         budDot(cx + 19 * sx, cy + 0.5f * sy + 9 * q * q, 0.5f, 0xF070D0, live * (1 - q)); }
       break;
   }
-  if (t > T_OUT + 0.17f) {                        // sparkles as it pops away
+  if (!budSlot && t > T_OUT + 0.17f) {           // sparkles as it pops away
     float q = (t - T_OUT - 0.17f) / 0.45f;
     if (q < 1) for (int i = 0; i < 7; i++) {
       float an = i * 2 * PI / 7 + 0.3f, rr = 6 + 10 * budSmooth(q);
@@ -216,7 +216,10 @@ void budDraw(uint8_t k, uint32_t ms) {
   if (k == BUD_DEMO) {
     static const uint8_t ORDER[6] = {BUD_SUN, BUD_CLOUD, BUD_RAIN, BUD_SNOW, BUD_COLD, BUD_HOT};
     const uint32_t per = BUD_LEN + 400;
-    k = ORDER[(t / per) % 6]; t %= per;
+    static uint32_t base = 0, next = 0, last = 0;  // each new screen carries on with the next mood
+    if (t < last) base = next;
+    last = t; next = base + t / per + 1;
+    k = ORDER[(base + t / per) % 6]; t %= per;
     if (t >= BUD_LEN) return;
   } else if (t >= BUD_LEN) return;
   budCameo(k, t / 1000.0f);
