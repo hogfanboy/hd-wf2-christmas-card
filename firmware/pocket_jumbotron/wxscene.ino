@@ -169,7 +169,6 @@ static void sceneAt(int c, int m, float temp, bool day, uint32_t frame, const St
 }
 // The day ahead (weather screen "timelapse"): the next 24 hours of the hourly forecast as the same scene in 15 s,
 // about 0.6 s an hour, with the hour top right. Then it holds the last hour until the screen ends.
-static const uint32_t TL_MS = 15000;
 void drawTimelapse(const ShowItem &, uint32_t frame, uint32_t ms) {
   int n = std::min(wx.hrN, 25);
   if (n < 2) { sceneAt(wx.code, nowMin(), wx.temp, wx.day, frame, "NOW"); return; }
