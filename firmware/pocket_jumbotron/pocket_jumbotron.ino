@@ -98,6 +98,7 @@ static const uint64_t sdTotal = 0;
 #endif
 #if HAS_VOICE
 #include <freertos/idf_additions.h>             // voice.ino: xTaskCreatePinnedToCoreWithCaps (recognizer stack in PSRAM)
+#include "model_path.h"                         // voice.ino: here so Arduino's generated prototypes see srmodel_list_t
 #endif
 #if HAS_PSRAM
 #include <tinyh264.h>                           // player.ino: H.264 from IRAM (here so Arduino's generated prototypes see its types)

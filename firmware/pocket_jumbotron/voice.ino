@@ -15,7 +15,6 @@
 #include "esp_mn_iface.h"
 #include "esp_mn_models.h"
 #include "esp_mn_speech_commands.h"
-#include "model_path.h"
 extern "C" char *flite_g2p(const char *graphemes, int sws);   // flite_g2p.h has no C++ guard
 
 enum { VC_WEATHER = 1 };
@@ -28,6 +27,8 @@ static const VoicePhrase VOICE_PHRASES[] = {
 static const esp_partition_t *vmPart = nullptr;
 static bool voiceOn = true;                        // the user's switch (NVS "voice"); on by default once the models are there
 static bool voiceRunning = false, voiceModelOk = false;
+static bool voiceCrashed = false;                  // the recognizer's start crashed the last boot: sit this boot out (no reboot loop)
+static uint32_t voiceStartedMs = 0;
 static volatile uint8_t voiceReq = 0;              // set by the recognizer task, acted on by voiceService() (main loop)
 static volatile uint32_t voiceWakes = 0, voiceHeardN = 0, voiceTimeouts = 0, voiceHeardMs = 0;
 static volatile int32_t voiceLevel = 0;            // mic loudness (peak of the last chunk, 0-32767): for /api/voice
@@ -118,19 +119,63 @@ static bool voiceModelPresent() {
   return esp_partition_read(vmPart, 0, &n, 4) == ESP_OK && n >= 1 && n <= 32;
 }
 
+// The models can't be memory-mapped where they live (0x1C20000: the S3 maps only the first 16 MB of flash for data),
+// so the ones we use are copied into PSRAM (~3 MB) as a smaller srmodels image and loaded from there (srmodel_load).
+// srmodels layout: count, then per model: name[32], file count, per file: name[32], offset from the start, size.
+static srmodel_list_t *voiceLoadModels() {
+  const char *want[] = {"fst", "wn9_hiesp", "mn7_en"};
+  auto rd32 = [](uint32_t off) { uint32_t v = 0; esp_partition_read(vmPart, off, &v, 4); return v; };
+  struct F { char name[32]; uint32_t off, size; };
+  struct M { char name[32]; uint32_t nf; F f[6]; };
+  M keep[3]; int nk = 0;
+  uint32_t n = rd32(0), pos = 4, total = 4, dataBytes = 0;
+  for (uint32_t i = 0; i < n && i < 32; i++) {
+    M m; esp_partition_read(vmPart, pos, m.name, 32); m.name[31] = 0; pos += 32;
+    m.nf = rd32(pos); pos += 4;
+    for (uint32_t j = 0; j < m.nf; j++) {
+      F f; esp_partition_read(vmPart, pos, f.name, 32); f.name[31] = 0; f.off = rd32(pos + 32); f.size = rd32(pos + 36); pos += 40;
+      if (j < 6) m.f[j] = f;
+    }
+    bool use = m.nf <= 6 && nk < 3;
+    if (use) { use = false; for (const char *w : want) use |= !strcmp(m.name, w); }
+    if (!use) continue;
+    keep[nk++] = m; total += 36 + 40 * m.nf;
+    for (uint32_t j = 0; j < m.nf; j++) dataBytes += (m.f[j].size + 15) & ~15u;
+  }
+  if (nk < 2) return nullptr;
+  total = (total + 15) & ~15u;
+  uint8_t *img = (uint8_t *)heap_caps_aligned_alloc(16, total + dataBytes, MALLOC_CAP_SPIRAM);
+  if (!img) { Serial.printf("Voice: no PSRAM for the models (%u KB)\n", (unsigned)((total + dataBytes) / 1024)); return nullptr; }
+  uint32_t h = 0, d = total;
+  auto w32 = [&](uint32_t v) { memcpy(img + h, &v, 4); h += 4; };
+  w32(nk);
+  for (int i = 0; i < nk; i++) {
+    memcpy(img + h, keep[i].name, 32); h += 32; w32(keep[i].nf);
+    for (uint32_t j = 0; j < keep[i].nf; j++) {
+      F &f = keep[i].f[j];
+      memcpy(img + h, f.name, 32); h += 32; w32(d); w32(f.size);
+      esp_partition_read(vmPart, f.off, img + d, f.size);
+      d += (f.size + 15) & ~15u;
+    }
+  }
+  Serial.printf("Voice: %d models copied to PSRAM (%u KB)\n", nk, (unsigned)(d / 1024));
+  return srmodel_load(img);                        // the image stays: the recognizers read their weights from it
+}
+
 static void voiceStart() {
   if (voiceRunning || !voiceOn || !voiceModelOk || !micOk) return;
   int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  prefs.putBool("vtry", true);                     // cleared 30 s after a good start; still set at boot = it crashed
   voiceFilterInit();
-  srmodel_list_t *models = esp_srmodel_init("model");
+  srmodel_list_t *models = voiceLoadModels();
   char *wnName = models ? esp_srmodel_filter(models, ESP_WN_PREFIX, "hiesp") : nullptr;
   char *mnName = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_ENGLISH) : nullptr;
-  if (!wnName || !mnName) { Serial.println("Voice: models not found in the partition"); return; }
+  if (!wnName || !mnName) { Serial.println("Voice: models not found in the partition"); prefs.putBool("vtry", false); return; }
   wn = esp_wn_handle_from_name(wnName);
   wnData = wn ? wn->create(wnName, DET_MODE_95) : nullptr;
   mn = esp_mn_handle_from_name(mnName);
   mnData = mn ? mn->create(mnName, 6000) : nullptr;
-  if (!wnData || !mnData) { Serial.println("Voice: recognizer start FAILED"); return; }
+  if (!wnData || !mnData) { Serial.println("Voice: recognizer start FAILED"); prefs.putBool("vtry", false); return; }
   esp_mn_commands_alloc(mn, mnData);
   for (const VoicePhrase &p : VOICE_PHRASES) {
     char *ph = flite_g2p(p.say, 1);
@@ -138,6 +183,7 @@ static void voiceStart() {
   }
   esp_mn_commands_update();
   // Stack in PSRAM (the recognizer never touches flash itself): keeps the internal RAM for the panel and video.
+  voiceStartedMs = millis();
   voiceRunning = xTaskCreatePinnedToCoreWithCaps(voiceTask, "voice", 8192, nullptr, 1, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
   Serial.printf("Voice: %s %s + %s, internal RAM used %d, free %u, PSRAM free %u\n", voiceRunning ? "listening," : "task FAILED,", wnName, mnName,
                 before - (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
@@ -147,6 +193,8 @@ void voiceBegin() {
   vmPart = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "model");
   voiceModelOk = voiceModelPresent();
   voiceOn = prefs.getBool("voice", true);
+  voiceCrashed = prefs.getBool("vtry", false);       // no reboot loop: skip voice this boot (the next one tries again)
+  if (voiceCrashed) prefs.putBool("vtry", false);
   Serial.printf("Voice: models %s, mics %s, %s\n", vmPart ? (voiceModelOk ? "ok" : "not sent yet") : "no partition",
                 micOk ? "ok" : "missing", voiceOn ? "on" : "off");
   // Not started here: the first minute after boot (WiFi, location, weather over TLS) needs nearly all the internal
@@ -156,7 +204,8 @@ void voiceBegin() {
 // Main loop side (from pollButton): act on what was heard.
 void voiceService() {
   static bool tried = false;
-  if (!tried && millis() > 60000) { tried = true; voiceStart(); }
+  if (!tried && millis() > 60000) { tried = true; if (!voiceCrashed) voiceStart(); }
+  if (voiceStartedMs && millis() - voiceStartedMs > 30000) { voiceStartedMs = 0; prefs.putBool("vtry", false); }
   uint8_t r = voiceReq;
   if (!r) return;
   voiceReq = 0;
@@ -169,11 +218,11 @@ static void voiceSetOn(bool on) {
 }
 
 void voiceJson(char *b, size_t n) {
-  snprintf(b, n, "{\"on\":%s,\"running\":%s,\"model\":%s,\"mic\":%s,\"level\":%d,\"wakes\":%u,\"heard\":%u,\"timeouts\":%u,\"heardAgoMs\":%u,\"internalFree\":%u,\"internalMin\":%u,\"say\":\"Hi E S P, then: weather\"}",
+  snprintf(b, n, "{\"on\":%s,\"running\":%s,\"model\":%s,\"mic\":%s,\"level\":%d,\"wakes\":%u,\"heard\":%u,\"timeouts\":%u,\"heardAgoMs\":%u,\"internalFree\":%u,\"internalMin\":%u,\"crashedLastBoot\":%s,\"say\":\"Hi E S P, then: weather\"}",
            voiceOn ? "true" : "false", voiceRunning ? "true" : "false", voiceModelOk ? "true" : "false", micOk ? "true" : "false",
            (int)voiceLevel, (unsigned)voiceWakes, (unsigned)voiceHeardN, (unsigned)voiceTimeouts,
            voiceHeardN ? (unsigned)(millis() - voiceHeardMs) : 0u, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), voiceCrashed ? "true" : "false");
 }
 
 void voiceTest() { voiceHeardN++; voiceHeardMs = millis(); voiceReq = VC_WEATHER; }
