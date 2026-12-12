@@ -118,6 +118,7 @@ static void handleWindowData() {                   // raw body: the scene file
     windowUp.write(raw.buf, raw.currentSize); windowUpBytes += raw.currentSize;
   } else if (raw.status == RAW_END && windowUp) {
     windowUp.close();
+    if (windowUpBytes < 96) { LittleFS.remove("/window.tmp"); windowUpBytes = 0; return; }   // an empty POST (?play=1) keeps the scene
     LittleFS.remove("/window.pjw"); LittleFS.rename("/window.tmp", "/window.pjw");
   } else if (raw.status == RAW_ABORTED && windowUp) { windowUp.close(); LittleFS.remove("/window.tmp"); }
 }
