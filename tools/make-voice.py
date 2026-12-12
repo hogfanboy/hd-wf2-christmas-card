@@ -1,7 +1,9 @@
 # Makes the Waveshare's spoken prompts (firmware/pocket_jumbotron/voice_clips.h) with the Piper TTS voice "lessac".
 # Setup: pip install piper-tts; voice from github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-lessac-medium.tar.gz
 # Usage: python tools/make-voice.py <path to en-us-lessac-medium.onnx>
-# Clips are 16 kHz mono, silence trimmed, peak-normalized, stored as 8-bit mu-law (the sound task expands and plays them).
+# Clips are 16 kHz mono, spoken a bit slowly (Hog: 0.95 was too fast), silence trimmed with generous margins so soft
+# first/last sounds ("T", "s") are kept, 10 ms fades at both ends, peak-normalized, stored as 8-bit mu-law (the sound task
+# expands and plays them).
 import subprocess, sys, wave, os, array, tempfile
 
 PHRASES = [  # (enum name, words): order = enum order in the header
@@ -32,12 +34,14 @@ def mulaw(s):  # 16-bit sample -> G.711 mu-law byte
 def clip(model, text):
   with tempfile.TemporaryDirectory() as d:
     f = os.path.join(d, "c.wav")
-    subprocess.run([sys.executable, "-m", "piper", "-m", model, "-f", f, "--length-scale", "0.95"], input=text.encode(), check=True, capture_output=True)
+    subprocess.run([sys.executable, "-m", "piper", "-m", model, "-f", f, "--length-scale", "1.2"], input=text.encode(), check=True, capture_output=True)
     w = wave.open(f); assert w.getframerate() == 16000 and w.getnchannels() == 1
     a = array.array("h", w.readframes(w.getnframes()))
-  thr = 300
+  thr = 150
   i = next(k for k, v in enumerate(a) if abs(v) > thr); j = len(a) - next(k for k, v in enumerate(reversed(a)) if abs(v) > thr)
-  a = a[max(0, i - 320):min(len(a), j + 1600)]          # keep 20 ms before, 100 ms after (natural tail)
+  a = list(a[max(0, i - 1280):min(len(a), j + 2400)])  # keep 80 ms before, 150 ms after: no clipped "T" or "s"
+  f = 160                                              # 10 ms fade in and out: no click at either end
+  for k in range(min(f, len(a))): a[k] = a[k] * k // f; a[-1 - k] = a[-1 - k] * k // f
   g = 30000 / max(abs(v) for v in a)
   return bytes(mulaw(int(v * g)) for v in a)
 

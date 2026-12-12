@@ -157,16 +157,18 @@ static void sndNote(float hz, int ms, float vol) {
   }
 }
 
-// One spoken prompt (voice_clips.h): mu-law 16 kHz, expanded and tripled to 48 kHz stereo (linear). Only a newer prompt
-// or a video's sound cuts it short (quick taps don't queue up a string of words); chimes and beeps wait for it to
-// finish, so prompts aren't cut off by the next screen's sound.
+// One spoken prompt (voice_clips.h): mu-law 16 kHz, expanded and tripled to 48 kHz stereo (linear). A prompt always
+// finishes (Hog: cut-off words were hard to follow); quick taps don't queue a string of words because sndReq holds only
+// the newest request, so after "3 minutes" comes straight to the latest count. Only a video's sound cuts it short, with
+// a 10 ms fade (no click).
 static int16_t ulaw(uint8_t u) { u = ~u; int t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4); return (u & 0x80) ? 0x84 - t : t - 0x84; }
 static void sndClip(uint8_t c) {
   if (c >= SAY_COUNT) return;
   const uint8_t *d = voiceData + voiceClipAt[c][0]; uint32_t n = voiceClipAt[c][1];
   int16_t out[128 * 6];
   int prev = ulaw(d[0]) * 15 / 16;                 // near full scale (Hog: 9/16 was too quiet)
-  for (uint32_t i = 0; i < n && !(sndReq & 0x80) && sndReq != 3 && sndReq != 5;) {
+  uint32_t i = 0;
+  for (; i < n && sndReq != 3 && sndReq != 5;) {
     int k = 0;
     for (; k < 128 && i < n; k++, i++) {
       int cur = ulaw(d[i]) * 15 / 16;
@@ -175,18 +177,31 @@ static void sndClip(uint8_t c) {
     }
     i2s.write((uint8_t *)out, k * 12);
   }
+  if (i < n) {                                     // cut short by a video: fade out over 10 ms
+    const int F = SND_RATE / 100;
+    for (int m = 0; m < F;) {
+      int k = 0;
+      for (; k < 128 * 3 && m < F; k++, m++) out[2 * k] = out[2 * k + 1] = (int16_t)(prev * (F - m) / F);
+      i2s.write((uint8_t *)out, k * 4);
+    }
+  }
 }
 
 static void soundTask(void *) {
+  bool ampWarm = false;                            // the amp is still on from the sound just before
   for (;;) {
     uint8_t r = sndReq;
-    if (!r) { vTaskDelay(20); continue; }
+    if (!r) { if (ampWarm) { ampWarm = false; digitalWrite(PIN_AMP, LOW); } vTaskDelay(20); continue; }
     sndReq = 0;
     // Tap feedback (ticks, mute blips, spoken prompts) and the timer alarm ignore mute (Hog): mute is for content sound.
     bool always = r >= 6;
     if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes are skipped, video sound plays silently
     bool ampOn = always || !soundMuted;
-    digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); if (ampOn) delay(30);
+    if (ampOn && !ampWarm) {                       // amp waking up: 80 ms of silence first so the first word isn't lost
+      digitalWrite(PIN_AMP, HIGH); delay(30);
+      int16_t z[128 * 2] = {0}; for (int i = 0; i < 15; i++) i2s.write((uint8_t *)z, sizeof(z));
+    } else if (!ampOn) digitalWrite(PIN_AMP, LOW);
+    ampWarm = false;
     auto ampFollow = [&ampOn]() { if (ampOn == soundMuted) { ampOn = !soundMuted; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); } };   // tap during a video
     if (r >= 0x80) sndClip(r - 0x80);                                              // spoken prompt
     else if (r == 13) { sndNote(1318.5f, 110, 0.45f); sndNote(1760.0f, 110, 0.45f); sndNote(2093.0f, 180, 0.45f); }   // voice: "Hi ESP" heard, say a command
@@ -231,8 +246,9 @@ static void soundTask(void *) {
     else sndNote(880.0f, 250, 0.5f);
     int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
     delay(20);
-    digitalWrite(PIN_AMP, LOW);
     pcmBusy = false;
+    if (sndReq && ampOn) ampWarm = true;           // another sound is waiting: keep the amp on (no lost start)
+    else digitalWrite(PIN_AMP, LOW);
   }
 }
 
