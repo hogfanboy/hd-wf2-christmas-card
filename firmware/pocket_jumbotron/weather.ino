@@ -153,10 +153,10 @@ static int wxKind(int c) {                       // WMO weather codes
 // ---------- Weather buddy (drawn by buddy.ino): which mood, and when ----------
 // Over the weather "now" screen, the clock and stocks, 1.2 s after the screen starts; everything under it keeps going.
 // Never over pictures or video. Weather screen: every time; clock and stocks: at most once every 2 minutes (shared).
-// One mood, first that fits: rain or storm = under a striped umbrella, rain splashing off it; snow = beanie, catches
-// a flake on its tongue; hot (feels like 85°F / 29°C or more) = melting ice pop, sweating; cold (feels like 40°F /
-// 4°C or less) = earmuffs and scarf, shivers, breath puff; sunny daytime = sunglasses, grooves, glint, wink;
-// cloudy or fog = rises from behind a cloud and looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
+// One mood, first that fits: rain or storm = under a blue umbrella, rain splashing off it; snow = beanie and scarf,
+// holds a snowflake, catches one on its tongue; hot (feels like 85°F / 29°C or more) = sweatband, ice pop, sweating;
+// cold (feels like 40°F / 4°C or less) = parka hood, shivers, breath puffs; sunny daytime = shades and a juice,
+// grooves, glint, grin; cloudy or fog = wears a little cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=0 back to the real weather (not saved).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
