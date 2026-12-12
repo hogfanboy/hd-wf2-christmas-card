@@ -146,6 +146,12 @@ static srmodel_list_t *voiceLoadModels() {
   total = (total + 15) & ~15u;
   uint8_t *img = (uint8_t *)heap_caps_aligned_alloc(16, total + dataBytes, MALLOC_CAP_SPIRAM);
   if (!img) { Serial.printf("Voice: no PSRAM for the models (%u KB)\n", (unsigned)((total + dataBytes) / 1024)); return nullptr; }
+  // Flash is read through our own small internal buffer. Read straight into PSRAM, the flash driver borrows the largest
+  // free internal block (up to 16 KB) for every read: ~200 times in a row, while WiFi and the panel were running. That
+  // was the dip to ~100 bytes free at voice start (and the freeze/stutter risk).
+  static const uint32_t VM_CHUNK = 4096;
+  uint8_t *bounce = (uint8_t *)heap_caps_malloc(VM_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!bounce) { heap_caps_free(img); Serial.println("Voice: no RAM for the model copy"); return nullptr; }
   uint32_t h = 0, d = total;
   auto w32 = [&](uint32_t v) { memcpy(img + h, &v, 4); h += 4; };
   w32(nk);
@@ -154,13 +160,16 @@ static srmodel_list_t *voiceLoadModels() {
     for (uint32_t j = 0; j < keep[i].nf; j++) {
       F &f = keep[i].f[j];
       memcpy(img + h, f.name, 32); h += 32; w32(d); w32(f.size);
-      for (uint32_t o = 0; o < f.size; o += 16384) {   // small reads with a pause: each one stops the other core's
-        esp_partition_read(vmPart, f.off + o, img + d + o, std::min<uint32_t>(16384, f.size - o));   // flash access
-        vTaskDelay(1);
+      for (uint32_t o = 0; o < f.size; o += VM_CHUNK) {  // small reads with a pause: each one stops the other core's
+        uint32_t k = std::min<uint32_t>(VM_CHUNK, f.size - o);   // flash access
+        esp_partition_read(vmPart, f.off + o, bounce, k);
+        memcpy(img + d + o, bounce, k);
+        if ((o & 16383) == 0) vTaskDelay(1);
       }
       d += (f.size + 15) & ~15u;
     }
   }
+  heap_caps_free(bounce);
   Serial.printf("Voice: %d models copied to PSRAM (%u KB)\n", nk, (unsigned)(d / 1024));
   return srmodel_load(img);                        // the image stays: the recognizers read their weights from it
 }
@@ -168,14 +177,24 @@ static srmodel_list_t *voiceLoadModels() {
 // Runs in its own short-lived task on core 0 (voiceStart): copying 3 MB of models and building the recognizers took
 // ~2 s, and on the main loop that froze the panel.
 static volatile bool voiceStarting = false;
+static uint32_t voiceStartLow = 0;                 // lowest free internal RAM seen up to the end of the start (for /api/voice)
+static void voiceMemLog(const char *step, uint32_t lowBefore) {
+  uint32_t low = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  voiceStartLow = low;
+  Serial.printf("Voice: %s, internal free %u, block %u, lowest %u%s\n", step, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)low, low < lowBefore ? " (new low)" : "");
+}
 static void voiceStartWork() {
   int before = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   prefs.putBool("vtry", true);                     // cleared 30 s after a good start; still set at boot = it crashed
   voiceFilterInit();
   // While the recognizers set up, every malloc() over 32 bytes goes to PSRAM first (normally only over 4 KB): their
   // buffers would otherwise take ~16 KB of the internal RAM (measured), which the WiFi and the panel need.
-  heap_caps_malloc_extmem_enable(32);
+  uint32_t lowBefore = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  voiceMemLog("starting", UINT32_MAX);
   srmodel_list_t *models = voiceLoadModels();
+  voiceMemLog("models copied", lowBefore);
+  heap_caps_malloc_extmem_enable(32);
   char *wnName = models ? esp_srmodel_filter(models, ESP_WN_PREFIX, "hiesp") : nullptr;
   char *mnName = models ? esp_srmodel_filter(models, ESP_MN_PREFIX, ESP_MN_ENGLISH) : nullptr;
   if (!wnName || !mnName) { heap_caps_malloc_extmem_enable(4096); Serial.println("Voice: models not found in the partition"); prefs.putBool("vtry", false); return; }
@@ -191,6 +210,7 @@ static void voiceStartWork() {
   }
   esp_mn_commands_update();
   heap_caps_malloc_extmem_enable(4096);            // back to the core's setting (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL)
+  voiceMemLog("recognizers ready", lowBefore);
   // Stack in PSRAM (the recognizer never touches flash itself): keeps the internal RAM for the panel and video.
   voiceStartedMs = millis();
   voiceRunning = xTaskCreatePinnedToCoreWithCaps(voiceTask, "voice", 8192, nullptr, 1, nullptr, 0, MALLOC_CAP_SPIRAM) == pdPASS;
@@ -221,8 +241,17 @@ void voiceBegin() {
 
 // Main loop side (from pollButton): act on what was heard.
 void voiceService() {
+  // Start in a quiet moment: from 60 s after boot, once the internal RAM has room to spare (no weather download,
+  // upload or video start using it right then), checked once a second. After 3 more minutes it starts anyway.
   static bool tried = false;
-  if (!tried && millis() > 60000) { tried = true; if (!voiceCrashed) voiceStart(); }
+  static uint32_t lastCheck = 0;
+  uint32_t now = millis();
+  if (!tried && now > 60000 && now - lastCheck >= 1000) {
+    lastCheck = now;
+    bool quiet = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 48 * 1024 &&
+                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= 24 * 1024;
+    if (quiet || now > 240000) { tried = true; if (!voiceCrashed) voiceStart(); }
+  }
   if (voiceStartedMs && millis() - voiceStartedMs > 30000) { voiceStartedMs = 0; prefs.putBool("vtry", false); }
   uint8_t r = voiceReq;
   if (!r) return;
@@ -236,11 +265,11 @@ static void voiceSetOn(bool on) {
 }
 
 void voiceJson(char *b, size_t n) {
-  snprintf(b, n, "{\"on\":%s,\"running\":%s,\"model\":%s,\"mic\":%s,\"level\":%d,\"wakes\":%u,\"heard\":%u,\"timeouts\":%u,\"heardAgoMs\":%u,\"internalFree\":%u,\"internalMin\":%u,\"crashedLastBoot\":%s,\"say\":\"Hi E S P, then: weather\"}",
+  snprintf(b, n, "{\"on\":%s,\"running\":%s,\"model\":%s,\"mic\":%s,\"level\":%d,\"wakes\":%u,\"heard\":%u,\"timeouts\":%u,\"heardAgoMs\":%u,\"internalFree\":%u,\"internalMin\":%u,\"startLow\":%u,\"crashedLastBoot\":%s,\"say\":\"Hi E S P, then: weather\"}",
            voiceOn ? "true" : "false", voiceRunning ? "true" : "false", voiceModelOk ? "true" : "false", micOk ? "true" : "false",
            (int)voiceLevel, (unsigned)voiceWakes, (unsigned)voiceHeardN, (unsigned)voiceTimeouts,
            voiceHeardN ? (unsigned)(millis() - voiceHeardMs) : 0u, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), voiceCrashed ? "true" : "false");
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)voiceStartLow, voiceCrashed ? "true" : "false");
 }
 
 void voiceTest() { voiceHeardN++; voiceHeardMs = millis(); voiceReq = VC_WEATHER; }
