@@ -17,6 +17,7 @@
 #define HAS_WEB_UPDATES 0      // the website only has WF2 builds: never fetch them
 #define HAS_75EX2 0            // second panel header: none (those GPIOs are address, colour and I2S lines here)
 #define HAS_RGB_LED 1          // keep the core's RGB LED driver (noled.cpp)
+#define HAS_VOICE 1            // voice.ino: "Hi ESP" + "weather" (ES7210 mics, ESP-SR; models in the "model" partition)
 #else
 // Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md): 8 MB flash, no PSRAM.
 #define BOARD_NAME "wf2"
@@ -31,4 +32,5 @@
 #define HAS_WEB_UPDATES 1      // nightly update check + "Update" button fetch the website's build
 #define HAS_75EX2 1            // colour data mirrored to 75EX2 (R1/G1/B1 4/8/12, R2/G2/B2 5/9/13; verified card 1)
 #define HAS_RGB_LED 0          // no RGB LED: noled.cpp stubs the driver out (-21 KB flash)
+#define HAS_VOICE 0            // no microphones
 #endif

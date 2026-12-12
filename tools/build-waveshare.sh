@@ -1,6 +1,8 @@
 #!/bin/bash
 # Compile-only build of the Waveshare ESP32-S3-RGB-Matrix target (32 MB flash, OPI PSRAM, 6 MB app slots).
 # firmware/libraries (Waveshare only): the prebuilt tinyH264 decoder for H.264 videos.
+# Panel DMA buffers live in PSRAM (SPIRAM_DMA_BUFFER, frees ~60 KB internal RAM); the --wrap lets dma_writeback.cpp flush
+# the cache once per picture instead of once per pixel bit.
 # Uses a scratch copy of the sketch so the WF2 partitions.csv is untouched. Usage: tools/build-waveshare.sh <arduino-cli>
 set -e
 A="${1:-arduino-cli}"
@@ -10,5 +12,6 @@ rm -rf "$ROOT/firmware/build/ws_sketch"; mkdir -p "$T"
 find "$ROOT/firmware/pocket_jumbotron" -maxdepth 1 -type f -exec cp {} "$T"/ \;   # files only: skip any local build/ folder
 cp "$ROOT/firmware/partitions_waveshare_32mb.csv" "$T/partitions.csv"
 "$A" compile -b "esp32:esp32:esp32s3:FlashMode=opi,FlashSize=32M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=opi" \
-  --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE -DHTTP_RAW_BUFLEN=16384" --build-property upload.maximum_size=6291456 \
+  --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE -DHTTP_RAW_BUFLEN=16384 -DSPIRAM_DMA_BUFFER" \
+  --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=Cache_WriteBack_Addr" --build-property upload.maximum_size=6291456 \
   --libraries "$ROOT/firmware/libraries" --output-dir "$ROOT/firmware/build/waveshare" "$T"

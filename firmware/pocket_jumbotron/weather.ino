@@ -456,14 +456,17 @@ static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // tr
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
   wxMinMs = 0;
   shownValid = false;
+  uint32_t lateSteps = 0; int32_t worst = 0;      // steps that missed their 40-ms slot (logged: scroll hiccups)
   for (uint32_t k = 0; k * 40 < total; k++) {   // fixed 40-ms clock; draw gets the frame's ideal time, so slides step evenly
     paintBackground(it, frame);
     draw(it, frame, k * 40);
     pushCanvas();
     frame++;
     int32_t wait = (int32_t)(start + (k + 1) * 40 - millis());
+    if (wait <= 0) { lateSteps++; if (-wait > worst) worst = -wait; }
     if (waitMs(wait > 0 ? wait : 1)) return true;
   }
+  if (lateSteps) Serial.printf("Weather screen: %u of %u steps late, worst %d ms\n", lateSteps, (unsigned)(total / 40), (int)worst);
   return false;
 }
 // ---------- Weather alerts (US only: the National Weather Service, api.weather.gov, free, no key) ----------
@@ -538,6 +541,11 @@ static void alertsFetch(const String &extra, uint8_t mode) {
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");
       code = http.GET();
+      if (code < 0) {                              // why it failed (TLS error text, memory) for the log
+        char err[96] = ""; tls.lastError(err, sizeof(err));
+        Serial.printf("Alerts: connect failed (%s), free %u, largest block %u\n", err,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+      }
       if (code == 200) {
         static const char *const K[] = {"\"expires\":", "\"ends\":", "\"messageType\":", "\"event\":"};
         uint8_t ks[4] = {0, 0, 0, 0};
