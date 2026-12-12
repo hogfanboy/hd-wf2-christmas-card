@@ -97,7 +97,7 @@ static const uint64_t sdTotal = 0;
 #include <esp_partition.h>                      // vstore.ino: raw "video" partition
 #endif
 #if HAS_VOICE
-#include <ESP_SR.h>                             // voice.ino: here so Arduino links the library and its types reach the prototypes
+#include <freertos/idf_additions.h>             // voice.ino: xTaskCreatePinnedToCoreWithCaps (recognizer stack in PSRAM)
 #endif
 #if HAS_PSRAM
 #include <tinyh264.h>                           // player.ino: H.264 from IRAM (here so Arduino's generated prototypes see its types)
