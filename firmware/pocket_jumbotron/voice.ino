@@ -213,7 +213,7 @@ void voiceService() {
   uint8_t r = voiceReq;
   if (!r) return;
   voiceReq = 0;
-  if (r == VC_WEATHER) { weatherNow = true; weatherPeek = true; buttonAction = BTN_NEXT; }
+  if (r == VC_WEATHER) { weatherNow = true; weatherPeek = true; buttonAction = BTN_NEXT; sndSay(SAY_WEATHER); }   // "Here's the weather."
 }
 
 static void voiceSetOn(bool on) {
