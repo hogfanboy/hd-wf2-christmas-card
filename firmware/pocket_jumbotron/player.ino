@@ -63,11 +63,22 @@ void gifDraw(GIFDRAW *d) {
 // Single-buffered: only pixels that changed since the last push are redrawn, which keeps each update
 // short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
 void pushCanvas() {
+  if (panelPushRows((const uint8_t *)canvas, (!doubleBuffered && shown && shownValid) ? (const uint8_t *)shown : nullptr, W, H, gammaLutR, gammaLutG, gammaLutB)) {   // PSRAM panel: row by row
+    if (doubleBuffered) panel->flipDMABuffer();
+    if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
+    return;
+  }
+  dmaWriteBackBegin();
+  pushCanvasPixels();
+  dmaWriteBackEnd();
+}
+
+void pushCanvasPixels() {
   if (doubleBuffered || !shown || !shownValid) {
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
-    if (doubleBuffered) panel->flipDMABuffer();
+    if (doubleBuffered) { dmaWriteBackEnd(); panel->flipDMABuffer(); }
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
   }
