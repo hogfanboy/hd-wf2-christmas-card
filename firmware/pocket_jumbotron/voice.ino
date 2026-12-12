@@ -174,8 +174,8 @@ static srmodel_list_t *voiceLoadModels() {
   return srmodel_load(img);                        // the image stays: the recognizers read their weights from it
 }
 
-// Runs in its own short-lived task on core 0 (voiceStart): copying 3 MB of models and building the recognizers took
-// ~2 s, and on the main loop that froze the panel.
+// Normally runs during boot (voiceBegin). Only when voice is switched on later does it run in its own short-lived task
+// on core 0 (voiceStart): copying 3 MB of models and building the recognizers takes ~2 s, which froze the panel.
 static volatile bool voiceStarting = false;
 static uint32_t voiceStartLow = 0;                 // lowest free internal RAM seen up to the end of the start (for /api/voice)
 static void voiceMemLog(const char *step, uint32_t lowBefore) {
@@ -235,23 +235,14 @@ void voiceBegin() {
   if (voiceCrashed) prefs.putBool("vtry", false);
   Serial.printf("Voice: models %s, mics %s, %s\n", vmPart ? (voiceModelOk ? "ok" : "not sent yet") : "no partition",
                 micOk ? "ok" : "missing", voiceOn ? "on" : "off");
-  // Not started here: the first minute after boot (WiFi, location, weather over TLS) needs nearly all the internal
-  // RAM. voiceService() starts the recognizer once that is over.
+  // Started right here, during boot, before the WiFi, the show and video take their share: setting up the recognizers
+  // briefly needs ~45 KB of fast internal RAM on top of the ~18 KB they keep. Started a minute later (as before), that
+  // peak left 32 bytes free and cut off a video's SD reads. At this point ~180 KB is free. Adds ~2 s to the boot.
+  if (voiceOn && voiceModelOk && micOk && !voiceCrashed) voiceStartWork();
 }
 
 // Main loop side (from pollButton): act on what was heard.
 void voiceService() {
-  // Start in a quiet moment: from 60 s after boot, once the internal RAM has room to spare (no weather download,
-  // upload or video start using it right then), checked once a second. After 3 more minutes it starts anyway.
-  static bool tried = false;
-  static uint32_t lastCheck = 0;
-  uint32_t now = millis();
-  if (!tried && now > 60000 && now - lastCheck >= 1000) {
-    lastCheck = now;
-    bool quiet = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >= 48 * 1024 &&
-                 heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) >= 24 * 1024;
-    if (quiet || now > 240000) { tried = true; if (!voiceCrashed) voiceStart(); }
-  }
   if (voiceStartedMs && millis() - voiceStartedMs > 30000) { voiceStartedMs = 0; prefs.putBool("vtry", false); }
   uint8_t r = voiceReq;
   if (!r) return;
@@ -261,7 +252,8 @@ void voiceService() {
 
 static void voiceSetOn(bool on) {
   voiceOn = on; prefs.putBool("voice", on);
-  if (on && !voiceRunning && millis() > 60000) voiceStart();   // off: the task stops reading the mics
+  if (on && !voiceRunning) voiceStart();           // off: the task stops reading the mics. (Turned on later = background
+                                                   // start with less RAM to spare; the next restart starts it at boot.)
 }
 
 void voiceJson(char *b, size_t n) {
