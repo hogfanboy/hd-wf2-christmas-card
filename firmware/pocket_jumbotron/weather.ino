@@ -541,6 +541,11 @@ static void alertsFetch(const String &extra, uint8_t mode) {
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");
       code = http.GET();
+      if (code < 0) {                              // why it failed (TLS error text, memory) for the log
+        char err[96] = ""; tls.lastError(err, sizeof(err));
+        Serial.printf("Alerts: connect failed (%s), free %u, largest block %u\n", err,
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+      }
       if (code == 200) {
         static const char *const K[] = {"\"expires\":", "\"ends\":", "\"messageType\":", "\"event\":"};
         uint8_t ks[4] = {0, 0, 0, 0};
