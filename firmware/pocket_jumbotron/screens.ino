@@ -91,7 +91,9 @@ static void playTimer() {
       // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
       uint32_t since = t0 - hintFrom;
       bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
-      labelC(kTimerPaused ? "PAUSED" : hint ? "DOUBLE TAP TOP: CANCEL" : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+      // Hint must fit the 128-wide panel (Hog: "DOUBLE TAP TOP: CANCEL" ran off the edges); top or front double tap both stop it.
+      const char *hintTxt = labelW("DOUBLE TAP: STOP") <= W - 2 ? "DOUBLE TAP: STOP" : "TAP TAP: STOP";
+      labelC(kTimerPaused ? "PAUSED" : hint ? hintTxt : "TIMER", W / 2, 52, hint ? th().main : th().acc);
     }
     pushCanvas();
     frame++;

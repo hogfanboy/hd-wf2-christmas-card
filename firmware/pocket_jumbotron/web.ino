@@ -147,25 +147,31 @@ static String upPath;                              // file being received (remov
 static bool upOnSd = false;
 static uint32_t upTotal = 0, upDrawn = 0, upT0 = 0, upWrite = 0;   // size announced by the page (?size=), last bar redraw, start, ms spent writing flash
 static char upTitle[24];
-// Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second, only the changing part, so no flicker).
+// Thin progress bar + percent under "Receiving #n" (redrawn at most 4 times a second).
+// Never wiped and redrawn: wiping strobed on the Waveshare (panel memory in PSRAM, which a video upload keeps busy, so
+// the wiped strip reached the LEDs before the redraw). Instead every pixel goes straight from its old value to the new
+// one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
+// bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
+static void upTitleScreen() {
+  panel->clearScreen();
+  text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
+  if (upTotal) panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  if (doubleBuffered) panel->flipDMABuffer();
+}
 static void upProgress(uint32_t got) {
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
-  char b[8]; snprintf(b, sizeof(b), "%d%%", pc);
-  dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end, so wipe + redraw land together
-  // Double buffered (Waveshare): each flip shows the OTHER buffer, which still holds an older screen ("Receiving
-  // pictures"), so redraw it all or the two take turns. Single buffered (WF2): only the changing strip, no flicker.
-  if (doubleBuffered) { panel->clearScreen(); text(22, upTitle, C(78, 224, 138)); }
-  else panel->fillRect(0, 34, 128, 30, 0);                  // percent and bar strip: empty all of it (to the bottom edge) before drawing
-  text(36, b, C(255, 255, 255));
-  panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
+  dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
+  panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
+  panel->setTextColor(C(255, 255, 255));                    // back to transparent text for other screens
   // Never fillRect with width 0: library 3.1.0's fillRectDMA then wraps around and paints the whole row,
   // x 0..127 (the "long green bar" big files showed at 0%). Width 1 or more is drawn correctly.
   if (pc > 0) panel->fillRect(14, 49, pc, 4, C(78, 224, 138));
   dmaWriteBackEnd();
-  if (doubleBuffered) panel->flipDMABuffer();
+  if (doubleBuffered) panel->flipDMABuffer();               // (not used: both boards are single buffered)
 }
 static void handleUploadData() {
   lastActivity = millis();
@@ -176,9 +182,7 @@ static void handleUploadData() {
     if (!holdPlayback || playing) { upError = "not ready"; return; }
     snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // first: wipe the last file's bar before the slow flash work below
     upTotal = web->hasArg("size") ? (uint32_t)web->arg("size").toInt() : 0; upDrawn = 0; upT0 = millis(); upWrite = 0;
-    panel->clearScreen();
-    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
-    if (doubleBuffered) panel->flipDMABuffer();
+    upTitleScreen();
     String name = up.filename;
     name.replace("/", ""); name.replace("\\", "");
     String low = name; low.toLowerCase();
@@ -296,9 +300,7 @@ static void handlePutData() {
     xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
     if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
-    panel->clearScreen();
-    text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
-    if (doubleBuffered) panel->flipDMABuffer();
+    upTitleScreen();
   } else if (raw.status == RAW_WRITE) {
     if (!putActive || upError.length()) return;
     if (putWriterFailed) { upError = "write failed"; return; }
