@@ -309,7 +309,7 @@ async function decodeVideoFF(v, file, it, start, len) {
   // it.stream: the file as it is made (parts in order); Send can upload it before reading ends. Its name comes from
   // the source and settings (the bytes aren't known yet), so a later Send finds it on the screen again.
   const waits = [];
-  it.stream = { key: [file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, H264_QP].join('|'), parts: [], done: false, failed: null,
+  it.stream = { key: [file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false)].join('|'), parts: [], done: false, failed: null,
     poke() { waits.splice(0).forEach(f => f()); }, wait() { return new Promise(r => waits.push(r)); } };
   if (typeof updateSpace === 'function') updateSpace();   // the app: Send may start now
   const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
@@ -329,7 +329,7 @@ async function ffRun(v, file, it, start, len, mode) {
   const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
   const wks = [], preview = [], t0 = performance.now();
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: H264_QP, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
+  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
   const segs = new Array(nSeg); let next = 0, done = 0, pcm = null, soundKnown = mode === 'frames';
   // pjv4: the file is put together in order while the pieces come in (it.stream: Send can upload it as it grows)
   const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: x2 ? 256 : 128, EH: x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
@@ -415,7 +415,7 @@ async function decodeVideoLong(v, file, it, start, len) {
   // sound at twice the pitch: read back at half speed it is exact (the board's 24 kHz keeps sound up to 12 kHz).
   // A slow computer can't hand over pictures that fast: a 2 s trial at LONG_RATE x picks 1x when pictures would be lost.
   const R = await longRate(v, start);
-  const wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: H264_QP, pack: parts => new Blob(parts) });
+  const wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), pack: parts => new Blob(parts) });
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
   // Sound: the element plays into a recorder only (nothing comes out of the speakers).
   let ac = null, rec = null, recT = 0, chunks = [], why = '';
@@ -520,7 +520,7 @@ async function encodePjv4(frames, audio, it = {}) {
   const t0 = performance.now();
   let wr;
   try {
-    wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: H264_QP, pack: parts => new Blob(parts) });
+    wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), pack: parts => new Blob(parts) });
     // PJV4 runs at exactly 24 fps; a short clip is read at 24 fps too (fewer only past 20 s, which goes the long way).
     const step = Math.max(1, Math.round(frames[0].delay * PJV4_FPS / 1000));
     for (let i = 0; i < frames.length; i++) {
@@ -779,6 +779,9 @@ function encodePjv(frames, audio) {   // audio: optional Int16Array, 24 kHz mono
 // per panel pixel: no colour smear on edges; it.h264x2 === false (WF2) encodes 128x64. null (with it.h264Why) when this
 // browser can't: the caller sends raw (Waveshare) or GIF / full color (WF2).
 const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'd that by eye)
+// WF2 (1x, 128x64): QP 16, sharper for ~40% more bytes (it has no RAM for 2x). Measured on 3 test clips: QP 20 -> 16 =
+// +3.5 dB, 25-52 -> 35-74 KB/s, biggest frame under 5 KB.
+const H264_QP1 = 16, h264Qp = (x2) => x2 ? H264_QP : H264_QP1;
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
 // where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
 // otherwise it comes from the website.
@@ -805,7 +808,7 @@ async function encodeH264(frames, audio, it = {}) {
   const chunks = [];
   for (let i = 0; i < frames.length; i++) {
     new Uint8Array(e.memory.buffer, inp, FS).set(toI420(frames[i].img.data, EW, EH, X2));   // memory may grow: make the view each time
-    const n = e.pj_encode(H264_QP, 0);
+    const n = e.pj_encode(h264Qp(X2), 0);
     if (n <= 0) { it.h264Why = 'the video encoder failed'; return null; }
     chunks.push(new Uint8Array(e.memory.buffer, e.pj_out(), n).slice());
     if (i % 24 === 23) { if (it.metaEl) it.metaEl.textContent = `Making the smaller video… ${Math.round(i * 100 / frames.length)}%`; await new Promise(r => setTimeout(r)); }
@@ -820,7 +823,7 @@ async function encodeH264(frames, audio, it = {}) {
     parts.push(new Uint8Array(ah.buffer), new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength));
   }
   it.h264Ms = Math.round(performance.now() - t0);
-  console.log(`H.264: ${frames.length} frames, ${sb} bytes, QP ${H264_QP}, ${it.h264Ms} ms`);
+  console.log(`H.264: ${frames.length} frames, ${sb} bytes, QP ${h264Qp(X2)}, ${it.h264Ms} ms`);
   return { blob: new Blob(parts, { type: 'application/octet-stream' }), shown: frames.map(f => ({ img: f.img, delay: f.delay })) };
 }
 // ==== PJV4 begin (no page code in here: tools/make-pjv4.mjs runs this part in Node too) ====
