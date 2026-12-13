@@ -4,7 +4,11 @@
 // breath, sweat, sparkles) are single LEDs too. On the weather screen it slides in from the right edge beside the
 // temperature; on the clock and stocks it bobs up from the bottom right corner. Which mood and when: budPick (weather.ino).
 #include "bud_sprites.h"
-enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD, BUD_DEMO };
+enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD, BUD_DEMO, BUD_HOL_DEMO };
+// Holiday buddy: on a holiday, birthday or countdown day it wears the day's outfit instead (cameo BUD_HOL + outfit).
+// Outfit order = HOLIDAY_POSES in tools/make-buddy.py (two poses each: main, happy).
+enum { HO_XMAS, HO_BDAY, HO_NEWYEAR, HO_FLAG, HO_HALLOWEEN, HO_HEART, HO_STPAT, HO_EASTER, HO_THANKS, HO_FATHERS, HO_COUNT };
+static const uint8_t BUD_HOL = 16;
 static const uint32_t BUD_DELAY = 1200;          // after the screen starts
 static const uint32_t BUD_LEN = 3400;            // one cameo
 static bool budSlot = true;                      // true = weather screen (slides in), false = clock/stocks (bobs up)
@@ -158,19 +162,85 @@ static void budCameo(uint8_t k, float t) {
     }
   }
 }
+// A confetti piece / sparkle colour from a small party palette.
+static const uint32_t BUD_PARTY[6] = {0xFF3C64, 0xFFDC32, 0x3CC8FF, 0x64F05A, 0xC864FF, 0xFFFFFF};
+// One holiday cameo of outfit o at t seconds: arrives, two little hops, a happy face, the day's live bits, leaves.
+static void holCameo(uint8_t o, float t) {
+  const float T_IN = 0.15f, T_OUT = 2.75f;
+  int ax = budSlot ? 117 : W - 12, ay = budSlot ? 42 : H + 2;
+  float in = budSpring((t - T_IN) * 0.8f), out = t > T_OUT ? budSmooth((t - T_OUT) / 0.5f) : 0;
+  float away = (1 - in) + out * out;
+  if (budSlot) ax += (int)lroundf(away * 40); else ay += (int)lroundf(away * 30);
+  if (away > 0.98f) return;
+  bool live = away < 0.06f;
+  auto in_ = [&](float a, float b) { return t >= a && t < b; };
+  int dy = 0;
+  for (float b0 : {0.95f, 1.35f}) if (in_(b0, b0 + 0.25f)) dy = -(int)lroundf(2 * sinf(PI * (t - b0) / 0.25f));
+  int m0 = BS_HOL_XMAS + 2 * o, pose = m0;
+  bool happy = t >= 1.3f && t < 2.5f;
+  switch (o) {
+    case HO_BDAY: pose = m0 + (((int)(t * 6)) & 1); break;                 // the candle flickers
+    case HO_FLAG: pose = m0 + (((int)(t * 5)) & 1); break;                 // the flag waves
+    case HO_NEWYEAR: pose = in_(1.0f, 1.9f) ? m0 : m0 + 1; break;        // toots the horn
+    case HO_HALLOWEEN: pose = in_(1.3f, 1.9f) ? m0 + 1 : m0; break;      // "boo!"
+    default: if (happy) pose = m0 + 1; break;
+  }
+  int bx = ax, by = ay + dy;
+  budSprite(pose, bx, by, 999);
+  if (!live || t > T_OUT) return;
+  switch (o) {
+    case HO_XMAS: {                                // snowflakes
+      static const int8_t FL[5][3] = {{-14, 7, 0}, {11, 9, 5}, {-5, 6, 9}, {6, 8, 3}, {-10, 5, 7}};
+      for (int i = 0; i < 5; i++) {
+        int y = by - 32 + (int)fmodf(t * FL[i][1] + FL[i][2] * 3.1f, 34), x = bx + FL[i][0] + (((int)(t * 1.5f + i)) & 1);
+        if (y < by) budPx(x, y, 0xFFFFFF, 0.95f);
+      }
+      break; }
+    case HO_BDAY: case HO_NEWYEAR: case HO_FATHERS: case HO_EASTER: case HO_THANKS:
+      if (t < 0.9f) break;                         // confetti from above once it has hopped
+      for (int i = 0; i < 12; i++) {
+        float q = t - 0.9f - (i % 4) * 0.12f; if (q < 0) continue;
+        int x = bx - 16 + (i * 11) % 30 + (((int)(q * 4 + i)) & 1), y = by - 34 + (int)(q * (14 + (i % 3) * 4));
+        if (y < by + 2) budPx(x, y, BUD_PARTY[i % 6], 1);
+      }
+      break;
+    case HO_HEART:                                 // little hearts float up
+      for (int i = 0; i < 3; i++) {
+        float q = fmodf(t * 0.7f + i * 0.33f, 1);
+        int x = bx - 12 + i * 11 + (((int)(q * 6)) & 1), y = by - 14 - (int)(q * 16);
+        float a = q < 0.7f ? 1 : (1 - q) / 0.3f; uint32_t c = 0xFF5078;
+        budPx(x, y, c, a); budPx(x + 2, y, c, a); budPx(x, y + 1, c, a); budPx(x + 1, y + 1, c, a); budPx(x + 2, y + 1, c, a); budPx(x + 1, y + 2, c, a);
+      }
+      break;
+    case HO_FLAG: case HO_STPAT: case HO_HALLOWEEN: {   // sparkle bursts: red/white/blue, gold, purple and orange
+      static const uint32_t C3[3][2] = {{0xFF3C3C, 0x50A0FF}, {0xFFDC32, 0xFFF5B4}, {0xB464FF, 0xFF8C00}};
+      const uint32_t *c = C3[o == HO_FLAG ? 0 : o == HO_STPAT ? 1 : 2];
+      for (int b = 0; b < 2; b++) {
+        float q = fmodf(t * 1.1f + b * 0.5f, 1);
+        int cx = bx + (b ? 9 : -12), cy = by - 22 + b * 3;
+        for (int i = 0; i < 8; i++) {
+          float an = i * PI / 4 + b * 0.4f, rr = 1 + 6 * q;
+          budPx(cx + (int)lroundf(rr * cosf(an)), cy + (int)lroundf(rr * sinf(an)), c[(i + b) & 1], 1 - q * q);
+        }
+      }
+      break; }
+  }
+}
 // Draws the cameo over the canvas; ms = time since the screen started (nothing before BUD_DELAY or after the end).
-// The demo (POST /api/buddy?k=7) plays every mood in turn for as long as the screen is up.
+// The demos (POST /api/buddy?k=7 weather, k=8 holidays) play every mood in turn for as long as the screen is up.
 void budDraw(uint8_t k, uint32_t ms) {
   if (!k || ms < BUD_DELAY) return;
   uint32_t t = ms - BUD_DELAY;
-  if (k == BUD_DEMO) {
+  if (k == BUD_DEMO || k == BUD_HOL_DEMO) {
     static const uint8_t ORDER[6] = {BUD_SUN, BUD_CLOUD, BUD_RAIN, BUD_SNOW, BUD_COLD, BUD_HOT};
-    const uint32_t per = BUD_LEN + 400;
+    const uint32_t per = BUD_LEN + 400, n = k == BUD_DEMO ? 6 : HO_COUNT;
     static uint32_t base = 0, next = 0, last = 0;  // each new screen carries on with the next mood
     if (t < last) base = next;
     last = t; next = base + t / per + 1;
-    k = ORDER[(base + t / per) % 6]; t %= per;
+    uint32_t i = (base + t / per) % n;
+    k = k == BUD_DEMO ? ORDER[i] : BUD_HOL + i; t %= per;
     if (t >= BUD_LEN) return;
   } else if (t >= BUD_LEN) return;
-  budCameo(k, t / 1000.0f);
+  if (k >= BUD_HOL) holCameo(k - BUD_HOL, t / 1000.0f);
+  else budCameo(k, t / 1000.0f);
 }

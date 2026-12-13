@@ -21,8 +21,14 @@ MAT = {
  'O': ((255, 150, 10), (170, 60, 0), (255, 240, 180), 0.9),       # juice
  'G': ((150, 220, 255), (40, 90, 160), (255, 255, 255), 0.9),     # glass
  'g': ((60, 60, 75), (20, 20, 30), (200, 200, 220), 0.5),         # umbrella shaft
+ 'N': ((40, 200, 70), (0, 80, 30), (220, 255, 220), 0.6),         # green
+ 'V': ((150, 60, 230), (45, 10, 100), (235, 210, 255), 0.6),      # purple
+ 'K': ((105, 105, 130), (25, 25, 40), (230, 230, 250), 0.6),         # black hat
+ 'D': ((190, 110, 50), (90, 40, 10), (255, 220, 170), 0.6),       # roast brown
+ 'L': ((255, 225, 90), (190, 120, 10), (255, 255, 230), 0.9),     # gold buckle / bell
 }
 FLAT = {   # hand-placed details, not shaded
+ 'n': (30, 150, 50), 'o': (255, 140, 0), 'z': (60, 120, 255), 's': (255, 160, 220),
  'k': (0, 0, 0), 'w': (255, 255, 255), 'p': (255, 100, 120), 'm': (130, 10, 35), 't': (255, 110, 140),
  'f': (20, 10, 50), 'v': (120, 40, 200), 'u': (200, 70, 220), 'c': (120, 240, 255), 'b': (150, 200, 255),
  'r': (255, 40, 40), 'l': (190, 255, 60), 'y': (255, 236, 120), 'e': (200, 104, 8),
@@ -252,6 +258,149 @@ def hot(eyes='shut', mouth='pant'):
     p.shape(HAND, BX - 3, BY + 9, 'sphere')
     return p
 
+# ---------- holiday buddies: the same body dressed up for the day ----------
+SANTA = [   # floppy red hat leaning right, its tip hangs down on the right
+ ".......RRRR.......",
+ ".....RRRRRRRR.....",
+ "....RRRRRRRRRRR...",
+ "...RRRRRRRRRRRRR..",
+ "..RRRRRRRRRRR.RRR.",
+ ".RRRRRRRRRRRR..RR.",
+]
+def xmas(eyes='dot', mouth='smile'):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(SANTA, BX - 1, BY - 5, 'inflate')
+    p.shape(BRIM, BX, BY + 1, 'cylh')
+    p.shape(["CCC", "CCC", "CCC"], BX + 15, BY - 1, 'sphere')
+    p.shape(["NNNNNNN"] * 6, BX - 8, BY + 4, 'sphere')         # a present: green box, red ribbon and bow
+    p.flat(["...r...", "...r...", "rrrrrrr", "...r...", "...r...", "...r..."], BX - 8, BY + 4)
+    p.flat(["r.r", ".r."], BX - 6, BY + 2)
+    p.shape(HAND, BX - 2, BY + 8, 'sphere')
+    return p
+
+PARTY = ["...PP...", "...BB...", "..PPPP..", "..BBBB..", ".PPPPPP.", ".BBBBBB.", "PPPPPPPP"]
+def party_hat(p, a='P', b='B', top=(255, 236, 120)):
+    art = [r.replace('P', '1').replace('B', '2').replace('1', a).replace('2', b) for r in PARTY]
+    p.shape(art, BX + 4, BY - 6, 'cylh')
+    for x, y in ((7, -7), (8, -7), (7, -8), (8, -8)): p.c[BY + y][BX + x] = top
+    return p
+def birthday(eyes='dot', mouth='smile', flame=0):
+    p = body(Pose()); face(p, eyes, mouth)
+    party_hat(p)
+    p.shape([".PPPPP.", "PPPPPPP", "BBBBBBB", ".BBBBB.", ".BBBBB."], BX - 8, BY + 6, 'cylh')   # cupcake
+    p.flat(["w.w.w.w"], BX - 8, BY + 8)
+    p.flat(["c", "c"], BX - 5, BY + 4)                                                       # candle
+    p.flat(["y", "o"] if flame == 0 else ["o", "y"], BX - 5, BY + 2)
+    p.shape(HAND, BX - 2, BY + 10, 'sphere')
+    return p
+
+def newyear(eyes='dot', mouth='smile', horn=0):
+    p = body(Pose()); face(p, eyes, mouth if horn == 0 else 'o')
+    party_hat(p, 'V', 'L', (255, 255, 255))
+    if horn:   # a party horn blown out to the left of the mouth
+        p.shape(["LVLVLVLVLV", "LVLVLVLVLV"], BX - 4, BY + 10, "cylh")
+        p.flat([".u", "u.", "u."], BX - 6, BY + 9)
+    return p
+
+FLAG = ["zwzwrrrr", "wzwzwwww", "zwzwrrrr", "wwwwwwww", "rrrrrrrr"]
+def patriot(eyes='dot', mouth='smile', wave=0):
+    p = body(Pose()); face(p, eyes, mouth)
+    f = [r[:-1] + ('.' if wave and i in (0, 4) else r[-1]) for i, r in enumerate(FLAG)] if wave else FLAG
+    p.flat(f, BX - 10, BY - 3 + (1 if wave else 0))
+    for y in range(BY - 3, BY + 11): p.c[y][BX - 2] = (225, 170, 100)
+    p.shape(HAND, BX - 3, BY + 8, 'sphere')
+    p.shape([".RRRRRRRRRRRRRR.", "BBBBBBBBBBBBBBBB"], BX, BY + 2, 'cylh')   # red/blue headband
+    p.flat(["w", ".", ".", "w"], BX + 4, BY + 2)
+    return p
+
+WITCH = [
+ "...........VV...",
+ ".........VVV....",
+ "........VVVV....",
+ ".......VVVVV....",
+ "......VVVVVVV...",
+ ".....VVVVVVVVV..",
+ "....VVVVVVVVVVV.",
+]
+def halloween(eyes='dot', mouth='grin'):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(WITCH, BX, BY - 8, 'inflate')
+    p.shape(["NNNNNNNNNNN"], BX + 4, BY - 2, 'cylh')
+    p.shape(["..VVVVVVVVVVVVVVVV..", "VVVVVVVVVVVVVVVVVVVV"], BX - 2, BY - 1, 'cylh')
+    p.shape(["...N...", ".OOOOO.", "OOOOOOO", "OOOOOOO", "OOOOOOO", ".OOOOO."], BX - 9, BY + 4, 'sphere')   # pumpkin
+    p.flat(["kk.kk", ".....", "k.k.k", ".k.k."], BX - 8, BY + 6)
+    p.shape(HAND, BX - 2, BY + 9, 'sphere')
+    return p
+
+HEART = [".RRR.RRR.", "RRRRRRRRR", "RRRRRRRRR", "RRRRRRRRR", ".RRRRRRR.", "..RRRRR..", "...RRR...", "....R...."]
+def heart(eyes='happy', mouth='smile'):
+    p = body(Pose()); face(p, eyes, mouth, blush_a=0.8)
+    p.shape(HEART, BX - 9, BY + 2, 'inflate')
+    p.shape(HAND, BX - 2, BY + 8, 'sphere')
+    return p
+
+TOPHAT = ["..NNNNNNNNNN..", "..NNNNNNNNNN..", "..NNNNNNNNNN..", "..NNNNNNNNNN..", "..NNNNNNNNNN..", "..NNNNNNNNNN..", "NNNNNNNNNNNNNN"]
+def stpat(eyes='dot', mouth='grin'):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(TOPHAT, BX + 1, BY - 6, 'cylh')
+    p.flat(["..nnnnnnnnnn.."], BX + 1, BY - 2)
+    p.flat(["yyy", "y.y"], BX + 6, BY - 3)
+    p.flat([".n.n.", "nnnnn", ".nnn.", "..n.."], BX - 8, BY + 3)   # shamrock on a stalk
+    p.flat(["n", "n", "n"], BX - 6, BY + 7)
+    p.shape(HAND, BX - 3, BY + 9, 'sphere')
+    return p
+
+def easter(eyes='dot', mouth='smile'):
+    p = body(Pose()); face(p, eyes, mouth)
+    for ex in (3, 10):
+        p.shape([".CC.", "CCCC", "CCCC", "CCCC", "CCCC", "CCCC", "CCCC"], BX + ex - (1 if ex == 3 else 0), BY - 6, 'sphere')
+        p.flat(["s", "s", "s", "s"], BX + ex + (0 if ex == 3 else 1), BY - 4); p.flat(["s", "s", "s", "s"], BX + ex + (1 if ex == 3 else 2), BY - 4)
+    p.shape([".QQQ.", "QQQQQ", "PPPPP", "PPPPP", "QQQQQ", ".QQQ."], BX - 7, BY + 5, 'sphere')   # egg
+    p.flat([".y.y.", "....."], BX - 7, BY + 7)
+    p.shape(HAND, BX - 3, BY + 9, 'sphere')
+    return p
+
+def thanks(eyes='dot', mouth='grin'):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(["...KKKKKKKK...", "...KKKKKKKK...", "...KKKKKKKK...", "...KKKKKKKK...", "KKKKKKKKKKKKKK"], BX + 1, BY - 4, 'cylh')
+    p.flat(["yyyy", "y..y"], BX + 6, BY - 2)
+    p.shape(["..DDD.", ".DDDDD", "DDDDDD", "DDDDDD", ".DDDD.", "..DD.."], BX - 10, BY + 2, 'sphere')   # drumstick
+    p.flat(["w", "w", "ww"], BX - 7, BY + 8)
+    p.shape(HAND, BX - 6, BY + 9, 'sphere')
+    return p
+
+def fathers(eyes='dot', mouth='grin'):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(["BB.BB", "BBBBB", "BB.BB"], BX + 6, BY + 12, 'sphere')   # bow tie
+    p.flat(["z"], BX + 8, BY + 13)
+    p.shape(["BBBBB", "BBBBB", "BBBBB", "BBBBB", ".BBB."], BX - 8, BY + 5, 'cylh')   # coffee mug
+    p.flat(["ww", "w.", "ww"], BX - 10, BY + 6); p.flat([".w..w", "w..w.", ".w..w"], BX - 8, BY + 1)
+    p.shape(HAND, BX - 3, BY + 8, 'sphere')
+    return p
+
+HOLIDAY_POSES = [
+ ('XMAS',      lambda: xmas('dot', 'smile')),
+ ('XMAS_HAPPY',lambda: xmas('happy', 'grin')),
+ ('BDAY',      lambda: birthday('dot', 'smile', 0)),
+ ('BDAY_HAPPY',lambda: birthday('happy', 'grin', 1)),
+ ('NEWYEAR',   lambda: newyear('dot', 'o', 1)),
+ ('NEWYEAR_GRIN', lambda: newyear('happy', 'grin', 0)),
+ ('FLAG',      lambda: patriot('dot', 'smile', 0)),
+ ('FLAG_WAVE', lambda: patriot('happy', 'grin', 1)),
+ ('HALLOWEEN', lambda: halloween('dot', 'grin')),
+ ('HALLOWEEN_BOO', lambda: halloween('shut', 'o')),
+ ('HEART',     lambda: heart('happy', 'smile')),
+ ('HEART_BLINK', lambda: heart('blink', 'grin')),
+ ('STPAT',     lambda: stpat('dot', 'grin')),
+ ('STPAT_HAPPY', lambda: stpat('happy', 'grin')),
+ ('EASTER',    lambda: easter('dot', 'smile')),
+ ('EASTER_HAPPY', lambda: easter('happy', 'grin')),
+ ('THANKS',    lambda: thanks('dot', 'grin')),
+ ('THANKS_HAPPY', lambda: thanks('happy', 'tongue')),
+ ('FATHERS',   lambda: fathers('dot', 'grin')),
+ ('FATHERS_HAPPY', lambda: fathers('happy', 'smile')),
+]
+
 POSES = [
  ('SUN_SHADES', lambda: sun('smile', 0)),
  ('SUN_GLINT',  lambda: sun('smile', 1)),
@@ -274,7 +423,7 @@ POSES = [
  ('HOT_PANT',   lambda: hot('shut', 'pant')),
  ('HOT_SHUT',   lambda: hot('shut', 'flat')),
  ('HOT_LICK',   lambda: hot('dot', 'tongue')),
-]
+] + [('HOL_' + n, f) for n, f in HOLIDAY_POSES]
 
 def merge_colours(count, limit, keep):
     """Shares at most limit colours: merges the closest pair (by how often they're used) until few enough.
@@ -350,4 +499,4 @@ def main():
                     if p.c[y][x]: im.paste(cmap[p.c[y][x]], (k * 34 * S + x * S, y * S, k * 34 * S + x * S + S, y * S + S))
         im.save(sys.argv[1])
 
-main()
+if __name__ == '__main__': main()

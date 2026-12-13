@@ -181,16 +181,16 @@ static void playHello() {
 // ---------- US holidays: a countdown's date is MM-DD, a holiday key (thanksgiving, easter...) or "next" ----------
 // wd -1: fixed month/day. wd 7: Easter. Else the n-th weekday (0 = Sunday) of the month, n -1 = the last one.
 // Names have no apostrophes (label font). The page has the same list (web/app/3-weather.js HOLIDAYS).
-struct Holiday { const char *key, *name; uint8_t m, d; int8_t wd, n; uint8_t fx; };
+struct Holiday { const char *key, *name; uint8_t m, d; int8_t wd, n; uint8_t fx, bud; };   // bud: the buddy's outfit (HO_*)
 static const Holiday HOLIDAYS[] = {
-  {"newyear", "NEW YEAR", 1, 1, -1, 0, FX_FIREWORKS},       {"mlk", "MLK DAY", 1, 0, 1, 3, FX_STARS},
-  {"valentine", "VALENTINES DAY", 2, 14, -1, 0, FX_HEARTS}, {"presidents", "PRESIDENTS DAY", 2, 0, 1, 3, FX_FLAG},
-  {"stpatrick", "ST PATRICKS DAY", 3, 17, -1, 0, FX_SHAMROCKS}, {"easter", "EASTER", 0, 0, 7, 0, FX_BUNNY},
-  {"mothers", "MOTHERS DAY", 5, 0, 0, 2, FX_HEARTS},        {"memorial", "MEMORIAL DAY", 5, 0, 1, -1, FX_FLAG},
-  {"fathers", "FATHERS DAY", 6, 0, 0, 3, FX_BALLOONS},      {"july4", "JULY 4TH", 7, 4, -1, 0, FX_FIREWORKS},
-  {"labor", "LABOR DAY", 9, 0, 1, 1, FX_FLAG},              {"halloween", "HALLOWEEN", 10, 31, -1, 0, FX_BATS},
-  {"veterans", "VETERANS DAY", 11, 11, -1, 0, FX_FLAG},     {"thanksgiving", "THANKSGIVING", 11, 0, 4, 4, FX_TURKEY},
-  {"christmas", "CHRISTMAS", 12, 25, -1, 0, FX_SLEIGH}};
+  {"newyear", "NEW YEAR", 1, 1, -1, 0, FX_FIREWORKS, HO_NEWYEAR},       {"mlk", "MLK DAY", 1, 0, 1, 3, FX_STARS, HO_FLAG},
+  {"valentine", "VALENTINES DAY", 2, 14, -1, 0, FX_HEARTS, HO_HEART}, {"presidents", "PRESIDENTS DAY", 2, 0, 1, 3, FX_FLAG, HO_FLAG},
+  {"stpatrick", "ST PATRICKS DAY", 3, 17, -1, 0, FX_SHAMROCKS, HO_STPAT}, {"easter", "EASTER", 0, 0, 7, 0, FX_BUNNY, HO_EASTER},
+  {"mothers", "MOTHERS DAY", 5, 0, 0, 2, FX_HEARTS, HO_HEART},        {"memorial", "MEMORIAL DAY", 5, 0, 1, -1, FX_FLAG, HO_FLAG},
+  {"fathers", "FATHERS DAY", 6, 0, 0, 3, FX_BALLOONS, HO_FATHERS},    {"july4", "JULY 4TH", 7, 4, -1, 0, FX_FIREWORKS, HO_FLAG},
+  {"labor", "LABOR DAY", 9, 0, 1, 1, FX_FLAG, HO_FLAG},              {"halloween", "HALLOWEEN", 10, 31, -1, 0, FX_BATS, HO_HALLOWEEN},
+  {"veterans", "VETERANS DAY", 11, 11, -1, 0, FX_FLAG, HO_FLAG},     {"thanksgiving", "THANKSGIVING", 11, 0, 4, 4, FX_TURKEY, HO_THANKS},
+  {"christmas", "CHRISTMAS", 12, 25, -1, 0, FX_SLEIGH, HO_XMAS}};
 static const int N_HOLIDAYS = sizeof(HOLIDAYS) / sizeof(HOLIDAYS[0]);
 static int dowOf(int y, int m, int d) {                         // 0 = Sunday (Sakamoto)
   static const uint8_t t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
