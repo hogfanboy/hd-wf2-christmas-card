@@ -954,11 +954,26 @@ function pjv4Info(buf) {                              // header + still of a PJV
 }
 // ==== PJV4 end ====
 // PJV3 read back from the card: decoded with WebCodecs for the preview (colour converted with the card's own math).
+// A "Smaller video" (PJV3) read back from the card: the browser's own VideoDecoder where there is one (https pages),
+// else tinyh264 in WebAssembly (tools/pjh264dec/; the card's page is plain http, where VideoDecoder is hidden).
+let pjh264dec = null;
+async function loadH264Dec() {
+  if (pjh264dec) return pjh264dec;
+  if (!('WebAssembly' in window) || typeof SITE !== 'string') return null;
+  try {
+    const r = await fetch(SITE + 'app/pjh264dec.wasm'); if (!r.ok) return null;
+    let mem = null;
+    const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), { a: {
+      a: (want) => { want >>>= 0; try { mem.grow(Math.ceil((want - mem.buffer.byteLength) / 65536)); return 1; } catch (e) { return 0; } },   // resize_heap
+      b: (d, s, n) => { new Uint8Array(mem.buffer).copyWithin(d, s, s + n); } } });                                                          // memcpy_big
+    const x = instance.exports; mem = x.c; x.d();
+    return pjh264dec = { mem, init: x.e, malloc: x.f, free: x.g, decode: x.h, shutdown: x.i, alloc: x.j, release: x.k };
+  } catch (e) { console.warn('H.264 preview decoder', e); return null; }
+}
 async function decodePjv3(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const ew = dv.getUint16(4, true), eh = dv.getUint16(6, true), delay = dv.getUint16(8, true), sb = dv.getUint32(16, true);
   const blank = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [{ canvas: c, delay: STILL_MS }]; };
-  if (!('VideoDecoder' in window)) return blank();
   const s = buf.subarray(20, 20 + sb), starts = [];
   for (let i = 0; i + 3 < s.length; i++) if (s[i] === 0 && s[i + 1] === 0 && (s[i + 2] === 1 || (s[i + 2] === 0 && s[i + 3] === 1))) { starts.push(i); i += 2; }
   const aus = []; let from = 0;                       // access units: everything up to and including each slice NAL
@@ -966,28 +981,51 @@ async function decodePjv3(buf) {
     const o = starts[k], hdr = s[o + 2] === 1 ? o + 3 : o + 4, t = s[hdr] & 31;
     if (t === 1 || t === 5) { const end = k + 1 < starts.length ? starts[k + 1] : s.length; aus.push({ data: s.slice(from, end), key: t === 5 }); from = end; }
   }
-  const out = [], got = [];
-  const dec = new VideoDecoder({ output: f => got.push(f), error: e => console.warn('H.264 preview', e) });
-  try {
-    dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true });
-    aus.forEach((a, i) => dec.decode(new EncodedVideoChunk({ type: a.key ? 'key' : 'delta', timestamp: i * delay * 1000, data: a.data })));
-    await dec.flush(); dec.close();
-  } catch (e) { console.warn('H.264 preview failed', e); }
-  for (const f of got) {
-    const img = new ImageData(W, H), p = img.data, n = f.allocationSize(), b = new Uint8Array(n);
-    const lay = await f.copyTo(b); const Y = lay[0], fmt = f.format; f.close();
-    const yAt = (x, y) => b[Y.offset + y * Y.stride + x];
+  const out = [];
+  const toFrame = (Yp, Ys, Up, Vp, Cs, Ci) => {       // planes: Y (stride Ys), U/V (stride Cs, step Ci: 1 = I420, 2 = NV12)
+    const img = new ImageData(W, H), p = img.data, yAt = (x, y) => Yp[y * Ys + x];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const sx = ew === 2 * W ? 2 * x : x, sy = eh === 2 * H ? 2 * y : y;
       const yy = ew === 2 * W ? (yAt(sx, sy) + yAt(sx + 1, sy) + yAt(sx, sy + 1) + yAt(sx + 1, sy + 1) + 2) >> 2 : yAt(sx, sy);
-      const cx = sx >> 1, cy = sy >> 1; let u, v;
-      if (fmt === 'NV12') { u = b[lay[1].offset + cy * lay[1].stride + 2 * cx]; v = b[lay[1].offset + cy * lay[1].stride + 2 * cx + 1]; }
-      else { u = b[lay[1].offset + cy * lay[1].stride + cx]; v = b[lay[2].offset + cy * lay[2].stride + cx]; }
-      u -= 128; v -= 128; const o = (y * W + x) * 4;
+      const c = (sy >> 1) * Cs + (sx >> 1) * Ci, u = Up[c] - 128, v = Vp[c] - 128, o = (y * W + x) * 4;
       p[o] = yy + ((359 * v) >> 8); p[o + 1] = yy - ((88 * u + 183 * v) >> 8); p[o + 2] = yy + ((454 * u) >> 8); p[o + 3] = 255;
     }
-    const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(img, 0, 0);
-    out.push({ canvas: c, delay });
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(img, 0, 0);
+    out.push({ canvas: cv, delay });
+  };
+  if ('VideoDecoder' in window) {
+    const got = [];
+    const dec = new VideoDecoder({ output: f => got.push(f), error: e => console.warn('H.264 preview', e) });
+    try {
+      dec.configure({ codec: 'avc1.42E01F', optimizeForLatency: true });
+      aus.forEach((a, i) => dec.decode(new EncodedVideoChunk({ type: a.key ? 'key' : 'delta', timestamp: i * delay * 1000, data: a.data })));
+      await dec.flush(); dec.close();
+    } catch (e) { console.warn('H.264 preview failed', e); }
+    for (const f of got) {
+      const b = new Uint8Array(f.allocationSize()), lay = await f.copyTo(b), fmt = f.format; f.close();
+      if (fmt === 'NV12') toFrame(b.subarray(lay[0].offset), lay[0].stride, b.subarray(lay[1].offset), b.subarray(lay[1].offset + 1), lay[1].stride, 2);
+      else toFrame(b.subarray(lay[0].offset), lay[0].stride, b.subarray(lay[1].offset), b.subarray(lay[2].offset), lay[1].stride, 1);
+    }
+    if (out.length) return out;
   }
+  const d = await loadH264Dec();
+  if (!d) return blank();
+  const st = d.alloc(), pw = d.malloc(4), ph = d.malloc(4), pp = d.malloc(4);
+  let bufp = 0, bufn = 0;
+  try {
+    d.init(st, 0);
+    for (let i = 0; i < aus.length; i++) {
+      const a = aus[i].data;
+      if (a.length > bufn) { if (bufp) d.free(bufp); bufn = a.length + 65536; bufp = d.malloc(bufn); }
+      new Uint8Array(d.mem.buffer).set(a, bufp);              // memory may grow: fresh views each time
+      if (d.decode(st, bufp, a.length, pp, pw, ph) !== 1) continue;   // 1 = a picture is ready
+      const v32 = new Int32Array(d.mem.buffer), w = v32[pw >> 2], h = v32[ph >> 2], pic = v32[pp >> 2] >>> 0;
+      if (w !== ew || h !== eh) continue;
+      const m = new Uint8Array(d.mem.buffer), Y = m.subarray(pic), U = m.subarray(pic + w * h), V = m.subarray(pic + w * h * 5 / 4);
+      toFrame(Y, w, U, V, w >> 1, 1);
+      if (i % 24 === 23) await new Promise(r => setTimeout(r));
+    }
+  } catch (e) { console.warn('H.264 preview failed', e); }
+  finally { try { d.shutdown(st); d.release(st); if (bufp) d.free(bufp); d.free(pw); d.free(ph); d.free(pp); } catch (e) {} }
   return out.length ? out : blank();
 }
