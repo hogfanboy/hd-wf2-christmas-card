@@ -157,10 +157,11 @@ static int wxKind(int c) {                       // WMO weather codes
 // holds a snowflake, catches one on its tongue; hot (feels like 85°F / 29°C or more) = sweatband, ice pop, sweating;
 // cold (feels like 40°F / 4°C or less) = earmuffs and scarf, shivers, breath puffs; sunny daytime = shades and a juice,
 // grooves, glint, grin; cloudy or fog = peeks up from behind a cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
-// cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=0 back to the real weather (not saved).
+// cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
+// one outfit (HO_* + 16), k=0 back to the real weather (not saved).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
-void budTest(int k) { budForce = constrain(k, 0, (int)BUD_DEMO); budLast = 0; }
+void budTest(int k) { budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
 // weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
 static bool wxHere() {
@@ -171,12 +172,34 @@ static bool wxHere() {
   }
   return wx.ok && millis() - wx.at <= 2UL * 3600 * 1000;
 }
+// Holiday buddy: today's outfit (HO_*), or -1 for an ordinary day. A birthday or anniversary in the dates list
+// (when the show has a dates item), then a built-in holiday, then the date of any countdown in the show (a party).
+// Worked out at most every 10 minutes.
+static int budOutfit() {
+  static int cached = -1; static uint32_t at = 0; static bool have = false;
+  if (!timeValid()) return -1;
+  if (have && millis() - at < 600000UL) return cached;
+  have = true; at = millis(); cached = -1;
+  time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
+  bool dates = false;
+  for (auto &it : playlist) if (it.type == 'b') dates = true;
+  if (dates) { auto h = datesComing(0, 1); if (!h.empty()) return cached = h[0].kind == 'a' ? HO_HEART : HO_BDAY; }
+  for (int i = 0; i < N_HOLIDAYS; i++) {
+    int m, d; holidayDay(i, lt.tm_year + 1900, m, d);
+    if (m == lt.tm_mon + 1 && d == lt.tm_mday) return cached = HOLIDAYS[i].bud;
+  }
+  for (auto &it : playlist) if (it.type == 'd' && countdownDays(it.extra, nullptr) == 0) return cached = HO_BDAY;
+  return cached;
+}
 // Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
+// On a holiday, birthday or countdown day the buddy wears the day's outfit instead of acting out the weather.
 uint8_t budPick(bool weatherItem) {
   budSlot = weatherItem;
-  if (budForce == BUD_DEMO) return BUD_DEMO;
+  if (budForce == BUD_DEMO || budForce == BUD_HOL_DEMO) return budForce;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
   uint8_t k = budForce;
+  int o = k ? -1 : budOutfit();
+  if (o >= 0) k = BUD_HOL + o;
   if (!k && (weatherItem || wxHere())) {
     int kind = wxKind(wx.code);
     bool f = wx.key.startsWith("F");
