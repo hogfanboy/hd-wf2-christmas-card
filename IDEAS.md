@@ -16,11 +16,6 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 - **Waveshare option in the USB installer** (today it needs tools/build-waveshare.sh).
 - **WF2: USB flash drive** on the card's USB port (ESP32-S3 USB host/OTG) for video storage, like the Waveshare SD card. Check port wiring, 5V power and flash cost.
 
-## Easier everyday use
-- **Show builder**: two-line messages, drag to reorder.
-- **Explain Android's "Nearby devices" permission** in the website help and on the setup screens.
-- **QR through a website link**: the Pixel camera app ignores the card's http QR; try a QR to an https forwarding page on the website.
-
 ## Kitchen companion (Waveshare)
 A family kitchen display that feels alive and proactive, not a voice assistant: it notices the day and brings content to you.
 - **Gentle nudges**: rain in 20 minutes -> umbrella animation + soft chime; trash day; countdowns to holidays/trips.
