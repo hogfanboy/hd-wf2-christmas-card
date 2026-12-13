@@ -76,10 +76,15 @@ static void playTimer() {
       if (!rangAt) rangAt = t0;
       if (t0 - rangAt > 120000) { kTimerRinging = false; break; }
       if (!lastChime || t0 - lastChime >= 2000) { soundAlarm(); lastChime = t0; }
-      bool on = (t0 - rangAt) % 1000 < 600;
-      fitBig(12, "DONE", W - 4, 0);
-      if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
-      labelC("TAP TO STOP", W / 2, 50, th().main);
+      // First the chef buddy cheers in a burst of confetti (buddy.ino partyDraw), then DONE flashes under the falling confetti.
+      float pt = (t0 - rangAt) / 1000.0f;
+      if (pt >= PARTY_LEN / 1000.0f) {
+        bool on = (t0 - rangAt - PARTY_LEN) % 1000 < 600;
+        fitBig(12, "DONE", W - 4, 0);
+        if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
+        labelC("TAP TO STOP", W / 2, 50, th().main);
+      }
+      partyDraw(BS_CHEF, BS_CHEF_CHEER, pt);
     } else {
       uint32_t left = (kTimerEnd - t0 + 999) / 1000;  // whole seconds, rounded up (shows 5:00 right after starting)
       if (left * 1000 > total) { total = left * 1000; hintFrom = t0; }   // started or time added: bar full again, hint
@@ -273,16 +278,25 @@ static void playCountdown(const ShowItem &item) {
   String l2 = upcase(name);
   if (days == 0) { l1 = l2; l2 = ""; }
   if (baby && bd <= 0) { l1 = upcase(name); l2 = bd == 0 ? "IS DUE" : "ANY DAY NOW"; if (bd < 0) big = "SOON!"; }
-  uint32_t total = (it.sec ? it.sec : 8) * 1000UL, start = millis(), frame = 0;
+  // The big day: a celebration first (buddy.ino partyDraw) in the day's outfit (a party hat for your own dates),
+  // then the text drops in under the falling confetti. Its time is added, so the text still shows for the item's time.
+  bool party = days == 0 && !(baby && bd < 0);
+  int outfit = BS_HOL_XMAS + 2 * (hol >= 0 ? HOLIDAYS[hol].bud : HO_BDAY);
+  uint32_t total = (it.sec ? it.sec : 8) * 1000UL + (party ? PARTY_LEN : 0), start = millis(), frame = 0;
   pjLabels = isPJ(it.font);
   shownValid = false;
   while (millis() - start < total) {
     uint32_t t0 = millis();
+    float pt = (t0 - start) / 1000.0f;
+    int drop = party ? partyTextDrop(pt) : 0;
     paintBackground(it, frame);
-    fitBig(it.font, big, W - 2, 0);
-    drawText(big, (W - textWidth(big)) / 2, textBaseline(curFont, 0, 40), it, millis());
-    if (l1.length()) labelSlide(l1, 42, th().main, millis() - start);
-    if (l2.length()) labelSlide(l2, 53, th().acc, millis() - start);
+    if (drop < 99) {
+      fitBig(it.font, big, W - 2, 0);
+      drawText(big, (W - textWidth(big)) / 2, textBaseline(curFont, 0, 40) - drop, it, millis());
+      if (l1.length()) labelSlide(l1, 42 - drop, th().main, millis() - start);
+      if (l2.length()) labelSlide(l2, 53 - drop, th().acc, millis() - start);
+    }
+    if (party) partyDraw(outfit, outfit + 1, pt);
     pushCanvas();
     frame++;
     int32_t wait = 40 - (int32_t)(millis() - t0);
