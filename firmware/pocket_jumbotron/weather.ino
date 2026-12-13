@@ -158,10 +158,15 @@ static int wxKind(int c) {                       // WMO weather codes
 // cold (feels like 40°F / 4°C or less) = earmuffs and scarf, shivers, breath puffs; sunny daytime = shades and a juice,
 // grooves, glint, grin; cloudy or fog = peeks up from behind a cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
-// one outfit (HO_* + 16), k=0 back to the real weather (not saved).
+// one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
+// timer, to see its celebration.
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
-void budTest(int k) { budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
+void budTest(int k) {
+#if HAS_SENSORS
+  if (k == 9) { kTimerEnd = millis() + 5000; kTimerPaused = 0; buttonAction = BTN_NEXT; return; }
+#endif
+  budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
 // weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
 static bool wxHere() {

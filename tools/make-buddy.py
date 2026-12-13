@@ -378,6 +378,28 @@ def fathers(eyes='dot', mouth='grin'):
     p.shape(HAND, BX - 3, BY + 8, 'sphere')
     return p
 
+
+# ---------- kitchen timer done (Waveshare): chef's hat ----------
+TOQUE = [
+ "....CCC..CCC....",
+ "..CCCCCCCCCCCC..",
+ ".CCCCCCCCCCCCCC.",
+ "CCCCCCCCCCCCCCCC",
+ "CCCCCCCCCCCCCCCC",
+ ".CCCCCCCCCCCCCC.",
+]
+def chef(eyes='dot', mouth='smile', cheer=False):
+    p = body(Pose()); face(p, eyes, mouth)
+    p.shape(TOQUE, BX, BY - 8, 'inflate')
+    p.shape(["CCCCCCCCCCCC"] * 2, BX + 2, BY - 2, 'cylh')
+    if cheer:                                   # both hands up
+        p.shape(HAND, BX - 4, BY + 2, 'sphere'); p.shape(HAND, BX + 17, BY + 2, 'sphere')
+    else:                                       # holds a wooden spoon
+        p.shape(["SS", "SS", "SS"], BX - 5, BY + 1, 'sphere')
+        p.flat(["e", "e", "e", "e"], BX - 4, BY + 4)
+        p.shape(HAND, BX - 5, BY + 8, 'sphere')
+    return p
+
 HOLIDAY_POSES = [
  ('XMAS',      lambda: xmas('dot', 'smile')),
  ('XMAS_HAPPY',lambda: xmas('happy', 'grin')),
@@ -424,6 +446,12 @@ POSES = [
  ('HOT_SHUT',   lambda: hot('shut', 'flat')),
  ('HOT_LICK',   lambda: hot('dot', 'tongue')),
 ] + [('HOL_' + n, f) for n, f in HOLIDAY_POSES]
+# Added later: drawn with the nearest colours already in the palette (keeps every older pose exactly as it was).
+EXTRA_POSES = [
+ ('CHEF',       lambda: chef('dot', 'smile')),
+ ('CHEF_CHEER', lambda: chef('happy', 'grin', True)),
+]
+POSES += EXTRA_POSES
 
 def merge_colours(count, limit, keep):
     """Shares at most limit colours: merges the closest pair (by how often they're used) until few enough.
@@ -450,12 +478,17 @@ def main():
     out = os.path.join(here, '..', 'firmware', 'pocket_jumbotron', 'bud_sprites.h')
     poses = [(name, fn()) for name, fn in POSES]
     count = {}
-    for _, p in poses:
+    for _, p in poses[:len(poses) - len(EXTRA_POSES)]:
         for row in p.c:
             for c in row:
                 if c: count[c] = count.get(c, 0) + 1
     cmap = merge_colours(count, 255, set(FLAT.values()))
     cols = sorted(set(cmap.values()))
+    pal = np.array(cols, float)
+    for _, p in poses[len(poses) - len(EXTRA_POSES):]:
+        for row in p.c:
+            for c in row:
+                if c and c not in cmap: cmap[c] = cols[int(((pal - np.array(c, float)) ** 2).sum(1).argmin())]
     index = {c: i + 1 for i, c in enumerate(cols)}
     lines = ["// Weather buddy poses, made by tools/make-buddy.py (don't edit). Palette (index 0 = see-through); each pose",
              "// is run-length coded rows: byte n < 128 = n+1 palette indices follow, n >= 128 = n-127 see-through pixels.",

@@ -244,3 +244,50 @@ void budDraw(uint8_t k, uint32_t ms) {
   if (k >= BUD_HOL) holCameo(k - BUD_HOL, t / 1000.0f);
   else budCameo(k, t / 1000.0f);
 }
+
+// ---------- Celebration: a countdown's big day, the kitchen timer done ----------
+// Confetti cannons pop from both bottom corners (twice) while the buddy springs up in the middle, hops and cheers,
+// then ducks away after PARTY_LEN; the confetti keeps fluttering down over the screen until PARTY_FALL.
+// Every piece follows a fixed path worked out from t alone (no state), so any frame can be drawn on its own.
+const uint32_t PARTY_LEN = 2800, PARTY_FALL = 5600;
+static void partyConfetti(float t) {
+  static const float T0[2] = {0.2f, 1.2f};       // the two bursts
+  for (int b = 0; b < 2; b++) {
+    float tb = t - T0[b];
+    if (tb < 0) continue;
+    if (tb < 0.18f)                              // a pop at each cannon's mouth
+      for (int s = 0; s < 2; s++) for (int i = 0; i < 6; i++) {
+        float an = -PI / 2 + (i - 2.5f) * 0.45f + (s ? -0.5f : 0.5f), rr = 2 + 18 * tb;
+        budPx((s ? W - 3 : 2) + (int)lroundf(rr * cosf(an)), H - 2 + (int)lroundf(rr * sinf(an)), 0xFFF0B4, 1 - tb / 0.18f);
+      }
+    for (int i = 0; i < 60; i++) {
+      uint32_t h = (uint32_t)(i * 2654435761u) ^ (b * 0x9E3779B9u);
+      auto r = [&](int sh) { return ((h >> sh) & 255) / 255.0f; };
+      bool right = i & 1;
+      float an = (0.12f + 0.8f * r(0)) * (right ? -1 : 1), sp = 150 + 90 * r(8);   // from straight up, tipped inwards
+      float vx = sp * sinf(an), vy = -sp * cosf(an), k = 3.4f + 1.4f * r(16), g = 60, e = expf(-k * tb), ft = g / k;
+      float x = (right ? W - 3 : 2) + vx * (1 - e) / k + sinf(tb * (3 + 2 * r(24)) + i) * 2.5f * budClamp(tb - 0.6f);
+      float y = H - 2 + (vy + ft) * (1 - e) / k - ft * tb;
+      if (y >= H) continue;
+      uint32_t c = BUD_PARTY[(i >> 1) % 6];
+      int xi = (int)lroundf(x), yi = (int)lroundf(y), turn = ((int)(tb * (8 + 6 * r(4)) + i)) & 3;   // tumbles as it falls
+      if (turn == 0) { budPx(xi, yi, c); budPx(xi + 1, yi, c); }
+      else if (turn == 2) { budPx(xi, yi, c); budPx(xi, yi + 1, c); }
+      else budPx(xi, yi, c, 0.55f);              // edge on: a dimmer dot
+    }
+  }
+}
+// One frame of the celebration at t seconds: the buddy in pose0 (arriving) / pose1 (cheering), then the confetti on top.
+void partyDraw(int pose0, int pose1, float t) {
+  if (t >= PARTY_FALL / 1000.0f) return;
+  if (t < PARTY_LEN / 1000.0f) {
+    float in = budSpring((t - 0.05f) * 0.8f), out = t > 2.35f ? budSmooth((t - 2.35f) / 0.4f) : 0;
+    int dy = 0;
+    for (float b0 : {0.95f, 1.35f, 1.75f}) if (t >= b0 && t < b0 + 0.3f) dy = -(int)lroundf(3 * sinf(PI * (t - b0) / 0.3f));
+    int by = 52 + (int)lroundf(((1 - in) + out * out) * 40) + dy;
+    budSprite(t >= 0.85f ? pose1 : pose0, W / 2, by, 999);
+  }
+  partyConfetti(t);
+}
+// The countdown's text drops in from above as the buddy leaves: how far above its place it is now (0 = landed).
+int partyTextDrop(float t) { return t < 2.45f ? 99 : (int)lroundf(48 * (1 - budSpring((t - 2.45f) * 0.9f))); }
