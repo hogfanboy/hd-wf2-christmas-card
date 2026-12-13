@@ -87,7 +87,7 @@ static bool es8311Init() {
   i2cWrite(A, 0x1C, 0x6A);
   i2cWrite(A, 0x37, 0x08);                       // DAC equalizer bypass
   i2cWrite(A, 0x31, 0x00);                       // DAC unmuted
-  i2cWrite(A, 0x32, 0xA0);                       // DAC volume (0xBF = 0 dB): a bit under, the speaker is small
+  i2cWrite(A, 0x32, 0xBF);                       // DAC volume 0 dB = full clean volume (above this clips on the small speaker)
   return true;
 }
 
