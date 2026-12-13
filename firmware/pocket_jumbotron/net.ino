@@ -149,6 +149,10 @@ void markAppValid() {
 // quiet zone. The screen switches every 2.5 s between a big code (2 LEDs per module, 58 px), which phones read
 // from about 4 to 7 ft, and a small one (1 LED per module, 29 px) for about 1.5 to 4 ft (QR probe, 2026-11-21).
 // Brightness made no difference to the distance, so it's not at full: half for the big code, a quarter for the small.
+// The small code is a different link: https://...github.io/.../go#<ip>, our website's go page, which opens the card.
+// The Pixel camera app ignores plain http links but offers https ones, and the go page also tells Android users
+// to allow Chrome's "Nearby devices" question. That URL is byte mode, version 4 (33 modules, 41 px with the quiet
+// zone), so it only fits as the small code; it sits centered in the big code's 58 px column so the text stays put.
 
 // The app's colors in fast scan (2-bit). The library looks each value up in its CIE table (lumConvTab_8bit) and
 // at 2-bit the panel shows only the low 2 bits of the result, so only these inputs give a known level:
@@ -167,9 +171,10 @@ static int qrSize = 0, qrRight = 0;            // the big code's size (the text 
 static bool qrSmall = false, addrHasQr = false;
 static uint32_t qrFlipAt = 0;
 static int qrTop = -1;                         // the code's top row, or -1 = centered
+static int qrBox = 0;                          // width of the column the code is centered in, or 0 = its own big size
 static void qrDraw(const uint8_t *q) {        // q is an esp_qrcode_handle_t
   int n = esp_qrcode_get_size(q), qz = 4, big = (n + 2 * qz) * 2 <= 64 ? 2 : 1, px = qrSmall ? 1 : big;
-  int bigSz = (n + 2 * qz) * big, sz = (n + 2 * qz) * px, x0 = 2 + (bigSz - sz) / 2, y0 = qrTop >= 0 ? qrTop : (64 - sz) / 2;
+  int bigSz = qrBox ? qrBox : (n + 2 * qz) * big, sz = (n + 2 * qz) * px, x0 = 2 + (bigSz - sz) / 2, y0 = qrTop >= 0 ? qrTop : (64 - sz) / 2;
   qrSize = bigSz;
   qrRight = x0 + sz;
   pfill(x0, y0, sz, sz, 255, 255, 255);
@@ -292,7 +297,10 @@ static void drawAddress() {
   } else if (WiFi.status() == WL_CONNECTED) {
     String ip = WiFi.localIP().toString();
     panel->setBrightness8(qrSmall ? 64 : 128);
-    addrHasQr = drawQr("HTTP://" + ip);
+    qrBox = 58;                               // the big code's column (version 1, 2 LEDs per module)
+    addrHasQr = drawQr(qrSmall ? "https://hogfanboy.github.io/hd-wf2-christmas-card/go#" + ip : "HTTP://" + ip);
+    if (!addrHasQr && qrSmall) addrHasQr = drawQr("HTTP://" + ip);    // just in case: the old small code
+    qrBox = 0;
     if (!addrHasQr) qrSize = 0;
     int L = qrSize ? 2 + qrSize + 2 : 0, cx = L + (W - L) / 2;       // the right-hand column is x L..127
     logoIcon(cx - 9, 1);
