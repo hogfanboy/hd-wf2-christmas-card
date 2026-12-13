@@ -86,6 +86,8 @@
       <li>Look at the screen. In about 20 seconds it shows a square code.</li>
       <li>Point your phone's camera at the code and tap the link. That's where you add pictures.</li>
     </ol>
+    <div class="hint" id="nearby" hidden>Android: if Chrome asks to find <b>nearby devices</b>, tap <b>Allow</b>. That's how your
+      phone reaches the screen on your home WiFi.</div>
     <details>
       <summary>Screen says "Can't join WiFi"?</summary>
       <div class="hint">The password was probably mistyped. Hold the button on the back for 2 seconds and do this again.
@@ -144,6 +146,7 @@ $('save').onclick = async () => {
       body: 'ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass) });
     if (!r.ok) throw new Error(await r.text());
     $('joined').textContent = ssid; $('form').hidden = true; $('done').hidden = false;
+    $('nearby').hidden = !/Android/i.test(navigator.userAgent);
   } catch (e) { $('msg').className = 'err'; $('msg').textContent = 'That didn\'t work (' + e.message + '). Check you are still on the screen\'s WiFi and try again.'; $('save').disabled = false; }
 };
 </script>

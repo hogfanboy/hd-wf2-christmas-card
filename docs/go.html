@@ -29,6 +29,9 @@
   .qr div { background: #fff; padding: 14px; border-radius: 10px; display: flex; justify-content: center; }
   .qr p { text-align: center; font-size: 14px; word-break: break-all; }
   .hint { font-size: 14px; }
+  .nearby { border-color: var(--gold); }
+  .nearby b:first-child { color: var(--gold); }
+  summary { color: var(--cyan); cursor: pointer; margin-top: 6px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -39,8 +42,14 @@
   <section id="going" hidden>
     <p>Opening your screen's page…</p>
     <a class="btn" id="goBtn" href="#">Open it</a>
-    <p class="hint">If nothing happens: make sure this phone is on the same WiFi as the screen. On Android, Chrome may ask to find
-      devices on your network ("Nearby devices"): allow it.</p>
+    <div class="box nearby" id="nearby" hidden>
+      <b>Chrome may ask about "nearby devices"</b>
+      <p>Tap <b>Allow</b>. That's how your phone finds your screen on your home WiFi. Nothing else is shared.</p>
+      <details><summary>Tapped "Don't allow" by mistake?</summary>
+        <p>Open your phone's <b>Settings</b>, tap <b>Apps</b>, then <b>Chrome</b> (under <i>See all apps</i> if it's not listed),
+          then <b>Permissions</b>, then <b>Nearby devices</b>, and pick <b>Allow</b>. Then scan the code again.</p></details>
+    </div>
+    <p class="hint">If nothing happens: make sure this phone is on the same WiFi as the screen.</p>
   </section>
 
   <section id="home">
@@ -116,7 +125,11 @@ if (new URLSearchParams(location.search).has('test')) {
   $('home').hidden = true; $('going').hidden = false;
   $('goBtn').href = 'http://' + addr + '/';
   $('goBtn').onclick = () => remember(addr);
-  setTimeout(() => go(addr), 300);
+  // Android 16+ Chrome asks for its "Nearby devices" permission before it opens a page on the home network:
+  // give people a moment to read why before that question pops up over this page.
+  const android = /Android/i.test(navigator.userAgent);
+  $('nearby').hidden = !android;
+  setTimeout(() => go(addr), android ? 2500 : 300);
 } else {
   showList();
 }
