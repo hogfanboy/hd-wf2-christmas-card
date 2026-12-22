@@ -2,7 +2,8 @@
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
 // builds), codec ES8311 @0x18, RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
-// (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning).
+// (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning),
+// ?top=0.6 (top-tap threshold in g, not saved).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
 // Motion controls (gestureService has the tap matrix): taps by face, right = next, left = previous, top = mute,
 // double on top = kitchen timer, front = weather now, double on front = hold this item. Laid flat = screen off, standing
@@ -25,6 +26,9 @@ bool imuOk = false, soundOk = false;
 uint8_t imuAddr = 0;
 static bool chimeOnShake = false;
 static float tapG = 0.3f;                         // a knock = the reading jumps this far (g) between two samples (4 ms)
+// A tap on top (sound on/off, timer) needs a harder knock: a glass or cup set down on the counter also arrives as a top
+// tap (0.22 g measured, more on a hard counter; Hog 2026-12-22: the kitchen board kept switching sound). 0.6 g = a firm tap.
+static float topG = 0.6f;
 static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
 enum { GE_DOWN = 4, GE_UP = 8, GE_SIDE = 32, GE_LEVEL = 64, GE_PICKUP = 128 };
 static volatile int8_t sideDir = 0;               // GE_SIDE: which way it was turned
@@ -347,8 +351,8 @@ static void imuTask(void *) {
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
       // Knocks
       if (!armed && now - lastKnock >= 100) armed = true;
-      // Sides and front are stiffer (the panel stands on its base): they need 0.6 x tapG. The top needs the full tapG,
-      // because a knock on the table also arrives as a top tap (a glass set down: 0.22 g).
+      // Sides and front are stiffer (the panel stands on its base): they need 0.6 x tapG. The top needs topG (checked
+      // when the group ends), because a knock on the counter also arrives as a top tap.
       if (armed && j > tapG * 0.6f && j > envPrev * 1.6f) {
         armed = false; lastKnock = now; peak = j; knockN++;
         // Which face: the jolt pushes the panel away from the tapped face. Measured against how it stands now (up =
@@ -375,9 +379,9 @@ static void imuTask(void *) {
       if (knocks) moved |= moving;
       if (knocks && now - lastKnock > 450 && armed) {
         knockLastG = peak;
-        // The top needs the full tapG (its first knock's peak), because a knock on the table also arrives as a top
-        // tap (a glass set down: 0.22 g); sides and front only 0.6 x tapG.
-        if (groupFace == 'T' && peak1 <= tapG) moved = true;
+        // The top needs topG (its first knock's peak), because a knock on the counter also arrives as a top tap
+        // (a glass set down); sides and front only 0.6 x tapG.
+        if (groupFace == 'T' && peak1 <= topG) moved = true;
         Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
         uint8_t fi = groupFace == 'T' ? FACE_TOP : groupFace == 'L' ? FACE_LEFT : groupFace == 'R' ? FACE_RIGHT : FACE_FRONT;
         uint8_t us = groupUnsure ? TAP_UNSURE : 0;
@@ -496,14 +500,15 @@ void sensorsBegin() {
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
   snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
-           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"sideways\":%d}",
+           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"topG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"sideways\":%d}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
            sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false",
-           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
+           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, topG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
            kTimerEnd ? (unsigned)((kTimerEnd - millis()) / 1000) : 0u, (int)motionSideways);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
 void sensorsSetTap(float g) { if (g >= 0.1f && g <= 3.0f) tapG = g; }
+void sensorsSetTop(float g) { if (g >= 0.1f && g <= 3.0f) topG = g; }
 void sensorsFlip() { faceR = -faceR; }
 #else
 // No speaker or motion sensor: nothing to start, every sound is silent, the snow globe never shakes.
