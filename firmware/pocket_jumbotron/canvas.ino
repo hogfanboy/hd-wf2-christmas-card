@@ -56,19 +56,17 @@ static void setFont(uint8_t f) {
   else { cg.setTextSize(1); cg.setFont(F[f - 2]); }
 }
 static inline const PJGlyph &pjGlyph(char c) { uint8_t u = c; return pjf->g[(u >= 32 && u <= 127 ? u : '?') - 32]; }
-// Blends one PJ glyph into the canvas (alpha 0..15 per pixel); returns the advance.
+// Draws one PJ glyph into the canvas (each pixel on or off); returns the advance.
 static int pjChar(char c, int x, int base, uint32_t col) {
   const PJGlyph &g = pjGlyph(c);
   const uint8_t *bits = pjf->bits + g.off;
   uint8_t r = col >> 16, gg = col >> 8, b = col;
   for (int i = 0, n = g.w * g.h; i < n; i++) {
-    uint8_t a = (bits[i >> 1] >> (i & 1 ? 0 : 4)) & 15;
-    if (!a) continue;
+    if (!(bits[i >> 3] << (i & 7) & 128)) continue;
     int px = x + g.dx + i % g.w, py = base + g.dy + i / g.w;
     if ((unsigned)px >= (unsigned)W || (unsigned)py >= (unsigned)H) continue;
     uint8_t *p = canvas[py][px];
-    if (a == 15) { p[0] = r; p[1] = gg; p[2] = b; continue; }
-    p[0] = (p[0] * (15 - a) + r * a) / 15; p[1] = (p[1] * (15 - a) + gg * a) / 15; p[2] = (p[2] * (15 - a) + b * a) / 15;
+    p[0] = r; p[1] = gg; p[2] = b;
   }
   return g.adv;
 }

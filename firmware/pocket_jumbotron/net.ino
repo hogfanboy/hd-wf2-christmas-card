@@ -199,14 +199,14 @@ static int digits47(const String &s, int x, int y, uint8_t r, uint8_t g, uint8_t
   }
   return x;
 }
-// Our Jumbo font straight to the panel, 1-bit (soft edges would need the in-between colors fast scan lacks).
+// Our Jumbo font straight to the panel.
 static int pjPanel(const String &s, uint8_t font, int x, int base, uint8_t r, uint8_t g, uint8_t b, bool draw) {
   setFont(font);
   for (unsigned k = 0; k < s.length(); k++) {
     const PJGlyph &gl = pjGlyph(s[k]);
     const uint8_t *bits = pjf->bits + gl.off;
     if (draw) for (int i = 0, n = gl.w * gl.h; i < n; i++)
-      if (((bits[i >> 1] >> (i & 1 ? 0 : 4)) & 15) >= 7) panel->drawPixelRGB888(x + gl.dx + i % gl.w, base + gl.dy + i / gl.w, r, g, b);
+      if (bits[i >> 3] << (i & 7) & 128) panel->drawPixelRGB888(x + gl.dx + i % gl.w, base + gl.dy + i / gl.w, r, g, b);
     x += gl.adv;
   }
   return x - pjf->gap;
