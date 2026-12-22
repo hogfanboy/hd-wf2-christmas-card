@@ -42,3 +42,4 @@
 1. Clean-up pass (2026-12-11, PR 33): removed old probes/tools; WiFi modem sleep off on every board = WF2 Sends 64 -> 88 KB/s (card 2, `tools/upload-speed.mjs`). Raw `/api/put` on WF2 tested: no faster (flash writes ~6.5 of 6.7 s), more RAM: not used.
 - **Phone setup (PR 57, not released):** address screen small QR = https go link (`go#<ip>`) for the Pixel camera, big stays HTTP; go page / WiFi page / FAQ explain Android's "Nearby devices" prompt. Hog to test with the Pixel, then release.
 2. Open asks: judge new effects (`tools/effects-probe.ps1`), fonts/icons, QR distance; tester 2 install report; Hog times a 25-min movie on the Waveshare.
+3. Waveshare top tap (sound on/off, timer) now needs 0.6 g (`topG` in sensors.ino; was 0.3 g) so a glass set on the counter doesn't toggle sound. Tune live: `POST /api/sensors?top=0.5`; `GET /api/sensors` shows `knockG` of the last knock. Hog to flash and check his kitchen board.
