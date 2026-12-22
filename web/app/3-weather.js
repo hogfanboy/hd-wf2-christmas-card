@@ -253,9 +253,9 @@ function drawDaysGraph(w, fr = 0) {
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
     const amt = wgAmount(w, k);
     if (amt) {                                    // a snow day or a very wet one: how much, instead of the chance bar
-      if (w.F && !amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
+      if (!amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
       if (w.F && amt.snow) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
-      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : 'MM'), cx + (w.F ? 4 : 0), 47, amt.snow ? '#ffffff' : WX_PCT);
+      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : ''), cx + (w.F || !amt.snow ? 4 : 0), 47, amt.snow ? '#ffffff' : WX_PCT);
     } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1); }
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });

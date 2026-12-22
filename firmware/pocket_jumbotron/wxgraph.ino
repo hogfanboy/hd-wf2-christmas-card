@@ -135,10 +135,10 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t) {
     bool snow; String amt = wgAmount(k, &snow);
     if (amt.length()) {                            // a snow day or a very wet one: how much, instead of the chance bar
       static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
-      bool icon = wxF();                           // "20CM" needs the room
+      bool icon = wxF() || !snow;                  // "20CM" needs the room; rain in mm: the drop and just the number
       if (icon && !snow) wxDrop(cx - 10, 48);
       if (icon && snow) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(cx - 10 + i, 48 + j, 0x96E1FF);
-      wgSmall(amt + (wxF() ? "\"" : snow ? "CM" : "MM"), cx + (icon ? 4 : 0), 47, snow ? 0xFFFFFF : WX_PCT);
+      wgSmall(amt + (wxF() ? "\"" : snow ? "CM" : ""), cx + (icon ? 4 : 0), 47, snow ? 0xFFFFFF : WX_PCT);
     } else for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }
