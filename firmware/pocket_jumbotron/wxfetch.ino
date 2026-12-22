@@ -121,8 +121,10 @@ static bool wxGetting(const ShowItem &item) {
     }
     uint32_t t0 = millis();
     paintBackground(it, frame);
-    labelC("GETTING WEATHER", W / 2, 24, th().acc);
-    for (int i = 0; i < 3; i++) for (int k = 0; k < 4; k++) px(W / 2 - 8 + i * 7 + k % 2, 40 + k / 2, (int)(frame / 10 % 3) == i ? th().main : th().dim);
+    int dots = 40;
+    if (smOn()) { dots = vH / 2 + 10; smC("GETTING", vW / 2, dots - 21, th().acc); smC("WEATHER", vW / 2, dots - 11, th().acc); }   // small walls (xsmall.ino)
+    else labelC("GETTING WEATHER", W / 2, 24, th().acc);
+    for (int i = 0; i < 3; i++) for (int k = 0; k < 4; k++) px(vW / 2 - 8 + i * 7 + k % 2, dots + k / 2, (int)(frame / 10 % 3) == i ? th().main : th().dim);
     pushCanvas();
     int32_t wait = 40 - (int32_t)(millis() - t0);
     if (waitMs(wait > 0 ? wait : 1)) return false;
