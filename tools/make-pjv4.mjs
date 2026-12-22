@@ -1,6 +1,6 @@
 // Long H.264 video for the Waveshare board (.pjv "PJV4", streamed from the SD card), made on a PC with ffmpeg and the
 // page's own encoder code (the PJV4 part of web/convert.js + web/pjh264.wasm), so it's the same file the phone makes.
-//   node tools/make-pjv4.mjs <in.mp4> <out.pjv> [--start=S] [--len=S] [--fit=fill|fit] [--qp=20 (16 with --x1)] [--x1] [--mute]
+//   node tools/make-pjv4.mjs <in.mp4> <out.pjv> [--start=S] [--len=S] [--fit=fill|fit] [--qp=20 (16 with --x1)] [--x1] [--wall] [--mute]
 // Needs ffmpeg on PATH. Frames: 24 fps, 128x64 (area-averaged), fill crops to the screen, fit adds black bars.
 // Sound: 24 kHz mono, lifted like the page does (peak to 90%, at most 4x). Upload: tools/upload-to-card.mjs or
 // curl -H "X-Name: movie.pjv" -H "X-Size: <bytes>" --data-binary @out.pjv http://<ip>/api/put (after /api/clear).
@@ -13,8 +13,9 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => { const a = args.find(a => a === `--${k}` || a.startsWith(`--${k}=`)); return a ? (a.includes('=') ? a.split('=')[1] : true) : d; };
 const [inp, out] = args.filter(a => !a.startsWith('--'));
-if (!inp || !out) { console.error('usage: node tools/make-pjv4.mjs in.mp4 out.pjv [--start=S] [--len=S] [--fit=fill|fit] [--qp=20] [--x1] [--mute]'); process.exit(1); }
+if (!inp || !out) { console.error('usage: node tools/make-pjv4.mjs in.mp4 out.pjv [--start=S] [--len=S] [--fit=fill|fit] [--qp=20] [--x1] [--wall] [--mute]'); process.exit(1); }
 const start = +opt('start', 0), len = +opt('len', 0), fit = opt('fit', 'fill'), x2 = !opt('x1', false), qp = +opt('qp', x2 ? 20 : 16), mute = !!opt('mute', false);
+const wall = !!opt('wall', false), PW = wall ? 256 : 128, PH = PW / 2;   // --wall: every picture 256x128, for a wall of that many LEDs
 
 // The PJV4 section of the page's converter, run here as is.
 const src = fs.readFileSync(path.join(root, 'web/convert.js'), 'utf8');
@@ -36,11 +37,11 @@ if (!mute) {
   } else console.log('no sound track');
 }
 // ---- pictures, one at a time ----
-const vf = fit === 'fit' ? 'scale=128:64:force_original_aspect_ratio=decrease:flags=area,pad=128:64:(ow-iw)/2:(oh-ih)/2'
-  : 'scale=128:64:force_original_aspect_ratio=increase:flags=area,crop=128:64';
+const vf = fit === 'fit' ? `scale=${PW}:${PH}:force_original_aspect_ratio=decrease:flags=area,pad=${PW}:${PH}:(ow-iw)/2:(oh-ih)/2`
+  : `scale=${PW}:${PH}:force_original_aspect_ratio=increase:flags=area,crop=${PW}:${PH}`;
 const ff = spawn('ffmpeg', ['-v', 'error', ...cut, '-an', '-vf', `fps=${PJV4_FPS},${vf}`, '-pix_fmt', 'rgba', '-f', 'rawvideo', '-']);
 const wr = new Pjv4Writer(enc, { x2, qp, pack: parts => Buffer.concat(parts) });
-const FB = 128 * 64 * 4, t0 = Date.now();
+const FB = PW * PH * 4, t0 = Date.now();
 let pend = Buffer.alloc(0);
 for await (const d of ff.stdout) {
   pend = pend.length ? Buffer.concat([pend, d]) : d;

@@ -158,6 +158,7 @@ static void playStocks(const ShowItem &it) {
     for (auto &l : lines) if (l.startsWith(sym + "\t")) { pick.push_back(l); break; }
   }
   if (pick.empty()) return;
+  SmallView sv;
   pjLabels = isPJ(it.font);
   effectInit(it); FxGuard fxg;
   uint32_t per = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / pick.size()) : 5000, frame = 0;
@@ -176,16 +177,28 @@ static void playStocks(const ShowItem &it) {
     while (millis() - start < per) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
+      if (smOn()) {                             // small walls (xsmall.ino)
+        smStock(it, name, price, pct + "%", up, v, n, millis() - start);
+        if (smTall()) budDraw(bud, millis() - itemStart);
+        pushCanvas();
+        frame++;
+        int32_t rest = 40 - (int32_t)(millis() - t0);
+        if (waitMs(rest > 0 ? rest : 1)) return;
+        continue;
+      }
       ::label(name, 2, 1, th().acc);
       ::label(pctS, W - 1 - labelW(pctS), 1, col);
       uint8_t f = fitBig(std::min<uint8_t>(it.font, isPJ(it.font) ? 11 : 3), price, W - 2, 0);   // big would overflow the 64 rows
       drawText(price, (W - textWidth(price)) / 2, textBaseline(f, 9, 30), it, t0);
       int cw = labelW(chgS), cx = (W - cw - 9) / 2;
       cg.rgb(col);
-      if (up) cg.fillTriangle(cx, 47, cx + 6, 47, cx + 3, 41, 0); else cg.fillTriangle(cx, 41, cx + 6, 41, cx + 3, 47, 0);
+      { FineMask fm; if (up) cg.fillTriangle(cx, 47, cx + 6, 47, cx + 3, 41, 0); else cg.fillTriangle(cx, 41, cx + 6, 41, cx + 3, 47, 0); }
       ::label(chgS, cx + 9, pjLabels ? 40 : 41, col);
       for (int i = 1; i < n; i++) {             // today's prices, rows 49-63
         int x0 = 2 + (i - 1) * (W - 4) / (n - 1), x1 = 2 + i * (W - 4) / (n - 1);
+#if HAS_FINE
+        if (fineOn()) { fineLine(4 + (i - 1) * 247.f / (n - 1), 125 - v[i - 1] * 28 / 15.f, 4 + i * 247.f / (n - 1), 125 - v[i] * 28 / 15.f, 2.4f, col); continue; }
+#endif
         cg.drawLine(x0, 63 - v[i - 1] * 14 / 15, x1, 63 - v[i] * 14 / 15, 0);
       }
       budDraw(bud, millis() - itemStart);
@@ -217,6 +230,7 @@ static long verNum(const String &v) {
   return ((long)a * 10000 + b * 100 + c) * 100 + pre;
 }
 static void updateScreen(const String &ver, int pct) {
+  if (wallSmall()) { smUpdating(ver, pct); return; }
   panel->fillScreen(0);
   panel->setFont(nullptr); panel->setTextSize(1);
   text(14, "UPDATING TO", C(255, 190, 60));
@@ -231,11 +245,14 @@ String updTooBig;
 static bool updateManual = false;                // updateCheck runs for the page's "Update now"                                // the version that didn't fit ("" = none)
 static void textC(int y, const char *s, uint16_t color) { panel->setTextColor(color); panel->setCursor((W - 6 * (int)strlen(s)) / 2, y); panel->print(s); }
 void showTooBig() {
-  panel->fillScreen(0);
-  panel->setFont(nullptr); panel->setTextSize(1);
-  textC(12, "NEW VERSION IS", C(255, 190, 60));
-  textC(24, "TOO BIG FOR WIFI", C(255, 190, 60));
-  textC(42, "REINSTALL OVER USB", C(230, 230, 230));
+  if (wallSmall()) smNote("NEW VERSION", SM_GOLD, "REINSTALL", SM_WHITE, "OVER USB", SM_WHITE, true);
+  else {
+    panel->fillScreen(0);
+    panel->setFont(nullptr); panel->setTextSize(1);
+    textC(12, "NEW VERSION IS", C(255, 190, 60));
+    textC(24, "TOO BIG FOR WIFI", C(255, 190, 60));
+    textC(42, "REINSTALL OVER USB", C(230, 230, 230));
+  }
   if (doubleBuffered) panel->flipDMABuffer();
   shownValid = false;
   holdPlayback = true; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on

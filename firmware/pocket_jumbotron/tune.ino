@@ -6,6 +6,7 @@
 //   2 Colors: the colors the screens use, each as a solid block and as small text, numbered 1-8.
 //   3 Ramps:  16 steps from dark to full of white, red, green, blue, gold and light blue (rows 1-6).
 //   4 Solid:  the whole screen in one color (row bands show up best here).
+//   5 Panels: number, arrow and colors on every panel, to check a wall's layout (wall.cpp wallTest).
 static const float TUNE_RED[7] = {0.70f, 0.80f, 0.90f, 1.00f, 1.12f, 1.25f, 1.40f};   // grid columns 1-7
 static const float TUNE_BLUE[5] = {1.25f, 1.12f, 1.00f, 0.90f, 0.80f};               // grid rows A-E
 static const uint32_t TUNE_LABEL = 0x8C8C8C;
@@ -21,6 +22,7 @@ static inline uint8_t tuneMul(uint8_t v, float k) { float f = v * k + 0.5f; retu
 
 void tuneDraw() {
   if (!canvas) return;
+  if (tunePat == 5) { wallTest(); shownValid = false; tuneDirty = false; return; }
   memset(canvas, 0, CANVAS_BYTES);
   uint8_t r = tuneCol >> 16, g = tuneCol >> 8, b = tuneCol;
   if (tunePat == 1) {

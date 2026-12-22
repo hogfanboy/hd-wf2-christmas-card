@@ -61,8 +61,8 @@ function wxMini(kind, cx, cy, f) {
 // Hourly and daily strips (copies of the card's stripMs/stripOff): hold 3 s, slide left at 25 px/s, hold 2 s.
 const stripMs = (w) => { const m = Math.max(0, w - W); return m ? 3000 + m * 40 + 2000 : 0; };
 const stripOff = (ms, w) => ms < 3000 ? 0 : Math.min(Math.max(0, w - W), Math.trunc((ms - 3000) / 40));
-const dayN = (it, w) => Math.min(it.days10 ? 10 : 5, w.fc.length);
-function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-px day columns, 10 days slide
+const dayN = (it, w) => Math.min(5, w.fc.length);
+function drawForecast(it, w, t, ms = 0) {   // screens before fw 1.2.0: 25-px day columns
   const f = Math.floor(t / 40), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay(), n = dayN(it, w), off = stripOff(ms, 3 + n * 25);
   smallF(); tctx.textBaseline = 'top';
   w.fc.slice(0, n).forEach(([code, hi, lo, rain], i) => {
@@ -79,19 +79,19 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
   });
 }
 // ---------- More weather screens (copies of the card's drawRainSoon, drawHourly, ... in weather.ino) ----------
-// [show.txt option, item key, checkbox text, toggle], in the order the card plays them after "now". A toggle
-// [item key, off text, on text, show.txt option when on] is a choice next to the checkbox: hourly = 12 hours
-// ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
-// 12 hours and 5 days are still graphs on screens that report wxgraph (older ones slide the hours).
+// [show.txt option, item key, checkbox text], in the order the card plays them after "now". Always 12 hours and 5 days;
+// they stand still on screens that report wxgraph (older ones slide the hours).
 const WX_PAGES = [
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
-  ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours (slides)', 'chart']],
-  ['forecast', 'fc', 'Daily forecast', ['days10', '5 days', '10 days (slides)', 'days10']],
+  ['hourly', 'hourly', 'The next 12 hours'],
+  ['forecast', 'fc', 'The next 5 days'],
   ['details', 'details', 'Wind, humidity, UV, dew point'],
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
 ];
+// Under the hourly forecast, on screens where the weather buddy walks the 12 hours (info budwalk; show.txt option dog).
+const DOG_BOX = '<label style="padding-left:26px"><input type="checkbox" data-k="dog"> Best time to walk the dog: a dog waits at the best of the next 12 hours</label>';
 const hexC = (n) => '#' + n.toString(16).padStart(6, '0');
 const P = (x, y, c) => { tctx.fillStyle = c; tctx.fillRect(x, y, 1, 1); };
 const LW = (s) => { smallF(); return M(s); };
@@ -148,8 +148,8 @@ function drawRainSoon(it, w, ms) {
   tctx.fillStyle = '#505a6e'; tctx.fillRect(1, base, W - 2, 1);
   L('NOW', 1, 55, TH().acc); LC('1H', 70, 55, TH().dim); L('2H', W - 1 - LW('2H'), 55, TH().dim);
 }
-const hourN = (it, w) => Math.min(it.hours24 ? 25 : 13, w.hr.length);
-function drawHourStrip(it, w, ms, f, t) {   // copy of the card's drawHourStrip: one 32-px column per hour, sliding
+const hourN = (it, w) => Math.min(13, w.hr.length);
+function drawHourStrip(it, w, ms, f, t) {   // screens before fw 1.2.0: one 32-px column per hour, sliding
   const n = hourN(it, w), off = stripOff(ms, n * 32), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
   for (let c = 0; c < n; c++) {
     const x0 = c * 32 - off, cx = x0 + 16, hr = w.hr0 + c, [temp, code, pop, day] = w.hr[c], k = wxKind(code);
@@ -166,8 +166,8 @@ function drawHourStrip(it, w, ms, f, t) {   // copy of the card's drawHourStrip:
 // The next 12 hours and the next 5 days as still graphs (copy of the card's wxgraph.ino): numbers on top, a shape in the
 // temperature colors, bars for the chance of rain or snow, hours or weekdays below. For screens that have it.
 const wxGraph = () => card.wxgraph || card.fw === '?';   // '?' = no screen connected: show the newest look
-const hoursGraph = (it, w) => wxGraph() && !it.hours24 && w.hr?.length >= 13;
-const daysGraph = (it, w) => wxGraph() && !it.days10 && w.fc?.length >= 5 && w.fc.slice(0, 5).every(d => d[1] != null && d[2] != null);
+const hoursGraph = (it, w) => wxGraph() && w.hr?.length >= 13;
+const daysGraph = (it, w) => wxGraph() && w.fc?.length >= 5 && w.fc.slice(0, 5).every(d => d[1] != null && d[2] != null);
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
@@ -478,14 +478,16 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w, f, ms) : drawHourStrip(it, w, ms, f, t),
+const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
   fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
-const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? wgSkyMs(it) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+// Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
+const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
+const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
-// Every item key the checkboxes and toggles use (for loading a show from the card).
-const WX_KEYS = WX_PAGES.flatMap(p => p[3] ? [p[1], p[3][0]] : [p[1]]);
+// Every item key the checkboxes use (for loading a show from the card).
+const WX_KEYS = WX_PAGES.map(p => p[1]);
 // ---------- Stocks: the screen reads the same small files from the website (made hourly, tools/build-feeds.mjs) ----------
 const FEEDS = SITE + 'feeds/';
 const feedCache = {};
@@ -749,7 +751,7 @@ function animate(now) {
     if (now >= (it.next || 0)) {
       it.fi = ((it.fi ?? -1) + 1) % it.frames.length;
       it.next = now + it.frames[it.fi].delay;
-      it.thumb.getContext('2d').putImageData(it.frames[it.fi].img, 0, 0);
+      drawThumb(it.thumb, it.frames[it.fi].img);
       if (it === selected) drawLED(it.frames[it.fi].img);
     }
   }

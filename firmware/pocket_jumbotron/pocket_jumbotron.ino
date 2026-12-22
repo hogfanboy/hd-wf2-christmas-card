@@ -1,5 +1,6 @@
 // Pocket Jumbotron firmware. Boards (board.h): Huidu HD-WF2 (ESP32-S3, 8 MB flash, no PSRAM) and Waveshare
-// ESP32-S3-RGB-Matrix; one 128x64 1/32-scan HUB75E panel. Arduino joins the .ino files into one program: this file
+// ESP32-S3-RGB-Matrix. Every screen draws one 128x64 picture; wall.cpp puts it on the panels.
+// Arduino joins the .ino files into one program: this file
 // first, then the others in name order, so shared types, globals and includes live here. One file per job:
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
@@ -12,10 +13,17 @@
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
+//   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
+//   xfull.ino     fuller clock and weather screens for those walls
+//   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
+//   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
+//   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
+//   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
+//   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -43,12 +51,35 @@
 
 // ---- Hardware (board.h: pins and features per board) ----
 #include "board.h"
+#include "wall.h"                              // the panels: type, how many, how they are chained
+#include "fine.h"                              // walls of 256x128 LEDs in full detail
+#if HAS_FINE
+#include "pj_font2.h"                          // letters and weather icons at twice the size
+#include "wx_icons2.h"
+#endif
 static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
 static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
+// The part of the picture a screen lays itself out in: all of it, or 64x32 / 64x64 in the top left corner while a
+// SmallView is up on a small wall (wall.h). A SmallView switches back by itself however the screen ends.
+int vW = W, vH = H;
+struct SmallView {
+  int w = vW, h = vH; bool n = wallNative;
+  explicit SmallView(bool on = true) { if (wallSmall()) set(on ? 64 : W, on ? wallH() : H, on); }
+  ~SmallView() { if (n != wallNative) set(w, h, n); }
+  static void set(int w, int h, bool native);     // xsmall.ino
+};
+static const int SM_COL = 21;                    // small walls: one hour or day of the weather strips, three in view
+static const bool SM_FLIP_HOURS = true, SM_FLIP_DAYS = false;   // small walls: three at a time with a quick slide, instead of a steady scroll
+static const uint32_t SM_GOLD = 0xFFBE3C, SM_SKY = 0x5AC8FF, SM_WHITE = 0xE6E6E6, SM_GREEN = 0x4EE08A, SM_PINK = 0xFF5A6E;   // the app's colors
+struct SmDirect {                                 // drawing straight on a small wall, LED by LED (xsmallmsg.ino)
+  SmDirect() { wallDirect = true; }
+  ~SmDirect() { wallDirect = false; }
+};
+struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.1.16";
+static const char *FW_VERSION = "1.2.0";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -72,7 +103,7 @@ bool holdPlayback = false;                     // phone is replacing pictures: s
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
-MatrixPanel_I2S_DMA *panel = nullptr;
+WallPanel *panel = nullptr;
 bool doubleBuffered = false;
 // microSD = extra room for videos (HAS_SD; 1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's
 // DMA starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
@@ -179,7 +210,7 @@ struct ShowItem {
   bool themed = false;            // color "theme": fg follows the card's theme
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
-enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_CHART = 4, WXP_DAYS5 = 8, WXP_DAYS10 = 16, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512 };   // radar=always: testing
+enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024 };   // radar=always: testing
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -209,7 +240,7 @@ void alertsBetweenItems();                      // weather.ino: warnings come ba
 // Player state (player.ino), here because the panel restart (panel.ino) resets it too.
 static PixRow *shown = nullptr;                // what the panel currently shows (single-buffer mode)
 static bool shownValid = false;
-static PixRow *saved = nullptr;                // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
+static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
 
 // ---------- Health: quiet restarts and the numbers for /api/info ----------
 // Days of downloads chop free memory into smaller pieces. A quiet restart puts it back: every night at 4 am (after
@@ -315,7 +346,11 @@ void setup() {
     Serial.printf("SD card: %llu MB\n", SD_MMC.cardSize() / (1024 * 1024));
   } else Serial.printf("SD card: %s\n", sdWhy);
 #endif
-  if (!startPanel(USE_DOUBLE_BUFFER) && !startPanel(false)) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
+  esp_reset_reason_t rr = esp_reset_reason();
+  wallLoad(rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
+  bool panelOk = wallBegin() && fineBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
+  if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); fineEnd(); panelOk = startPanel(false); }
+  if (!panelOk) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();
@@ -415,8 +450,10 @@ void loop() {
     applyBrightness();                               // the QR screen sets its own brightness
   }
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
+  static bool wallKept = false;
+  if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); }   // a new panel layout has run fine: keep it
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
-  healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+  if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
@@ -441,6 +478,7 @@ void loop() {
   }
   skipped = 0;
   geoService();                                      // once per start: where am I (online.ino)
+  wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;
   playItem(it);

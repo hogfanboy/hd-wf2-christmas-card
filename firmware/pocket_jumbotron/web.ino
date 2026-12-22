@@ -1,4 +1,4 @@
-// Web API for the app, the starter page that loads the app from the website, and the built-in app (/local).
+// Web API for the app, the starter page that loads the app from the website, and the built-in app (/local, HAS_LOCAL_APP).
 
 // ---------- Common HTTP helpers ----------
 // Only the card's own page may use the API. Any website the owner visits could otherwise make their browser POST
@@ -35,7 +35,9 @@ static void sendPage(const uint8_t *gz, size_t len) {
 }
 
 // ---------- Home-WiFi page + API ----------
+#if HAS_LOCAL_APP
 static void handleIndex() { if (!touch()) return; sendPage(WEB_INDEX_GZ, WEB_INDEX_GZ_LEN); }
+#endif
 
 static int countPictures() {
   int n = 0;
@@ -45,10 +47,11 @@ static int countPictures() {
 }
 // What this card can play, so the app needn't know boards (board.h). h264: PJV3 ("Smaller video") at 1x, x2: also
 // 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect; pjv4: streams long PJV4 videos;
-// wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows).
+// wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows);
+// budwalk: the weather buddy walks the 12 hours, with the dog option.
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true"
-#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM)
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"budwalk\":%s"
+#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(wwOn())
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
@@ -57,7 +60,7 @@ uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByU
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
-  char buf[1800], cardId[8];
+  char buf[1984], cardId[8];
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
@@ -75,8 +78,9 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\"}",
-                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str()); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u}}",
+                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
+                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs); }
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
@@ -138,8 +142,8 @@ static void handleClear() {
   playOrder.clear();
   upCount = 0;
   Serial.printf("Cleared %u pictures, %u KB used\n", (unsigned)names.size(), (unsigned)(LittleFS.usedBytes() / 1024));
-  panel->clearScreen();
-  text(28, "Receiving pictures", C(78, 224, 138));
+  if (wallSmall()) smNote("RECEIVING", SM_GREEN, "PICTURES", SM_GREEN, "", 0, true);
+  else { panel->clearScreen(); text(28, "Receiving pictures", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
   sendJson("{\"ok\":true,\"kept\":[" + kept + "]}");
 }
@@ -154,9 +158,15 @@ static char upTitle[24];
 // one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
 // bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
 static void upTitleScreen() {
+  if (wallSmall()) { smNote("RECEIVING", SM_GREEN, strchr(upTitle, '#') ? strchr(upTitle, '#') : "", SM_WHITE, "", 0, false); if (upTotal) smBar(0); return; }
   panel->clearScreen();
   text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
   if (upTotal) panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  if (doubleBuffered) panel->flipDMABuffer();
+}
+static void savedScreen() {
+  if (wallSmall()) smNote("SAVED", SM_GREEN, "", 0, "", 0, false);
+  else { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void upProgress(uint32_t got) {
@@ -164,6 +174,7 @@ static void upProgress(uint32_t got) {
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
+  if (wallSmall()) { smBar(pc); return; }
   char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
   dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
   panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
@@ -202,8 +213,7 @@ static void handleUploadData() {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
     if (!upError.length() && upTotal) {            // done: replace the bar at once, so no old bar waits on screen for the next file
-      panel->clearScreen(); text(28, "Saved", C(78, 224, 138));
-      if (doubleBuffered) panel->flipDMABuffer();
+      savedScreen();
     }
     if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
     if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }   // no half pictures left taking up space
@@ -321,7 +331,7 @@ static void handlePutData() {
       if (upFile) upFile.close();
       if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
     }
-    if (!upError.length() && upTotal) { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
+    if (!upError.length() && upTotal) savedScreen();
     if (upError.length()) holdIdleMs = 10000;
     upPath = "";
     uint32_t ms = millis() - upT0;
@@ -440,8 +450,20 @@ static void handleSettings() {
   sendJson("{\"ok\":true}");
 }
 
+// Panels (wall.h): kind=0|1, cols=, rows=, first=0|1, snake=0|1, turn=0|1. Saved, then the card restarts with it.
+static void handleWall() {
+  if (!touch()) return;
+  WallCfg c;
+  c.kind = web->arg("kind").toInt(); c.cols = web->arg("cols").toInt(); c.rows = web->arg("rows").toInt();
+  c.first = web->arg("first").toInt(); c.snake = web->arg("snake").toInt(); c.turn = web->arg("turn").toInt();
+  if (!wallValid(c)) { web->send(400, "text/plain", "this card can't drive that many panels"); return; }
+  wallSave(c);
+  sendJson("{\"ok\":true}");
+  restartRequested = true;
+}
+
 // Color tune (tune.ino). GET: the table and what the test screen shows. POST (all optional, the screen comes up
-// for 10 minutes): level=0..4 (-1 = the normal level), pattern=1..4 (0 = stop), color=rrggbb, r=&g=&b= (percent,
+// for 10 minutes): level=0..4 (-1 = the normal level), pattern=1..5 (0 = stop), color=rrggbb, r=&g=&b= (percent,
 // for the level being tuned), pick=<row 0-4><col 0-6> (move the level to that grid patch), hwmin=, reset=1 (this
 // level back to the default), resetall=1, save=1 (keep the table and hwmin).
 static String calJson() {
@@ -480,7 +502,7 @@ static void handleCalPost() {
   int pat = web->hasArg("pattern") ? web->arg("pattern").toInt() : -1;
   if (pat == 0 || web->hasArg("stop")) tuneStop();
   else {
-    if (pat > 0) tunePat = constrain(pat, 1, 4);
+    if (pat > 0) tunePat = constrain(pat, 1, 5);
     if (pat > 0 || tuneUntil) { tuneUntil = (millis() + 10UL * 60 * 1000) | 1; tuneDirty = true; }
     applyBrightness();
   }
@@ -545,6 +567,7 @@ static void handleSensors() {
   if (!touch()) return;
   if (web->hasArg("chime")) sensorsSetChime(web->arg("chime") == "1");
   if (web->hasArg("tap")) sensorsSetTap(web->arg("tap").toFloat());
+  if (web->hasArg("top")) sensorsSetTop(web->arg("top").toFloat());
   if (web->arg("flip") == "1") sensorsFlip();      // swap left / right taps (testing, not saved)
   char b[600]; sensorsJson(b, sizeof(b)); sendJson(b);
 }
@@ -565,18 +588,25 @@ static void handleForgetWifi() {
 // The card's front page is a tiny starter: it loads the app (the full page) from the website, so the app
 // updates without new firmware, and keeps a copy on the phone for when the website can't be reached. The app
 // then runs on the card's own address, so its /api calls go straight to the card (an https page can't call
-// http devices; an http page may load https code). No app at all: the built-in copy at /local.
+// http devices; an http page may load https code). No app at all: the built-in copy at /local, or on boards without
+// room for one a line that says what to do. The first load gets longer, as there is nothing to fall back on.
 static const char SHELL_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Pocket Jumbotron</title><link rel=icon href=/favicon.ico></head>
 <body style="background:#0b0d12;color:#9aa;font:16px system-ui,sans-serif;padding:20px"><p>Loading...</p><script>
 (async()=>{
  const APP='https://hogfanboy.github.io/hd-wf2-christmas-card/app/index.html';
- let h=null,ls=null;try{ls=localStorage}catch(e){}
- try{const c=new AbortController();setTimeout(()=>c.abort(),5000);
+ let h=null,ls=null,old=null;try{ls=localStorage;old=ls.getItem('pjApp')}catch(e){}
+ try{const c=new AbortController();setTimeout(()=>c.abort(),old?5000:20000);
   const r=await fetch(APP,{cache:'no-cache',signal:c.signal});
   if(r.ok){h=await r.text();try{ls&&ls.setItem('pjApp',h)}catch(e){}}}catch(e){}
- if(!h)try{h=ls&&ls.getItem('pjApp')}catch(e){}
- if(!h)return location.replace('/local');
+ if(!h)h=old;
+ if(!h){)HTML"
+#if HAS_LOCAL_APP
+  "location.replace('/local');"
+#else
+  "document.body.innerHTML='<h2 style=\"color:#ffbe3c\">No internet</h2><p>Your phone found the screen, but it needs internet to load the app the first time. Check that this WiFi has internet, then try again. The screen keeps playing.</p><p><button style=\"font-size:18px;padding:12px 20px\" onclick=\"location.reload()\">Try again</button></p>';"
+#endif
+  R"HTML(return;}
  document.open();document.write(h);document.close();
 })();
 </script></body></html>)HTML";
@@ -588,7 +618,11 @@ static void handleShell() { if (!touch()) return; web->sendHeader("Cache-Control
 static void startHomeWeb() {
   web = new WebServer(80);
   web->on("/", HTTP_GET, handleShell);
+#if HAS_LOCAL_APP
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
+#else
+  web->on("/local", HTTP_GET, [] { web->sendHeader("Location", "/"); web->send(302, "text/plain", ""); });   // old bookmarks
+#endif
   web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"): /local and no internet
     web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
     web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
@@ -620,6 +654,7 @@ static void startHomeWeb() {
   web->on("/api/dates", HTTP_GET, handleDatesGet);
   web->on("/api/dates", HTTP_POST, handleDatesPost);
   web->on("/api/settings", HTTP_POST, handleSettings);
+  web->on("/api/wall", HTTP_POST, handleWall);
   web->on("/api/cal", HTTP_GET, handleCalGet);
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
