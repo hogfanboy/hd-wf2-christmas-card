@@ -144,6 +144,7 @@ function optsField(it) {
   if ((it.kind === 'countdown' || it.kind === 'dates') && it.lead !== '' && it.lead != null) o.push('lead=' + it.lead);
   if (it.kind === 'weather') for (const [opt, k, , tg] of WX_PAGES) if (it[k]) o.push(tg && it[tg[0]] ? tg[3] : k === 'radar' && it.radarAlways ? 'radar=always' : opt);   // radar=always: testing
   if (it.kind === 'weather' && it.radar && String(it.rzoom) !== '6') o.push('rzoom=' + it.rzoom);
+  if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
   return '@' + o.join(' ');
 }
@@ -160,6 +161,7 @@ function parseOpts(field) {
       if (tg && (k === tg[3] || (k === 'days16' && ik === 'fc'))) { o[ik] = true; o[tg[0]] = true; }   // days16: the old 14 days
     }
     if (k === 'alerts') o.alerts = true;
+    if (k === 'dog') o.dog = true;
     if (k === 'rzoom') o.rzoom = v;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
@@ -253,7 +255,7 @@ function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
     font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
     text: kind === 'text' ? 'Happy Birthday!' : kind === 'countdown' ? 'Christmas' : '', date: kind === 'countdown' ? 'next' : '12-25',
-    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, rzoom: '6',
+    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, rzoom: '6',
     h24: !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 }, o);
   const el = baseEl(it);
   it.metaEl.textContent = META[kind]; it.metaEl.classList.add('desc');
@@ -293,7 +295,7 @@ function addDrawn(kind, o = {}) {
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
       <div class="wpages"><div><b>Screens</b> (tick what you want; each plays for the item's seconds, longer when it slides across)</div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
-        ${WX_PAGES.map(([, k, t, tg]) => `<label><input type="checkbox" data-k="${k}"> ${t}${tg ? ` <select class="wtg" data-k="${tg[0]}"><option value="">${tg[1]}</option><option value="1">${tg[2]}</option></select>` : ''}</label>`).join('')}</div>
+        ${WX_PAGES.map(([, k, t, tg]) => `<label><input type="checkbox" data-k="${k}"> ${t}${tg ? ` <select class="wtg" data-k="${tg[0]}"><option value="">${tg[1]}</option><option value="1">${tg[2]}</option></select>` : ''}</label>${k === 'hourly' && (card.budwalk || it.dog) ? DOG_BOX : ''}`).join('')}</div>
       <button class="chip walert" type="button">⚠ See a sample alert</button>` : ''}
     ${colors}
     <label>Size <select data-k="font">${sizes}</select></label>
@@ -313,6 +315,10 @@ function addDrawn(kind, o = {}) {
       el.querySelector('.name').textContent = label(it);
       if (k === 'unit') wxFetch(it);
       if (k === 'alerts') alertsFetch(it);
+      if (k === 'dog' && it.dog) {                 // the dog is part of the 12 hours: tick those too
+        it.hourly = true; it.hours24 = false; it.focusPage = 'hourly';
+        const c = ed.querySelector('[data-k=hourly]'), s = ed.querySelector('[data-k=hours24]'); if (c) c.checked = true; if (s) s.value = '';
+      }
       const pg = WX_PAGES.find(p => p[1] === k || p[3]?.[0] === k || (k === 'rzoom' && p[1] === 'radar'));   // the preview jumps to a screen just ticked or toggled
       if (pg) {
         if ((pg[3]?.[0] === k || k === 'rzoom') && !it[pg[1]]) { it[pg[1]] = true; const c = ed.querySelector(`[data-k=${pg[1]}]`); if (c) c.checked = true; }   // picking 24 hours ticks Hourly

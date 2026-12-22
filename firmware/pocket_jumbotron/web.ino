@@ -45,10 +45,11 @@ static int countPictures() {
 }
 // What this card can play, so the app needn't know boards (board.h). h264: PJV3 ("Smaller video") at 1x, x2: also
 // 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect; pjv4: streams long PJV4 videos;
-// wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows).
+// wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows);
+// budwalk: the weather buddy walks the 12 hours, with the dog option.
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true"
-#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM)
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"budwalk\":%s"
+#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(HAS_BUDWALK)
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }

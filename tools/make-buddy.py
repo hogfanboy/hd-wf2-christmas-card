@@ -3,7 +3,7 @@
 # buddies look round and still stay sharp on the panel. Writes firmware/pocket_jumbotron/bud_sprites.h (palette +
 # run-length coded poses); buddy.ino moves the poses by whole LEDs and draws the live bits (rain, flakes, breath,
 # sweat, sparkles). Usage: python3 tools/make-buddy.py [preview.png]
-import math, os, sys
+import os, sys
 import numpy as np
 
 # materials: base, dark (away from the light), shine colour, shine strength
@@ -453,68 +453,66 @@ EXTRA_POSES = [
 ]
 POSES += EXTRA_POSES
 
-# ---------- the walking buddy (wxwalk.ino, boards with HAS_BUDWALK): a smaller body and loose pieces ----------
+# ---------- the walking buddy (wxwalk.ino, boards with HAS_BUDWALK): a bigger body and loose pieces ----------
 # Every piece is drawn on its own, placed from the body's top-left LED, so any mix of clothes works.
 WX0, WY0 = 10, 8              # the body's top-left on the pose canvas
-WALK_BODY = ["....YYYYYY....", "..YYYYYYYYYY..", ".YYYYYYYYYYYY."] + ["YYYYYYYYYYYYYY"] * 6 + [".YYYYYYYYYYYY.", "..YYYYYYYYYY..", "....YYYYYY...."]
+def rows(widths, ch, w=20):   # a shape centered in w columns, one width per row
+    return [(ch * n).center(w, '.') for n in widths]
+WALK_BODY = rows([8, 12, 14, 16, 18, 18, 20, 20, 20, 20, 20, 20, 18, 18, 16, 14, 12, 8], 'Y')
 def piece(*parts):            # parts: (art, x, y) = flat details, (art, x, y, mode[, box]) = shaded shape
-    p = Pose()
+    p = Pose(42, 38)
     for a in parts:
         if len(a) == 3: p.flat(a[0], WX0 + a[1], WY0 + a[2])
         else: p.shape(a[0], WX0 + a[1], WY0 + a[2], *a[3:])
     return p
-def cheeks(col, a):           # only the four cheek LEDs, tinted
+CHEEK = [(x, y) for y in (10, 11) for x in (1, 2, 3, 16, 17, 18)]
+def cheeks(col, a):           # only the cheeks' LEDs, tinted
     p = piece((WALK_BODY, 0, 0, 'sphere'))
-    p.tint(WX0 + 1, WY0 + 8, 2, 1, col, a); p.tint(WX0 + 11, WY0 + 8, 2, 1, col, a)
+    for x, y in CHEEK: p.tint(WX0 + x, WY0 + y, 1, 1, col, a if x not in (1, 18) or y == 10 else a * .6)
     for y in range(p.h):
         for x in range(p.w):
-            if y != WY0 + 8 or x - WX0 not in (1, 2, 11, 12): p.c[y][x] = None
+            if (x - WX0, y - WY0) not in CHEEK: p.c[y][x] = None
     return p
 def eyes2(l, r, lx, rx, y): return piece((l, lx, y), (r, rx, y))
-SHADES = ["ffffffffffff", "fvvvvffvvvvf", ".fuuf..fuuf.", "..ff....ff.."]
-W_HAND = (HAND, 13, 7, 'sphere')
+def umbrella():               # 30 x 7, seven panels that meet at the top
+    art = []
+    for hw in (3, 7, 10, 12, 13.5, 14.5, 15):
+        art.append(''.join('.' if abs(x - 14.5) > hw else 'TC'[int((x - 14.5) / hw * 3.49 + 3.5) % 2] for x in range(30)))
+    return art
+def earmuff_band():           # an arc over the head, 24 columns from x = -2, y = -2
+    return [''.join('T' if ((x + .5 - 12) / 11.4) ** 2 + ((y + .5 - 11) / 11.2) ** 2 <= 1 < ((x + .5 - 12) / 10) ** 2 + ((y + .5 - 11) / 9.7) ** 2 else '.' for x in range(24)) for y in range(8)]
+SHADES = ["ffffffffffffffffff", "fvvvvvvffffvvvvvvf", "fvvuuuvf..fvvuuuvf", ".fuuuuf....fuuuuf.", "..ffff......ffff.."]
+W_HAND = (["HHH", "HHHH", "HHH"], 18, 10, 'sphere')
 WALK_POSES = [
  ('BODY',      lambda: piece((WALK_BODY, 0, 0, 'sphere'))),
  ('CHEEKS',    lambda: cheeks((255, 90, 120), .55)),
  ('CHEEKS_COLD', lambda: cheeks((120, 190, 255), .6)),
  ('CHEEKS_HOT', lambda: cheeks((255, 60, 60), .75)),
- ('EYES',      lambda: eyes2(["wk", "kk", "kk"], ["wk", "kk", "kk"], 3, 9, 4)),
- ('EYES_RIGHT', lambda: eyes2(["kw", "kk", "kk"], ["kw", "kk", "kk"], 4, 10, 4)),
- ('EYES_UP',   lambda: eyes2(["wk", "kk"], ["wk", "kk"], 3, 9, 3)),
- ('EYES_BLINK', lambda: eyes2(["kk"], ["kk"], 3, 9, 6)),
- ('EYES_HAPPY', lambda: eyes2([".k.", "k.k"], [".k.", "k.k"], 2, 9, 5)),
- ('EYES_SHUT', lambda: eyes2(["k..", ".kk", "k.."], ["..k", "kk.", "..k"], 2, 9, 4)),
- ('SMILE',     lambda: piece((["m..m", ".mm."], 5, 8))),
- ('GRIN',      lambda: piece((["mmmm", ".tt."], 5, 8))),
- ('OH',        lambda: piece(([".mm.", ".mm."], 5, 8))),
- ('WAVY',      lambda: piece(([".m.m.", "m.m.m"], 4, 8))),
- ('PANT',      lambda: piece((["mmmm", ".tt.", ".tt."], 5, 8))),
- ('SHADES',    lambda: piece((SHADES, 1, 3))),
- ('SHADES_GLINT', lambda: piece((SHADES[:1] + ["fvcvvffvcvvf"] + SHADES[2:], 1, 3))),
- ('UMB_SHUT',  lambda: piece((["g", "T", "T", "C", "C", "T", "T"], 14, -2, 'cylh'), (["T", "T", "T", "C", "T"], 13, -1, 'cylh'), W_HAND)),
- ('UMB_HALF',  lambda: piece(([".....g.....", "...CCTCC...", "..TCCTCCT..", ".TTCCTCCTT."], 7, -4, 'dome', (0, 0, 11, 8)), (["g"] * 9, 14, 0, 'cylh'), W_HAND)),
- ('UMB',       lambda: piece((["........CCTTCC........", ".....TCCCTTTTCCCT.....", "...TTTCCCTTTTCCCTTT...", ".TTTTTCCCTTTTCCCTTTTT.",
-                               "TTTTTTCCCTTTTCCCTTTTTT"], -3, -4, 'dome', (0, -1, 22, 13)), (["g"] * 7, 14, 2, 'cylh'), W_HAND)),
- ('HAT',       lambda: piece((["...RRRRRRRR...", "..RRRRRRRRRR..", ".RRRRRRRRRRRR."], 0, -2, 'dome', (0, 0, 14, 5)), (["CCCCCCCCCCCCCC"], 0, 1, 'cylh'),
-                             (["CCC", "CCC"], 6, -4, 'sphere'))),
- ('MUFFS',     lambda: piece(([".....TTTTTT.....", "...TT......TT...", "..T..........T..", ".T............T."], -1, -2, 'sphere', (0, -4, 16, 14)),
-                             ([".CC", "CCC", "CCC", "CCC", ".CC"], -2, 3, 'sphere'), (["CC.", "CCC", "CCC", "CCC", "CC."], 13, 3, 'sphere'))),
- ('BAND',      lambda: piece(([".RRRRRRRRRRRR.", "RRRRRRRRRRRRRR"], 0, 2, 'cylh'))),
- ('SCARF',     lambda: piece(([".TTTTTTTTTTTT.", "..TTTTTTTTTT.."], 0, 9, 'cylh'))),
- ('TAIL',      lambda: piece((["CTT", "CTT"], -2, 9, 'cylh'))),
- ('TAIL_UP',   lambda: piece(([".TT", "CT.", "C.."], -2, 9, 'cylh'))),
+ ('EYES',      lambda: eyes2(["wkk", "kkk", "kkk", "kkk"], ["wkk", "kkk", "kkk", "kkk"], 4, 13, 6)),
+ ('EYES_RIGHT', lambda: eyes2(["kww", "kkw", "kkk", "kkk"], ["kww", "kkw", "kkk", "kkk"], 6, 15, 6)),
+ ('EYES_UP',   lambda: eyes2(["wwk", "kkk", "kkk"], ["wwk", "kkk", "kkk"], 4, 13, 5)),
+ ('EYES_BLINK', lambda: eyes2(["kkk"], ["kkk"], 5, 14, 9)),
+ ('EYES_HAPPY', lambda: eyes2([".kk.", "k..k", "k..k"], [".kk.", "k..k", "k..k"], 3, 13, 6)),
+ ('EYES_SHUT', lambda: eyes2(["kk..", "..kk", "kk.."], ["..kk", "kk..", "..kk"], 3, 13, 7)),
+ ('SMILE',     lambda: piece((["m....m", ".mmmm."], 7, 11))),
+ ('GRIN',      lambda: piece((["mmmmmm", "mttttm", ".mmmm."], 7, 11))),
+ ('OH',        lambda: piece(([".mm.", "mmmm", ".mm."], 8, 11))),
+ ('WAVY',      lambda: piece((["mm..mm..", "..mm..mm"], 6, 11))),
+ ('PANT',      lambda: piece((["mmmmmm", "mttttm", ".tttt."], 7, 11))),
+ ('SHADES',    lambda: piece((SHADES, 1, 5))),
+ ('SHADES_GLINT', lambda: piece((SHADES[:1] + ["fvccvvvffffvccvvvf"[:18], "fvcuuuvf..fvcuuuvf"] + SHADES[3:], 1, 5))),
+ ('UMB_SHUT',  lambda: piece((["..g", ".TT", "TTC", "TTC", "TTC", "TTC", "TTC", "TTC", "TT.", ".C."], 18, -2, 'cylh'), W_HAND)),
+ ('UMB_HALF',  lambda: piece((["........g......", ".....TTCCTT....", "...TTTCCCTTT...", "..CTTTCCCTTTC..", ".CCTTTCCCTTTCC."], 11, -6, 'dome', (0, 0, 15, 9)), (["g"] * 11, 19, -1, 'cylh'), W_HAND)),
+ ('UMB',       lambda: piece((umbrella(), -5, -6, 'dome', (0, -1, 30, 16)), (["g"] * 10, 19, 1, 'cylh'), W_HAND)),
+ ('HAT',       lambda: piece((rows([10, 14, 16, 18, 18], 'R'), 0, -2, 'dome', (0, 0, 20, 8)), (rows([20, 20], 'C'), 0, 3, 'cylh'),
+                             ([".CCC.", "CCCCC", "CCCCC", ".CCC."], 7, -6, 'sphere'))),
+ ('MUFFS',     lambda: piece((earmuff_band(), -2, -2, 'sphere', (0, -4, 24, 20)),
+                             ([".CCC", "CCCC", "CCCC", "CCCC", "CCCC", ".CCC"], -3, 6, 'sphere'), (["CCC.", "CCCC", "CCCC", "CCCC", "CCCC", "CCC."], 19, 6, 'sphere'))),
+ ('BAND',      lambda: piece((rows([16, 18, 18], 'R'), 0, 3, 'cylh'))),
+ ('SCARF',     lambda: piece((rows([18, 18, 16], 'T'), 0, 14, 'cylh'))),
+ ('TAIL',      lambda: piece((["TTT", "TTT", "TTT", "C.C"], -2, 15, 'cylh'))),
+ ('TAIL_UP',   lambda: piece(([".TTT", "TTTT", "CTT.", "C..."], -3, 13, 'cylh'))),
 ]
-def cloud_bank():             # a long bumpy bank, 64 x 6, that repeats; the card cuts any stretch out of it
-    puffs = [(4, 5.2, 5), (12, 3.6, 3.4), (19, 5.4, 5.2), (27, 3.8, 3.6), (34, 4.6, 4.4), (42, 5.2, 5), (49, 3.4, 3.2), (56, 4.4, 4.2), (62, 3.4, 3)]
-    p = Pose(64, 38)
-    for x in range(64):
-        lift, lean = max((ry * math.sqrt(1 - ((x + .5 - cx - k) / rx) ** 2), (x + .5 - cx - k) / rx) for cx, rx, ry in puffs for k in (-64, 0, 64) if abs(x + .5 - cx - k) < rx)
-        top = 5 - int(round(lift))
-        for y in range(max(0, top), 6):         # white on top and to the left of each puff, a soft gray belly
-            v = max(0, min(1, 1.05 - 0.16 * (y - top) - 0.16 * max(0, lean) - (0.12 if y == 5 else 0)))
-            p.c[y][x] = tuple(int(round(d + (h - d) * v)) for d, h in zip((96, 106, 140), (252, 253, 255)))
-    return p
-WALK_POSES.append(('CLOUDS', cloud_bank))
 for _n, _f in WALK_POSES:
     _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
 
@@ -582,7 +580,7 @@ def main():
             i = j
         total += len(bs) + 8
         lines.append('static const uint8_t BUD_%s_D[] PROGMEM = {%s};' % (name, ','.join(map(str, bs))))
-        a = (0, 0) if name == 'WALK_CLOUDS' else (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
+        a = (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
         spr.append((name, x1 - x0, y1 - y0, a[0] - x0, a[1] - y0))
     lines.append('#endif')
     lines.append('struct BudSprite { uint8_t w, h; int8_t ax, ay; const uint8_t *d; };')

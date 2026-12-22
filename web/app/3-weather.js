@@ -92,6 +92,8 @@ const WX_PAGES = [
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
 ];
+// Under the hourly forecast, on screens where the weather buddy walks the 12 hours (info budwalk; show.txt option dog).
+const DOG_BOX = '<label style="padding-left:26px"><input type="checkbox" data-k="dog"> Best time to walk the dog: a dog waits at the best of the next 12 hours</label>';
 const hexC = (n) => '#' + n.toString(16).padStart(6, '0');
 const P = (x, y, c) => { tctx.fillStyle = c; tctx.fillRect(x, y, 1, 1); };
 const LW = (s) => { smallF(); return M(s); };

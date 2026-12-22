@@ -26,6 +26,7 @@
 //                      around forecast: rain/snow in the next 2 hours (only when some is coming), next 12 hours
 //                      or 24 (every hour, sliding; fw 1.0.0-beta15), [5 days], 10 days (replaces forecast; fw 1.0.0-beta14, the
 //                      old days16 plays as days10), wind/humidity/UV/dew point, air quality, sunrise/sunset + moon
+//     dog              weather: a dog waits at the best of the next 12 hours for a walk (screens with the walking buddy)
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
 //   Items with a time rule are skipped until the clock is set. Older firmware ignores the field except as
@@ -81,6 +82,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "air") it.wxPages |= WXP_AIR;
     else if (k == "sun") it.wxPages |= WXP_SUN;
     else if (k == "radar") it.wxPages |= v == "always" ? WXP_RADAR | WXP_RADAR_ALWAYS : WXP_RADAR;
+    else if (k == "dog") it.wxPages |= WXP_DOG;
     else if (k == "rzoom") it.rzoom = constrain((int)v.toInt(), 4, 7);
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }

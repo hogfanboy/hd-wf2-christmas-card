@@ -1,17 +1,19 @@
 #if HAS_BUDWALK
 // ---------- The weather buddy walks the 12 hours (boards with HAS_BUDWALK) ----------
-// The next 12 hours are one landscape: over each hour its own sky (sun, clouds, rain, snow, fog, moon and stars) and
-// under it its own ground (sunlit grass, puddles, snow), so the whole day reads at a glance. The buddy walks through it
-// and the weather happens to it: rain splashes off its umbrella, snow piles up on its hat and shows its footprints,
-// clouds and night dim it, the sun moves along over it. It dresses for every hour, with no drawings per weather change:
-// there are six pieces of clothing (WC_*), each hour's forecast says which ones it needs (wwDress), and only the pieces
-// that differ move: off flies over the shoulder, on is the same path backwards. Under the best hour to go outside
-// (wwBest) a dog waits with the time over it; the buddy stops there and walks it. The art is loose pieces from
-// tools/make-buddy.py (BS_WALK_*), moved by whole LEDs. Rows: numbers 1-11, scene 12-35, ground 36-37, rain bars
-// 39-52, hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
+// The next 12 hours are one scene: over each hour its own sky (sun, drifting clouds, moon and stars), at the bottom its
+// chance of rain or snow as a bar. Rain falls from the clouds onto the bars, snow lies on them, and the buddy walks past
+// in front of the bars while the weather happens to it: rain splashes off its umbrella, snow piles up on its hat, clouds
+// and night dim it, the sun moves along over it. It dresses for every hour, with no drawings per weather change: there
+// are six pieces of clothing (WC_*), each hour's forecast says which ones it needs (wwDress), and only the pieces that
+// differ move: off flies over the shoulder, on is the same path backwards. With "Best time to walk the dog" (show.txt
+// option dog) a dog waits under the best hour to go outside (wwBest), the time over it; the buddy stops there and walks
+// it. The buddy's art is loose pieces from tools/make-buddy.py (BS_WALK_*), moved by whole LEDs; clouds are worked out
+// from circles (wwCloud). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
+// hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_COUNT };   // shades: 1 = pushed up, 2 = on
 enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_END, WW_LEAVE, WW_DONE };
-static const int WW_TOP = 12, WW_GROUND = 36;      // the scene's first row, the ground's row
+static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
+static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
 static const float WW_STEP = 17 * 0.04f;           // LEDs per step
 static struct {
@@ -19,7 +21,7 @@ static struct {
   int16_t j, n, len;                               // step in this phase, step since the start, steps of this change
   bool off, on, met, lead, trot;                   // clothes coming off / going on; dog: met, on the leash, moving
   int8_t best, side, face;                    // best hour (-1 = none), the dog's side of the buddy, its direction
-  uint8_t kind[13]; bool snowy[13];                // every hour's sky (WX_*, + WW_NIGHT) and whether snow lies on its ground
+  uint8_t kind[13]; bool snowy[13];                // every hour's sky (WX_*, + WW_NIGHT) and whether snow lies there
   uint8_t sky;                                     // the sky over the buddy
   uint8_t from[WC_COUNT], to[WC_COUNT];
   float val[WC_COUNT], x, h, age, dog, light;      // clothes 0..1 (shades ..2), hour 0-12, seconds under this sky, how bright it is
@@ -70,20 +72,20 @@ static void wwStart() {
   for (int k = 0; k < WC_COUNT; k++) { ww.to[k] = a[k]; ww.val[k] = a[k]; }
   for (int h = 1; h < 13; h++) { wwDress(h, a, b); changes += memcmp(a, b, sizeof(a)) != 0; memcpy(a, b, sizeof(a)); }
   ww.pace = std::min(0.95f, 6.5f / std::max(1, changes));
-  for (int h = 0; h < 13; h++) {                   // snow stays on the ground while it is freezing
+  for (int h = 0; h < 13; h++) {                   // snow stays lying while it is freezing
     ww.kind[h] = wwSkyId(h);
     ww.snowy[h] = ww.kind[h] == WX_SNOW || (h && ww.snowy[h - 1] && wx.hrT[h] <= (wxF() ? 34 : 1));
   }
   ww.sky = ww.kind[0]; ww.age = 0; ww.light = wwLight(ww.sky);
-  ww.i = 1; ww.x = -12; ww.face = 1;
-  ww.best = wwBest(); ww.side = 1;
+  ww.i = 1; ww.x = -16; ww.face = 1;
+  ww.best = wwDogOn ? wwBest() : -1; ww.side = 1;
   if (ww.best >= 0) { ww.dog = wwX(ww.best); if (ww.dog > 100) ww.side = -1; }
 }
 static void wwPhase(int p) { ww.phase = p; ww.j = 0; }
 static void wwFollow() {                           // the dog, the light and the sun follow the buddy
   if (ww.best >= 0) {
-    ww.lead = (fabsf(ww.dog - ww.x) < 17.5f || ww.lead) && ww.h <= ww.best + 0.45f && ww.phase < WW_LEAVE;
-    float to = ww.lead ? constrain(ww.x + 17 * ww.side, 6.f, 121.f) : wwX(ww.best);
+    ww.lead = (fabsf(ww.dog - ww.x) < 21.5f || ww.lead) && ww.h <= ww.best + 0.45f && ww.phase < WW_LEAVE;
+    float to = ww.lead ? constrain(ww.x + 21 * ww.side, 9.f, 118.f) : wwX(ww.best);
     float nx = ww.dog + constrain(to - ww.dog, -2.4f, 2.4f);
     ww.trot = fabsf(nx - ww.dog) > 0.05f;
     ww.face = ww.lead ? ww.side : nx < ww.dog - 0.05f || (!ww.trot && ww.x < nx) ? -1 : 1;
@@ -119,11 +121,12 @@ static void wwNext() {                             // one step of 40 ms
       break; }
     case WW_PLAY: if (ww.j >= 47) wwPhase(WW_WALK); break;
     case WW_END: if (ww.j >= 35) wwPhase(WW_LEAVE); break;
-    case WW_LEAVE: ww.x += WW_STEP * 1.5f; if (ww.x >= 142) wwPhase(WW_DONE); break;
+    case WW_LEAVE: ww.x += WW_STEP * 1.5f; if (ww.x >= 146) wwPhase(WW_DONE); break;
   }
   wwFollow();
 }
-static uint32_t wwMs(uint32_t sec) {               // how long the screen lasts: whole walks, at least sec seconds
+static uint32_t wwMs(uint32_t sec, bool dog) {     // how long the screen lasts: whole walks, at least sec seconds
+  wwDogOn = dog;
   uint32_t n = 0;
   for (wwStart(); ww.phase != WW_DONE && n < 2000; n++) wwNext();
   uint32_t one = std::max<uint32_t>(n, 1) * 40;
@@ -134,7 +137,7 @@ static uint32_t wwMs(uint32_t sec) {               // how long the screen lasts:
 // ---------- Drawing ----------
 static int wwTopRow[W];                            // the buddy's highest LED in each column (99 = none), for rain and snow
 static uint8_t wwPass;                             // 0 = a black edge around everything, 1 = the colors
-static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= WW_TOP && y < WW_GROUND; }
+static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= WW_TOP && y < WW_FLOOR; }
 static void wwDot(int x, int y, uint32_t c) { if (wwFree(x, y)) px(x, y, c); }
 static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
   if (!wwFree(x, y)) return;
@@ -154,18 +157,19 @@ static void wwPiece(int id, int x, int y, int cols = 99) {   // piece id with th
 static void wwToss(int id, float on, int x, int y) {
   if (on < 0.03f) return;
   float q = 1 - on;
-  wwPiece(id, x - lroundf(17 * q), y + lroundf(13 * q * q - 9 * sinf(PI * std::min(1.f, q * 1.15f))));
+  wwPiece(id, x - lroundf(24 * q), y + lroundf(18 * q * q - 11 * sinf(PI * std::min(1.f, q * 1.15f))));
 }
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val;
   int k = ww.sky & 15; bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE;
   bool cold = v[WC_SCARF] > 0.5f, hot = v[WC_BAND] > 0.5f;
-  int step = walk ? (int)((ww.x + 12) / 3) & 1 : 0;
-  for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {   // two feet
-    int fx = walk ? (f ? (step ? 9 : 7) : (step ? 2 : 4)) : (f ? 8 : 3);
-    wwPut(x + fx + i, y + 12, 0xFF9614, true, ww.light);
-    if (!walk || (f == 0) != (step == 1)) wwPut(x + fx + i, y + 13, 0xBE5A00, true, ww.light);
+  int step = walk ? (int)((ww.x + 16) / 4) & 1 : 0;
+  for (int f = 0; f < 2; f++) for (int i = 0; i < 4; i++) {   // two feet; walking, one is up
+    int fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4);
+    bool up = walk && (f == 0) == (step == 1);
+    for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? 0xBE5A00 : 0xFF9614, true, ww.light);
   }
+  if (walk && (int)((ww.x + 16) / 2) & 1) y--;     // bobs up and down
   wwPiece(BS_WALK_BODY, x, y);
   wwPiece(cold && k != WX_SNOW ? BS_WALK_CHEEKS_COLD : hot ? BS_WALK_CHEEKS_HOT : BS_WALK_CHEEKS, x, y);
   int eyes = walk ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, mouth = BS_WALK_SMILE;
@@ -182,164 +186,183 @@ static void wwBuddyDraw(int x, int y) {
   }
   if (v[WC_SHADES] < 1.7f || eyes == BS_WALK_EYES_BLINK) wwPiece(eyes, x, y);   // (else hidden by the shades)
   wwPiece(mouth, x, y);
-  if (v[WC_SCARF] > 0.05f) { wwPiece(BS_WALK_SCARF, x, y, lroundf(v[WC_SCARF] * 14)); wwPiece(walk && (ww.n / 5) & 1 ? BS_WALK_TAIL_UP : BS_WALK_TAIL, x, y); }
+  if (v[WC_SCARF] > 0.05f) { wwPiece(BS_WALK_SCARF, x, y, lroundf(v[WC_SCARF] * 20)); wwPiece(walk && (ww.n / 5) & 1 ? BS_WALK_TAIL_UP : BS_WALK_TAIL, x, y); }
   wwToss(BS_WALK_BAND, v[WC_BAND], x, y);
   wwToss(BS_WALK_MUFFS, v[WC_MUFFS], x, y);
   wwToss(BS_WALK_HAT, v[WC_HAT], x, y);
   float s = v[WC_SHADES];                          // 2 = on the nose, 1 = pushed up, then off
   int glass = s == 2 && ww.n % 60 >= 20 && ww.n % 60 < 27 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES;
-  if (s >= 1) wwPiece(glass, x, y - lroundf(3 * (2 - s))); else wwToss(glass, s, x, y - 3);
+  if (s >= 1) wwPiece(glass, x, y - lroundf(4 * (2 - s))); else wwToss(glass, s, x, y - 4);
   float u = v[WC_UMB];
   if (u > 0.12f) wwPiece(u < 0.4f ? BS_WALK_UMB_SHUT : u < 0.8f ? BS_WALK_UMB_HALF : BS_WALK_UMB, x, y);
 }
-// The dog, 13 x 9 LEDs, looking right; rows 7-8 = its legs (standing, two steps), rows 1-3 of a wagging tail.
-static const char *const WW_DOG = "........aaa..a......ddaaa.a......ddakaaaa.....ddaaak.aaaaaaarwww..aaaaaaaaww...baaaaaaaw...";
-static const char *const WW_LEGS[] = {".a.b...a.b....w.b...w.b...", "..ab....ab.....w.....w....", "b..a..b..a...b..w..b...w.."};
-static const char *const WW_TAIL = "a...a..aa";
+// The dog, 18 x 13 LEDs, looking right; the last 3 rows = its legs (standing, two steps), rows 1-5 of a wagging tail.
+static const char *const WW_DOG =
+  "...........aaaa..." "a.........aaaaaa.." "a........ddaaaaa.." "aa.......ddakaaaa." "aa.......ddaaaaakk"
+  ".aa......ddaaaawww" "..aaaaaaaadrrrww.." "..aaaaaaaaaawww..." "..aaaaaaaaaawww..." "..baaaaaaaaaww....";
+static const char *const WW_LEGS[] = {
+  "..aab.....aab....." "..aab.....aab....." "..www.....www.....", "..aa.bb...aa.bb..." "...aa.bb...aabb..." "...ww..ww...wwww..",
+  "..bbaa....bbaa...." "..bb.aa..bb..aa..." ".ww...ww.ww...ww.."};
+static const char *const WW_TAIL = "...a" "..aa" "..a." ".aa." ".aa.";
 static void wwDogDraw(int hop) {
-  int gx = lroundf(ww.dog), k = ww.trot || (ww.lead && ww.phase == WW_WALK) ? 1 + (ww.n / 3) % 2 : 0;
+  int gx = lroundf(ww.dog), k = ww.trot || (ww.lead && ww.phase == WW_WALK) ? 1 + (ww.n / 4) % 2 : 0;
   bool wag = (ww.lead || ww.n % 50 < 22) && (ww.n / 3) & 1;
-  for (int r = 0; r < 9; r++) for (int c = 0; c < 13; c++) {
-    char ch = r < 7 ? WW_DOG[r * 13 + c] : WW_LEGS[k][(r - 7) * 13 + c];
-    if (wag && c < 3 && r >= 1 && r <= 3) ch = WW_TAIL[(r - 1) * 3 + c];
+  for (int r = 0; r < 13; r++) for (int c = 0; c < 18; c++) {
+    char ch = r < 10 ? WW_DOG[r * 18 + c] : WW_LEGS[k][(r - 10) * 18 + c];
+    if (wag && c < 4 && r >= 1 && r <= 5) ch = WW_TAIL[(r - 1) * 4 + c];
     if (ch == '.') continue;
     uint32_t col = ch == 'a' ? 0xF0A55A : ch == 'd' ? 0x964B19 : ch == 'w' ? 0xFFF2DC : ch == 'r' ? 0xFF2D2D : ch == 'b' ? 0xB97337 : 0;
-    wwPut(gx + (c - 6) * ww.face, WW_GROUND - 9 + r - hop, col, false, 1);
+    wwPut(gx + (c - 9) * ww.face, WW_FLOOR - 13 + r - hop, col, false, 1);
   }
-  if (wwPass && ww.lead && fabsf(ww.dog - ww.x - 17 * ww.side) < 3)      // the leash, from the hand to the collar's back
-    for (int d = 8; d <= 11; d++) wwDot(lroundf(ww.x) + d * ww.side, WW_GROUND - 6 + (d > 8 && d < 11), 0xC83C3C);
+  if (wwPass && ww.lead && fabsf(ww.dog - ww.x - 21 * ww.side) < 3)      // the leash, from the hand to the collar's back
+    for (int d = 11; d <= 22; d++) { float u = (d - 11) / 11.0f; wwDot(lroundf(ww.x) + d * ww.side, WW_FLOOR - 11 + lroundf(4 * u - 4 * u * (1 - u)), 0xC83C3C); }
 }
 static void wwLabel() {                            // the best hour's time over the dog
   String s = wgHour(ww.best);
   int w = -1;
   for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
   int cx = constrain((int)lroundf(ww.dog), w / 2, W - 1 - w / 2);
-  if (wwPass) wgSmall(s, cx, 19, 0xFFE15A);
-  else for (int y = 19; y < 27; y++) for (int x = cx - w / 2 - 1; x <= cx + w / 2 + 1; x++) wwDot(x, y, 0);
+  if (wwPass) wgSmall(s, cx, 32, 0xFFE15A);
+  else for (int y = 31; y < 40; y++) for (int x = cx - w / 2 - 1; x <= cx + w / 2 + 1; x++) wwDot(x, y, 0);
 }
 
-// ---------- The landscape ----------
+// ---------- Sky, bars and weather ----------
 static bool wwBank(int k) { return k >= WX_CLOUD && k <= WX_STORM; }   // a sky with a closed cloud cover
 static bool wwFlash() { return ww.n % 37 < 3 || (ww.n % 37 > 5 && ww.n % 37 < 8); }   // lightning flickers
-// The part of the cloud bank from column a up to b, rounded at its ends; how bright it is comes per column.
-static void wwCloud(int a, int b, int shift, const float *bright, bool roundA, bool roundB) {
-  static const uint8_t FROM[] = {3, 2, 1, 1}, TO[] = {5, 6, 6, 6};     // the rows that are left near an end
-  budUnpack(BS_WALK_CLOUDS);
-  const BudSprite &s = BUD_SPR[BS_WALK_CLOUDS];
-  for (int x = std::max(a, 0); x < std::min(b, W); x++) {
-    int d = std::min(roundA ? x - a : 9, roundB ? b - 1 - x : 9);
-    for (int y = d < 4 ? FROM[d] : 0; y < (d < 4 ? TO[d] : 6); y++) {
-      uint8_t ix = budPix[y * s.w + ((x + shift) & 63)];
-      if (ix && y < s.h) wwDot(x, WW_TOP + 1 + y, mix(0, wwPal(ix), bright[x]));
+// Clouds are a flat pill (its half height rb) with round puffs on top, lit from the top left like a real one, so there can
+// be many shapes and every cloud takes its color from the hours it is over. Their edges are hard: no blur on LEDs.
+struct WwShape { uint8_t w, h; float rb; float puff[3][3]; };   // puffs: middle x, y, radius
+static const WwShape WW_SHAPE[] = {
+  {35, 14, 4, {{12, 6.5f, 6.5f}, {22, 8, 5.5f}, {28, 10, 3.5f}}},
+  {28, 12, 3.5f, {{8, 7.5f, 4}, {16, 5.5f, 5.5f}, {22.5f, 8, 3.2f}}},
+  {22, 11, 3.5f, {{8.5f, 5.5f, 5.5f}, {15, 7, 3.6f}, {15, 7, 3.6f}}},
+  {17, 9, 3, {{7, 4.5f, 4.5f}, {12, 5.6f, 3}, {12, 5.6f, 3}}},
+};
+static uint32_t wwTone[W][2];                      // each column's cloud color: shaded and lit
+static float wwFade[W];                            // 0..1: clouds thin out where a clear sky begins
+static void wwCloud(int id, int x0, int y0, float dim) {
+  const WwShape &c = WW_SHAPE[id];
+  for (int x = std::max(0, -x0); x < c.w && x0 + x < W; x++) {
+    float f = wwFade[x0 + x] * dim;
+    if (f > 0.05f) for (int y = 0; y < c.h; y++) {
+      float X = x + 0.5f, Y = y + 0.5f, best = -1, nx = 0, ny = 0, r = c.rb;
+      float ax = X - constrain(X, r, c.w - r), ay = Y - (c.h - r), z = r * r - ax * ax - ay * ay;
+      if (z > 0) { best = sqrtf(z); nx = ax / r; ny = ay / r; }
+      for (const float *p : c.puff) {
+        float px_ = X - p[0], py = Y - p[1], q = p[2] * p[2] - px_ * px_ - py * py;
+        if (q > 0 && sqrtf(q) > best) { best = sqrtf(q); nx = px_ / p[2]; ny = py / p[2]; }
+      }
+      if (best < 0) continue;
+      float v = budClamp(0.55f - 0.3f * nx - 0.5f * ny - 0.35f * (Y / c.h - 0.4f));
+      px(x0 + x, y0 + y, mix(0, mix(wwTone[x0 + x][0], wwTone[x0 + x][1], v), f));
     }
   }
 }
-static const uint8_t WW_DISC[] = {0x1E, 0x3F, 0x3F, 0x3F, 0x3F, 0x1E};   // sun and moon: 6 x 6, rows 13-18
-static void wwSunAt(int cx, bool big) {            // the sun, with twinkling rays when nothing covers it
-  for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) if (WW_DISC[y] >> x & 1) wwDot(cx - 3 + x, 13 + y, y + x < 4 ? 0xFFF5A0 : y + x < 8 ? 0xFFD228 : 0xFFA50F);
-  static const int8_t RAY[][4] = {{-5, 2, -6, 2}, {4, 3, 5, 3}, {-5, 6, -6, 7}, {4, 6, 5, 7}, {-5, -1, 4, -1}, {-1, 7, -1, 8}, {0, 7, 0, 8}};   // two dots each, from the disc's top middle
-  if (big) for (int i = 0; i < 7; i++) {
-    uint32_t c = (ww.n / 6 + i) % 4 ? 0xFFBE1E : 0x8C5A0A;
-    wwDot(cx + RAY[i][0], 13 + RAY[i][1], c); wwDot(cx + RAY[i][2], 13 + RAY[i][3], c);
+// The sun behind a cloud, or the moon, 11 LEDs wide, lit from the top left. Only a clear hour's sun has rays.
+static void wwDisc(int cx, int cy, bool sun) {
+  for (int y = -5; y <= 5; y++) for (int x = -5; x <= 5; x++) if (x * x + y * y <= 29) {
+    bool spot = !sun && ((x + 2) * (x + 2) + (y - 2) * (y - 2) < 3 || (x - 2) * (x - 2) + (y + 1) * (y + 1) < 2 || (x == -1 && y == -3));
+    float v = budClamp(0.6f - 0.09f * (x + y));
+    wwDot(cx + x, cy + y, sun ? mix(0xFF9B0F, 0xFFF08C, v) : mix(0x96875F, 0xFFF8DC, spot ? v * 0.45f : v));
   }
 }
-static void wwMoonAt(int cx) {
-  for (int y = 0; y < 6; y++) for (int x = 0; x < 6; x++) if (WW_DISC[y] >> x & 1)
-    wwDot(cx - 3 + x, 13 + y, (x == 2 && y == 1) || (x == 3 && y == 4) || (x == 4 && y == 2) ? 0xB4AA82 : x + y < 6 ? 0xFFF8DC : 0xDCD2AA);
-}
-static void wwLandscape() {                        // sky and ground of all 13 hours, before the buddy
-  uint8_t hour[W]; float bright[W];
-  static const float B[] = {1, 1, 0.8f, 0.5f, 0.5f, 0.85f, 0.32f};
+static void wwSky() {                              // the sky of all 13 hours
+  // shaded and lit color under each sky: (sun), partly, cloud, fog, rain, snow, storm
+  static const uint32_t TONE[][2] = {{0x7884AA, 0xFFFFFF}, {0x7884AA, 0xFFFFFF}, {0x5F6A8C, 0xF5F7FF}, {0x505A6E, 0xBEC6D2}, {0x3C465F, 0xAAB4CD}, {0x6E7DAA, 0xF0F5FF}, {0x232841, 0x7D82A0}};
+  uint8_t hour[W]; float t = ww.n * 0.04f;
   for (int h = 0; h < 13; h++) for (int x = wwEdge(h); x < wwEdge(h + 1); x++) hour[x] = h;
-  float t = ww.n * 0.04f; int bx = lroundf(ww.x);
-  for (int x = 0; x < W; x++) {                    // cloud colors melt into each other over 8 columns
-    float s = 0; int n = 0;
-    for (int i = x - 4; i <= x + 4; i++) if ((unsigned)i < (unsigned)W) {
-      int k = ww.kind[hour[i]] & 15; if (!wwBank(k)) continue;
-      s += k == WX_STORM && wwFlash() ? 0.9f : B[k] * (wx.hrDay[hour[i]] ? 1 : 0.8f); n++;
+  bool lit = wwFlash();
+  for (int x = 0; x < W; x++) {                    // cloud colors melt into each other over 10 columns
+    float s[2][3] = {{0}}; int n = 0;
+    for (int i = x - 5; i <= x + 5; i++) if ((unsigned)i < (unsigned)W) {
+      int k = ww.kind[hour[i]] & 15; float b = wx.hrDay[hour[i]] ? 1 : 0.72f;
+      if (!wwBank(k) && wwBank(ww.kind[hour[x]])) continue;
+      for (int q = 0; q < 2; q++) { uint32_t c = TONE[k == WX_STORM && lit ? WX_SNOW : k][q]; for (int j = 0; j < 3; j++) s[q][j] += (c >> (16 - 8 * j) & 255) * b; }
+      n++;
     }
-    bright[x] = n ? s / n : 0.9f;
+    for (int q = 0; q < 2; q++) wwTone[x][q] = (uint32_t)(s[q][0] / n) << 16 | (uint32_t)(s[q][1] / n) << 8 | (uint32_t)(s[q][2] / n);
   }
-  for (int h = 0; h < 13;) {                       // one stretch of the same kind of sky at a time
+  for (int pass = 0; pass < 2; pass++) for (int h = 0; h < 13;) {   // one stretch of the same kind of sky at a time, cloudy ones first
     int k = ww.kind[h], e = h + 1; bool bank = wwBank(k);
     while (e < 13 && (bank ? wwBank(ww.kind[e]) : ww.kind[e] == k)) e++;
-    int a = wwEdge(h), b = wwEdge(e);
-    if (bank) wwCloud(a - (h ? 1 : 0), b + (e < 13 ? 1 : 0), 0, bright, h > 0, e < 13);
-    else if ((k & 15) == WX_SUN) {                 // clear: the sun (or moon) moves along over the buddy
-      int lo = std::min((a + b) / 2, a + 5), hi = std::max((a + b) / 2, b - 6), cx = constrain(bx, lo, hi);
-      if (k == WX_SUN) {
-        for (int i = 0; i < 3; i++) for (int d = 0; d < 13; d++) {     // sunbeams, shimmering down to the ground
-          int x = cx + (i - 1) * (5 + d / 2), y = 23 + d;
-          if (x >= a && x < b && (d - ww.n / 3 + i) % 4) wwDot(x, y, 0x82600F);
-        }
-        wwSunAt(cx, true);
-      } else wwMoonAt(cx);
-    }
+    int a = wwEdge(h), b = wwEdge(e), mid = (a + b) / 2;
+    int from = h; h = e;
+    if (bank != !pass) continue;
     if (k >= WW_NIGHT) for (int i = 0; i < 18; i++) {                  // stars
-      int x = 3 + i * 7 + (i * 5) % 5, y = 13 + (i * 7) % 16; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
+      int x = 3 + i * 7 + (i * 5) % 5, y = 13 + (i * 7) % 24; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
       if (x >= a && x < b) wwDot(x, y, v << 16 | v << 8 | v);
     }
-    if ((k & 15) == WX_PARTLY) {                   // partly: small clouds, each with the sun (or moon) looking out behind it
-      int n = std::max(1, (b - a + 6) / 24);
-      float flat[W]; for (float &f : flat) f = k == WX_PARTLY ? 1 : 0.6f;
+    if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
+      for (float &f : wwFade) f = 1;
+      wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1);
+    } else if (bank) {                             // clouds of all sizes in two layers, drifting at their own speeds
+      for (int x = 0; x < W; x++) wwFade[x] = budClamp(std::min(a ? (x - a + 3) / 6.0f : 1, b < W ? (b + 2 - x) / 6.0f : 1));
+      static const uint8_t BACK[][3] = {{1, 14, 12}, {3, 53, 13}, {0, 80, 12}, {2, 126, 13}}, FRONT[][3] = {{0, 0, 14}, {3, 42, 18}, {2, 66, 14}, {1, 94, 16}, {3, 129, 13}};
+      auto layer = [&](const uint8_t (*L)[3], int n, int len, float speed, float dim) {
+        int off = (int)(t * speed + 1000 * len) % len;
+        for (int i = 0; i < n; i++) for (int x = (L[i][1] + off) % len - len; x < W; x += len) if (x + 35 > a && x < b) wwCloud(L[i][0], x, L[i][2], dim);
+      };
+      layer(BACK, 4, 156, 1.2f, 0.42f);
+      layer(FRONT, 5, 152, 2.6f, 1);
+    } else if ((k & 15) == WX_SUN) {               // clear: the sun (or moon) moves along over the buddy
+      int cx = constrain((int)lroundf(ww.x), std::min(mid, a + 8), std::max(mid, b - 9));
+      if (k == WX_SUN) wxMini(WX_SUN, cx, 21, ww.n); else wwDisc(cx, 20, false);
+    } else {                                       // partly: clouds, each with the sun (or moon) looking out behind it
+      int n = std::max(1, (b - a + 8) / 27);
+      bool moon = (from && ww.kind[from - 1] == WX_SUN + WW_NIGHT) || (e < 13 && ww.kind[e] == WX_SUN + WW_NIGHT);   // one moon is enough
+      for (float &f : wwFade) f = 1;
       for (int i = 0; i < n; i++) {
-        int c = a + (b - a) * (2 * i + 1) / (2 * n) + (sin8(ww.n + i * 90) - 128) / 100, half = std::min(7, (b - a) / 2);
-        if (k == WX_PARTLY) wwSunAt(c - half + 3, false); else wwMoonAt(c - half + 3);
-        for (int x = c - half + 2; x < c + half + 2; x++) for (int y = 2; y < 8; y++) if (x > c - half + 3 || y > 4) wwDot(x, WW_TOP + y, 0);
-        wwCloud(c - half + 2, c + half + 2, 26 - c, flat, true, true);
+        int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
+        if (k == WX_PARTLY || !moon) wwDisc(c - 4, 18 + i % 2, k == WX_PARTLY);
+        wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1);
       }
     }
-    h = e;
-  }
-  for (int x = 0; x < W; x++) {                    // the ground
-    int h = hour[x], k = ww.kind[h]; bool day = wx.hrDay[h];
-    uint32_t c = k == WX_SUN ? 0x82D21E : k == WX_PARTLY ? 0x46A01E : 0x287828, d = 0x0F3C14;
-    if (!day) { c = 0x14503C; d = 0x0A281E; }
-    if (k == WX_RAIN || k == WX_STORM) { bool wet = (x * 5 + 3) % 11 < 6; c = wet ? ((x + ww.n / 4) % 7 ? 0x1E50AA : 0x64AAF0) : 0x1E5A28; }
-    if (ww.snowy[h]) {                             // snow, with the buddy's footprints behind it
-      bool step = x < bx - 5 && x % 6 < 2;
-      c = step ? 0x465A82 : day ? 0xE6F0FF : 0x96AAD2; d = day ? 0x78879F : 0x465578;
-    }
-    if (k == WX_SUN && abs(x - bx) < 6) c = 0x2D5A0A;                  // its shadow
-    px(x, WW_GROUND, c); px(x, WW_GROUND + 1, d);
   }
 }
-static void wwWeather() {                          // what falls or drifts over everything; it lands on the buddy where it stands
+static int wwBar(int h) { return (int)lroundf(wx.hrPop[h] * 0.13f); }
+static int wwBarTop(int h) { return WW_FLOOR - 1 - wwBar(h) - (ww.snowy[h] ? 1 : 0); }   // the first row of hour h's bar (or the snow on it)
+static void wwBars() {                             // the chance of rain, each bar under its own stretch of sky
+  for (int h = 0; h < 13; h++) for (int x = std::max(4, wwEdge(h)); x < std::min(124, wwEdge(h + 1) - 1); x++) {
+    int pop = wx.hrPop[h], b = wwBar(h);
+    for (int y = WW_FLOOR - 1 - b; y < WW_FLOOR; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+    if (ww.snowy[h]) { px(x, WW_FLOOR - 1 - b, 0xFFFFFF); px(x, WW_FLOOR - 2 - b, x % 5 < 3 ? 0xE6F0FF : 0x8296BE); }   // snow lies on it
+  }
+}
+static void wwWeather() {                          // what falls: onto the bars, and on the buddy where it stands
   float t = ww.n * 0.04f;
   for (int h = 0; h < 13; h++) {
     int k = ww.kind[h], a = wwEdge(h), b = wwEdge(h + 1);
     for (int x = a; x < b; x++) {
-      int top = std::min(wwTopRow[x], WW_GROUND), seed = x * 37 % 23;
+      int top = std::min(wwTopRow[x], wwBarTop(h)), seed = (x * x * 7 + x * 31 + 5) % 23;
       if ((k == WX_RAIN && x % 3 == 1) || (k == WX_STORM && x % 2)) {
-        for (int two = 0; two < 2; two++) {
-          int y = 19 + (int)fmodf(t * (24 + seed % 9) + seed * 3.7f + two * 11, 20);
-          if (y < top) { wwDot(x, y, 0x82C8FF); if (y > 19) wwDot(x, y - 1, 0x2A64D2); }
-          else if (y - top < 2) { wwDot(x - 1, top - 1, 0xA0D2FF); wwDot(x + 1, top - 1, 0xA0D2FF); }   // splash: umbrella, dog or ground
+        for (int two = 0; two < 3; two++) {
+          int y = 27 + (int)fmodf(t * (26 + seed % 9) + seed * 3.7f + two * 9.3f, 28);
+          if (y < top) { wwDot(x, y, 0x82C8FF); if (y > 27) wwDot(x, y - 1, 0x2A64D2); }
+          else if (y - top < 2) { wwDot(x - 1, top - 1, 0xA0D2FF); wwDot(x + 1, top - 1, 0xA0D2FF); }   // splash: umbrella, dog or bar
         }
       }
       if (k == WX_SNOW && x % 3 == 1) {
-        int y = 19 + (int)fmodf(t * (5 + seed % 4) + seed * 2.9f, 17), X = x + ((int)(t * 1.4f + seed) & 1), y2 = 19 + (y - 10) % 17;
+        int y = 27 + (int)fmodf(t * (5 + seed % 4) + seed * 2.9f, 26), X = x + ((int)(t * 1.4f + seed) & 1), y2 = 27 + (y - 14) % 26;
         if (y < top) wwDot(X, y, 0xFFFFFF);
         if (y2 < top) wwDot(X, y2, 0xB4C8F0);
       }
     }
-    if (k == WX_FOG) for (int i = 0; i < 4; i++) for (int x = a; x < b; x++) {
-      int y = 21 + i * 4;
-      if (((x + (int)(4 * sinf(t * 0.7f + i * 1.7f)) + i * 9 + 64) % 19) < 14) budPx(x, y, 0x8C96A8, 0.5f);
+    if (k == WX_FOG) for (int i = 0; i < 6; i++) for (int x = a; x < b; x++) {
+      int y = 28 + i * 4;
+      if (((x + (int)(4 * sinf(t * 0.7f + i * 1.7f)) + i * 9 + 64) % 19) < 14) budPx(x, y, 0x8C96A8, 0.45f);
     }
     if (k == WX_STORM && wwFlash() && (h == 0 || ww.kind[h - 1] != WX_STORM)) {   // one bolt per storm, somewhere else each time
       int e = h; while (e < 12 && ww.kind[e + 1] == WX_STORM) e++;
-      static const int8_t BOLT[] = {0, -1, -1, -2, -3, -1, 0, -1, -1, -2, -2, -3, -3, -4};
-      int w = wwEdge(e + 1) - a, x = a + 3 + (ww.n / 37 * 13) % std::max(1, w - 3);
-      for (int i = 0; i < 14; i++) if (19 + i < std::min(WW_GROUND, wwTopRow[constrain(x + BOLT[i], 0, W - 1)])) wwDot(x + BOLT[i], 19 + i, i % 5 ? 0xFFF07A : 0xFFFFFF);
+      static const int8_t BOLT[] = {0, 0, -1, -1, -2, -2, -3, -1, 0, 0, -1, -1, -2, -2, -3, -3, -4, -4};
+      int w = wwEdge(e + 1) - a, x = a + 4 + (ww.n / 37 * 13) % std::max(1, w - 4);
+      for (int i = 0; i < 18; i++) for (int d = 0; d < 2; d++) if (26 + i < std::min(wwBarTop(h), wwTopRow[constrain(x + BOLT[i] + d, 0, W - 1)])) wwDot(x + BOLT[i] + d, 26 + i, d ? 0xFFC828 : 0xFFF7AA);
     }
   }
 }
 static void wwBuddyScene() {
   int bx = lroundf(ww.x), k = ww.sky; float light = ww.light;
-  bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE;
   auto hop = [&](float shift) { return ww.phase == WW_PLAY && ww.j > 6 && ww.j < 40 ? (int)lroundf(2 * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
-  int x = bx - 7, y = WW_GROUND - 14 - hop(0);
+  int x = bx - 10, y = WW_FLOOR - 21 - hop(0);
   if (k == WX_STORM && ww.n % 37 < 6 && ww.phase != WW_CHANGE) y -= 1;   // jumps at the lightning
   if (k == WX_STORM && wwFlash()) ww.light = 1;
   for (int i = 0; i < W; i++) wwTopRow[i] = 99;
@@ -348,22 +371,18 @@ static void wwBuddyScene() {
   ww.light = light;
   if (k == WX_SNOW && ww.val[WC_HAT] > 0.9f) {     // snow piles up on the hat
     int deep = ww.age < 1.6f ? 0 : ww.age < 3 ? 1 : 2;
-    for (int i = 0; i < deep; i++) for (int X = bx - 5 + i * 2; X <= bx + 4 - i * 2; X++)
+    for (int i = 0; i < deep; i++) for (int X = bx - 8 + i * 2; X <= bx + 7 - i * 2; X++)
       if ((unsigned)X < (unsigned)W && wwTopRow[X] < 99) wwDot(X, wwTopRow[X] - 1 - i, 0xFFFFFF);
   }
   if (ww.phase == WW_CHANGE && ww.from[WC_HAT] && !ww.to[WC_HAT] && ww.age < 0.7f)    // and flies off with it
-    for (int i = 0; i < 8; i++) { float an = PI + i * PI / 7, r = 6 + ww.age * 16; wwDot(bx + (int)lroundf(r * cosf(an)), y + 2 + (int)lroundf(r * sinf(an) + ww.age * ww.age * 24), 0xFFFFFF); }
-  if (walk && (k == WX_RAIN || k == WX_STORM)) {   // splashes through the puddles
-    int s = (int)((ww.x + 12) * 1.5f) % 5;
-    if (s < 3) for (int d = -1; d <= 1; d += 2) wwDot(bx + d * (6 + s), WW_GROUND - 1 - (s == 1 ? 1 : 0), 0x64AAF0);
-  }
+    for (int i = 0; i < 8; i++) { float an = PI + i * PI / 7, r = 9 + ww.age * 20; wwDot(bx + (int)lroundf(r * cosf(an)), y + 2 + (int)lroundf(r * sinf(an) + ww.age * ww.age * 24), 0xFFFFFF); }
   if (ww.phase == WW_CHANGE) return;
   float t = ww.n * 0.04f;
   if (ww.val[WC_SCARF] > 0.9f && k != WX_SNOW) {   // breath in the cold
     float q = fmodf(t * 0.8f, 1);
-    if (q < 0.6f) { int X = bx + 8 + (int)(5 * q), Y = WW_GROUND - 6 - (int)(3 * q); wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); }
+    if (q < 0.6f) { int X = bx + 11 + (int)(6 * q), Y = WW_FLOOR - 9 - (int)(4 * q); wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); wwDot(X, Y - 1, 0x8296BE); }
   }
-  if (ww.val[WC_BAND] > 0.9f) { float q = fmodf(t * 0.9f, 1); int Y = WW_GROUND - 10 + (int)(7 * q * q); wwDot(bx - 8, Y, 0x3C96FF); wwDot(bx - 8, Y - 1, 0x8CD2FF); }   // sweat
+  if (ww.val[WC_BAND] > 0.9f) { float q = fmodf(t * 0.9f, 1); int Y = WW_FLOOR - 16 + (int)(11 * q * q); wwDot(bx - 12, Y, 0x3C96FF); wwDot(bx - 12, Y - 1, 0x8CD2FF); }   // sweat
 }
 static void wwPlay(uint32_t ms) {                  // plays up to this time of the screen; a new screen or a finished walk starts over
   static uint32_t done = 0;
@@ -373,13 +392,10 @@ static void wwPlay(uint32_t ms) {                  // plays up to this time of t
 }
 static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
   wwPlay(ms);
-  wwLandscape();
+  wwSky();
+  wwBars();
   wwBuddyScene();
   wwWeather();
-  for (int h = 0; h < 13; h++) {                   // the chance of rain, each bar under its own stretch of sky
-    int pop = wx.hrPop[h], b = (int)lroundf(pop * 0.13f);
-    for (int x = std::max(4, wwEdge(h)); x < std::min(124, wwEdge(h + 1) - 1); x++) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
-  }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
     wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);
