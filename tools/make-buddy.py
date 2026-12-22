@@ -453,6 +453,60 @@ EXTRA_POSES = [
 ]
 POSES += EXTRA_POSES
 
+# ---------- the walking buddy (wxwalk.ino, boards with HAS_BUDWALK): a smaller body and loose pieces ----------
+# Every piece is drawn on its own, placed from the body's top-left LED, so any mix of clothes works.
+WX0, WY0 = 10, 8              # the body's top-left on the pose canvas
+WALK_BODY = ["....YYYYYY....", "..YYYYYYYYYY..", ".YYYYYYYYYYYY."] + ["YYYYYYYYYYYYYY"] * 6 + [".YYYYYYYYYYYY.", "..YYYYYYYYYY..", "....YYYYYY...."]
+def piece(*parts):            # parts: (art, x, y) = flat details, (art, x, y, mode[, box]) = shaded shape
+    p = Pose()
+    for a in parts:
+        if len(a) == 3: p.flat(a[0], WX0 + a[1], WY0 + a[2])
+        else: p.shape(a[0], WX0 + a[1], WY0 + a[2], *a[3:])
+    return p
+def cheeks(col, a):           # only the four cheek LEDs, tinted
+    p = piece((WALK_BODY, 0, 0, 'sphere'))
+    p.tint(WX0 + 1, WY0 + 8, 2, 1, col, a); p.tint(WX0 + 11, WY0 + 8, 2, 1, col, a)
+    for y in range(p.h):
+        for x in range(p.w):
+            if y != WY0 + 8 or x - WX0 not in (1, 2, 11, 12): p.c[y][x] = None
+    return p
+def eyes2(l, r, lx, rx, y): return piece((l, lx, y), (r, rx, y))
+SHADES = ["ffffffffffff", "fvvvvffvvvvf", ".fuuf..fuuf.", "..ff....ff.."]
+W_HAND = (HAND, 13, 7, 'sphere')
+WALK_POSES = [
+ ('BODY',      lambda: piece((WALK_BODY, 0, 0, 'sphere'))),
+ ('CHEEKS',    lambda: cheeks((255, 90, 120), .55)),
+ ('CHEEKS_COLD', lambda: cheeks((120, 190, 255), .6)),
+ ('CHEEKS_HOT', lambda: cheeks((255, 60, 60), .75)),
+ ('EYES',      lambda: eyes2(["wk", "kk", "kk"], ["wk", "kk", "kk"], 3, 9, 4)),
+ ('EYES_RIGHT', lambda: eyes2(["kw", "kk", "kk"], ["kw", "kk", "kk"], 4, 10, 4)),
+ ('EYES_UP',   lambda: eyes2(["wk", "kk"], ["wk", "kk"], 3, 9, 3)),
+ ('EYES_BLINK', lambda: eyes2(["kk"], ["kk"], 3, 9, 6)),
+ ('EYES_HAPPY', lambda: eyes2([".k.", "k.k"], [".k.", "k.k"], 2, 9, 5)),
+ ('EYES_SHUT', lambda: eyes2(["k..", ".kk", "k.."], ["..k", "kk.", "..k"], 2, 9, 4)),
+ ('SMILE',     lambda: piece((["m..m", ".mm."], 5, 8))),
+ ('GRIN',      lambda: piece((["mmmm", ".tt."], 5, 8))),
+ ('OH',        lambda: piece(([".mm.", ".mm."], 5, 8))),
+ ('WAVY',      lambda: piece(([".m.m.", "m.m.m"], 4, 8))),
+ ('PANT',      lambda: piece((["mmmm", ".tt.", ".tt."], 5, 8))),
+ ('SHADES',    lambda: piece((SHADES, 1, 3))),
+ ('SHADES_GLINT', lambda: piece((SHADES[:1] + ["fvcvvffvcvvf"] + SHADES[2:], 1, 3))),
+ ('UMB_SHUT',  lambda: piece((["g", "T", "T", "C", "C", "T", "T"], 14, -2, 'cylh'), (["T", "T", "T", "C", "T"], 13, -1, 'cylh'), W_HAND)),
+ ('UMB_HALF',  lambda: piece(([".....g.....", "...CCTCC...", "..TCCTCCT..", ".TTCCTCCTT."], 7, -4, 'dome', (0, 0, 11, 8)), (["g"] * 9, 14, 0, 'cylh'), W_HAND)),
+ ('UMB',       lambda: piece((["........CCTTCC........", ".....TCCCTTTTCCCT.....", "...TTTCCCTTTTCCCTTT...", ".TTTTTCCCTTTTCCCTTTTT.",
+                               "TTTTTTCCCTTTTCCCTTTTTT"], -3, -4, 'dome', (0, -1, 22, 13)), (["g"] * 7, 14, 2, 'cylh'), W_HAND)),
+ ('HAT',       lambda: piece((["...RRRRRRRR...", "..RRRRRRRRRR..", ".RRRRRRRRRRRR."], 0, -2, 'dome', (0, 0, 14, 5)), (["CCCCCCCCCCCCCC"], 0, 1, 'cylh'),
+                             (["CCC", "CCC"], 6, -4, 'sphere'))),
+ ('MUFFS',     lambda: piece(([".....TTTTTT.....", "...TT......TT...", "..T..........T..", ".T............T."], -1, -2, 'sphere', (0, -4, 16, 14)),
+                             ([".CC", "CCC", "CCC", "CCC", ".CC"], -2, 3, 'sphere'), (["CC.", "CCC", "CCC", "CCC", "CC."], 13, 3, 'sphere'))),
+ ('BAND',      lambda: piece(([".RRRRRRRRRRRR.", "RRRRRRRRRRRRRR"], 0, 2, 'cylh'))),
+ ('SCARF',     lambda: piece(([".TTTTTTTTTTTT.", "..TTTTTTTTTT.."], 0, 9, 'cylh'))),
+ ('TAIL',      lambda: piece((["CTT", "CTT"], -2, 9, 'cylh'))),
+ ('TAIL_UP',   lambda: piece(([".TT", "CT.", "C.."], -2, 9, 'cylh'))),
+]
+for _n, _f in WALK_POSES:
+    _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
+
 def merge_colours(count, limit, keep):
     """Shares at most limit colours: merges the closest pair (by how often they're used) until few enough.
     Colours in keep (the hand-placed details) are never changed."""
@@ -497,7 +551,9 @@ def main():
     lines += ['  ' + ','.join('{%d,%d,%d}' % c for c in cols[i:i + 10]) + ',' for i in range(0, len(cols), 10)]
     lines.append('};')
     spr = []; total = 3 * len(cols)
+    walk = 0
     for name, p in poses:
+        if name.startswith('WALK_') and not walk: walk = 1; before = total; lines.append('#if HAS_BUDWALK')
         ys = [y for y in range(p.h) if any(p.c[y])]
         xs = [x for x in range(p.w) if any(p.c[y][x] for y in range(p.h))]
         y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
@@ -515,14 +571,19 @@ def main():
             i = j
         total += len(bs) + 8
         lines.append('static const uint8_t BUD_%s_D[] PROGMEM = {%s};' % (name, ','.join(map(str, bs))))
-        spr.append((name, x1 - x0, y1 - y0, ANCHOR[0] + p.shift - x0, ANCHOR[1] - y0))
+        a = (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
+        spr.append((name, x1 - x0, y1 - y0, a[0] - x0, a[1] - y0))
+    lines.append('#endif')
     lines.append('struct BudSprite { uint8_t w, h; int8_t ax, ay; const uint8_t *d; };')
-    lines.append('enum { %s };' % ', '.join('BS_' + s[0] for s in spr))
+    names = ['BS_' + s[0] for s in spr]; n0 = next(i for i, s in enumerate(spr) if s[0].startswith('WALK_'))
+    lines += ['enum { %s,' % ', '.join(names[:n0]), '#if HAS_BUDWALK   // the walking buddy: loose pieces, ax/ay = the body\'s top-left', '  %s' % ', '.join(names[n0:]), '#endif', '};']
     lines.append('static const BudSprite BUD_SPR[] = {')
-    for name, w, h, ax, ay in spr: lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (w, h, ax, ay, name))
-    lines.append('};')
+    for name, w, h, ax, ay in spr:
+        if name == spr[n0][0]: lines.append('#if HAS_BUDWALK')
+        lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (w, h, ax, ay, name))
+    lines += ['#endif', '};']
     open(out, 'w').write('\n'.join(lines) + '\n')
-    print('wrote', out, 'about', total, 'bytes of flash for', len(spr), 'poses,', len(cols), 'colours')
+    print('wrote', out, 'about', total, 'bytes of flash for', len(spr), 'poses,', len(cols), 'colours;', total - before, 'of it for the walking buddy')
     if len(sys.argv) > 1:   # contact sheet, 8x, on black
         from PIL import Image
         S = 8; im = Image.new('RGB', (len(poses) * 34 * S, 38 * S))

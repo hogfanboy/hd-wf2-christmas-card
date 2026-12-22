@@ -861,7 +861,7 @@ static void playWeather(const ShowItem &item) {
       }
       // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips
       case S_HOURS:
-        if (!(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
+        if (!(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wgHoursMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
       case S_DAYS:
         if (!(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
