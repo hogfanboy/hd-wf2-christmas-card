@@ -1,6 +1,7 @@
 // ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
 // Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
-// bottom. In between the sky as icons; under them, hours: a slim line in the temperature colors; days: the low.
+// bottom. In between the sky: hours: one picture gliding across, over a slim line in the temperature colors; days: an
+// icon for each, over the low.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
 // A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
@@ -59,20 +60,28 @@ static String wgAmount(int k, bool *snow) {
   if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 24) return "";
   return String((int)lroundf(wx.fcWet[k] / (wxF() ? 25.4f : 1)));
 }
-// The sky over the 12 hours: an icon for every 3 hours, from the hour most likely to be wet when one reaches 50%.
-static void wgSky(uint32_t frame) {
-  for (int k = 0; k < 5; k++) {
-    int c = k * 3, best = c;
-    for (int i = c; i < c + 3 && i < 13; i++) if (wx.hrPop[i] >= 50 && wx.hrPop[i] > wx.hrPop[best]) best = i;
-    wxMiniDN(wgKind(wx.hrCode[best], wx.hrT[best], wx.hrPop[best]), wx.hrDay[best], wgX(k), 21, frame + k * 7);
-  }
+// The sky over the 12 hours: one picture glides from left to right, 1 LED per frame, and over each hour it is that hour's
+// sky; between two hours that differ, the next one appears over the old one, which then fades away.
+static const int WG_PASS = W + 26;                 // LEDs from just off the left edge to just off the right
+static uint32_t wgSkyMs(uint32_t sec) { uint32_t p = WG_PASS * 40; return (sec * 1000 + p - 1) / p * p; }   // whole passes only
+static void wgSky(uint32_t frame, uint32_t ms) {
+  int x = (int)(ms / 40 % WG_PASS) - 13;
+  float h = constrain((x - 4) / 119.0f * 12, 0.f, 12.f);
+  int i = std::min(11, (int)h);
+  float u = h - i;
+  int a = wgKind(wx.hrCode[i], wx.hrT[i], wx.hrPop[i]), b = wgKind(wx.hrCode[i + 1], wx.hrT[i + 1], wx.hrPop[i + 1]);
+  bool same = a == b && (wx.hrDay[i] == wx.hrDay[i + 1] || (a != WX_SUN && a != WX_PARTLY));
+  if (!same) wxAlpha = std::min(255, (int)(510 * (1 - u)));
+  wxMiniDN(a, wx.hrDay[i], x, 21, frame);
+  if (!same) { wxAlpha = std::min(255, (int)(510 * u)); wxMiniDN(b, wx.hrDay[i + 1], x, 21, frame); }
+  wxAlpha = 255;
 }
-static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
+static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
   float mid = (lo + hi) / 2, span = std::max(hi - lo, wxF() ? 8.f : 4.5f);   // a steady day stays a nearly flat line
   lo = mid - span / 2;
-  wgSky(frame);
+  wgSky(frame, ms);
   for (int x = 4; x < 124; x++) {
     float h = (x - 4) / 119.0f * 12;
     int i = std::min(11, (int)h);

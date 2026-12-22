@@ -246,13 +246,20 @@ static int moonIcon(int phase, float lat) { return lat < 0 ? (8 - phase) % 8 : p
 static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c < 0 ? 0 : it.extra.substring(c + 1).toFloat(); }
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
+static uint8_t wxAlpha = 255;                      // under 255: icons are drawn see-through (one sky melting into the next)
+static void wxPx(int x, int y, uint32_t c) {
+  if (wxAlpha == 255) { px(x, y, c); return; }
+  if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
+  uint8_t *q = canvas[y][x];
+  for (int i = 0; i < 3; i++) q[i] = (q[i] * (255 - wxAlpha) + (c >> (16 - 8 * i) & 255) * wxAlpha) / 255;
+}
 static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
   int x0 = x + sp.ox, y0 = y + sp.oy;
   for (int j = 0; j < sp.h; j++) for (int i = 0; i < sp.w; i++, p++) {
     const uint8_t *e = WX_PAL + *p * 3;            // palette entry: alpha, RGB565 hi, lo
-    uint8_t a = e[0];
+    uint8_t a = e[0] * wxAlpha / 255;
     int X = x0 + i, Y = y0 + j;
     if (!a || (unsigned)X >= (unsigned)W || (unsigned)Y >= (unsigned)H) continue;
     uint16_t c = e[1] << 8 | e[2];
@@ -269,11 +276,11 @@ static void wxFall(bool snow, int x0, int w, int y0, int h, int n, uint32_t fram
     int y = (int)((frame * sp / (snow ? 3 : 2) + i * 11) % h);
     if (snow) {
       int sx = x + (sin8(frame * 3 + i * 50) - 128) / 64;
-      px(sx, y0 + y, 0xFFFFFF); px(sx - 1, y0 + y, 0xFFFFFF); px(sx + 1, y0 + y, 0xFFFFFF);   // solid white plus
-      px(sx, y0 + y - 1, 0xFFFFFF); px(sx, y0 + y + 1, 0xFFFFFF);
+      wxPx(sx, y0 + y, 0xFFFFFF); wxPx(sx - 1, y0 + y, 0xFFFFFF); wxPx(sx + 1, y0 + y, 0xFFFFFF);   // solid white plus
+      wxPx(sx, y0 + y - 1, 0xFFFFFF); wxPx(sx, y0 + y + 1, 0xFFFFFF);
     } else {
       int sx = x - y / 4;
-      px(sx, y0 + y, 0x46AAFF); px(sx, y0 + y - 1, 0x46AAFF);                         // solid 2 px drop
+      wxPx(sx, y0 + y, 0x46AAFF); wxPx(sx, y0 + y - 1, 0x46AAFF);                       // solid 2 px drop
     }
   }
 }
@@ -313,7 +320,7 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame) {
 // Small icons for the column screens (5 days, next hours), with rain/snow falling and the storm flashing.
 static void wxMini(int kind, int cx, int cy, uint32_t frame) {
   if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) wxFall(kind == WX_SNOW, cx - 6, 13, cy + 2, 8, 3, frame);
-  if (kind == WX_STORM && (frame / 4) % 12 < 2) { cg.rgb(0xFFF07A); cg.drawLine(cx + 1, cy + 2, cx - 2, cy + 6, 0); cg.drawLine(cx - 2, cy + 6, cx + 1, cy + 6, 0); cg.drawLine(cx + 1, cy + 6, cx - 2, cy + 10, 0); }
+  if (kind == WX_STORM && wxAlpha == 255 && (frame / 4) % 12 < 2) { cg.rgb(0xFFF07A); cg.drawLine(cx + 1, cy + 2, cx - 2, cy + 6, 0); cg.drawLine(cx - 2, cy + 6, cx + 1, cy + 6, 0); cg.drawLine(cx + 1, cy + 6, cx - 2, cy + 10, 0); }
   wxSprite(WXS_MINI0 + kind, kind == WX_SUN || kind == WX_PARTLY || kind == WX_CLOUD ? cx : cx + 2, cy + 1);
 }
 static const uint32_t WX_DROP = 0x46AAFF, WX_PCT = 0xC8E6FF;
@@ -854,7 +861,7 @@ static void playWeather(const ShowItem &item) {
       }
       // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips
       case S_HOURS:
-        if (!(pg & WXP_CHART) && wgHoursOk()) { stop = wxScreen(graph, frame, drawHoursGraph); break; }
+        if (!(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
       case S_DAYS:
         if (!(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }

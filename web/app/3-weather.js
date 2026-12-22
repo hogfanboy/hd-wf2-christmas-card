@@ -55,7 +55,7 @@ function wxRainPct(pct, cx, top) {          // a drop and the chance, like the c
 const MINI_IX = { sun: 0, partly: 1, cloud: 2, fog: 3, rain: 4, snow: 5, storm: 6 };
 function wxMini(kind, cx, cy, f) {
   if (kind === 'rain' || kind === 'storm' || kind === 'snow') wxFall(kind === 'snow', cx - 6, 13, cy + 2, 8, 3, f);
-  if (kind === 'storm' && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
+  if (kind === 'storm' && tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
   wxSpr('MINI' + MINI_IX[kind], ['sun', 'partly', 'cloud'].includes(kind) ? cx : cx + 2, cy + 1);
 }
 // Hourly and daily strips (copies of the card's stripMs/stripOff): hold 3 s, slide left at 25 px/s, hold 2 s.
@@ -226,19 +226,20 @@ function wgHolidays() {                           // the picture for each of the
   for (const i of items) if (i.kind === 'dates') for (const e of datesSorted(i.dates)) put(e.n, e.kind === 'a' ? 5 : 1);
   return pic;
 }
-// The sky over the 12 hours: an icon for every 3 hours, from the hour most likely to be wet when one reaches 50%.
-function wgSky(w, f) {
-  for (let k = 0; k < 5; k++) {
-    const c = k * 3; let best = c;
-    for (let i = c; i < c + 3 && i < 13; i++) if (w.hr[i][2] >= 50 && w.hr[i][2] > w.hr[best][2]) best = i;
-    const [t, code, pop, day] = w.hr[best], kind = wgKind(code, t, w.F, pop);
-    if (!day && (kind === 'sun' || kind === 'partly')) wxSpr(kind === 'sun' ? 'MINI7' : 'MINI8', wgX(k), 22); else wxMini(kind, wgX(k), 21, f + k * 7);
-  }
+// The sky over the 12 hours: one picture glides across, over each hour that hour's sky, like the card's wgSky.
+const WG_PASS = W + 26, wgSkyMs = (it) => Math.ceil((it.secs || 10) * 1000 / (WG_PASS * 40)) * WG_PASS * 40;   // whole passes only
+function wgSky(w, f, ms) {
+  const x = tr(ms / 40) % WG_PASS - 13, h = Math.max(0, Math.min(12, (x - 4) / 119 * 12)), i = Math.min(11, tr(h)), u = h - i;
+  const sky = (n) => { const [t, code, pop, day] = w.hr[n], k = wgKind(code, t, w.F, pop); return !day && k === 'sun' ? 'MINI7' : !day && k === 'partly' ? 'MINI8' : k; };
+  const draw = (s, alpha) => { tctx.globalAlpha = Math.min(1, alpha); if (s.startsWith('MINI')) wxSpr(s, x, 22); else wxMini(s, x, 21, f); tctx.globalAlpha = 1; };
+  const a = sky(i), b = sky(i + 1);
+  draw(a, a === b ? 1 : 2 * (1 - u));
+  if (a !== b) draw(b, 2 * u);
 }
-function drawHoursGraph(w, f = 0) {
+function drawHoursGraph(w, f = 0, ms = f * 40) {
   const T13 = w.hr.slice(0, 13).map(h => h[0]), min = Math.min(...T13), max = Math.max(...T13);
   const span = Math.max(max - min, w.F ? 8 : 4.5), lo = (min + max) / 2 - span / 2;   // a steady day stays a nearly flat line
-  wgSky(w, f);
+  wgSky(w, f, ms);
   for (let x = 4; x < 124; x++) {
     const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
     const top = 34 - Math.round((t - lo) / span * 4), c = tempColor(t, w.F), fill = dimC(c);
@@ -456,10 +457,10 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w, f) : drawHourStrip(it, w, ms, f, t),
+const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w, f, ms) : drawHourStrip(it, w, ms, f, t),
   fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
-const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? 0 : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? wgSkyMs(it) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes and toggles use (for loading a show from the card).
