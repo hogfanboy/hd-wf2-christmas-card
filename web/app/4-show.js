@@ -142,7 +142,7 @@ function optsField(it) {
   if (w.days.length < 7) o.push('days=' + w.days);
   if (w.h1 !== '' && w.h2 !== '' && w.h1 !== w.h2) o.push(`hours=${w.h1}-${w.h2}`);
   if ((it.kind === 'countdown' || it.kind === 'dates') && it.lead !== '' && it.lead != null) o.push('lead=' + it.lead);
-  if (it.kind === 'weather') for (const [opt, k, , tg] of WX_PAGES) if (it[k]) o.push(tg && it[tg[0]] ? tg[3] : k === 'radar' && it.radarAlways ? 'radar=always' : opt);   // radar=always: testing
+  if (it.kind === 'weather') for (const [opt, k] of WX_PAGES) if (it[k]) o.push(k === 'radar' && it.radarAlways ? 'radar=always' : opt);   // radar=always: testing
   if (it.kind === 'weather' && it.radar && String(it.rzoom) !== '6') o.push('rzoom=' + it.rzoom);
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
@@ -157,10 +157,9 @@ function parseOpts(field) {
     if (k === 'days') o.when.days = v;
     if (k === 'hours') [o.when.h1, o.when.h2] = v.split('-');
     if (k === 'lead') o.lead = v;
-    for (const [opt, ik, , tg] of WX_PAGES) {
-      if (k === opt) o[ik] = true;
-      if (tg && (k === tg[3] || (k === 'days16' && ik === 'fc'))) { o[ik] = true; o[tg[0]] = true; }   // days16: the old 14 days
-    }
+    for (const [opt, ik] of WX_PAGES) if (k === opt) o[ik] = true;
+    if (k === 'chart') o.hourly = true;                       // old shows: 24 hours, now 12
+    if (k === 'days10' || k === 'days16') o.fc = true;        // old shows: 10 or 14 days, now 5
     if (k === 'alerts') o.alerts = true;
     if (k === 'dog') o.dog = true;
     if (k === 'big') o.big = true;
@@ -297,7 +296,7 @@ function addDrawn(kind, o = {}) {
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
       <div class="wpages"><div><b>Screens</b> (tick what you want; each plays for the item's seconds, longer when it slides across)</div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
-        ${WX_PAGES.map(([, k, t, tg]) => `<label><input type="checkbox" data-k="${k}"> ${t}${tg ? ` <select class="wtg" data-k="${tg[0]}"><option value="">${tg[1]}</option><option value="1">${tg[2]}</option></select>` : ''}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}`).join('')}</div>
+        ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}`).join('')}</div>
       <button class="chip walert" type="button">⚠ See a sample alert</button>` : ''}
     ${colors}
     <label>Size <select data-k="font">${sizes}</select></label>
@@ -306,11 +305,10 @@ function addDrawn(kind, o = {}) {
   ed.querySelectorAll('[data-k]').forEach(inp => {
     const k = inp.dataset.k;
     if (inp.type === 'checkbox') inp.checked = !!it[k];
-    else if (inp.classList.contains('wtg')) inp.value = it[k] ? '1' : '';
     else if (k === 'date') inp.value = /^\d\d-\d\d$/.test(it.date) ? new Date().getFullYear() + '-' + it.date : isBaby(it.date) ? it.date.slice(5) : '';
     else inp.value = it[k];
     inp.oninput = () => {
-      it[k] = inp.type === 'checkbox' ? inp.checked : inp.classList.contains('wtg') ? inp.value === '1' : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : inp.value;
+      it[k] = inp.type === 'checkbox' ? inp.checked : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : inp.value;
       if (k === 'fg') { it.useTheme = false; const c = ed.querySelector('[data-k=useTheme]'); if (c) c.checked = false; }
       if (k === 'useTheme' && it.useTheme) { it.fg = TH().main; const c = ed.querySelector('[data-k=fg]'); if (c) c.value = it.fg; }
       if (k === 'lead') { it.whenRefresh(); it.drawDates?.(); }
@@ -318,12 +316,12 @@ function addDrawn(kind, o = {}) {
       if (k === 'unit') wxFetch(it);
       if (k === 'alerts') alertsFetch(it);
       if (k === 'dog' && it.dog) {                 // the dog is part of the 12 hours: tick those too
-        it.hourly = true; it.hours24 = false; it.focusPage = 'hourly';
-        const c = ed.querySelector('[data-k=hourly]'), s = ed.querySelector('[data-k=hours24]'); if (c) c.checked = true; if (s) s.value = '';
+        it.hourly = true; it.focusPage = 'hourly';
+        const c = ed.querySelector('[data-k=hourly]'); if (c) c.checked = true;
       }
-      const pg = WX_PAGES.find(p => p[1] === k || p[3]?.[0] === k || (k === 'rzoom' && p[1] === 'radar'));   // the preview jumps to a screen just ticked or toggled
+      const pg = WX_PAGES.find(p => p[1] === k || (k === 'rzoom' && p[1] === 'radar'));   // the preview jumps to a screen just ticked or toggled
       if (pg) {
-        if ((pg[3]?.[0] === k || k === 'rzoom') && !it[pg[1]]) { it[pg[1]] = true; const c = ed.querySelector(`[data-k=${pg[1]}]`); if (c) c.checked = true; }   // picking 24 hours ticks Hourly
+        if (k === 'rzoom' && !it[pg[1]]) { it[pg[1]] = true; const c = ed.querySelector(`[data-k=${pg[1]}]`); if (c) c.checked = true; }   // picking a range ticks the radar
         it.focusPage = it[pg[1]] ? pg[1] : null;
       }
       it.t0 = performance.now(); updateSpace();

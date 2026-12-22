@@ -22,10 +22,10 @@
 //     hours=H-H        only from the first hour up to (not including) the second; may wrap past midnight
 //     lead=N           countdown: only in the last N days before the date (a reminder)
 //     forecast         weather: then a 5-day forecast screen
-//     rainsoon hourly chart days10 details air sun   (fw 1.0.0-beta11) more weather screens, played in this order
-//                      around forecast: rain/snow in the next 2 hours (only when some is coming), next 12 hours
-//                      or 24 (every hour, sliding; fw 1.0.0-beta15), [5 days], 10 days (replaces forecast; fw 1.0.0-beta14, the
-//                      old days16 plays as days10), wind/humidity/UV/dew point, air quality, sunrise/sunset + moon
+//     rainsoon hourly details air sun   (fw 1.0.0-beta11) more weather screens, played in this order around forecast:
+//                      rain/snow in the next 2 hours (only when some is coming), next 12 hours, [5 days],
+//                      wind/humidity/UV/dew point, air quality, sunrise/sunset + moon
+//     chart days10 days16   old longer versions (24 hours, 10 and 14 days): play as hourly and forecast since fw 1.2.0
 //     dog              weather: a dog waits at the best of the next 12 hours for a walk (screens with the walking buddy)
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
@@ -74,11 +74,9 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "days") { it.days = 0; for (char c : v) if (c >= '0' && c <= '6') it.days |= 1 << (c - '0'); if (!it.days) it.days = 0x7F; }
     else if (k == "hours" && dash > 0) { it.hFrom = constrain((int)v.substring(0, dash).toInt(), 0, 23); it.hTo = constrain((int)v.substring(dash + 1).toInt(), 0, 24); }
     else if (k == "lead") it.lead = v.toInt();
-    else if (k == "forecast") it.wxPages |= WXP_DAYS5;
+    else if (k == "forecast" || k == "days10" || k == "days16") it.wxPages |= WXP_DAYS5;   // (old shows: 10 or 14 days)
     else if (k == "rainsoon") it.wxPages |= WXP_RAINSOON;
-    else if (k == "hourly") it.wxPages |= WXP_HOURLY;
-    else if (k == "chart") it.wxPages |= WXP_CHART;
-    else if (k == "days10" || k == "days16") it.wxPages |= WXP_DAYS10;   // days16 = the old 14-day outlook
+    else if (k == "hourly" || k == "chart") it.wxPages |= WXP_HOURLY;   // (old shows: chart = 24 hours)
     else if (k == "details") it.wxPages |= WXP_DETAILS;
     else if (k == "air") it.wxPages |= WXP_AIR;
     else if (k == "sun") it.wxPages |= WXP_SUN;

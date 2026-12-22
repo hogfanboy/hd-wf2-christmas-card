@@ -362,20 +362,6 @@ static void wxDrop(int x, int y) {                 // 5x5 rain drop, top-left at
   static const uint8_t D[5] = {0x04, 0x0E, 0x1F, 0x1F, 0x0E};
   for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (D[j] >> (4 - i) & 1) px(x + i, y + j, WX_DROP);
 }
-// The PJ label font leaves 2 px between letters; the chance is drawn with 1 px so the drop and "40%" fit 25 px.
-static int tightW(const String &s) { if (!pjLabels) return labelW(s); int w = 0; for (unsigned i = 0; i < s.length(); i++) w += labelW(String(s[i])); return w - 1; }
-static void tightLabel(const String &s, int x, int top, uint32_t c) {
-  if (!pjLabels) { label(s, x, top, c); return; }
-  for (unsigned i = 0; i < s.length(); i++) { String ch(s[i]); label(ch, x, top, c); x += labelW(ch); }
-}
-static void wxRainPct(float pct, int cx, int top) {
-  int p = (int)lroundf(pct);
-  String s = String(p) + "%";                     // the drop and "40%"; "100%" without the drop
-  if (tightW(s) > 25) s = String(p);
-  int w = tightW(s), drop = w + 6 <= 25 ? 6 : 0, x = cx - (w + drop) / 2;
-  if (drop) wxDrop(x, top + (pjLabels ? 3 : 1));
-  tightLabel(s, x + drop, top, WX_PCT);
-}
 // ---------- The extra screens (each plays for the item's seconds; the background effect carries on) ----------
 static bool wxF() { return wx.key.startsWith("F"); }            // °F: mph and 12-hour times; °C: km/h and 24-hour
 static int nowMin() { time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt); return lt.tm_hour * 60 + lt.tm_min; }
@@ -456,59 +442,22 @@ static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
   labelC("1H", 70, 55, th().dim);
   label("2H", W - 1 - labelW("2H"), 55, th().dim);
 }
-// Hourly and daily strips (1.0.0-beta15): wider than the screen, so they hold still on their first columns for
-// 3 s, slide left at 25 px/s until the last column is in, and hold 2 s (a strip that fits just stands still).
-// 25 px/s = exactly 1 px per 40-ms frame (wxScreen runs on a fixed clock), so every step is the same size.
-static const uint32_t STRIP_HOLD0 = 3000, STRIP_HOLD1 = 2000, STRIP_PXMS = 40;
+// Strips on small walls: wider than the panels, so they hold still on their first columns for 3 s, slide left one LED
+// per frame until the last column is in, and hold 2 s (a strip that fits just stands still).
+static const uint32_t STRIP_HOLD0 = 3000, STRIP_HOLD1 = 2000, STRIP_PXMS = 55;   // 18 LEDs a second (Hog: 25 too fast, 12 jerky)
 static int stripMax(int w) { return std::max(0, w - vW); }                    // how far a strip w px wide slides
-static uint32_t stripPx() { return smOn() ? 55 : STRIP_PXMS; }        // small walls: 18 LEDs a second (Hog: 25 too fast, 12 jerky); the frames slow down with it (wxTick), so every step stays the same
-static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * stripPx() + STRIP_HOLD1 : 0; }
-static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / stripPx())); }
+static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * STRIP_PXMS + STRIP_HOLD1 : 0; }
+static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / STRIP_PXMS)); }
 static void wxMiniDN(int kind, bool day, int cx, int cy, uint32_t frame) {   // moon icons at night
   if (!day && (kind == WX_SUN || kind == WX_PARTLY)) wxSprite(kind == WX_SUN ? WXS_MINI7 : WXS_MINI8, cx, cy + 1);
   else wxMini(kind, cx, cy, frame);
 }
 static const char *const WX_DOW[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-// Every hour, one 32-px column each: hour ("NOW", then "3PM"; at midnight the new weekday in white with a dotted
-// line before it), icon, temperature in its temperature color, chance of rain/snow at 10% or more.
-static int wxHours = 12;                         // 12 or 24 (+ the "now" column)
-static int hourStripW() { int n = std::min(wxHours + 1, wx.hrN); return smOn() ? n * SM_COL + 1 : n * 32; }
-static void drawHourStrip(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxHours + 1, wx.hrN), off = stripOff(ms, n * 32), today = wxToday();
-  for (int c = 0; c < n; c++) {
-    int x0 = c * 32 - off, cx = x0 + 16, hr = wx.hr0 + c;
-    if (x0 >= W || x0 + 32 <= 0) continue;
-    bool midnight = c && hr % 24 == 0;
-    if (midnight) for (int y = 0; y < H; y += 2) px(x0, y, 0x404040);
-    labelC(c == 0 ? String("NOW") : midnight ? String(WX_DOW[(today + hr / 24) % 7]) : hourName(hr), cx, 3, midnight ? 0xFFFFFF : th().acc);
-    wxMiniDN(wxKind(wx.hrCode[c]), wx.hrDay[c], cx, 21, frame + c * 7);
-    String t = String((int)lroundf(wx.hrT[c]));
-    uint32_t hc = it.rainbow ? hsv((millis() / 8 + c * 300) % 1536) : tempColor(wx.hrT[c]);
-    if (pjLabels) { setFont(9); printAt(t, cx - textWidth(t) / 2, 35 + pjf->cap, hc); }
-    else labelC(t, cx, 35, hc);
-    if (wx.hrPop[c] >= 10) wxRainPct(wx.hrPop[c], cx, 49);
-  }
-}
-// Days: 25-px columns like before (5 days fit and stand still; 10 days slide): weekday, small icon, high (item
-// color), low (blue), chance of rain/snow (a drop and the %, only on days with 10% or more).
-static int wxDays = 5;                           // 5 or 10
-static int dayStripW() { return smOn() ? std::min(wxDays, wx.fcN) * SM_COL + 1 : 3 + std::min(wxDays, wx.fcN) * 25; }
-static void drawDays5(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
-  for (int i = 0; i < n; i++) {
-    int cx = 2 + i * 25 + 12 - off;
-    if (cx - 12 >= W || cx + 13 <= 0) continue;
-    if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) continue;   // a far day with no numbers yet would print as a long garbage number
-    String hi = String((int)lroundf(wx.fcHi[i])), lo = String((int)lroundf(wx.fcLo[i]));
-    labelC(WX_DOW[(today + i) % 7], cx, 1, th().acc);
-    wxMini(wxKind(wx.fcCode[i]), cx, 18, frame + i * 7);
-    uint32_t hc = it.rainbow ? hsv((millis() / 8 + i * 300) % 1536) : it.fg;
-    if (pjLabels) { setFont(9); printAt(hi, cx - textWidth(hi) / 2, 29 + 11, hc); }
-    else labelC(hi, cx, 31, hc);
-    labelC(lo, cx, 42, WX_LO);                   // lows in the same cool blue as the "L"
-    if (!isnan(wx.fcRain[i]) && wx.fcRain[i] >= 10) wxRainPct(wx.fcRain[i], cx, 54);
-  }
-}
+// The next 12 hours and 5 days, never more (Hog, 2026-12-22: nobody waits for a longer scroll). Two stacked P5 panels
+// show them in columns (xsmall.ino); every other size has a still screen each (wxwalk.ino, wxgraph.ino, xsmall.ino).
+static const int WX_HOURS = 12, WX_DAYS = 5;
+static int hourStripW() { return std::min(WX_HOURS + 1, wx.hrN) * SM_COL + 1; }
+static int dayStripW() { return std::min(WX_DAYS, wx.fcN) * SM_COL + 1; }
 // Details: wind (direction it comes from), gusts, humidity, UV index (colored by level), dew point.
 static const char *const WIND_DIR[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 static void drawDetails(const ShowItem &it, uint32_t frame, uint32_t) {
@@ -904,8 +853,8 @@ static void playWeather(const ShowItem &item) {
   std::vector<uint8_t> steps = {S_NOW};
   if ((pg & WXP_RAINSOON) && rainSoon(&snow, &ends) >= 0) steps.push_back(S_RAINSOON);
   if ((pg & WXP_RADAR) && ((pg & WXP_RADAR_ALWAYS) || rainSoon(&snow, &ends) >= 0)) steps.push_back(S_RADAR);   // only when rain/snow is on the way
-  if ((pg & (WXP_HOURLY | WXP_CHART)) && wx.hrN) steps.push_back(S_HOURS);   // chart = 24 hours (both on, from an old show: 24)
-  if ((pg & (WXP_DAYS5 | WXP_DAYS10)) && wx.fcN) steps.push_back(S_DAYS);
+  if ((pg & WXP_HOURLY) && (smOn() ? wx.hrN > 0 : wgHoursOk())) steps.push_back(S_HOURS);
+  if ((pg & WXP_DAYS5) && (smOn() ? wx.fcN > 0 : wgDaysOk())) steps.push_back(S_DAYS);
   if (pg & WXP_DETAILS) steps.push_back(S_DETAILS);
   if ((pg & WXP_AIR) && aqiNow() >= 0) steps.push_back(S_AIR);
   if (pg & WXP_SUN) steps.push_back(S_SUN);
@@ -923,19 +872,18 @@ static void playWeather(const ShowItem &item) {
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;
       }
-      // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips, and so
-      // are all of them on two stacked P5 (xsmall.ino)
+      // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)
       case S_HOURS:
-        if (smStillHours()) { stop = wxScreen(it, frame, smHours12); break; }   // one P5: a still screen, whatever the item says about 24 hours / 10 days
-        if (wwOn() && !(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
-        if (!smOn() && !(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
-        wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = smOn() && SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = smOn() && SM_FLIP_HOURS ? 40 : stripPx();
-        stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
+        if (smStillHours()) { stop = wxScreen(it, frame, smHours12); break; }   // one P5: a still screen
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
+        if (!smOn()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
+        wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
+        stop = wxScreen(it, frame, smHours); break;
       case S_DAYS:
         if (smStillDays()) { stop = wxScreen(it, frame, smDays5); break; }
-        if (!smOn() && !(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
-        wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = smOn() && SM_FLIP_DAYS ? smFlipMs(std::min(wxDays, wx.fcN)) : stripMs(dayStripW()); wxTick = smOn() && SM_FLIP_DAYS ? 40 : stripPx();
-        stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
+        if (!smOn()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
+        wxMinMs = SM_FLIP_DAYS ? smFlipMs(std::min(WX_DAYS, wx.fcN)) : stripMs(dayStripW()); wxTick = SM_FLIP_DAYS ? 40 : STRIP_PXMS;
+        stop = wxScreen(it, frame, smDays); break;
       case S_DETAILS: stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
       case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;

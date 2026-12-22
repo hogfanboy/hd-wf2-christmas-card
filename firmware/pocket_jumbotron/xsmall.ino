@@ -210,7 +210,7 @@ static void smHourC(int hr, int cx, int top, uint32_t c) {
   for (int r = 0; r < 5; r++) for (int i = 0; i < 9; i++) if (i < 3 ? ap[r] >> (2 - i) & 1 : i > 3 && M[r] >> (8 - i) & 1) px(x + i, top + 2 + r, c);
 }
 // Three columns at a time: each page stays 4 s (2 s for the icon, 2 s for the chance of rain), then a quick slide.
-static int smHourN() { return std::min(wxHours, wx.hrN); }
+static int smHourN() { return std::min(WX_HOURS, wx.hrN); }
 static uint32_t smFlipMs(int n) { return (n + 2) / 3 * 4000; }
 static int smFlipOff(uint32_t ms, int n) {
   const int pages = std::max(1, (n + 2) / 3), p = ms / 4000 % pages, t = ms % 4000, last = std::max(0, n - 3) * SM_COL;
@@ -223,7 +223,7 @@ static int smFlipOff(uint32_t ms, int n) {
 // numbers have their sign (34 degrees, 60%), so a low can't be taken for a chance of rain, and the chance of rain or snow
 // takes turns with the icon, 2 s each, from 10% up. Two panels have a line for it, dim under 10%.
 static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = SM_FLIP_HOURS ? smHourN() : std::min(wxHours + 1, wx.hrN), off = SM_FLIP_HOURS ? smFlipOff(ms, n) : stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
+  int n = SM_FLIP_HOURS ? smHourN() : std::min(WX_HOURS + 1, wx.hrN), off = SM_FLIP_HOURS ? smFlipOff(ms, n) : stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
   for (int c = 0; c < n; c++) {
     int cx = c * SM_COL + SM_COL / 2 + 1 - off, hr = wx.hr0 + c, top = smTall() ? 3 : 0;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0) continue;
@@ -269,7 +269,7 @@ static void smMini(int kind, bool day, int cx, int top, uint32_t frame) {
 }
 // Days: high (item color) and low (blue).
 static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxDays, wx.fcN), off = SM_FLIP_DAYS ? smFlipOff(ms, n) : stripOff(ms, dayStripW()), today = wxToday();
+  int n = std::min(WX_DAYS, wx.fcN), off = SM_FLIP_DAYS ? smFlipOff(ms, n) : stripOff(ms, dayStripW()), today = wxToday();
   for (int i = 0; i < n; i++) {
     int cx = i * SM_COL + SM_COL / 2 + 1 - off;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0 || isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) continue;
