@@ -34,6 +34,13 @@ static void sendPage(const uint8_t *gz, size_t len) {
   web->send_P(200, "text/html", (const char *)gz, len);
 }
 
+// The page /buddy: tries the walking buddy's effects now, whatever the weather is (wxwalk.ino wwDemo). Changes nothing.
+static const char BUDDY_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Buddy effects</title>
+<style>body{font:18px system-ui;background:#14161c;color:#eee;max-width:420px;margin:0 auto;padding:20px}button{display:block;width:100%;margin:12px 0;padding:16px;font:600 18px system-ui;border:0;border-radius:12px;background:#ffc83c;color:#222}p{color:#aab}</style>
+<h2>Try the buddy</h2><p>Tap one and look at the display. It plays the 12-hour screen once with made-up weather, then your show goes on. Nothing is saved.</p>
+<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><p id="s"></p>
+<script>document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{const s=document.getElementById('s');s.textContent='...';try{s.textContent=(await fetch('/api/buddy?k='+b.value,{method:'POST'})).ok?'Playing: '+b.textContent:'The display said no.'}catch(e){s.textContent='No answer from the display.'}})</script></html>)HTML";
+
 // ---------- Home-WiFi page + API ----------
 #if HAS_LOCAL_APP
 static void handleIndex() { if (!touch()) return; sendPage(WEB_INDEX_GZ, WEB_INDEX_GZ_LEN); }
@@ -636,6 +643,7 @@ static void startHomeWeb() {
 #endif
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
+  web->on("/buddy", HTTP_GET, []() { if (!touch()) return; web->send_P(200, "text/html", BUDDY_PAGE); });   // buttons for the walking buddy's effects
   web->on("/api/buddy", HTTP_POST, []() { if (!touch()) return; budTest(web->arg("k").toInt()); sendJson("{\"ok\":true}"); });   // weather buddy test
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
 #if HAS_WEB_UPDATES
