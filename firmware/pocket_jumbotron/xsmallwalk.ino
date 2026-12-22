@@ -26,7 +26,7 @@ static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like
 static void swArt(const SmArt &a, int x, int y, int cols = 99) {
   for (int i = 0; a.d[i]; i++) if (a.d[i] != '.' && i % a.w < cols) swPut(x + i % a.w, y + i / a.w, swInk(a.d[i]), true, ww.light);
 }
-static void swToss(const SmArt &a, float on, int x, int y) {   // on its way over the shoulder (wwToss)
+static void swToss(const SmArt &a, float on, int x, int y) {   // on its way over the shoulder, like wwToss
   if (on < 0.03f) return;
   float q = 1 - on;
   swArt(a, x - lroundf(13 * q), y + lroundf(10 * q * q - 6 * sinf(PI * std::min(1.f, q * 1.15f))));
