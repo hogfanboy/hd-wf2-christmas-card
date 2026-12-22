@@ -169,6 +169,7 @@ const wxGraph = () => card.wxgraph || card.fw === '?';   // '?' = no screen conn
 const hoursGraph = (it, w) => wxGraph() && !it.hours24 && w.hr?.length >= 13;
 const daysGraph = (it, w) => wxGraph() && !it.days10 && w.fc?.length >= 5 && w.fc.slice(0, 5).every(d => d[1] != null && d[2] != null);
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
+const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
 const WG_CHARS = '-0123456789ADEFHIMNOPRSTUW', WG_BITS = '08080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e7c1211127c7f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
@@ -196,8 +197,8 @@ function drawHoursGraph(w) {
     const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
     const top = 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
     for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
-    const b = Math.round((w.hr[Math.min(12, tr(h + 0.5))][2] || 0) * 0.14);
-    if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? WX_DROP : WG_BASE);
+    const pop = w.hr[Math.min(12, tr(h + 0.5))][2] || 0, b = Math.round(pop * 0.14);
+    if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? wgRain(pop) : WG_BASE);
   }
   for (let k = 0; k < 5; k++) {
     wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
@@ -215,10 +216,10 @@ function drawDaysGraph(w) {
     for (let y = a; y <= b + 1; y++) P(x, y, y < a + 2 ? tempColor(H1, w.F) : y >= b ? tempColor(L1, w.F) : dimC(tempColor(hi - (y - 15) / 18 * (hi - lo), w.F)));
   }
   d.forEach(([, high, low, rain], k) => {
-    const cx = wgX(k), b = Math.round(tr(rain || 0) * 0.08);
+    const cx = wgX(k), pop = tr(rain || 0), b = Math.round(pop * 0.08);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
-    tctx.fillStyle = b ? WX_DROP : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1);
+    tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1);
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }

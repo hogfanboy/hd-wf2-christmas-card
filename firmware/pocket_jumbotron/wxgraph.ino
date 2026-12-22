@@ -3,6 +3,9 @@
 // snow, and the hour or weekday at the bottom. Hours: one line. Days: a band from each day's low to its high.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
+// A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
+// brighter blue in steps from 50%, 70% and 90%.
+static uint32_t wgRain(int pop) { return pop < 50 ? 0x34485E : pop < 70 ? 0x2878D2 : pop < 90 ? 0x46AAFF : 0x96E1FF; }
 class WgGlyph : public Adafruit_GFX {              // catches one letter of the built-in 5x7 font, a byte per column
  public:
   uint8_t col[6];
@@ -53,7 +56,7 @@ static void drawHoursGraph(const ShowItem &, uint32_t, uint32_t) {
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
     for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
-    if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? WX_DROP : WG_BASE);
+    if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
   }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
@@ -84,7 +87,7 @@ static void drawDaysGraph(const ShowItem &, uint32_t, uint32_t) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
-    for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? WX_DROP : WG_BASE);
+    for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }
 }
