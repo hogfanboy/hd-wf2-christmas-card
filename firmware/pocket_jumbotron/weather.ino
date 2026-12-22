@@ -6,7 +6,7 @@ struct Weather {
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
-  int sunrise = -1, sunset = -1;                       // today, minutes after midnight
+  int sunrise = -1, sunset = -1, sunrise2 = -1;        // today, minutes after midnight; sunrise2 = tomorrow
   uint32_t failAt = 0;                                 // last failed fetch (back off 5 min)
 };
 static Weather wx;                                     // what the screens show; only the drawing loop changes it
@@ -104,6 +104,7 @@ static bool forecastGet(const String &extra) {
   wx.fcN = n;
   wx.sunrise = jsonHM(body, "\"sunrise\":[\"", day);
   wx.sunset = jsonHM(body, "\"sunset\":[\"", day);
+  wx.sunrise2 = jsonHM(body, "\",\"", body.indexOf("\"sunrise\":[\"", day));
   // hourly (it comes after minutely_15 and before daily, so its keys are the first ones after "hourly")
   int h0 = jsonHM(body, "\"time\":[\"", hr);
   n = jsonArr(body, "\"temperature_2m\":[", hr, wx.hrT, 25);
@@ -167,7 +168,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
-// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 60..62 = air quality (xair.ino).
+// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -176,6 +177,7 @@ void budTest(int k) {
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
+  if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -901,7 +903,9 @@ static void playWeather(const ShowItem &item) {
       case S_AIR:
         if (xaOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 3); stop = wxScreen(graph, frame, drawAirWalk); break; }   // xair.ino
         stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
-      case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
+      case S_SUN:
+        if (wwOn() && !smOn() && zsOk()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 2); stop = wxScreen(graph, frame, drawSunWalk); break; }   // xsun.ino
+        stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
     if (!stop) { i++; continue; }
     int8_t nav = wxNav; wxNav = 0;

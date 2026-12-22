@@ -25,6 +25,7 @@
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
 //   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
@@ -475,6 +476,7 @@ void loop() {
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
+  if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
   if (playlist.empty()) { delay(5); return; }
