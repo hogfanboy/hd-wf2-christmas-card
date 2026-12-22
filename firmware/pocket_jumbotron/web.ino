@@ -37,8 +37,8 @@ static void sendPage(const uint8_t *gz, size_t len) {
 // The page /buddy: tries the walking buddy's effects now, whatever the weather is (wxwalk.ino wwDemo). Changes nothing.
 static const char BUDDY_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Buddy effects</title>
 <style>body{font:18px system-ui;background:#14161c;color:#eee;max-width:420px;margin:0 auto;padding:20px}button{display:block;width:100%;margin:12px 0;padding:16px;font:600 18px system-ui;border:0;border-radius:12px;background:#ffc83c;color:#222}p{color:#aab}</style>
-<h2>Try the buddy</h2><p>Tap one and look at the display. It plays the 12-hour screen once with made-up weather, then your show goes on. Nothing is saved.</p>
-<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><p id="s"></p>
+<h2>Try the buddy</h2><p>Tap one and look at the display. It plays once with made-up weather, then your show goes on. Nothing is saved.</p>
+<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><h2>Rain and snow on the way</h2><button value="38">The nudge: rain is close</button><button value="39">The nudge: snow is close</button><button value="36">Rain screen</button><button value="37">Snow screen</button><p id="s"></p>
 <script>document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{const s=document.getElementById('s');s.textContent='...';try{s.textContent=(await fetch('/api/buddy?k='+b.value,{method:'POST'})).ok?'Playing: '+b.textContent:'The display said no.'}catch(e){s.textContent='No answer from the display.'}})</script></html>)HTML";
 
 // ---------- Home-WiFi page + API ----------
@@ -55,10 +55,10 @@ static int countPictures() {
 // What this card can play, so the app needn't know boards (board.h). h264: PJV3 ("Smaller video") at 1x, x2: also
 // 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect; pjv4: streams long PJV4 videos;
 // wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows);
-// budwalk: the weather buddy walks the 12 hours, with the dog option.
+// budwalk: the weather buddy walks the 12 hours, with the dog option; rainwalk: also the rain screen; nudge: it breaks into the show.
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"budwalk\":%s"
-#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(wwOn())
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"budwalk\":%s,\"rainwalk\":%s,\"nudge\":true"
+#define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(wwOn()), JB(wwOn() && !wallSmall())
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
@@ -67,7 +67,7 @@ uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByU
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
-  char buf[1984], cardId[8];
+  char buf[2048], cardId[8];
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0

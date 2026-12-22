@@ -22,6 +22,8 @@
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
+//   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
 //   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>
@@ -137,6 +139,7 @@ extern volatile float imuAgit;                         // read by the snow globe
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 void soundTinkle();
+void soundNudge();                                     // rain or snow is close (xrain.ino): three soft falling notes
 void soundAlarm();                                     // kitchen timer alarm (rings even when muted)
 // Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
 // until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
@@ -210,7 +213,7 @@ struct ShowItem {
   bool themed = false;            // color "theme": fg follows the card's theme
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
-enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024 };   // radar=always: testing
+enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -467,6 +470,8 @@ void loop() {
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
+  if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
+  if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();

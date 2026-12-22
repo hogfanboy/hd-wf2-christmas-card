@@ -8,16 +8,17 @@
 // option dog) a dog waits under the best hour to go outside (wwBest), the time over it; the buddy stops there and walks
 // it. The buddy's art is loose pieces from tools/make-buddy.py (BS_WALK_*), moved by whole LEDs; clouds are worked out
 // from circles (wwCloud). Between the weather it has little things to do (wwPlan): on a dry cloudy day it whistles, waves
-// and kicks a leaf (or a snowball where snow lies) along; at night it carries a lantern and yawns; on a holiday, birthday
+// and kicks a leaf (or a snowball where snow lies) along; at night it carries a lantern and from 9 pm to 6 am it sleepwalks; on a holiday, birthday
 // or countdown day it wears that day's hat (wgFindHolidays, by each hour's own date) with confetti at the end; every
 // lightning makes it jump. POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
-enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_YAWN, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
-// What it walks through: 13 hours, or the next 2 hours by quarters (wxsoon.ino: soon, up to 8 of them, 16 LEDs each).
+enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
+// What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each).
 static struct { bool soon; uint8_t n; float t[13]; uint8_t kind[13], pop[13], bar[13], lvl[13]; bool day[13]; } wwF;
-// On one picture of 128x64: small P5 walls have their own hours (xsmall.ino), 256x128 walls the graph in full detail.
-static bool wwOn() { return !wallSmall() && !(HAS_FINE && wallFine()); }
+// On one picture of 128x64 and, drawn smaller (xsmallwalk.ino), on one P5. Two stacked P5 have their own hours
+// (xsmall.ino), 256x128 walls the graph in full detail.
+static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH() == 64); }
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
@@ -33,7 +34,7 @@ static struct {
   float val[WC_COUNT], x, h, age, dog, light;      // clothes 0..1 (shades ..2), hour 0-12, seconds under this sky, how bright it is
   float pace;                                      // changes go quicker on a day with many of them
   int8_t hol[13]; uint8_t hat;                     // each hour's outfit (HO_*, -1 = none), the one it wears
-  uint16_t whistle, kick, wave, yawn;              // what it does in which hour, one bit each
+  uint16_t whistle, kick, wave, sleep; int16_t nap; // what it does in which hour, one bit each; steps asleep
   int8_t zap; uint8_t bolt;                        // steps since the last lightning, which bolt
   uint8_t hop; bool dripped, caught, rainbow;      // the rain screen: steps left of a jump into a puddle, first drop, a flake caught
   float hx;                                        // where the last jump lands
@@ -92,12 +93,12 @@ static float wwLight(int sky) {                    // how bright it is under eac
 }
 static int8_t wwHolTest = -1;                      // demo: this outfit all day
 // Which hours have something to do. Dry cloudy daytime: from 2 hours on it whistles, from 4 on it also waves and then kicks
-// something along. Bedtime (9 pm to 6 am, dry): a yawn, and another one 5 hours later.
+// something along. Bedtime (9 pm to 6 am, dark): it walks on asleep without ever stopping (only thunder wakes it).
 static void wwPlan() {
   if (wwF.soon) { wsPlan(); return; }
   for (int h = 0; h < 13; h++) {
     int k = wwKind(h), n = 0, clock = (wx.hr0 + h) % 24;
-    if (!wwF.day[h] && !wwIsWet(k) && (clock >= 21 || clock < 6) && !(ww.yawn & (0x1F << h >> 4))) ww.yawn |= 1 << h;
+    if (!wwF.day[h] && k != WX_STORM && (clock >= 21 || clock < 6)) ww.sleep |= 1 << h;
     auto calm = [&](int i) { return i < 13 && wwF.day[i] && wwKind(i) >= WX_PARTLY && wwKind(i) <= WX_FOG; };
     if (h && calm(h - 1)) continue;                // the first hour of a calm stretch
     while (calm(h + n)) n++;
@@ -129,6 +130,8 @@ static void wwStart() {
   if (ww.best >= 0) { ww.dog = wwX(ww.best); if (ww.dog > 100) ww.side = -1; }
 }
 static int wwHour() { return wwF.soon ? constrain((int)lroundf(ww.h), 0, wwLast()) : std::min(12, (int)ww.h); }
+static bool wwAsleep() { return ww.sleep >> std::min(12, (int)(ww.h + 0.5f)) & 1; }
+static bool wwParty() { return (ww.phase == WW_END || (ww.phase == WW_LEAVE && wwAsleep())) && ww.val[WC_HOL] > 0.9f; }   // confetti time
 static void wwPhase(int p) { ww.phase = p; ww.j = 0; }
 static void wwFollow() {                           // the dog, the light and the sun follow the buddy
   if (ww.best >= 0) {
@@ -171,26 +174,26 @@ static void wwInto() {                             // into the next hour: its sk
   wwDress(ww.i++, ww.from, ww.to);
   ww.off = ww.on = false;
   for (int k = 0; k < WC_COUNT; k++) { ww.off |= ww.to[k] < ww.from[k]; ww.on |= ww.to[k] > ww.from[k]; }
-  if (ww.off || ww.on) { ww.len = std::max(6, (int)(ww.pace * (ww.off && ww.on ? 25 : 18.75f))); wwPhase(WW_CHANGE); }
+  if (ww.off || ww.on) { ww.len = std::max(6, (int)(ww.pace * (ww.off && ww.on ? 25 : 18.75f))); if (wwAsleep()) ww.len = std::min<int>(ww.len, 12); wwPhase(WW_CHANGE); }
 }
 static void wwNext() {                             // one step of 40 ms
   ww.n++; ww.age += 0.04f; ww.j++;
   if (ww.hop) ww.hop--;
   if (++ww.zap >= 37) { ww.zap = 0; ww.bolt++; }
   switch (ww.phase) {
-    case WW_ENTER: ww.x += WW_STEP * 1.5f; if (ww.x >= 11) { ww.x = 11; wwPhase(WW_START); } break;
+    case WW_ENTER: ww.x += WW_STEP * 1.5f; if (ww.x >= 11) { ww.x = 11; wwPhase(wwAsleep() ? WW_WALK : WW_START); } break;
     case WW_START: if (ww.j >= 17) wwPhase(WW_WALK); break;
     case WW_WALK: {
       if (wwF.soon) { wsWalk(); break; }
       ww.h = std::min(12.f, ww.h + WW_STEP * 12 / 106); ww.x = wwX(ww.h);
-      if (ww.best >= 0 && !ww.met && ww.h >= std::min(12.f, ww.best + 0.1f)) { ww.met = true; wwPhase(WW_PLAY); break; }
-      uint16_t now = 1 << (int)ww.h;               // stops for a moment to wave or yawn
+      if (ww.best >= 0 && !ww.met && ww.h >= std::min(12.f, ww.best + 0.1f)) { ww.met = true; if (!wwAsleep()) wwPhase(WW_PLAY); break; }
+      uint16_t now = 1 << (int)ww.h;               // stops for a moment to wave
       if (ww.wave & now) { ww.wave &= ~now; wwPhase(WW_WAVE); break; }
-      if (ww.yawn & now) { ww.yawn &= ~now; wwPhase(WW_YAWN); break; }
       if (ww.i < 13 && ww.h >= ww.i - 0.5f) wwInto();
-      else if (ww.h >= 12) wwPhase(WW_END);
+      else if (ww.h >= 12) wwPhase(wwAsleep() ? WW_LEAVE : WW_END);
       break; }
     case WW_CHANGE: {
+      if (wwAsleep()) { ww.h = std::min(12.f, ww.h + WW_STEP * 12 / 106); ww.x = wwX(ww.h); }   // walks on: an hour is 13 steps
       float q = ww.j / (float)ww.len;              // first off, then on
       for (int k = 0; k < WC_COUNT; k++) {
         int a = ww.from[k], b = ww.to[k];
@@ -201,12 +204,12 @@ static void wwNext() {                             // one step of 40 ms
       break; }
     case WW_PLAY: if (ww.j >= 47) wwPhase(WW_WALK); break;
     case WW_WAVE: if (ww.j >= 34) wwPhase(WW_WALK); break;
-    case WW_YAWN: if (ww.j >= 34) wwPhase(WW_WALK); break;
     case WW_DRIP: if (ww.j >= 26) wwInto(); if (ww.phase == WW_DRIP && ww.j >= 26) wwPhase(WW_WALK); break;
     case WW_CATCH: if (ww.j >= 40) wwPhase(WW_WALK); break;
     case WW_END: if (ww.j >= (wwF.soon ? 48 : 35)) wwPhase(WW_LEAVE); break;
-    case WW_LEAVE: ww.x += WW_STEP * 1.5f; if (ww.x >= 146) wwPhase(WW_DONE); break;
+    case WW_LEAVE: ww.x += WW_STEP * 1.5f; if (ww.x >= 146 && !(wwParty() && ww.j < 42)) wwPhase(WW_DONE); break;
   }
+  ww.nap = wwAsleep() ? ww.nap + 1 : 0;
   wwBall();
   wwFollow();
 }
@@ -249,7 +252,7 @@ static bool wwWhistles() { return !ww.dripped && ww.phase == WW_WALK && ww.whist
 static bool wwAir() { return ww.sky == WX_STORM && ww.phase != WW_CHANGE && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
-  int k = ww.sky & 15; bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE;
+  int k = ww.sky & 15; bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE || wwAsleep();
   if (air) walk = false;
   bool cold = v[WC_SCARF] > 0.5f, hot = v[WC_BAND] > 0.5f;
   int step = walk ? (int)((ww.x + 16) / 4) & 1 : 0;
@@ -263,17 +266,15 @@ static void wwBuddyDraw(int x, int y) {
   wwPiece(BS_WALK_BODY, x, y);
   wwPiece(cold && k != WX_SNOW ? BS_WALK_CHEEKS_COLD : hot ? BS_WALK_CHEEKS_HOT : BS_WALK_CHEEKS, x, y);
   int eyes = walk ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, mouth = BS_WALK_SMILE;
-  if (ww.phase == WW_CHANGE) {                     // looks up, surprised, then pleased
+  if (wwAsleep()) { eyes = BS_WALK_EYES_BLINK; mouth = ww.nap % 50 < 25 ? BS_WALK_SMILE : BS_WALK_OH; }   // breathes
+  else if (ww.phase == WW_CHANGE) {                // looks up, surprised, then pleased
     float q = ww.j / (float)ww.len;
     eyes = q < 0.3f ? BS_WALK_EYES_UP : q > 0.85f ? BS_WALK_EYES_HAPPY : BS_WALK_EYES;
     mouth = q < 0.55f ? BS_WALK_OH : q > 0.85f ? BS_WALK_GRIN : BS_WALK_SMILE;
   } else if ((ww.phase == WW_PLAY && ww.j > 6) || (ww.phase == WW_END && ww.j > 7) || ww.phase == WW_LEAVE) {
     eyes = BS_WALK_EYES_HAPPY; mouth = BS_WALK_GRIN;
   } else if (ww.phase == WW_WAVE) { eyes = ww.j > 5 ? BS_WALK_EYES_HAPPY : BS_WALK_EYES; mouth = BS_WALK_GRIN; }
-  else if (ww.phase == WW_YAWN) {                  // sleepy, a big yawn, and on
-    bool wide = ww.j > 7 && ww.j < 28;
-    eyes = ww.j > 3 && ww.j < 31 ? BS_WALK_EYES_BLINK : BS_WALK_EYES; mouth = wide ? BS_WALK_YAWN : ww.j > 3 && ww.j < 31 ? BS_WALK_OH : BS_WALK_SMILE;
-  } else if (ww.phase == WW_DRIP) {                // looks around happily, plonk, up
+  else if (ww.phase == WW_DRIP) {                // looks around happily, plonk, up
     eyes = ww.j < 9 ? BS_WALK_EYES : ww.j < 12 ? BS_WALK_EYES_SHUT : BS_WALK_EYES_UP; mouth = ww.j < 9 ? BS_WALK_WHISTLE : BS_WALK_OH;
   } else if (ww.phase == WW_CATCH) {               // a flake on its tongue
     eyes = ww.j < 28 ? BS_WALK_EYES_UP : BS_WALK_EYES_HAPPY; mouth = ww.j < 4 ? BS_WALK_SMILE : ww.j < 28 ? BS_WALK_PANT : BS_WALK_GRIN;
@@ -480,7 +481,17 @@ static void wwBallDraw() {                         // the leaf (green when it's 
     if (ch != '.') wwPut(x + c, y + r, ch == 'w' ? 0xFFFFFF : ch == 's' ? 0x96B4F0 : ch == 'b' ? 0x96501E : ch == 'r' ? (warm ? 0x28BE3C : 0xFF6414) : warm ? 0xA0F050 : 0xFFC832, false, 1);
   }
 }
-// The little extras around the buddy: notes, Z's, confetti.
+// Each outfit's confetti.
+static const uint32_t WW_PARTY[HO_COUNT][3] = {{0xFF2828, 0x28DC46, 0xFFFFFF}, {0xFF3C64, 0xFFDC32, 0x3CC8FF}, {0xFFDC32, 0xC864FF, 0xFFFFFF}, {0xFF3C3C, 0xFFFFFF, 0x50A0FF}, {0xFF8C00, 0xB464FF, 0x64F05A},
+  {0xFF5078, 0xFF96B4, 0xFFFFFF}, {0x28DC46, 0xFFDC32, 0x96FF64}, {0xFF6EB4, 0xFFE15A, 0x6EC8FF}, {0xFF8C1E, 0xFFDC32, 0xD25014}, {0x50A0FF, 0xFFFFFF, 0xFFDC32}};
+// Asleep: Z's float up behind it, one after the other, growing.
+static void wwZ(int x, int y, int n) {
+  for (int r = 0; r < n; r++) for (int c = 0; c < n; c++) if (!r || r == n - 1 || c == n - 1 - r) wwPut(x + c, y + r, 0xB4C8FF, false, 1);
+}
+static void wwZs(int bx) {
+  for (int i = 0; i < 3; i++) if (ww.nap > i * 20) { int q = (ww.nap - i * 20) % 60; wwZ(std::max(1, bx - 6 - q * 3 / 10), WW_FLOOR - 24 - q * 4 / 15, 4 + q / 24); }
+}
+// The little extras around the buddy: notes, confetti.
 static void wwExtras(int bx) {
   static const uint32_t C[] = {0xFFDC32, 0x3CDCFF, 0xFF6EC8};
   if (wwWhistles()) for (int i = 0; i < 2; i++) {  // notes rise from its mouth, one every half second
@@ -488,15 +499,9 @@ static void wwExtras(int bx) {
     int q = (ww.n + i * 13) % 26, x = bx + 13 + i * 2 + (q / 6 & 1), y = WW_FLOOR - 13 - q * 3 / 5;
     if (q < 24) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (NOTE[r] >> c & 1) wwDot(x + c, y + r, C[(ww.n + i * 13) / 26 % 3]);
   }
-  if (ww.phase == WW_YAWN) for (int i = 0; i < 2; i++) {
-    int q = ww.j - 9 - i * 9, x = bx + 11 + q / 4, y = WW_FLOOR - 18 - q * 2 / 5;
-    if (q >= 0) for (int c = 0; c < 4; c++) { wwDot(x + c, y, 0xB4C8FF); wwDot(x + c, y + 3, 0xB4C8FF); if (c == 1 || c == 2) wwDot(x + c, y + 3 - c, 0xB4C8FF); }
-  }
-  if (ww.phase == WW_END && ww.val[WC_HOL] > 0.9f) for (int i = 0; i < 16; i++) {   // the day's confetti comes down around it
-    static const uint32_t P[HO_COUNT][3] = {{0xFF2828, 0x28DC46, 0xFFFFFF}, {0xFF3C64, 0xFFDC32, 0x3CC8FF}, {0xFFDC32, 0xC864FF, 0xFFFFFF}, {0xFF3C3C, 0xFFFFFF, 0x50A0FF}, {0xFF8C00, 0xB464FF, 0x64F05A},
-      {0xFF5078, 0xFF96B4, 0xFFFFFF}, {0x28DC46, 0xFFDC32, 0x96FF64}, {0xFF6EB4, 0xFFE15A, 0x6EC8FF}, {0xFF8C1E, 0xFFDC32, 0xD25014}, {0x50A0FF, 0xFFFFFF, 0xFFDC32}};
-    int q = ww.j - 3 - i % 4 * 3, x = bx - 21 + i * 17 % 43 + ((q / 4 + i) & 1), y = WW_TOP + q * (4 + i % 3) / 3;
-    if (q >= 0) { wwDot(x, y, P[ww.hat][i % 3]); if ((q / 3 + i) & 1) wwDot(x + 1, y, P[ww.hat][i % 3]); else wwDot(x, y + 1, P[ww.hat][i % 3]); }
+  if (wwParty()) for (int i = 0; i < 16; i++) {   // the day's confetti comes down around it
+    int q = ww.j - 3 - i % 4 * 3, x = std::min(bx, 117) - 21 + i * 17 % 43 + ((q / 4 + i) & 1), y = WW_TOP + q * (4 + i % 3) / 3;
+    if (q >= 0) { wwDot(x, y, WW_PARTY[ww.hat][i % 3]); if ((q / 3 + i) & 1) wwDot(x + 1, y, WW_PARTY[ww.hat][i % 3]); else wwDot(x, y + 1, WW_PARTY[ww.hat][i % 3]); }
   }
 }
 static void wwBuddyScene() {
@@ -506,11 +511,11 @@ static void wwBuddyScene() {
   int x = bx - 10, y = WW_FLOOR - 21 - hop(0);
   if (wwAir()) y -= lroundf(6 * sinf(PI * ww.zap / 13));
   if (ww.hop > 10) y -= lroundf(8 * sinf(PI * (ww.hop - 10) / 14));
-  if (ww.phase == WW_YAWN && ww.j > 7 && ww.j < 28) y--;                 // stretches
   if (k == WX_STORM && wwFlash()) ww.light = 1;
   for (int i = 0; i < W; i++) wwTopRow[i] = 99;
   if (ww.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) { wwLabel(); wwDogDraw(hop(1.2f)); }
   for (wwPass = 0; wwPass < 2; wwPass++) wwBallDraw();
+  for (wwPass = 0; wwPass < 2; wwPass++) wwZs(bx);
   for (wwPass = 0; wwPass < 2; wwPass++) wwBuddyDraw(x, y);
   wwExtras(bx);
   ww.light = light;
@@ -577,9 +582,10 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   if (d == 2) { wwHolTest = outfit; outfit = (outfit + 1) % HO_COUNT; }
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
+  SmallView sv;                                    // one P5: LED by LED
   effectInit(it);
   wxMinMs = wwMs(1, false, false);
-  if (wxScreen(it, frame, drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
+  if (wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
   return true;
 }

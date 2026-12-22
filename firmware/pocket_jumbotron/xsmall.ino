@@ -343,30 +343,11 @@ static bool smStillDays() {
   for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
   return true;
 }
-static void smHours12(const ShowItem &, uint32_t, uint32_t) {
-  float lo, hi;
-  smSpan(wx.hrT, wx.hrT, 13, wxF() ? 8 : 4.5f, lo, hi);
-  for (int x = 2; x < 62; x++) {
-    float h = (x - 2) * 12 / 59.f;
-    int i = std::min(11, (int)h);
-    float t = wx.hrT[i] + (wx.hrT[i + 1] - wx.hrT[i]) * (h - i);
-    int y = 14 - (int)lroundf((t - lo) / (hi - lo) * 6);
-    uint32_t c = tempColor(t);
-    px(x, y, c);
-    while (++y <= 17) px(x, y, mix(0, c, 0.28f));
-  }
-  for (int i = 0; i < 12; i++) {
-    int pop = wx.hrPop[i], b = pop < 10 ? 0 : std::max(1, (int)lroundf(pop * 0.07f));
-    for (int x = 2 + i * 5; x < 6 + i * 5; x++) {
-      if (!b) px(x, 25, SM_NORAIN);
-      for (int r = 0; r < b; r++) px(x, 25 - r, smRainColor(pop));
-    }
-  }
-  smTemps(wx.hrT, 3, 0, false);
+static void smHourNames() {
   for (int k = 0; k < 5; k++) {
     String s = k ? hourName(wx.hr0 + k * 3) : String("NOW");
     if (s.endsWith("M")) s.remove(s.length() - 1);                    // "6P"
-    smNarrow(s, smX5(k) + (k == 1), 27, SM_LABEL, true);               // NOW is wide: its neighbour moves over
+    smNarrow(s, smX5(k) + (k == 1) * (s.length() - 1), 27, SM_LABEL, true);   // NOW is wide: its neighbour moves over
   }
 }
 static void smDays5(const ShowItem &, uint32_t, uint32_t) {
