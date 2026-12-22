@@ -417,7 +417,7 @@ static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
 // 25 px/s = exactly 1 px per 40-ms frame (wxScreen runs on a fixed clock), so every step is the same size.
 static const uint32_t STRIP_HOLD0 = 3000, STRIP_HOLD1 = 2000, STRIP_PXMS = 40;
 static int stripMax(int w) { return std::max(0, w - vW); }                    // how far a strip w px wide slides
-static uint32_t stripPx() { return smOn() ? 2 * STRIP_PXMS : STRIP_PXMS; }        // small walls: one LED every second frame (three columns in view)
+static uint32_t stripPx() { return smOn() ? 55 : STRIP_PXMS; }        // small walls: 18 LEDs a second (Hog: 25 too fast, 12 jerky); the frames slow down with it (wxTick), so every step stays the same
 static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * stripPx() + STRIP_HOLD1 : 0; }
 static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / stripPx())); }
 static void wxMiniDN(int kind, bool day, int cx, int cy, uint32_t frame) {   // moon icons at night
@@ -524,21 +524,23 @@ static void drawSun(const ShowItem &it, uint32_t frame, uint32_t) {
   labelC(MOON_NAME[phase], W / 2, 55, th().acc);
 }
 static uint32_t wxMinMs = 0;                     // a strip's length: the screen lasts at least this long
+static uint32_t wxTick = 40;                    // ms per frame of the next wxScreen
 static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // true = interrupted (button, new show)
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
-  wxMinMs = 0;
+  const uint32_t tick = wxTick;
+  wxMinMs = 0; wxTick = 40;
   shownValid = false;
   uint32_t lateSteps = 0; int32_t worst = 0;      // steps that missed their 40-ms slot (logged: scroll hiccups)
-  for (uint32_t k = 0; k * 40 < total; k++) {   // fixed 40-ms clock; draw gets the frame's ideal time, so slides step evenly
+  for (uint32_t k = 0; k * tick < total; k++) {   // fixed clock (40 ms); draw gets the frame's ideal time, so slides step evenly
     paintBackground(it, frame);
-    draw(it, frame, k * 40);
+    draw(it, frame, k * tick);
     pushCanvas();
     frame++;
-    int32_t wait = (int32_t)(start + (k + 1) * 40 - millis());
+    int32_t wait = (int32_t)(start + (k + 1) * tick - millis());
     if (wait <= 0) { lateSteps++; if (-wait > worst) worst = -wait; }
     if (waitMs(wait > 0 ? wait : 1)) return true;
   }
-  if (lateSteps) Serial.printf("Weather screen: %u of %u steps late, worst %d ms\n", lateSteps, (unsigned)(total / 40), (int)worst);
+  if (lateSteps) Serial.printf("Weather screen: %u of %u steps late, worst %d ms\n", lateSteps, (unsigned)(total / tick), (int)worst);
   return false;
 }
 // ---------- Weather alerts (US only: the National Weather Service, api.weather.gov, free, no key) ----------
@@ -876,8 +878,8 @@ static void playWeather(const ShowItem &item) {
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;
       }
-      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
-      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
+      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); wxTick = stripPx(); stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
+      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); wxTick = stripPx(); stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
       case S_DETAILS: stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
       case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
