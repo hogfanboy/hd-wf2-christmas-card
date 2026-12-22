@@ -934,12 +934,14 @@ static void playWeather(const ShowItem &item) {
         break;
       }
       // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips, and so
-      // are all of them on small walls (xsmall.ino)
+      // are all of them on two stacked P5 (xsmall.ino)
       case S_HOURS:
+        if (smStillHours()) { stop = wxScreen(it, frame, smHours12); break; }   // one P5: a still screen, whatever the item says about 24 hours / 10 days
         if (!smOn() && !(pg & WXP_CHART) && wgHoursOk()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = smOn() && SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = smOn() && SM_FLIP_HOURS ? 40 : stripPx();
         stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
       case S_DAYS:
+        if (smStillDays()) { stop = wxScreen(it, frame, smDays5); break; }
         if (!smOn() && !(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
         wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = smOn() && SM_FLIP_DAYS ? smFlipMs(std::min(wxDays, wx.fcN)) : stripMs(dayStripW()); wxTick = smOn() && SM_FLIP_DAYS ? 40 : stripPx();
         stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;

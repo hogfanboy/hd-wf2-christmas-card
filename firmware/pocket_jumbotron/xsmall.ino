@@ -288,6 +288,103 @@ static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
     smRainPct(rain, cx, 55);
   }
 }
+// ---- One panel: 12 hours and 5 days, each on one still screen (Hog's wife: no scrolling) ----
+// Five columns of 13 LEDs. Hours: temperatures, their line, a bar per hour for the chance of rain or snow, the times.
+// Days: highs, a bar from each day's low to its high, lows, day names (blue = rain or snow is likely).
+static const uint32_t SM_LABEL = 0xF0E4CC, SM_NORAIN = 0x28323C;
+static const int SM_RAINDAY = 50;                  // % from which rain or snow is likely: brighter bars, a blue day name
+// Same colors as wgRain (wxgraph.ino): dim while it probably stays dry (Hog: a blue 10% bar looked like rain)
+static uint32_t smRainColor(int pct) { return pct < SM_RAINDAY ? 0x34485E : pct < 70 ? 0x2878D2 : pct < 90 ? 0x46AAFF : 0x96E1FF; }
+static int smX5(int k) { return 6 + k * 13; }
+// 3x5 letters; N is 4 wide and W 5, or they read as n and H. Returns the width with 1 LED of space.
+static int smTinyChar(char ch, int x, int top, uint32_t c, bool draw) {
+  static const char KEYS[] = "0123456789-ADEFHIMNOPRSTUW";
+  static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700,   // an octal digit per row
+    025755, 065556, 074647, 074644, 055755, 072227, 057755, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0};
+  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10};
+  const char *p = strchr(KEYS, ch);
+  int w = ch == 'W' ? 5 : ch == 'N' ? 4 : 3;
+  if (draw && ch && p) for (int r = 0; r < 5; r++) {
+    int bits = ch == 'W' ? WIDE[r] : ch == 'N' ? N[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
+    for (int k = 0; k < w; k++) if (bits >> (w - 1 - k) & 1) px(x + k, top + r, c);
+  }
+  return w + 1;
+}
+// 4x7 digits: five numbers side by side keep a clear gap
+static int smSlimChar(char ch, int x, int top, uint32_t c, bool draw) {
+  static const uint8_t D[10][7] = {{6, 9, 9, 9, 9, 9, 6}, {2, 6, 2, 2, 2, 2, 7}, {6, 9, 1, 2, 4, 8, 15}, {14, 1, 1, 6, 1, 1, 14}, {1, 3, 5, 9, 15, 1, 1},
+    {15, 8, 14, 1, 1, 9, 6}, {6, 8, 8, 14, 9, 9, 6}, {15, 1, 1, 2, 2, 4, 4}, {6, 9, 9, 6, 9, 9, 6}, {6, 9, 9, 7, 1, 1, 6}};
+  if (ch == '-') { if (draw) { px(x, top + 3, c); px(x + 1, top + 3, c); } return 3; }
+  int w = ch == '1' ? 3 : 4;
+  if (draw && isdigit((unsigned char)ch)) for (int r = 0; r < 7; r++) for (int k = 0; k < w; k++) if (D[ch - '0'][r] >> (w - 1 - k) & 1) px(x + k, top + r, c);
+  return w + 1;
+}
+static void smNarrow(const String &s, int cx, int top, uint32_t c, bool tiny) {   // centered, but kept on the panel
+  auto put = tiny ? smTinyChar : smSlimChar;
+  int w = -1;
+  for (unsigned i = 0; i < s.length(); i++) w += put(s[i], 0, 0, 0, false);
+  int x = constrain(cx - w / 2, 0, vW - w);
+  for (unsigned i = 0; i < s.length(); i++) x += put(s[i], x, top, c, true);
+}
+// Five temperatures; one of three characters (100, -10) makes the whole row small, or they would run together.
+static void smTemps(const float *v, int step, int top, bool low) {
+  bool tiny = false;
+  for (int k = 0; k < 5; k++) { long t = lroundf(v[k * step]); tiny |= t > 99 || t < -9; }
+  for (int k = 0; k < 5; k++) smNarrow(String((int)lroundf(v[k * step])), smX5(k), top + tiny, low ? WX_LO : tempColor(v[k * step]), tiny);
+}
+static void smSpan(const float *lows, const float *highs, int n, float least, float &lo, float &hi) {   // a steady day stays a nearly flat line
+  lo = 999; hi = -999;
+  for (int i = 0; i < n; i++) { lo = std::min(lo, lows[i]); hi = std::max(hi, highs[i]); }
+  if (hi - lo < least) { float m = (hi + lo) / 2; lo = m - least / 2; hi = m + least / 2; }
+}
+static bool smStillHours() { return smOn() && !smTall() && wx.hrN >= 13; }
+static bool smStillDays() {
+  if (!smOn() || smTall() || wx.fcN < 5) return false;
+  for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
+  return true;
+}
+static void smHours12(const ShowItem &, uint32_t, uint32_t) {
+  float lo, hi;
+  smSpan(wx.hrT, wx.hrT, 13, wxF() ? 8 : 4.5f, lo, hi);
+  for (int x = 2; x < 62; x++) {
+    float h = (x - 2) * 12 / 59.f;
+    int i = std::min(11, (int)h);
+    float t = wx.hrT[i] + (wx.hrT[i + 1] - wx.hrT[i]) * (h - i);
+    int y = 14 - (int)lroundf((t - lo) / (hi - lo) * 6);
+    uint32_t c = tempColor(t);
+    px(x, y, c);
+    while (++y <= 17) px(x, y, mix(0, c, 0.28f));
+  }
+  for (int i = 0; i < 12; i++) {
+    int pop = wx.hrPop[i], b = pop < 10 ? 0 : std::max(1, (int)lroundf(pop * 0.07f));
+    for (int x = 2 + i * 5; x < 6 + i * 5; x++) {
+      if (!b) px(x, 25, SM_NORAIN);
+      for (int r = 0; r < b; r++) px(x, 25 - r, smRainColor(pop));
+    }
+  }
+  smTemps(wx.hrT, 3, 0, false);
+  for (int k = 0; k < 5; k++) {
+    String s = k ? hourName(wx.hr0 + k * 3) : String("NOW");
+    if (s.endsWith("M")) s.remove(s.length() - 1);                    // "6P"
+    smNarrow(s, smX5(k) + (k == 1), 27, SM_LABEL, true);               // NOW is wide: its neighbour moves over
+  }
+}
+static void smDays5(const ShowItem &, uint32_t, uint32_t) {
+  float lo, hi;
+  smSpan(wx.fcLo, wx.fcHi, 5, wxF() ? 12 : 7, lo, hi);
+  auto rowOf = [&](float t) { return 16 - (int)lroundf((t - lo) / (hi - lo) * 8); };
+  smTemps(wx.fcHi, 1, 0, false);
+  smTemps(wx.fcLo, 1, 18, true);
+  int today = wxToday();
+  for (int k = 0; k < 5; k++) {
+    int cx = smX5(k), a = rowOf(wx.fcHi[k]), b = std::max(rowOf(wx.fcLo[k]), a + 1);
+    for (int y = a; y <= b; y++) {
+      uint32_t c = tempColor(wx.fcHi[k] + (wx.fcLo[k] - wx.fcHi[k]) * (y - a) / (b - a));
+      for (int x = cx - 3; x <= cx + 3; x++) px(x, y, c);
+    }
+    smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, wx.fcRain[k] >= SM_RAINDAY ? smRainColor((int)wx.fcRain[k]) : SM_LABEL, true);
+  }
+}
 // Rain or snow coming: when, and a bar for every 15 minutes of the next 2 hours.
 static void smRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
   bool snow; int ends, m = rainSoon(&snow, &ends);
