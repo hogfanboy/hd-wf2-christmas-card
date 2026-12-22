@@ -26,6 +26,7 @@ static int wgChar(char ch, int x, int top, uint32_t c, bool draw) {   // as wide
 static void wgSmall(const String &s, int cx, int top, uint32_t c) {   // small letters, centered
   int w = -1;
   for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
+  FineMask fm;
   int x = cx - w / 2;
   for (unsigned i = 0; i < s.length(); i++) x += wgChar(s[i], x, top, c, true);
 }
@@ -120,10 +121,20 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
     float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
     int top = 34 - (int)lroundf((t - lo) / span * 4);
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
-    for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
+    if (!fineOn()) for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
     if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
   }
+#if HAS_FINE
+  if (fineOn()) for (int X = 8; X < 248; X++) {     // the same line with every LED of a 256x128 wall
+    float h = (X - 8) / 239.0f * 12;
+    int i = std::min(11, (int)h);
+    float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
+    int top = 68 - (int)lroundf((t - lo) / span * 8);
+    uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
+    for (int Y = top; Y < 72; Y++) fineDot(X, Y, Y < top + 4 ? c : fill);
+  }
+#endif
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
     wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);

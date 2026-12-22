@@ -32,6 +32,8 @@ async function loadInfo() {
     card = await api('/api/info');
     // What the card can play (raw video, 2x H.264, sound, shake = snow globe). Firmware before 1.1.8 names only its board.
     for (const k of ['raw', 'x2', 'sound', 'shake']) card[k] ??= card.board === 'waveshare';
+    PICX = card.wall?.fine ? 2 : 1;                 // 256x128 LEDs: pictures and videos are made that big (convert.js)
+    if (PICX > 1) card.raw = false;                 // "Best video" (raw) is 128x64 only: H.264 there
     $('diag').textContent = cardReport(card);
     setConn(true, card.name || 'your screen');
     const n = card.items ?? card.files;
@@ -61,6 +63,7 @@ function cardReport(c) {
     ['Card', [c.name, c.id && 'id ' + c.id].filter(Boolean).join(', ')],
     ['Software', c.fw + ' · app ' + (location.pathname === '/local' ? 'built-in' : APP_BUILD)],
     ['Chip', c.chip],
+    ['Panels', c.wall && wallName(c.wall)],
     ['App size', c.app && kb(c.app) + ' of ' + kb(c.appMax)],
     ['Up', c.up !== undefined && dur(c.up) + ', started by ' + c.boot + (c.bootWhy ? ' (' + c.bootWhy + ')' : '')],
     ['Since power-on', c.crashes !== undefined && c.crashes + ' crashes, ' + c.quietRestarts + ' quiet restarts'],
@@ -196,7 +199,7 @@ async function loadShow(auto) {
       } else {
         const o = { lead: op.lead, alerts: op.alerts, dog: !!op.dog, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
-        if (f[0] === 'clock') addDrawn('clock', { ...o, h24: f[6] === '24' });
+        if (f[0] === 'clock') addDrawn('clock', { ...o, h24: f[6] === '24', big: !!op.big });
         if (f[0] === 'countdown') addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
         if (f[0] === 'fx' && o.effect !== 'none') addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
@@ -412,6 +415,7 @@ $('au').onchange = async () => {
 };
 function showTime() {
   if (typeof tuneLoad === 'function') tuneLoad();
+  if (typeof wallLoad === 'function') wallLoad();
   if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }

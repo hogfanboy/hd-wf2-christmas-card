@@ -11,7 +11,7 @@
 #include <freertos/task.h>
 #include <esp_attr.h>
 #include <string.h>
-extern MatrixPanel_I2S_DMA *panel;
+#include "wall.h"                                 // panel
 // The library keeps its frame buffer pointer private; reach it with the explicit-instantiation access trick
 // (as panel.ino does for dma_bus), so CI keeps using the stock library.
 template <typename Tag, typename Tag::type M> struct WbReach { friend typename Tag::type get(Tag) { return M; } };

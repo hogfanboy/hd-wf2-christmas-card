@@ -11,8 +11,10 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 
 ## Panels and boards
 - **Giant clock wall** (Hog builds the hardware later): replace his 32 in x 7 ft WS2812 wall clock with a Waveshare driving P5 panels (64x32 each). 5x5 (320x160) and 6x4 (384x128) worth testing; start test = his 8 spare P5 as 4x2.
-- **Installer: choose the panel and layout** (128x64 P2.5, P3, P4, P5, 64x32, 64x64...; chain length, rows x columns, which way each panel faces). Firmware reads W/H/layout from NVS instead of constants.
-- **2nd HUB75 port on the WF2**: find its pins and whether the DMA library can drive two outputs (or chain through it). WF2 max = 2 panels.
+- **Installer: choose the panel and layout** (the app has it now: Settings > Panels), so a new card can start on P5 panels.
+- **Small walls, next steps** (one P5 or two stacked): the snow globe and the Waveshare's hello/tall clock in their own 64-wide layouts; app previews drawn at 64x32 / 64x64.
+- **Walls, next steps**: 2x videos at full 256x128 on a doubled wall; two different items side by side on wide walls (4x2 P5); 5x5 and 6x4 P5 (raise `WALL_MAX_LEDS`, picture 2x with black sides).
+- **Two P2.5 panels on the WF2** (6-bit colour, little RAM left) or its 2nd HUB75 port as a second output.
 - **Waveshare option in the USB installer** (today it needs tools/build-waveshare.sh).
 - **WF2: USB flash drive** on the card's USB port (ESP32-S3 USB host/OTG) for video storage, like the Waveshare SD card. Check port wiring, 5V power and flash cost.
 

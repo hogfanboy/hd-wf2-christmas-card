@@ -146,6 +146,7 @@ function optsField(it) {
   if (it.kind === 'weather' && it.radar && String(it.rzoom) !== '6') o.push('rzoom=' + it.rzoom);
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
+  if (it.kind === 'clock' && it.big) o.push('big');   // 256x128 walls (the card's xfull.ino)
   return '@' + o.join(' ');
 }
 function parseOpts(field) {
@@ -162,6 +163,7 @@ function parseOpts(field) {
     }
     if (k === 'alerts') o.alerts = true;
     if (k === 'dog') o.dog = true;
+    if (k === 'big') o.big = true;
     if (k === 'rzoom') o.rzoom = v;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
@@ -287,7 +289,7 @@ function addDrawn(kind, o = {}) {
       <div class="flex"><button class="chip dsave">💾 Save to a file</button><label class="chip">📂 Load from a file<input type="file" class="dloadFile" accept=".txt,.csv,text/plain,text/csv" hidden></label></div>
       <div class="muted dnote" style="font-size:13px">With a year, the screen counts it: "Kevin turns 41". Tap a name to change it.</div>
       <label>Start showing <input class="s" type="number" min="0" max="60" data-k="lead" placeholder="7" style="width:70px"> days before (each date gets its own screen; fireworks on the day)</label>` : ''}
-    ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>` : ''}
+    ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>${card.wall?.fine || it.big ? '<label><input type="checkbox" data-k="big"> Only the time, as big as it fits (no weather)</label>' : ''}` : ''}
     ${kind === 'stocks' ? '<div class="row syms">Loading…</div>' : ''}
     ${kind === 'weather' ? `<div class="flex"><input type="text" class="wq" placeholder="Your town" style="flex:1;min-width:0"><button class="chip wfind">Find</button></div>
       <button class="chip wauto">📍 Where the screen is</button>

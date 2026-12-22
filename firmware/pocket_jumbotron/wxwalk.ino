@@ -1,5 +1,4 @@
-#if HAS_BUDWALK
-// ---------- The weather buddy walks the 12 hours (boards with HAS_BUDWALK) ----------
+// ---------- The weather buddy walks the 12 hours ----------
 // The next 12 hours are one scene: over each hour its own sky (sun, drifting clouds, moon and stars), at the bottom its
 // chance of rain or snow as a bar. Rain falls from the clouds onto the bars, snow lies on them, and the buddy walks past
 // in front of the bars while the weather happens to it: rain splashes off its umbrella, snow piles up on its hat, clouds
@@ -12,6 +11,8 @@
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_COUNT };   // shades: 1 = pushed up, 2 = on
 enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_END, WW_LEAVE, WW_DONE };
+// On one picture of 128x64: small P5 walls have their own hours (xsmall.ino), 256x128 walls the graph in full detail.
+static bool wwOn() { return !wallSmall() && !(HAS_FINE && wallFine()); }
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
@@ -404,4 +405,3 @@ static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
     wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);
   }
 }
-#endif

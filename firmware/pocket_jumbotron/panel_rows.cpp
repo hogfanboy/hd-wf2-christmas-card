@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
-extern MatrixPanel_I2S_DMA *panel;
+#include "wall.h"                                 // panel
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
 // The library keeps its frame buffer pointer private: reach it with the explicit-instantiation access trick
@@ -23,12 +23,11 @@ template <typename Tag, typename Tag::type M> struct PrReach { friend typename T
 struct PrFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(PrFbTag); };
 template struct PrReach<PrFbTag, &MatrixPanel_I2S_DMA::fb>;
 
-static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+extern const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};   // also wall.cpp
 
-bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-                   const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
-  static uint64_t spread[256];                    // level -> bit d of the CIE level in byte d (all 8 planes at once)
-  static uint64_t spreadRaw[256];                 // the same without the CIE table (dithered levels are final)
+// Level -> bit d of it in byte d, all 8 planes at once. raw: without the CIE table (dithered levels are final).
+const uint64_t *panelSpread(bool raw) {
+  static uint64_t spread[256], spreadRaw[256];
   static bool spreadOk = false;
   if (!spreadOk) {
     for (int i = 0; i < 256; i++) {
@@ -38,6 +37,12 @@ bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, c
     }
     spreadOk = true;
   }
+  return raw ? spreadRaw : spread;
+}
+
+bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+                   const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
+  const uint64_t *spread = panelSpread(false), *spreadRaw = panelSpread(true);
   static const int w = 128, h = 64, half = 32;
   frameStruct *f = panel ? panel->*get(PrFbTag()) : nullptr;
   if (!f || panel->getCfg().getPixelColorDepthBits() != 8 || panel->getRotation() != 0 || (int)f->rowBits.size() != half) return false;

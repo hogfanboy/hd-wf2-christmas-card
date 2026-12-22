@@ -453,7 +453,7 @@ EXTRA_POSES = [
 ]
 POSES += EXTRA_POSES
 
-# ---------- the walking buddy (wxwalk.ino, boards with HAS_BUDWALK): a bigger body and loose pieces ----------
+# ---------- the walking buddy (wxwalk.ino): a bigger body and loose pieces ----------
 # Every piece is drawn on its own, placed from the body's top-left LED, so any mix of clothes works.
 WX0, WY0 = 10, 8              # the body's top-left on the pose canvas
 def rows(widths, ch, w=20):   # a shape centered in w columns, one width per row
@@ -562,7 +562,7 @@ def main():
     spr = []; total = 3 * len(cols)
     walk = 0
     for name, p in poses:
-        if name.startswith('WALK_') and not walk: walk = 1; before = total; lines.append('#if HAS_BUDWALK')
+        if name.startswith('WALK_') and not walk: walk = 1; before = total
         ys = [y for y in range(p.h) if any(p.c[y])]
         xs = [x for x in range(p.w) if any(p.c[y][x] for y in range(p.h))]
         y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
@@ -582,15 +582,13 @@ def main():
         lines.append('static const uint8_t BUD_%s_D[] PROGMEM = {%s};' % (name, ','.join(map(str, bs))))
         a = (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
         spr.append((name, x1 - x0, y1 - y0, a[0] - x0, a[1] - y0))
-    lines.append('#endif')
     lines.append('struct BudSprite { uint8_t w, h; int8_t ax, ay; const uint8_t *d; };')
     names = ['BS_' + s[0] for s in spr]; n0 = next(i for i, s in enumerate(spr) if s[0].startswith('WALK_'))
-    lines += ['enum { %s,' % ', '.join(names[:n0]), '#if HAS_BUDWALK   // the walking buddy: loose pieces, ax/ay = the body\'s top-left', '  %s' % ', '.join(names[n0:]), '#endif', '};']
+    lines += ['enum { %s,' % ', '.join(names[:n0]), '  // the walking buddy: loose pieces, ax/ay = the body\'s top-left', '  %s' % ', '.join(names[n0:]), '};']
     lines.append('static const BudSprite BUD_SPR[] = {')
     for name, w, h, ax, ay in spr:
-        if name == spr[n0][0]: lines.append('#if HAS_BUDWALK')
         lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (w, h, ax, ay, name))
-    lines += ['#endif', '};']
+    lines += ['};']
     open(out, 'w').write('\n'.join(lines) + '\n')
     print('wrote', out, 'about', total, 'bytes of flash for', len(spr), 'poses,', len(cols), 'colours;', total - before, 'of it for the walking buddy')
     if len(sys.argv) > 1:   # contact sheet, 8x, on black

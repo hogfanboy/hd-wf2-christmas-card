@@ -751,7 +751,7 @@ function animate(now) {
     if (now >= (it.next || 0)) {
       it.fi = ((it.fi ?? -1) + 1) % it.frames.length;
       it.next = now + it.frames[it.fi].delay;
-      it.thumb.getContext('2d').putImageData(it.frames[it.fi].img, 0, 0);
+      drawThumb(it.thumb, it.frames[it.fi].img);
       if (it === selected) drawLED(it.frames[it.fi].img);
     }
   }

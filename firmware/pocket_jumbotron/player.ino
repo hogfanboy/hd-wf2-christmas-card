@@ -29,34 +29,64 @@ int32_t gifSeek(GIFFILE *f, int32_t pos) {
 // rule and apply it when the next frame starts (including when the animation loops back to frame 1).
 struct PendingDisposal { uint8_t method; int x, y, w, h; } pending = {0, 0, 0, 0, 0};
 
-static void fillRect(int x0, int y0, int w, int h, const PixRow *src) {
-  for (int y = std::max(0, y0); y < std::min(H, y0 + h); y++)
-    for (int x = std::max(0, x0); x < std::min(W, x0 + w); x++)
-      for (int c = 0; c < 3; c++) canvas[y][x][c] = src ? src[y][x][c] : 0;
+#if HAS_FINE
+static FineLut fineLut() { return {gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB}; }
+#endif
+static void ditherCheck() {                        // dark-shade smoothing switched on or off: draw everything again
+  static bool last = false;
+  if (pushDither != last) { last = pushDither; shownValid = false; }
+}
+// Pictures are put together here: the canvas, or 256x128 in bigPic when the file has that size (made for a wall with that
+// many LEDs, fine.h; on a smaller one it is shown at half size).
+static uint8_t *pic = nullptr, *bigPic = nullptr;
+static int picW = W, picH = H;
+static size_t picBytes() { return (size_t)picW * picH * 3; }
+static void picStart(int w, int h) {               // w, h: the file's size. Black.
+  pic = (uint8_t *)canvas; picW = W; picH = H;
+#if HAS_FINE
+  if (w == FINE_W && h == FINE_H && (bigPic || (bigPic = (uint8_t *)ps_malloc(FINE_W * FINE_H * 3)))) { pic = bigPic; picW = FINE_W; picH = FINE_H; }
+#endif
+  memset(pic, 0, picBytes());
+}
+static void picShow() {
+#if HAS_FINE
+  if (picW != W) {
+    if (fineOn()) { ditherCheck(); finePushRgb(bigPic, !shownValid, fineLut()); shownValid = true; return; }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const uint8_t *p = bigPic + (2 * y * FINE_W + 2 * x) * 3, *q = p + FINE_W * 3; for (int c = 0; c < 3; c++) canvas[y][x][c] = (p[c] + p[c + 3] + q[c] + q[c + 3] + 2) >> 2; }
+  }
+#endif
+  pushCanvas();
+}
+static void picEnd() { free(bigPic); bigPic = nullptr; }
+static void fillRect(int x0, int y0, int w, int h, const uint8_t *src) {
+  for (int y = std::max(0, y0); y < std::min(picH, y0 + h); y++)
+    for (int x = std::max(0, x0); x < std::min(picW, x0 + w); x++)
+      for (int c = 0; c < 3; c++) pic[(y * picW + x) * 3 + c] = src ? src[(y * picW + x) * 3 + c] : 0;
 }
 
 static void beginFrame(GIFDRAW *d) {
   if (pending.method == 2) fillRect(pending.x, pending.y, pending.w, pending.h, nullptr);
   else if (pending.method == 3 && saved) fillRect(pending.x, pending.y, pending.w, pending.h, saved);
   pending = {d->ucDisposalMethod, d->iX + offX, d->iY + offY, d->iWidth, d->iHeight};
-  if (pending.method == 3) { if (!saved) saved = (PixRow *)malloc(CANVAS_BYTES); if (saved) memcpy(saved, canvas, CANVAS_BYTES); }
+  if (pending.method == 3) { if (!saved) saved = (uint8_t *)malloc(picBytes()); if (saved) memcpy(saved, pic, picBytes()); }
 }
 
 // Called once per line of each frame: composite into the canvas (skips transparent pixels).
 void gifDraw(GIFDRAW *d) {
   if (d->y == 0) beginFrame(d);
   int y = d->iY + d->y + offY;
-  if (y < 0 || y >= H) return;
+  if (y < 0 || y >= picH) return;
   const uint8_t *pal = d->pPalette24;
   const uint8_t *src = d->pPixels;
   int x0 = d->iX + offX;
+  uint8_t *row = pic + y * picW * 3;
   for (int i = 0; i < d->iWidth; i++) {
     uint8_t idx = src[i];
     if (d->ucHasTransparency && idx == d->ucTransparent) continue;
     int x = x0 + i;
-    if (x < 0 || x >= W) continue;
+    if (x < 0 || x >= picW) continue;
     const uint8_t *c = pal + idx * 3;
-    canvas[y][x][0] = c[0]; canvas[y][x][1] = c[1]; canvas[y][x][2] = c[2];
+    row[x * 3] = c[0]; row[x * 3 + 1] = c[1]; row[x * 3 + 2] = c[2];
   }
 }
 
@@ -64,11 +94,14 @@ void gifDraw(GIFDRAW *d) {
 // short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
-  static bool lastDither = false;
-  if (pushDither != lastDither) { lastDither = pushDither; shownValid = false; }
+  ditherCheck();
+#if HAS_FINE
+  if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
+#endif
   bool full = doubleBuffered || !shown || !shownValid;
-  if (panelPushFast((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
-                    pushDither ? linR : nullptr, linG, linB)) {
+  auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
+  if (push((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
+           pushDither ? linR : nullptr, linG, linB)) {
     if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
@@ -94,6 +127,7 @@ void pushCanvas() {
 }
 
 void showMessage(const char *line1, const char *line2) {
+  if (wallSmall()) { smNote(upcase(line1), SM_GOLD, upcase(line2), SM_SKY, "", 0, true); return; }
   panel->clearScreen();
   panel->setTextColor(panel->color565(255, 190, 60));
   panel->setCursor(2, 20); panel->print(line1);
@@ -106,10 +140,26 @@ bool playerAlloc() {
   if (!gifp) { gifp = new (std::nothrow) AnimatedGIF(); if (gifp) gifp->begin(GIF_PALETTE_RGB888); }   // nothrow: a failed new would abort
   if (!canvas) canvas = (PixRow *)calloc(1, CANVAS_BYTES);
   if (!doubleBuffered && !shown) shown = (PixRow *)calloc(1, CANVAS_BYTES);
+  if (!doubleBuffered && !shown && gifp) {       // no piece big enough: take it first, while the GIF player's piece is free too
+    delete gifp;
+    shown = (PixRow *)calloc(1, CANVAS_BYTES);
+    gifp = new (std::nothrow) AnimatedGIF();
+    if (!gifp) { free(shown); shown = nullptr; gifp = new (std::nothrow) AnimatedGIF(); }   // no room for both: pictures go first
+    if (gifp) gifp->begin(GIF_PALETTE_RGB888);
+    Serial.printf("Player memory: took it again, %s\n", shown ? "all there" : "without the row-skip copy");
+  }
   shownValid = false;
   return gifp && canvas;
 }
+// Lends out what drawn screens can do without (49 KB: the GIF player, and the copy that lets pushCanvas skip unchanged
+// rows) while the weather task needs room for HTTPS. The canvas stays, so effects, clocks and weather keep moving.
+void playerLend() {
+  delete gifp; gifp = nullptr;
+  free(shown); shown = nullptr;
+}
+bool playerWhole() { return gifp && canvas && (doubleBuffered || shown); }
 void playerFree() {
+  wxWait(true);                                  // the weather task may be using what was lent to it
   delete gifp; gifp = nullptr;
   free(canvas); canvas = nullptr;
   free(saved); saved = nullptr;
@@ -122,9 +172,9 @@ void playOne(const String &name, uint16_t sec) {
     return;
   }
   playing = true;
-  offX = (W - gif.getCanvasWidth()) / 2;
-  offY = (H - gif.getCanvasHeight()) / 2;
-  memset(canvas, 0, CANVAS_BYTES);
+  picStart(gif.getCanvasWidth(), gif.getCanvasHeight());
+  offX = (picW - gif.getCanvasWidth()) / 2;
+  offY = (picH - gif.getCanvasHeight()) / 2;
   pending.method = 0;
   shownValid = false;                            // other screens may have been drawn since
   uint32_t start = millis(), frames = 0, loops = 0;
@@ -132,7 +182,7 @@ void playOne(const String &name, uint16_t sec) {
     uint32_t t0 = millis();
     int delayMs = 0;
     int more = gif.playFrame(false, &delayMs);
-    pushCanvas();
+    picShow();
     frames++;
     if (delayMs < 20) delayMs = 100;            // GIFs with 0 delay: browsers use ~100 ms
     int32_t wait = delayMs - (int32_t)(millis() - t0);
@@ -144,7 +194,7 @@ void playOne(const String &name, uint16_t sec) {
       uint32_t elapsed = millis() - start;
       if (more < 0 || (!sec && elapsed >= MIN_SHOW_MS)) break;
       gif.reset();
-      memset(canvas, 0, CANVAS_BYTES);       // each loop starts from a blank screen, like browsers do
+      memset(pic, 0, picBytes());       // each loop starts from a blank screen, like browsers do
       pending.method = 0;
     } else if (!sec && millis() - start > MAX_SHOW_MS && loops > 0) break;
     if (!sec && millis() - start > MAX_SHOW_MS * 2) break;  // very long single loop: hard stop
@@ -155,26 +205,30 @@ void playOne(const String &name, uint16_t sec) {
   gif.close();
   playing = false;
   if (saved) { free(saved); saved = nullptr; }
+  picEnd();
 }
 
 // Startup screen: the "POCKET JUMBOTRON" arcade marquee, built into the firmware (intro_gif.h), two loops
 // (~5 s). A button press skips it.
 void playIntro() {
+  if (wallSmall()) { smIntro(); while (digitalRead(BUTTON_PIN) == LOW) delay(5); return; }
   if (!gif.open((uint8_t *)INTRO_GIF, INTRO_GIF_LEN, gifDraw)) return;
-  offX = (W - gif.getCanvasWidth()) / 2;
-  offY = (H - gif.getCanvasHeight()) / 2;
-  memset(canvas, 0, CANVAS_BYTES);
+  picStart(gif.getCanvasWidth(), gif.getCanvasHeight());
+  offX = (picW - gif.getCanvasWidth()) / 2;
+  offY = (picH - gif.getCanvasHeight()) / 2;
   pending.method = 0;
   shownValid = false;
   for (int loops = 0; loops < 2;) {
     uint32_t t0 = millis();
     int delayMs = 0;
-    if (gif.playFrame(false, &delayMs) <= 0) { loops++; gif.reset(); memset(canvas, 0, CANVAS_BYTES); pending.method = 0; }
-    pushCanvas();
+    if (gif.playFrame(false, &delayMs) <= 0) { loops++; gif.reset(); memset(pic, 0, picBytes()); pending.method = 0; }
+    picShow();
     if (delayMs < 20) delayMs = 100;
     while ((int32_t)(millis() - t0) < delayMs) { if (digitalRead(BUTTON_PIN) == LOW) loops = 2; delay(2); }
   }
   gif.close();
+  free(saved); saved = nullptr;
+  picEnd();
   while (digitalRead(BUTTON_PIN) == LOW) delay(5);   // don't count the skip press as a button action
 }
 
@@ -183,20 +237,22 @@ static int jpegDraw(JPEGDRAW *d) {
   const uint32_t *px = (const uint32_t *)d->pPixels;
   for (int y = 0; y < d->iHeight; y++) {
     int yy = d->y + y;
-    if (yy >= H) break;
+    if (yy >= picH) break;
     for (int x = 0; x < d->iWidthUsed; x++) {
       int xx = d->x + x;
-      if (xx >= W) continue;
+      if (xx >= picW) continue;
       uint32_t c = px[y * d->iWidth + x];            // 0xAABBGGRR
       uint8_t r = c, g = c >> 8, b = c >> 16;
       // Black floor: JPEG leaves faint noise in black areas that dimly lights LEDs in odd colors; make it black.
       if (r < 16 && g < 16 && b < 16) r = g = b = 0;
-      canvas[yy][xx][0] = r; canvas[yy][xx][1] = g; canvas[yy][xx][2] = b;
+      uint8_t *p = pic + (yy * picW + xx) * 3;
+      p[0] = r; p[1] = g; p[2] = b;
     }
   }
   return 1;
 }
 
+static const uint32_t PJM_MAX = HAS_FINE ? 160 * 1024 : 32768;   // biggest picture (JPEG bytes); 256x128 ones need more
 void playPjm(const ShowItem &it) {
   File f = LittleFS.open(it.file, "r");
   char magic[4];
@@ -206,7 +262,7 @@ void playPjm(const ShowItem &it) {
   size_t CAP = 0;
   for (uint8_t hdr[8]; f.read(hdr, 8) == 8;) {
     uint32_t len = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (uint32_t)hdr[3] << 24;
-    if (len <= 32768 && len > CAP) CAP = len;
+    if (len <= PJM_MAX && len > CAP) CAP = len;
     f.seek(f.position() + len);
   }
   f.seek(4);
@@ -217,9 +273,9 @@ void playPjm(const ShowItem &it) {
     delete jpeg; free(buf); f.close(); return;
   }
   playing = true;
-  memset(canvas, 0, CANVAS_BYTES);
   shownValid = false;
   uint32_t start = millis(), frames = 0, loops = 0;
+  bool sized = false;                            // the first picture says how big they all are
   uint32_t limit = it.sec ? it.sec * 1000UL : 0;
   for (;;) {
     uint32_t t0 = millis();
@@ -237,11 +293,12 @@ void playPjm(const ShowItem &it) {
     if (len > CAP) { f.seek(f.position() + len); continue; }
     if (f.read(buf, len) != (int)len) break;
     if (jpeg->openRAM(buf, len, jpegDraw)) {
+      if (!sized) { sized = true; picStart(jpeg->getWidth(), jpeg->getHeight()); }
       jpeg->setPixelType(RGB8888);
       jpeg->decode(0, 0, 0);
       jpeg->close();
     }
-    pushCanvas();
+    if (sized) picShow();
     frames++;
     if (delayMs < 20) delayMs = 100;
     uint32_t el = millis() - start;
@@ -256,6 +313,7 @@ void playPjm(const ShowItem &it) {
   Serial.printf("  %-36s jpeg %4u frames %2u loops %5.1f fps\n", it.file.c_str(), (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1));
   free(buf);
   delete jpeg;
+  picEnd();
   f.close();
   playing = false;
 }
@@ -288,6 +346,26 @@ static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
     d[1] = clip8(yy - ((88 * u + 183 * v) >> 8));
     d[2] = clip8(yy + ((454 * u) >> 8));
   }
+}
+// The pictures waiting between decoder and panel: 128x64 RGB, or on a 256x128 wall a 2x video's own 256x128 I420
+// (the push turns it into colors, on the other core). Both players below use these.
+#if HAS_FINE
+static bool vidFine(int vw) { return fineOn() && vw == 2 * W; }
+#else
+static bool vidFine(int) { return false; }
+#endif
+static size_t vidBytes(int vw, int vh) { return vidFine(vw) ? (size_t)vw * vh * 3 / 2 : CANVAS_BYTES; }
+static void vidStore(const uint8_t *pic, int vw, int vh, uint8_t *slot) { if (vidFine(vw)) memcpy(slot, pic, vidBytes(vw, vh)); else yuvToRgb(pic, vw, vh, slot); }
+static void vidKeep(int vw, int vh, uint8_t *slot, const uint8_t *last) {   // no new picture: the last one again (or black)
+  if (last) memcpy(slot, last, vidBytes(vw, vh));
+  else if (vidFine(vw)) { memset(slot, 0, vw * vh); memset(slot + vw * vh, 128, vw * vh / 2); }
+  else memset(slot, 0, CANVAS_BYTES);
+}
+static void vidShow(int vw, const uint8_t *slot) {
+#if HAS_FINE
+  if (vidFine(vw)) { ditherCheck(); finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
+#endif
+  memcpy(canvas, slot, CANVAS_BYTES); pushCanvas();
 }
 static bool h264Oom = false;                            // set when the decoder ran out of memory
 // Decodes frame k (stream bytes au[k]..au[k+1]); returns the picture (I420) or nullptr.
@@ -443,7 +521,7 @@ static uint32_t *h264Index(const uint8_t *s, uint32_t len, uint32_t &count) {
 }
 // The decode task (core 0): decodes frame after frame, looping the stream, into a ring of RGB pictures in PSRAM.
 // wr counts pictures made, rd pictures taken by the player; the task waits while the ring is full.
-static const int H264_RING = 3;
+static const int H264_RING = 4;
 struct H264Dec {
   h264bsd_hd_t dec; uint8_t *strm; uint32_t *au; uint32_t nau; int vw, vh;
   uint8_t *ring[H264_RING]; volatile uint32_t wr, rd; volatile bool stop, done;
@@ -462,8 +540,8 @@ static void h264DecTask(void *arg) {
     // is remembered. (Not remembering it left 470 of 480 pictures undrawn: the "few still frames" look.)
     if (pw && ph) { picW = pw; picH = ph; }
     uint8_t *slot = D.ring[D.wr % H264_RING];
-    if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
-    else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % H264_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }   // keep the last picture
+    if (pic && (int)picW == D.vw && (int)picH == D.vh) vidStore(pic, D.vw, D.vh, slot);
+    else { D.noPic++; vidKeep(D.vw, D.vh, slot, D.wr ? D.ring[(D.wr - 1) % H264_RING] : nullptr); }   // keep the last picture
     int64_t t2 = esp_timer_get_time();
     D.tDec += t1 - t0; D.tYuv += t2 - t1;
     uint32_t du = t2 - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
@@ -509,7 +587,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
   bool ok = D != nullptr;
   if (ok) {
     D->dec = dec; D->strm = strm; D->au = au; D->nau = nau; D->vw = vw; D->vh = vh;
-    for (int i = 0; i < H264_RING; i++) ok = ok && (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES));
+    for (int i = 0; i < H264_RING; i++) ok = ok && (D->ring[i] = (uint8_t *)ps_malloc(vidBytes(vw, vh)));
     ok = ok && xTaskCreatePinnedToCore(h264DecTask, "h264", 8192, D, 5, nullptr, 0) == pdPASS;
     if (!ok) { for (int i = 0; i < H264_RING; i++) free(D->ring[i]); free(D); D = nullptr; }
   }
@@ -546,10 +624,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // running late: let the idle task run (watchdog)
     while (esp_timer_get_time() < tNextUs) { }           // last ms: spin for an exact tick
     int64_t t4 = esp_timer_get_time();
-    memcpy(canvas, D->ring[D->rd % H264_RING], CANVAS_BYTES);
+    vidShow(vw, D->ring[D->rd % H264_RING]);
     __sync_synchronize();
     D->rd++;                                             // the slot is free for the decoder again
-    pushCanvas();
     tPush += esp_timer_get_time() - t4;
     frames++;
     uint32_t el = millis() - start;
@@ -655,8 +732,8 @@ static void pjv4Task(void *arg) {
       uint8_t *pic = h264Frame(D.dec, cur.buf, cur.au, k, D.errs, pw, ph);
       if (pw && ph) { picW = pw; picH = ph; }
       uint8_t *slot = D.ring[D.wr % PJV4_RING];
-      if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
-      else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % PJV4_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }
+      if (pic && (int)picW == D.vw && (int)picH == D.vh) vidStore(pic, D.vw, D.vh, slot);
+      else { D.noPic++; vidKeep(D.vw, D.vh, slot, D.wr ? D.ring[(D.wr - 1) % PJV4_RING] : nullptr); }
       uint32_t du = esp_timer_get_time() - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
       __sync_synchronize();
       D.wr++;
@@ -691,7 +768,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
   int32_t intBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   D->dec = h264Open();
   bool ok = D->dec != nullptr;
-  for (int i = 0; ok && i < PJV4_RING; i++) ok = (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES)) != nullptr;
+  for (int i = 0; ok && i < PJV4_RING; i++) ok = (D->ring[i] = (uint8_t *)ps_malloc(vidBytes(vw, vh))) != nullptr;
   ok = ok && xTaskCreatePinnedToCore(pjv4Task, "pjv4", 8192, D, 5, nullptr, 0) == pdPASS;
   if (!ok) {
     Serial.println("  pjv4: no memory");
@@ -730,10 +807,9 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }
     while (esp_timer_get_time() < tNextUs) { }
     int64_t t4 = esp_timer_get_time();
-    memcpy(canvas, D->ring[D->rd % PJV4_RING], CANVAS_BYTES);
+    vidShow(vw, D->ring[D->rd % PJV4_RING]);
     __sync_synchronize();
     D->rd++;
-    pushCanvas();
     tPush += esp_timer_get_time() - t4;
     frames++;
     uint32_t el = millis() - start;
