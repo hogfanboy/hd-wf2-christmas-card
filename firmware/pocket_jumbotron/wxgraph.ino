@@ -71,12 +71,16 @@ static void wgFall(int code, float t, int pop, int x0, int w, int n, uint32_t f)
     for (int j = 0; j < 11; j++) for (int d = 0; d < 2; d++) px(x0 + w / 2 + B[j] + d, 14 + j, 0xFFF07A);
   }
 }
-// How much snow a day is expected to bring ("3", "<1"; inches with °F, else cm), or "" when it isn't likely (under
-// 50%) or next to nothing. A whole day's total: today's includes what already fell.
-static String wgSnow(int k) {
-  if (k >= wx.fcN || isnan(wx.fcSnow[k]) || isnan(wx.fcRain[k]) || wx.fcRain[k] < 50) return "";
-  float v = wx.fcSnow[k] / (wxF() ? 2.54f : 1);
-  return v < 0.1f ? String("") : v < 1 ? String("<1") : String((int)lroundf(v));
+// How much snow ("3", "<1"), or on a really wet day rain (1 inch / 25 mm or more), day k is expected to bring: inches
+// with °F, else cm of snow and mm of rain. "" when it isn't likely (under 50%) or too little to matter (light rain:
+// the bar says enough). A whole day's total: today's includes what already fell.
+static String wgAmount(int k, bool *snow) {
+  *snow = false;
+  if (k >= wx.fcN || isnan(wx.fcRain[k]) || wx.fcRain[k] < 50) return "";
+  float v = isnan(wx.fcSnow[k]) ? 0 : wx.fcSnow[k] / (wxF() ? 2.54f : 1);
+  if (v >= 0.1f) { *snow = true; return v < 1 ? String("<1") : String((int)lroundf(v)); }
+  if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 25) return "";
+  return String((int)lroundf(wx.fcWet[k] / (wxF() ? 25.4f : 1)));
 }
 static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
   float lo = 999, hi = -999;
@@ -128,12 +132,13 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t) {
     wgFall(wx.fcCode[k], wx.fcHi[k], pop, cx - 10, 21, 5, frame + k * 11);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
-    String sn = wgSnow(k);
-    if (sn.length()) {                             // a snow day: how much, instead of the chance bar
+    bool snow; String amt = wgAmount(k, &snow);
+    if (amt.length()) {                            // a snow day or a very wet one: how much, instead of the chance bar
       static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
-      bool flake = wxF();                          // "20CM" needs the room
-      if (flake) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(cx - 10 + i, 48 + j, 0x96E1FF);
-      wgSmall(sn + (wxF() ? "\"" : "CM"), cx + (flake ? 4 : 0), 47, 0xFFFFFF);
+      bool icon = wxF();                           // "20CM" needs the room
+      if (icon && !snow) wxDrop(cx - 10, 48);
+      if (icon && snow) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(cx - 10 + i, 48 + j, 0x96E1FF);
+      wgSmall(amt + (wxF() ? "\"" : snow ? "CM" : "MM"), cx + (icon ? 4 : 0), 47, snow ? 0xFFFFFF : WX_PCT);
     } else for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }

@@ -2,7 +2,7 @@
 struct Weather {
   bool ok = false; uint32_t at = 0; String key; float temp = 0, feels = 0, hi = 0, lo = 0; int code = 0; bool day = true;
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
-  int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm
+  int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
@@ -54,7 +54,7 @@ static bool weatherFetch(const ShowItem &it) {
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
-               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,sunrise,sunset"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset"
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
   http.setConnectTimeout(3000);
@@ -89,7 +89,8 @@ static bool weatherFetch(const ShowItem &it) {
   for (int i = 0; i < n; i++) wx.fcCode[i] = (int)tmp[i];
   n = std::min(n, jsonArr(body, "\"temperature_2m_max\":[", day, wx.fcHi, 16));
   n = std::min(n, jsonArr(body, "\"temperature_2m_min\":[", day, wx.fcLo, 16));
-  for (int i = 0; i < 16; i++) wx.fcRain[i] = wx.fcSnow[i] = NAN;
+  for (int i = 0; i < 16; i++) wx.fcRain[i] = wx.fcSnow[i] = wx.fcWet[i] = NAN;
+  jsonArr(body, "\"precipitation_sum\":[", day, wx.fcWet, 16);
   jsonArr(body, "\"snowfall_sum\":[", day, wx.fcSnow, 16);
   jsonArr(body, "\"precipitation_probability_max\":[", day, wx.fcRain, 16);
   wx.fcN = n;
@@ -776,7 +777,8 @@ static void playWeather(const ShowItem &item) {
   if (soon >= 0) say.push_back({rainSoonText(soon, snow, ends), snow ? 0xFFFFFF : WX_PCT});
   else if (wx.fcN && !isnan(wx.fcRain[0]) && wx.fcRain[0] >= 10)
     say.push_back({String(wxKind(wx.fcCode[0]) == WX_SNOW ? "SNOW " : "RAIN ") + String((int)lroundf(wx.fcRain[0])) + "%", th().acc});
-  if (wgSnow(0).length()) say.push_back({"SNOW TODAY " + wgSnow(0) + (wxF() ? " IN" : " CM"), 0xFFFFFF});
+  bool amtSnow; String amt = wgAmount(0, &amtSnow);
+  if (amt.length()) say.push_back({(amtSnow ? "SNOW TODAY " : "RAIN TODAY ") + amt + (wxF() ? " IN" : amtSnow ? " CM" : " MM"), amtSnow ? 0xFFFFFF : WX_PCT});
   if (!isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50)) say.push_back({"GUSTS " + String((int)lroundf(wx.gust)) + (wxF() ? " MPH" : " KM/H"), th().acc});
   if (wx.day && !isnan(wx.uv) && wx.uv >= 6) say.push_back({"UV " + String((int)lroundf(wx.uv)) + " " + uvWord(wx.uv), uvColor(wx.uv)});
   int aqi = aqiNow();
