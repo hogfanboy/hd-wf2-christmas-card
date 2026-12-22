@@ -14,8 +14,9 @@
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
 enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
-// What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each).
-static struct { bool soon; uint8_t n; float t[13]; uint8_t kind[13], pop[13], bar[13], lvl[13]; bool day[13]; } wwF;
+// What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each), or a
+// day or a night from end to end (xsun.ino: soon and sun, 8 pieces of 16 LEDs).
+static struct { bool soon, sun; uint8_t n; float t[13]; uint8_t kind[13], pop[13], bar[13], lvl[13]; bool day[13]; } wwF;
 // On one picture of 128x64 and, drawn smaller (xsmallwalk.ino), on one P5. Two stacked P5 have their own hours
 // (xsmall.ino), 256x128 walls the graph in full detail.
 static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH() == 64); }
@@ -95,6 +96,7 @@ static int8_t wwHolTest = -1;                      // demo: this outfit all day
 // Which hours have something to do. Dry cloudy daytime: from 2 hours on it whistles, from 4 on it also waves and then kicks
 // something along. Bedtime (9 pm to 6 am, dark): it walks on asleep without ever stopping (only thunder wakes it).
 static void wwPlan() {
+  if (wwF.sun) { zsPlan(); return; }
   if (wwF.soon) { wsPlan(); return; }
   for (int h = 0; h < 13; h++) {
     int k = wwKind(h), n = 0, clock = (wx.hr0 + h) % 24;
@@ -109,7 +111,7 @@ static void wwPlan() {
   }
 }
 static void wwStart() {
-  if (wwF.soon) wsSlots(); else wwHours();
+  if (wwF.sun) zsSlots(); else if (wwF.soon) wsSlots(); else wwHours();
   memset(&ww, 0, sizeof(ww));
   for (int h = 0; h < 13; h++) ww.hol[h] = wwHolTest >= 0 ? wwHolTest : wgHol[wwF.soon ? 0 : (wx.hr0 + h) / 24];
   ww.hat = std::max<int>(0, ww.hol[0]);
@@ -184,6 +186,7 @@ static void wwNext() {                             // one step of 40 ms
     case WW_ENTER: ww.x += WW_STEP * 1.5f; if (ww.x >= 11) { ww.x = 11; wwPhase(wwAsleep() ? WW_WALK : WW_START); } break;
     case WW_START: if (ww.j >= 17) wwPhase(WW_WALK); break;
     case WW_WALK: {
+      if (wwF.sun) { zsWalk(); break; }
       if (wwF.soon) { wsWalk(); break; }
       ww.h = std::min(12.f, ww.h + WW_STEP * 12 / 106); ww.x = wwX(ww.h);
       if (ww.best >= 0 && !ww.met && ww.h >= std::min(12.f, ww.best + 0.1f)) { ww.met = true; if (!wwAsleep()) wwPhase(WW_PLAY); break; }
@@ -213,8 +216,8 @@ static void wwNext() {                             // one step of 40 ms
   wwBall();
   wwFollow();
 }
-static uint32_t wwMs(uint32_t sec, bool dog, bool soon) {   // how long the screen lasts: whole walks, at least sec seconds
-  wwDogOn = dog; wwF.soon = soon;
+static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the screen lasts: whole walks, at least sec seconds
+  wwDogOn = dog; wwF.soon = what; wwF.sun = what == 2;   // 0 = the 12 hours, 1 = rain on the way, 2 = sun and moon
   wgFindHolidays();
   uint32_t n = 0;
   for (wwStart(); ww.phase != WW_DONE && n < 2000; n++) wwNext();
@@ -226,7 +229,7 @@ static uint32_t wwMs(uint32_t sec, bool dog, bool soon) {   // how long the scre
 // ---------- Drawing ----------
 static int8_t wwTopRow[W];                           // the buddy's highest LED in each column (99 = none), for rain and snow
 static uint8_t wwPass;                             // 0 = a black edge around everything, 1 = the colors
-static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= WW_TOP && y < WW_FLOOR; }
+static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= (wwF.sun ? 20 : WW_TOP) && y < WW_FLOOR; }
 static void wwDot(int x, int y, uint32_t c) { if (wwFree(x, y)) px(x, y, c); }
 static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
   if (!wwFree(x, y)) return;

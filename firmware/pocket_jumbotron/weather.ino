@@ -6,7 +6,7 @@ struct Weather {
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
-  int sunrise = -1, sunset = -1;                       // today, minutes after midnight
+  int sunrise = -1, sunset = -1, sunrise2 = -1;        // today, minutes after midnight; sunrise2 = tomorrow
   uint32_t failAt = 0;                                 // last failed fetch (back off 5 min)
 };
 static Weather wx;                                     // what the screens show; only the drawing loop changes it
@@ -103,6 +103,7 @@ static bool forecastGet(const String &extra) {
   wx.fcN = n;
   wx.sunrise = jsonHM(body, "\"sunrise\":[\"", day);
   wx.sunset = jsonHM(body, "\"sunset\":[\"", day);
+  wx.sunrise2 = jsonHM(body, "\",\"", body.indexOf("\"sunrise\":[\"", day));
   // hourly (it comes after minutely_15 and before daily, so its keys are the first ones after "hourly")
   int h0 = jsonHM(body, "\"time\":[\"", hr);
   n = jsonArr(body, "\"temperature_2m\":[", hr, wx.hrT, 25);
@@ -891,7 +892,9 @@ static void playWeather(const ShowItem &item) {
         stop = wxScreen(it, frame, smDays); break;
       case S_DETAILS: stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
-      case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
+      case S_SUN:
+        if (wwOn() && !smOn() && zsOk()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 2); stop = wxScreen(graph, frame, drawSunWalk); break; }   // xsun.ino
+        stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
     if (!stop) { i++; continue; }
     int8_t nav = wxNav; wxNav = 0;
