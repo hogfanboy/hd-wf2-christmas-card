@@ -35,7 +35,7 @@ function wxIcon(kind, day, moon, f) {
 }
 const SAMPLE_WX = (() => {
   const off = -new Date().getTimezoneOffset() * 60, now = Math.floor(((Date.now() / 1000 + off) / 60) % 1440), h0 = Math.trunc(now / 60);
-  const days = [[2, 75, 58, 10], [61, 68, 55, 80], [3, 64, 50, 20], [0, 70, 49, 0], [71, 38, 29, 60], [0, 45, 30, 0], [2, 52, 36, 10], [3, 58, 44, 20],
+  const days = [[2, 75, 58, 10], [61, 68, 55, 80], [3, 64, 50, 20], [0, 70, 49, 0], [71, 38, 29, 60, 6], [0, 45, 30, 0], [2, 52, 36, 10], [3, 58, 44, 20],
     [61, 61, 50, 70], [80, 63, 52, 50], [2, 66, 51, 10], [0, 71, 54, 0], [0, 74, 57, 0], [2, 72, 58, 20], [95, 69, 57, 60], [3, 65, 53, 30]];
   const hr = Array.from({ length: 25 }, (_, i) => { const h = (h0 + i) % 24, day = h >= 7 && h < 18;
     return [Math.round(66 + 8 * Math.sin((h - 9) / 24 * 6.2832)), i >= 2 && i <= 6 ? 61 : day ? 2 : 0, i >= 1 && i <= 7 ? [20, 60, 80, 70, 50, 30, 15][i - 1] : 5, day]; });
@@ -171,7 +171,7 @@ const daysGraph = (it, w) => wxGraph() && !it.days10 && w.fc?.length >= 5 && w.f
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
-const WG_CHARS = '-0123456789ADEFHIMNOPRSTUW', WG_BITS = '08080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e7c1211127c7f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
+const WG_CHARS = '"-0123456789<ACDEFHIMNOPRSTUW', WG_BITS = '000700070008080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
   const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
   let a = 0, b = 4;
@@ -208,6 +208,13 @@ function wgFall(code, t, F, pop, x0, w, n, f) {   // only for a chance of 50% or
   }
   if (kind === 'storm' && tr(f / 4) % 14 < 2) [2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2].forEach((b, j) => { for (let d = 0; d < 2; d++) P(x0 + tr(w / 2) + b + d, 14 + j, '#fff07a'); });
 }
+// Snow expected on day k ('3', '<1'; inches or cm), '' when it isn't likely or next to nothing.
+function wgSnow(w, k) {
+  const [, , , rain, cm] = w.fc?.[k] || [];
+  if (cm == null || !(rain >= 50)) return '';
+  const v = cm / (w.F ? 2.54 : 1);
+  return v < 0.1 ? '' : v < 1 ? '<1' : String(Math.round(v));
+}
 function drawHoursGraph(w, f = 0) {
   const T13 = w.hr.slice(0, 13).map(h => h[0]), [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
   for (let x = 4; x < 124; x++) {
@@ -243,7 +250,11 @@ function drawDaysGraph(w, fr = 0) {
     wgFall(code, high, w.F, pop, cx - 10, 21, 5, fr + k * 11);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
-    tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1);
+    const sn = wgSnow(w, k);
+    if (sn) {                                     // a snow day: how much, instead of the chance bar
+      if (w.F) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
+      wgSmall(sn + (w.F ? '"' : 'CM'), cx + (w.F ? 4 : 0), 47, '#ffffff');
+    } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1); }
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }
@@ -418,6 +429,7 @@ function wxSay(w, pj) {
   const say = [[wxWord(w.code), TH().acc]], rs = rainSoon(w);
   if (rs.m >= 0) say.push([rainSoonText(rs), rs.snow ? '#ffffff' : WX_PCT]);
   else if (w.fc?.[0]?.[3] >= 10) say.push([(wxKind(w.fc[0][0]) === 'snow' ? 'SNOW ' : 'RAIN ') + Math.round(w.fc[0][3]) + '%', TH().acc]);
+  if (wxGraph() && wgSnow(w, 0)) say.push([`SNOW TODAY ${wgSnow(w, 0)} ${w.F ? 'IN' : 'CM'}`, '#ffffff']);
   if (w.gust >= (w.F ? 30 : 50)) say.push(['GUSTS ' + Math.round(w.gust) + (w.F ? ' MPH' : ' KM/H'), TH().acc]);
   if (w.day && w.uv >= 6) say.push([`UV ${Math.round(w.uv)} ${uvWord(w.uv)}`, uvColor(w.uv)]);
   if (w.aqi > 100) say.push([`AIR ${w.aqi} ${aqiCat(w.aqi) === 2 ? 'POOR' : AQI_WORD[aqiCat(w.aqi)]}`, AQI_COLOR[aqiCat(w.aqi)]]);
@@ -476,13 +488,13 @@ async function wxFetch(it) {
   if (!it.lat || it.lat === 'auto') { it.wx = null; return; }
   const F = it.unit === 'F' || (it.unit === 'A' && usesF());
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,sunrise,sunset&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
     const j = await r.json(), c = j.current, d = j.daily, h = j.hourly, m = j.minutely_15, rain = d.precipitation_probability_max || [];
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
     it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
       hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]),
-      fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i]]),
+      fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i]]),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi`).then(r => r.json())
