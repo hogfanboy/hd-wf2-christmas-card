@@ -19,7 +19,7 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 
 ## Kitchen companion (Waveshare)
 A family kitchen display that feels alive and proactive, not a voice assistant: it notices the day and brings content to you.
-- **Gentle nudges**: rain in 20 minutes -> umbrella animation + soft chime; trash day; countdowns to holidays/trips.
+- **Gentle nudges**: trash day; countdowns to holidays/trips.
 - **Morning greeting and routines**: first sound in the morning (sound level only, nothing recorded) = greeting with today's weather and reminders; breakfast, after school, dinner, bedtime screens built from the show schedule.
 - **Family notes**: a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it.
 
