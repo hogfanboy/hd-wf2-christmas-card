@@ -92,6 +92,8 @@ const WX_PAGES = [
 ];
 // Under the hourly forecast, on screens where the weather buddy walks the 12 hours (info budwalk; show.txt option dog).
 const DOG_BOX = '<label style="padding-left:26px"><input type="checkbox" data-k="dog"> Best time to walk the dog: a dog waits at the best of the next 12 hours</label>';
+// Under "Rain on the way", on screens that can (info nudge). On unless unticked (show.txt option nonudge).
+const NUDGE_BOX = '<label style="padding-left:26px"><input type="checkbox" data-k="nudge"> Tell me when it gets close: this screen comes up by itself, once, about 30 minutes before the rain or snow (not at night)</label>';
 const hexC = (n) => '#' + n.toString(16).padStart(6, '0');
 const P = (x, y, c) => { tctx.fillStyle = c; tctx.fillRect(x, y, 1, 1); };
 const LW = (s) => { smallF(); return M(s); };
@@ -171,7 +173,7 @@ const daysGraph = (it, w) => wxGraph() && w.fc?.length >= 5 && w.fc.slice(0, 5).
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
-const WG_CHARS = '"-0123456789<ACDEFHIMNOPRSTUW', WG_BITS = '000700070008080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
+const WG_CHARS = '"-0123456789<ACDEFHIMNOPRSTUWY:', WG_BITS = '000700070008080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f03047804030000140000';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
   const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
   let a = 0, b = 4;
@@ -478,12 +480,13 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
+const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms) : drawRainSoon(it, w, ms), radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
   fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
 const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
-const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+const rainWalkOn = () => typeof drawRainWalk === 'function' && (card.rainwalk || card.fw === '?');   // the next 2 hours too (9-rain.js)
+const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes use (for loading a show from the card).
@@ -684,7 +687,7 @@ function renderItem(it, t) {      // t = ms since the item started
     if (tc < al.length * 4500) { drawAlert(al[Math.floor(tc / 4500)], tc); return tctx.getImageData(0, 0, W, H); }
     let si = 0; while (si + 1 < screens.length && tc >= at0(si + 1)) si++;
     const tw0 = tc - at0(si);
-    if (si && it.effect === 'auto' && (screens[si] === 'hourly' ? hoursGraph(it, w) : screens[si] === 'fc' && daysGraph(it, w))) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
+    if (si && it.effect === 'auto' && (screens[si] === 'rainsoon' ? rainWalkOn() : screens[si] === 'hourly' ? hoursGraph(it, w) : screens[si] === 'fc' && daysGraph(it, w))) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (si) { WX_DRAW[screens[si]](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code), phase = moonPhase();
     wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);
