@@ -101,7 +101,7 @@ static void smSunIcon(int cx, int cy, int r, int ray, uint32_t frame) {   // the
   for (int i = 0; i < 8; i++) {
     static const int8_t D[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
     bool diag = i & 1, lng = ((frame / 12 + i) & 1);
-    int from = diag ? r : r + 2;
+    int from = diag ? (r * 7 + 18) / 10 : r + 2;
     for (int k = 0; k < ray - !lng; k++) px(cx + D[i][0] * (from + k), cy + D[i][1] * (from + k), 0xFFA000);
   }
   smDisc(cx, cy, r, 0xFFC828);
@@ -170,7 +170,9 @@ static int smHiLoW() { return std::max(smW("H" + String((int)lroundf(wx.hi))), s
 static void smNow(const ShowItem &it, int kind, int moon, bool icon, const String &line, uint32_t lineC, uint32_t lineFrame, uint32_t frame) {
   String t = String((int)lroundf(wx.temp)) + "\x7f";
   if (smTall()) {
-    if (icon) wxIcon(kind, wx.day, moon, frame, 32, 17);
+    if (icon && wx.day && kind == WX_SUN) smSunIcon(32, 17, 9, 5, frame);
+    else if (icon && wx.day && kind == WX_PARTLY) { smSunIcon(24, 12, 7, 3, frame); wxSprite(WXS_CLOUD_L, 36 + (sin8(frame * 2) - 128) / 64, 22); }
+    else if (icon) wxIcon(kind, wx.day, moon, frame, 32, 17);
     int hw = smHiLoW();
     smFit(t, vW - 7 - hw, {13, 10, 9});
     int tw = textWidth(t), x = (vW - tw - 5 - hw) / 2;
