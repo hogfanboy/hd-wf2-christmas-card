@@ -26,17 +26,17 @@ static void zsSlots() {
 }
 static void zsPlan() {
   int m = nowMin();
-  if (zs.night && (m >= 21 * 60 || m < 6 * 60)) ww.sleep = 0x7E;
+  if (zs.night && (m >= 21 * 60 || m < 6 * 60)) ww.sleep = 0x3E;          // (wakes up as the sun rises)
   if (!zs.night) ww.whistle = 0x7E;
 }
 static float zsAt() { return constrain((zsNow() - zs.from) / (float)(zs.to - zs.from), 0.f, 1.f); }   // how much of it is over, 0..1
 static int zsX() { return ZS_A + lroundf(zsAt() * (ZS_B - ZS_A)); }
 static int zsHigh(float u) { return 3 + lroundf(16 * sinf(PI * constrain(u, 0.f, 1.f))); }   // a bar's height
 static void zsWalk() {                             // one step of WW_WALK
-  ww.h += WW_STEP / 16; ww.x = wwX(ww.h);
+  ww.h += WW_HSTEP / 16; ww.x = wwX(ww.h);
   if (ww.i < 8 && ww.h >= ww.i - 0.5f - (ww.i == 7 ? 0.9f : 0))   // (dressed for it as its nose gets there)
     { wwInto(); return; }
-  if (!zs.night && !zs.waved && ww.x >= zsX() - 14 && ww.h > 1) { zs.waved = true; wwPhase(WW_WAVE); return; }
+  if (!zs.night && !zs.waved && ww.x >= zsX() - 14 && ww.h > 1) { zs.waved = true; ww.wv = 1; }
   if (ww.x >= (zs.night ? 100 : 116)) wwPhase(zs.night ? WW_END : WW_LEAVE);
 }
 // The moon as it looks tonight: the lit part's edge is half an ellipse.
