@@ -12,12 +12,13 @@ struct Weather {
 static Weather wx;                                     // what the screens show; only the drawing loop changes it
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
+static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
 enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4 };
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
   bool fcOk = false; Weather fc;
-  int aqi = -1;
+  int aqi = -1; uint8_t aqN = 0, aqHr0 = 0; uint16_t aqH[AQ_HOURS];
   int alCode = -1; uint8_t alN = 0; WxAlert al[3];
 };
 static WxJob *wj = nullptr;
@@ -124,19 +125,22 @@ static bool forecastGet(const String &extra) {
   return true;
 }
 // Air quality (Open-Meteo's air quality API, also free over plain http): the US AQI, 0-500. Every 30 minutes.
-static struct { String key; uint32_t at = 0, failAt = 0; int aqi = -1; } aq;
+static struct { String key; uint32_t at = 0, failAt = 0; int aqi = -1; uint8_t n = 0, hr0 = 0; uint16_t h[AQ_HOURS]; } aq;   // h = by the hour from hr0
 static int airGet(const String &extra) {                 // runs in the task; -1 = no answer
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
-                  extra.substring(c2 + 1) + "&current=us_aqi")) return -1;
+                  extra.substring(c2 + 1) + "&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=" + String(AQ_HOURS))) return -1;
   int code = http.GET();
   String body = code == 200 ? http.getString() : "";
   http.end();
   float v = jsonNum(body, "\"us_aqi\":", body.indexOf("\"current\":{"));
-  Serial.printf("Air: HTTP %d, AQI %.0f\n", code, v);
+  float h[AQ_HOURS]; int hs = body.indexOf("\"hourly\":{"), t = jsonHM(body, "\"time\":[\"", hs), n = jsonArr(body, "\"us_aqi\":[", hs, h, AQ_HOURS);
+  wj->aqN = 0; wj->aqHr0 = t < 0 ? 0 : t / 60;
+  while (t >= 0 && wj->aqN < n && !isnan(h[wj->aqN])) { wj->aqH[wj->aqN] = constrain(h[wj->aqN], 0.f, 500.f); wj->aqN++; }
+  Serial.printf("Air: HTTP %d, AQI %.0f, %d hours\n", code, v, wj->aqN);
   return isnan(v) ? -1 : (int)v;
 }
 static int aqiNow() { return aq.at && millis() - aq.at < 2UL * 3600 * 1000 ? aq.aqi : -1; }   // -1 = not known
@@ -163,7 +167,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
-// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino).
+// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 60..62 = air quality (xair.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -172,6 +176,7 @@ void budTest(int k) {
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
+  if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
@@ -893,7 +898,9 @@ static void playWeather(const ShowItem &item) {
       case S_DETAILS:
         if (wnOn()) { wxMinMs = wnMs(it); stop = wxScreen(graph, frame, drawWind); if (!stop) { wxMinMs = wnMs(it); stop = wxScreen(graph, frame, drawHumidity); } break; }   // xwind.ino
         stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
-      case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
+      case S_AIR:
+        if (xaOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 3); stop = wxScreen(graph, frame, drawAirWalk); break; }   // xair.ino
+        stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
       case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
     if (!stop) { i++; continue; }

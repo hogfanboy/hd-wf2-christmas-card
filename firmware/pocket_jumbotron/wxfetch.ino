@@ -51,7 +51,7 @@ static void wxTake() {
   if (wj->did & WJ_AIR) {
     String key = wj->extra.substring(wj->extra.indexOf(',') + 1);
     if (aq.key != key) { aq = {}; aq.key = key; }
-    if (wj->aqi >= 0) { aq.aqi = wj->aqi; aq.at = now; aq.failAt = 0; } else aq.failAt = now | 1;
+    if (wj->aqi >= 0) { aq.aqi = wj->aqi; aq.n = wj->aqN; aq.hr0 = wj->aqHr0; memcpy(aq.h, wj->aqH, sizeof(aq.h)); aq.at = now; aq.failAt = 0; } else aq.failAt = now | 1;
   }
   if (wj->did & WJ_ALERTS) {
     String key = alertKey(wj->extra);

@@ -30,6 +30,7 @@ static void wnDress(uint32_t ms, float x, int phase) {   // the buddy's state fo
   float t = wxF() ? wx.temp : wx.temp * 1.8f + 32;
   int k = wnKind();
   memset(&ww, 0, sizeof(ww));
+  wwF.soon = wwF.air = false;
   ww.n = ms / 40; ww.zap = 30; ww.best = -1; ww.phase = phase; ww.x = x;
   ww.sky = k == WX_STORM ? WX_RAIN : k; ww.light = wx.day ? 1 : 0.88f;
   bool wet = k == WX_RAIN || k == WX_STORM;
