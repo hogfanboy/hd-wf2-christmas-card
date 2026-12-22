@@ -27,6 +27,7 @@ class WallPanel : public MatrixPanel_I2S_DMA {
   explicit WallPanel(const HUB75_I2S_CFG &c);
   void rawPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) { updateMatrixDMABuffer(x, y, r, g, b); }   // chain coordinates
   void drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b);
+  void setBrightness8(uint8_t b);                  // hides the library's: the control bits change
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override;
   void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override;
@@ -37,6 +38,10 @@ extern WallPanel *panel;
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
 extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
+bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board: full detail (fine.h)
+struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows
+extern WallSeg *wallSegs;                        // [half][panels]
+extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
 int wallH();                                     // rows of LEDs
 bool wallStd();                                  // one 128x64 panel, not turned: the original code path
 bool wallValid(const WallCfg &c);                // known panel, and small enough for this board

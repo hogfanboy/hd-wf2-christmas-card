@@ -63,9 +63,15 @@ void gifDraw(GIFDRAW *d) {
 // Single-buffered: only rows that changed since the last push are redrawn, which keeps each update
 // short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
+#if HAS_FINE
+static FineLut fineLut() { return {gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB}; }
+#endif
 void pushCanvas() {
   static bool lastDither = false;
   if (pushDither != lastDither) { lastDither = pushDither; shownValid = false; }
+#if HAS_FINE
+  if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
+#endif
   bool full = doubleBuffered || !shown || !shownValid;
   auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
   if (push((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
@@ -292,6 +298,26 @@ static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
     d[2] = clip8(yy + ((454 * u) >> 8));
   }
 }
+// The pictures waiting between decoder and panel: 128x64 RGB, or on a 256x128 wall a 2x video's own 256x128 I420
+// (the push turns it into colors, on the other core). Both players below use these.
+#if HAS_FINE
+static bool vidFine(int vw) { return fineOn() && vw == 2 * W; }
+#else
+static bool vidFine(int) { return false; }
+#endif
+static size_t vidBytes(int vw, int vh) { return vidFine(vw) ? (size_t)vw * vh * 3 / 2 : CANVAS_BYTES; }
+static void vidStore(const uint8_t *pic, int vw, int vh, uint8_t *slot) { if (vidFine(vw)) memcpy(slot, pic, vidBytes(vw, vh)); else yuvToRgb(pic, vw, vh, slot); }
+static void vidKeep(int vw, int vh, uint8_t *slot, const uint8_t *last) {   // no new picture: the last one again (or black)
+  if (last) memcpy(slot, last, vidBytes(vw, vh));
+  else if (vidFine(vw)) { memset(slot, 0, vw * vh); memset(slot + vw * vh, 128, vw * vh / 2); }
+  else memset(slot, 0, CANVAS_BYTES);
+}
+static void vidShow(int vw, const uint8_t *slot) {
+#if HAS_FINE
+  if (vidFine(vw)) { finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
+#endif
+  memcpy(canvas, slot, CANVAS_BYTES); pushCanvas();
+}
 static bool h264Oom = false;                            // set when the decoder ran out of memory
 // Decodes frame k (stream bytes au[k]..au[k+1]); returns the picture (I420) or nullptr.
 static uint8_t *h264Frame(h264bsd_hd_t dec, uint8_t *strm, const uint32_t *au, uint32_t k, uint32_t &errs, u32 &pw, u32 &ph) {
@@ -446,7 +472,7 @@ static uint32_t *h264Index(const uint8_t *s, uint32_t len, uint32_t &count) {
 }
 // The decode task (core 0): decodes frame after frame, looping the stream, into a ring of RGB pictures in PSRAM.
 // wr counts pictures made, rd pictures taken by the player; the task waits while the ring is full.
-static const int H264_RING = 3;
+static const int H264_RING = 4;
 struct H264Dec {
   h264bsd_hd_t dec; uint8_t *strm; uint32_t *au; uint32_t nau; int vw, vh;
   uint8_t *ring[H264_RING]; volatile uint32_t wr, rd; volatile bool stop, done;
@@ -465,8 +491,8 @@ static void h264DecTask(void *arg) {
     // is remembered. (Not remembering it left 470 of 480 pictures undrawn: the "few still frames" look.)
     if (pw && ph) { picW = pw; picH = ph; }
     uint8_t *slot = D.ring[D.wr % H264_RING];
-    if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
-    else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % H264_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }   // keep the last picture
+    if (pic && (int)picW == D.vw && (int)picH == D.vh) vidStore(pic, D.vw, D.vh, slot);
+    else { D.noPic++; vidKeep(D.vw, D.vh, slot, D.wr ? D.ring[(D.wr - 1) % H264_RING] : nullptr); }   // keep the last picture
     int64_t t2 = esp_timer_get_time();
     D.tDec += t1 - t0; D.tYuv += t2 - t1;
     uint32_t du = t2 - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
@@ -512,7 +538,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
   bool ok = D != nullptr;
   if (ok) {
     D->dec = dec; D->strm = strm; D->au = au; D->nau = nau; D->vw = vw; D->vh = vh;
-    for (int i = 0; i < H264_RING; i++) ok = ok && (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES));
+    for (int i = 0; i < H264_RING; i++) ok = ok && (D->ring[i] = (uint8_t *)ps_malloc(vidBytes(vw, vh)));
     ok = ok && xTaskCreatePinnedToCore(h264DecTask, "h264", 8192, D, 5, nullptr, 0) == pdPASS;
     if (!ok) { for (int i = 0; i < H264_RING; i++) free(D->ring[i]); free(D); D = nullptr; }
   }
@@ -549,10 +575,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // running late: let the idle task run (watchdog)
     while (esp_timer_get_time() < tNextUs) { }           // last ms: spin for an exact tick
     int64_t t4 = esp_timer_get_time();
-    memcpy(canvas, D->ring[D->rd % H264_RING], CANVAS_BYTES);
+    vidShow(vw, D->ring[D->rd % H264_RING]);
     __sync_synchronize();
     D->rd++;                                             // the slot is free for the decoder again
-    pushCanvas();
     tPush += esp_timer_get_time() - t4;
     frames++;
     uint32_t el = millis() - start;
@@ -658,8 +683,8 @@ static void pjv4Task(void *arg) {
       uint8_t *pic = h264Frame(D.dec, cur.buf, cur.au, k, D.errs, pw, ph);
       if (pw && ph) { picW = pw; picH = ph; }
       uint8_t *slot = D.ring[D.wr % PJV4_RING];
-      if (pic && (int)picW == D.vw && (int)picH == D.vh) yuvToRgb(pic, D.vw, D.vh, slot);
-      else { D.noPic++; if (D.wr) memcpy(slot, D.ring[(D.wr - 1) % PJV4_RING], CANVAS_BYTES); else memset(slot, 0, CANVAS_BYTES); }
+      if (pic && (int)picW == D.vw && (int)picH == D.vh) vidStore(pic, D.vw, D.vh, slot);
+      else { D.noPic++; vidKeep(D.vw, D.vh, slot, D.wr ? D.ring[(D.wr - 1) % PJV4_RING] : nullptr); }
       uint32_t du = esp_timer_get_time() - t0; D.decSum += du; if (du > D.decMax) D.decMax = du;
       __sync_synchronize();
       D.wr++;
@@ -694,7 +719,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
   int32_t intBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   D->dec = h264Open();
   bool ok = D->dec != nullptr;
-  for (int i = 0; ok && i < PJV4_RING; i++) ok = (D->ring[i] = (uint8_t *)ps_malloc(CANVAS_BYTES)) != nullptr;
+  for (int i = 0; ok && i < PJV4_RING; i++) ok = (D->ring[i] = (uint8_t *)ps_malloc(vidBytes(vw, vh))) != nullptr;
   ok = ok && xTaskCreatePinnedToCore(pjv4Task, "pjv4", 8192, D, 5, nullptr, 0) == pdPASS;
   if (!ok) {
     Serial.println("  pjv4: no memory");
@@ -733,10 +758,9 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }
     while (esp_timer_get_time() < tNextUs) { }
     int64_t t4 = esp_timer_get_time();
-    memcpy(canvas, D->ring[D->rd % PJV4_RING], CANVAS_BYTES);
+    vidShow(vw, D->ring[D->rd % PJV4_RING]);
     __sync_synchronize();
     D->rd++;
-    pushCanvas();
     tPush += esp_timer_get_time() - t4;
     frames++;
     uint32_t el = millis() - start;

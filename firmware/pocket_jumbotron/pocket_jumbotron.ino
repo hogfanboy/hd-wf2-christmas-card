@@ -13,6 +13,7 @@
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
+//   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -49,6 +50,7 @@
 // ---- Hardware (board.h: pins and features per board) ----
 #include "board.h"
 #include "wall.h"                              // the panels: type, how many, how they are chained
+#include "fine.h"                              // walls of 256x128 LEDs in full detail
 static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
 static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
@@ -339,8 +341,8 @@ void setup() {
 #endif
   esp_reset_reason_t rr = esp_reset_reason();
   wallLoad(rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
-  bool panelOk = wallBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
-  if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); panelOk = startPanel(false); }
+  bool panelOk = wallBegin() && fineBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
+  if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); fineEnd(); panelOk = startPanel(false); }
   if (!panelOk) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)

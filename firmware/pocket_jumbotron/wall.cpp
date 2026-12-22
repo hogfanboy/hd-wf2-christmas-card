@@ -3,7 +3,7 @@
 //   wall     the LEDs as you see them from the front, all panels together
 //   chain    what the card shifts out: all panels side by side in cable order. The panel on the card's cable gets the
 //            last pixels of each row, so it is the right end of the chain; from the front each row runs right to left.
-// The picture fills the wall at 1x, 2x, 3x..., or half size when the wall is smaller than the picture. If more than one
+// The picture fills the wall at 1x or 2x (at 2x, fine.cpp adds the full detail), or half size when the wall is smaller than the picture. If more than one
 // whole picture fits (e.g. 4x2 P5 = 256x64), it is repeated; what is left over stays black.
 #include "wall.h"
 #include <Preferences.h>
@@ -22,6 +22,7 @@ int wallPanelH() { return KIND_H[wall.kind]; }
 int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
 bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
+bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols == 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
   if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 1 || c.turn > 1) return false;
@@ -63,8 +64,10 @@ static int zoom = 1;                              // LEDs per picture pixel; 0 =
 static int srcW = 128;                            // width of the picture copy that is shown (64 at half size)
 static int copX = 1, copY = 1, left = 0, top = 0;     // copies of the picture across and down; black LEDs beside and above them
 static int16_t *colSrc = nullptr, *rowSrc = nullptr;   // wall column / row -> picture column / row, -1 = black
-struct Seg { int16_t x, yTop, yBot; int8_t dir; };     // one panel's part of a chain row: wall x of its first pixel, wall rows
-static Seg *segs = nullptr;                       // [half][panels]
+typedef WallSeg Seg;
+#define segs wallSegs
+WallSeg *wallSegs = nullptr;                      // [half][panels]
+bool wallControlNew = true;
 static uint64_t *rowNeeds = nullptr;              // [half]: picture rows this chain row shows
 static uint8_t *halfPic = nullptr;                // 64x32 copy of the picture
 static uint16_t *rowBuf = nullptr;                // PSRAM panel buffers: one chain row in fast RAM
@@ -92,8 +95,10 @@ bool wallBegin() {
     segs = (Seg *)malloc(half * wallChain() * sizeof(Seg)); rowNeeds = (uint64_t *)calloc(half, sizeof(uint64_t));
     if (!zoom) halfPic = (uint8_t *)malloc(PIC_W * PIC_H * 3 / 4);
 #ifdef SPIRAM_DMA_BUFFER
-    rowBuf = (uint16_t *)heap_caps_malloc(cw * 8 * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!rowBuf) return false;
+    if (!wallFine()) {                             // (fine.cpp has its own)
+      rowBuf = (uint16_t *)heap_caps_malloc(cw * 8 * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!rowBuf) return false;
+    }
 #endif
     if (!colSrc || !rowSrc || !segs || !rowNeeds || (!zoom && !halfPic)) return false;
   }
@@ -115,7 +120,8 @@ bool wallBegin() {
 }
 
 // ---------- Drawing straight on the panel ----------
-WallPanel::WallPanel(const HUB75_I2S_CFG &c) : MatrixPanel_I2S_DMA(c) { if (!wallStd()) { _width = PIC_W; _height = PIC_H; } }
+WallPanel::WallPanel(const HUB75_I2S_CFG &c) : MatrixPanel_I2S_DMA(c) { wallControlNew = true; if (!wallStd()) { _width = PIC_W; _height = PIC_H; } }
+void WallPanel::setBrightness8(uint8_t b) { MatrixPanel_I2S_DMA::setBrightness8(b); wallControlNew = true; }
 void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixelRGB888(x, y, r, g, b); return; }
   if (wallDirect) {

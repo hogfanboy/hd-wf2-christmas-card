@@ -12,6 +12,6 @@ rm -rf "$ROOT/firmware/build/ws_sketch"; mkdir -p "$T"
 find "$ROOT/firmware/pocket_jumbotron" -maxdepth 1 -type f -exec cp {} "$T"/ \;   # files only: skip any local build/ folder
 cp "$ROOT/firmware/partitions_waveshare_32mb.csv" "$T/partitions.csv"
 "$A" compile -b "esp32:esp32:esp32s3:FlashMode=opi,FlashSize=32M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=opi" \
-  --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE -DHTTP_RAW_BUFLEN=16384 -DSPIRAM_DMA_BUFFER" \
+  --build-property "compiler.cpp.extra_flags=-DBOARD_WAVESHARE -DFINE_BENCH -DHTTP_RAW_BUFLEN=16384 -DSPIRAM_DMA_BUFFER" \
   --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=Cache_WriteBack_Addr" --build-property upload.maximum_size=6291456 \
   --libraries "$ROOT/firmware/libraries" --output-dir "$ROOT/firmware/build/waveshare" "$T"
