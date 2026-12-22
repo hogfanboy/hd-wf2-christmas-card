@@ -446,27 +446,6 @@ static void handleSettings() {
   sendJson("{\"ok\":true}");
 }
 
-#ifdef FINE_BENCH                                 // timing on a real card: build with -DFINE_BENCH
-extern uint32_t fineT[4];
-static void handleFineBench() {
-  if (!fineOn()) { web->send(400, "text/plain", "not a 256x128 wall"); return; }
-  uint8_t *p = (uint8_t *)ps_malloc(FINE_W * FINE_H * 3);
-  for (int i = 0; i < FINE_W * FINE_H * 3; i++) p[i] = rnd();
-  String o;
-  for (int k = 0; k < 7; k++) {
-    memset(fineT, 0, sizeof(fineT));
-    FineLut l = fineLut(); l.linR = k & 1 ? linR : nullptr;
-    uint32_t t = micros();
-    for (int i = 0; i < 10; i++) { if (k < 2) finePushCanvas((uint8_t *)canvas, true, l); else if (k < 4) finePushRgb(p, true, l); else if (k < 6) finePushYuv(p, true, l); else finePushRgb(p, false, l); }
-    t = (micros() - t) / 10;
-    char b[160]; snprintf(b, sizeof(b), "%s dither=%d total=%u us: lines %u, bits %u, control %u, copy %u\n", k < 2 ? "canvas" : k < 4 ? "rgb" : k < 6 ? "yuv" : "same", k & 1, (unsigned)t,
-      (unsigned)(fineT[0] / 2400), (unsigned)(fineT[1] / 2400), (unsigned)(fineT[2] / 2400), (unsigned)(fineT[3] / 2400));
-    o += b;
-  }
-  free(p); shownValid = false;
-  web->send(200, "text/plain", o);
-}
-#endif
 // Panels (wall.h): kind=0|1, cols=, rows=, first=0|1, snake=0|1, turn=0|1. Saved, then the card restarts with it.
 static void handleWall() {
   if (!touch()) return;
@@ -660,9 +639,6 @@ static void startHomeWeb() {
   web->on("/api/dates", HTTP_POST, handleDatesPost);
   web->on("/api/settings", HTTP_POST, handleSettings);
   web->on("/api/wall", HTTP_POST, handleWall);
-#ifdef FINE_BENCH
-  web->on("/api/finebench", HTTP_GET, handleFineBench);
-#endif
   web->on("/api/cal", HTTP_GET, handleCalGet);
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);

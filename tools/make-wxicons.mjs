@@ -192,6 +192,11 @@ struct WxSprite2 { uint8_t w, h; int8_t ox, oy; const uint16_t *px; };
     bytes2 += px.length * 2;
   }
   h2 += `static const WxSprite2 WX_SPR2[] = {\n${SPR2.map(([n, w, hh, ox, oy]) => `  {${w}, ${hh}, ${ox}, ${oy}, WX2_${n}},`).join('\n')}\n};\n`;
+  // The forecast icons at 1.5 times, for the five columns of the fuller screens (xfull.ino), same order as MINI.
+  Z = 1.5;
+  h2 += `static const WxSprite2 WX_MID[] = {\n${MINI.map((d, i) => { const S = sprite(36, 27); d(S); const px = S.out(); bytes2 += px.length * 2;
+    return `  {36, 27, -18, -13, (const uint16_t[]){${px.map((p) => (p[3] ? Math.max(1, quant(p)[1]) : 0) + ',').join('')}}},`; }).join('\n')}\n};\n`;
+  Z = 1;
   fs.writeFileSync(path.join(root, 'firmware/pocket_jumbotron/wx_icons2.h'), h2);
   console.log(`wx_icons2.h: ${SPR2.length} sprites, ${(bytes2 / 1024).toFixed(1)} KB`);
 }

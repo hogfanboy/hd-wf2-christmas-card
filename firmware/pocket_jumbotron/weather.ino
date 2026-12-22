@@ -242,17 +242,28 @@ static int moonPhase() {
 }
 static int moonIcon(int phase, float lat) { return lat < 0 ? (8 - phase) % 8 : phase; }
 static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c < 0 ? 0 : it.extra.substring(c + 1).toFloat(); }
+#if HAS_FINE
+static void fineSprite(const WxSprite2 &s2, int X, int Y) {   // X, Y = the sprite's center, in LEDs of a 256x128 wall
+  const uint16_t *q = s2.px;
+  for (int j = 0; j < s2.h; j++) for (int i = 0; i < s2.w; i++, q++)
+    if (const uint16_t c = *q) finePut(canvas, X + s2.ox + i, Y + s2.oy + j, (c >> 11) << 3 | (c >> 13), ((c >> 5) & 63) << 2 | ((c >> 9) & 3), (c & 31) << 3 | ((c >> 2) & 7));
+}
+// The fall below with every LED (positions in LEDs): thin slanted streaks, small six-armed flakes.
+static void fineFall(bool snow, int X0, int w, int Y0, int h, int n, uint32_t frame) {
+  for (int i = 0; i < n; i++) {
+    const int X = X0 + (i * 74) % w, Y = (int)((snow ? frame * 2 / 3 : frame * 5) + i * 22) % h;
+    if (!snow) { for (int k = 0; k < 7; k++) for (int d = 0; d < 2; d++) if (Y >= k) fineDot(X - (Y - k) / 4 + d, Y0 + Y - k, k < 4 ? 0x46AAFF : 0x2A6EB4); continue; }
+    static const uint8_t FL[7] = {0x08, 0x49, 0x2A, 0x1C, 0x2A, 0x49, 0x08};
+    const int sx = X + (sin8(frame * 3 + i * 50) - 128) / 32;
+    for (int j = 0; j < 7; j++) for (int k = 0; k < 7; k++) if (FL[j] >> k & 1) fineDot(sx + k - 3, Y0 + Y + j - 3, 0xFFFFFF);
+  }
+}
+#endif
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
 static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
 #if HAS_FINE
-  if (fineOn()) {
-    const WxSprite2 &s2 = WX_SPR2[id];
-    const uint16_t *q = s2.px;
-    for (int j = 0; j < s2.h; j++) for (int i = 0; i < s2.w; i++, q++)
-      if (const uint16_t c = *q) finePut(canvas, 2 * x + s2.ox + i, 2 * y + s2.oy + j, (c >> 11) << 3 | (c >> 13), ((c >> 5) & 63) << 2 | ((c >> 9) & 3), (c & 31) << 3 | ((c >> 2) & 7));
-    return;
-  }
+  if (fineOn()) { fineSprite(WX_SPR2[id], 2 * x, 2 * y); return; }
 #endif
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
@@ -272,16 +283,7 @@ static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
 // Rain drops (2 px, slanted fall) or snowflakes (solid plus) falling through rows [y0, y0+h) across x0..x0+w.
 static void wxFall(bool snow, int x0, int w, int y0, int h, int n, uint32_t frame) {
 #if HAS_FINE
-  if (fineOn()) {                                  // the same fall with every LED: thin slanted streaks, small six-armed flakes
-    for (int i = 0; i < n; i++) {
-      const int X = 2 * (x0 + (i * 37) % w), Y = (int)((snow ? frame * 2 / 3 : frame * 5) + i * 22) % (2 * h);
-      if (!snow) { for (int k = 0; k < 7; k++) for (int d = 0; d < 2; d++) if (Y >= k) fineDot(X - (Y - k) / 4 + d, 2 * y0 + Y - k, k < 4 ? 0x46AAFF : 0x2A6EB4); continue; }
-      static const uint8_t FL[7] = {0x08, 0x49, 0x2A, 0x1C, 0x2A, 0x49, 0x08};
-      const int sx = X + (sin8(frame * 3 + i * 50) - 128) / 32;
-      for (int j = 0; j < 7; j++) for (int k = 0; k < 7; k++) if (FL[j] >> k & 1) fineDot(sx + k - 3, 2 * y0 + Y + j - 3, 0xFFFFFF);
-    }
-    return;
-  }
+  if (fineOn()) { fineFall(snow, 2 * x0, 2 * w, 2 * y0, 2 * h, n, frame); return; }
 #endif
   for (int i = 0; i < n; i++) {
     int x = x0 + (i * 37) % w, sp = snow ? 1 : 5;
@@ -318,12 +320,12 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
       for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 15 + ((frame / 6 + i * 3) % 6), cy + 10 + i * 4, 26, 0); }
       break;
     case WX_RAIN: case WX_STORM:
-      wxFall(false, cx - 12, 26, cy + 4, smOn() ? 13 : 20, 8, frame);   // small walls: the temperature is right below
+      wxFall(false, cx - 12, 26, cy + 4, smOn() || cy < 20 ? 13 : 20, 8, frame);   // small walls and the fuller screen: something is right below
       if (flash) wxSprite(WXS_BOLT, cx + 1, cy + 12);
       wxSprite(flash ? WXS_CLOUD_L : kind == WX_STORM ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 6);
       break;
     case WX_SNOW:
-      wxFall(true, cx - 13, 28, cy + 3, smOn() ? 13 : 20, 9, frame);
+      wxFall(true, cx - 13, 28, cy + 3, smOn() || cy < 20 ? 13 : 20, 9, frame);
       wxSprite(WXS_CLOUD_L, cx + 1, cy - 6);
       break;
   }
@@ -821,9 +823,9 @@ static void playWeather(const ShowItem &item) {
   int aqi = aqiNow();
   if (aqi > 100) say.push_back({"AIR " + String(aqi) + " " + (aqiCat(aqi) == 2 ? "POOR" : AQI_WORD[aqiCat(aqi)]), AQI_COLOR[aqiCat(aqi)]});
   say.push_back({"FEELS " + String((int)lroundf(wx.feels)) + (pjLabels ? "\x7f" : ""), th().acc});
-  if (smOn()) {                                    // small walls (xsmall.ino): short words; one line for everything, so high and low take a turn
-    for (auto &w : say) w.s = smShort(w.s);
-    if (!smTall()) say.insert(say.begin() + 1, {"", 0});
+  if (smOn() || fullOn()) {                        // small walls (xsmall.ino): short words; one line for everything, so high and low take a turn
+    if (smOn()) for (auto &w : say) w.s = smShort(w.s);
+    if (smOn() && !smTall()) say.insert(say.begin() + 1, {"", 0});
     int towns = 0;
     for (auto &p : playlist) towns += p.type == 'w';
     if (towns > 1 && it.text.length()) say.insert(say.begin(), {upcase(it.text), th().main});   // more than one town: say which
@@ -844,6 +846,9 @@ static void playWeather(const ShowItem &item) {
       size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
       if (si != sayWas) { sayWas = si; sayFrom = frame; }
       smNow(it, kind, moon, !budHere(bud, millis() - start), say[si].s, say[si].c, frame - sayFrom, frame);
+    } else if (fullOn() && wx.fcN > 1) {           // 256x128 LEDs (xfull.ino): the next days too
+      const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
+      fullNow(it, kind, moon, w.s, w.c, frame, millis());
     } else {
     wxIcon(kind, wx.day, moon, frame, 23, 21);
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);

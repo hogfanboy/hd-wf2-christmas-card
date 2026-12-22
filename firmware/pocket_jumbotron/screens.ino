@@ -36,6 +36,7 @@ static void playClock(const ShowItem &item) {
   bool h12 = it.extra != "24";
   pjLabels = isPJ(it.font);
   uint8_t bud = vH == 32 ? 0 : budPick(false);   // weather buddy cameo (weather.ino); on one P5 it would hide the time
+  const bool full = fullOn() && !it.wxPages && wxHere();   // wxPages: the item asks for the big time only (show.txt "big")
   start = millis();
   shownValid = false;
   while (millis() - start < total) {
@@ -47,7 +48,7 @@ static void playClock(const ShowItem &item) {
     strftime(date, sizeof(date), "%a %b %e", &lt);
     paintBackground(it, frame);
     if (smOn()) smClock(it, lt, hm, h12, millis());   // xsmall.ino
-    else {
+    else if (!full || !fullClock(it, lt, hm, h12, frame, millis())) {   // xfull.ino: with the weather, on a 256x128 wall
     // 12-hour: a small AM/PM beside the time, its top level with the digits (11 px wide + 2 px gap).
     const int PM_W = h12 ? labelW("PM") + 2 : 0;
     fitBig(it.font, hm, W - 2, PM_W);

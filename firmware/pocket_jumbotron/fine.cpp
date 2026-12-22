@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 #pragma GCC optimize("O2")
 void dmaFlush(const void *addr, uint32_t size);    // dma_writeback.cpp
@@ -22,6 +23,7 @@ template struct FineReach<FineFbTag, &MatrixPanel_I2S_DMA::fb>;
 static int half, cw, pw, nSeg;                     // rows per address half, chain width, panel width, panels
 static uint8_t *lineBuf = nullptr;                 // the rows of LEDs one chain row shows (two per row of panels), fast RAM
 static uint32_t *rowOut = nullptr;                 // one chain row, 8 planes, fast RAM
+static uint8_t (*ditherLv)[3][256] = nullptr;      // [step 0-15 of the 4x4 pattern][color][value] = level 0-255, fast RAM (12 KB)
 static uint32_t sums[FINE_H];
 struct Run { uint16_t n, v; };                     // n equal control words
 static std::vector<Run> runs;
@@ -32,13 +34,14 @@ bool fineBegin() {
   half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg;
   lineBuf = (uint8_t *)heap_caps_malloc(FINE_H / half * FINE_W * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   rowOut = (uint32_t *)heap_caps_malloc(cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  ditherLv = (uint8_t (*)[3][256])heap_caps_malloc(16 * 3 * 256, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   FineLayer *f = (FineLayer *)heap_caps_calloc(1, sizeof(FineLayer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!lineBuf || !rowOut || !f) { free(lineBuf); free(rowOut); free(f); lineBuf = nullptr; rowOut = nullptr; return false; }
+  if (!lineBuf || !rowOut || !ditherLv || !f) { free(f); fineEnd(); return false; }
   fine = f;
   return true;
 }
 
-void fineEnd() { free(fine); free(lineBuf); free(rowOut); fine = nullptr; lineBuf = nullptr; rowOut = nullptr; }
+void fineEnd() { free(fine); free(lineBuf); free(rowOut); free(ditherLv); fine = nullptr; lineBuf = nullptr; rowOut = nullptr; ditherLv = nullptr; }
 
 static void readControl(frameStruct *f) {
   runs.clear(); runAt.clear();
@@ -52,14 +55,6 @@ static void readControl(frameStruct *f) {
     }
   }
 }
-
-#ifdef FINE_BENCH
-#include <esp_cpu.h>
-uint32_t fineT[4];                                 // CPU cycles: making the rows, the color bits, the control bits, copying to PSRAM
-#define LAP(k) { uint32_t c = esp_cpu_get_cycle_count(); fineT[k] += c - lap; lap = c; }
-#else
-#define LAP(k)
-#endif
 
 typedef void (*LineFn)(const void *src, int y, uint8_t *out);   // makes one row of 256 LEDs
 static void lineCanvas(const void *src, int Y, uint8_t *o) {
@@ -91,6 +86,19 @@ static uint32_t sum(const uint8_t *p) {
   return h;
 }
 
+// Dark-shade smoothing worked out once per brightness instead of for every LED (that took 7 ms of each picture).
+static void ditherTables(const uint16_t *const lin[3]) {
+  static uint32_t was = 0;
+  uint32_t h = 1;
+  for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) h = (h ^ lin[k][i]) * 0x01000193u;
+  if (h == was) return;
+  was = h;
+  for (int b = 0; b < 16; b++) for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) {
+    const uint32_t v = lin[k][i];
+    ditherLv[b][k][i] = v < 128 ? 0 : std::min<uint32_t>(255, (v + b * 16 + 8) >> 8);
+  }
+}
+
 static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
   frameStruct *f = panel ? panel->*get(FineFbTag()) : nullptr;
   if (!fine || !f || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
@@ -101,10 +109,8 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
   static uint8_t L[3][256];
   if (!dither) for (int i = 0; i < 256; i++) { L[0][i] = lumConvTab[l.r[i]]; L[1][i] = lumConvTab[l.g[i]]; L[2][i] = lumConvTab[l.b[i]]; }
   const uint16_t *lin[3] = {l.linR, l.linG, l.linB};
+  if (dither) ditherTables(lin);
   const int LB = FINE_W * 3;
-#ifdef FINE_BENCH
-  uint32_t lap = esp_cpu_get_cycle_count();
-#endif
   for (int r = 0; r < half; r++) {
     bool changed = full;
     for (int s = 0; s < nSeg; s++) {                           // the rows of LEDs this chain row shows
@@ -117,7 +123,6 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
         if (h != sums[y]) { sums[y] = h; changed = true; }
       }
     }
-    LAP(0)
     if (!changed) continue;
     for (int s = 0; s < nSeg; s++) {
       const WallSeg &g = wallSegs[r * nSeg + s];
@@ -129,25 +134,15 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
       for (int i = 0, x = g.x; i < pw / 2; i++, o++) {
         uint32_t lo[2], hi[2];
         for (int e = 0; e < 2; e++, t += st, b += st, x += g.dir) {
-          uint32_t a = 0, c = 0;
-          if (!dither) {
-            const uint32_t *q;
-            q = S + L[0][t[0]] * 2; a = q[0]; c = q[1];
-            q = S + L[1][t[1]] * 2; a |= q[0] << 1; c |= q[1] << 1;
-            q = S + L[2][t[2]] * 2; a |= q[0] << 2; c |= q[1] << 2;
-            q = S + L[0][b[0]] * 2; a |= q[0] << 3; c |= q[1] << 3;
-            q = S + L[1][b[1]] * 2; a |= q[0] << 4; c |= q[1] << 4;
-            q = S + L[2][b[2]] * 2; a |= q[0] << 5; c |= q[1] << 5;
-          } else {
-            const uint32_t tt = bt[x & 3] * 16 + 8, tb = bb[x & 3] * 16 + 8;
-            for (int k = 0; k < 3; k++) {
-              uint32_t p = lin[k][t[k]], q = lin[k][b[k]];
-              p = p < 128 ? 0 : (p + tt) >> 8; q = q < 128 ? 0 : (q + tb) >> 8;
-              if (p > 255) p = 255; if (q > 255) q = 255;
-              const uint32_t *u = S + p * 2, *w = S + q * 2;
-              a |= u[0] << k | w[0] << (k + 3); c |= u[1] << k | w[1] << (k + 3);
-            }
-          }
+          const uint8_t (*lt)[256] = dither ? ditherLv[bt[x & 3]] : L, (*lb)[256] = dither ? ditherLv[bb[x & 3]] : L;
+          const uint32_t *q;
+          uint32_t a, c;
+          q = S + lt[0][t[0]] * 2; a = q[0]; c = q[1];
+          q = S + lt[1][t[1]] * 2; a |= q[0] << 1; c |= q[1] << 1;
+          q = S + lt[2][t[2]] * 2; a |= q[0] << 2; c |= q[1] << 2;
+          q = S + lb[0][b[0]] * 2; a |= q[0] << 3; c |= q[1] << 3;
+          q = S + lb[1][b[1]] * 2; a |= q[0] << 4; c |= q[1] << 4;
+          q = S + lb[2][b[2]] * 2; a |= q[0] << 5; c |= q[1] << 5;
           lo[e] = a; hi[e] = c;
         }
         uint32_t *p = o;
@@ -155,7 +150,6 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
         for (int d = 0; d < 32; d += 8, p += step) *p = (hi[0] >> d & 0xFF) | (hi[1] >> d & 0xFF) << 16;
       }
     }
-    LAP(1)
     for (int d = 0; d < 8; d++) {                              // the control bits
       const Run *q = &runs[runAt[r * 8 + d]];
       uint16_t *w = (uint16_t *)rowOut + d * cw;
@@ -170,11 +164,9 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
         if (n & 1) *w++ |= q->v;
       }
     }
-    LAP(2)
     uint16_t *dma = f->rowBits[r]->getDataPtr(0);
     memcpy(dma, rowOut, cw * 16);
     dmaFlush(dma, cw * 16);
-    LAP(3)
   }
   finePushUs = esp_timer_get_time() - t0;
   return true;

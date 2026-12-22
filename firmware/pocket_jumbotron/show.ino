@@ -82,6 +82,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "sun") it.wxPages |= WXP_SUN;
     else if (k == "radar") it.wxPages |= v == "always" ? WXP_RADAR | WXP_RADAR_ALWAYS : WXP_RADAR;
     else if (k == "rzoom") it.rzoom = constrain((int)v.toInt(), 4, 7);
+    else if (k == "big") it.wxPages |= 1;          // a clock on a 256x128 wall: only the time, no weather
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }
 }
