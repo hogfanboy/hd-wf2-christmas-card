@@ -209,11 +209,21 @@ static void smHourC(int hr, int cx, int top, uint32_t c) {
   int x = smText(s, cx - (smW(s) + 10) / 2, top, c);
   for (int r = 0; r < 5; r++) for (int i = 0; i < 9; i++) if (i < 3 ? ap[r] >> (2 - i) & 1 : i > 3 && M[r] >> (8 - i) & 1) px(x + i, top + 2 + r, c);
 }
+// Three columns at a time: each page stays 4 s (2 s for the icon, 2 s for the chance of rain), then a quick slide.
+static int smHourN() { return std::min(wxHours, wx.hrN); }
+static uint32_t smFlipMs(int n) { return (n + 2) / 3 * 4000; }
+static int smFlipOff(uint32_t ms, int n) {
+  const int pages = std::max(1, (n + 2) / 3), p = ms / 4000 % pages, t = ms % 4000, last = std::max(0, n - 3) * SM_COL;
+  int to = std::min(p * 3 * SM_COL, last), from = ms < 4000 ? to : p ? (p - 1) * 3 * SM_COL : last;
+  if (t >= 400) return to;
+  float k = 1 - t / 400.f;                         // fast start, soft landing
+  return to + (int)lroundf((from - to) * k * k * k);
+}
 // Hours and days share one look, three columns in view: name, icon, temperature, and a last line. On one panel all
-// numbers are the same size with their sign (34 degrees, 60%), so a low can't be taken for a chance of rain.
-// Hours: the last line is the chance of rain or snow, dim under 10%.
+// numbers have their sign (34 degrees, 60%), so a low can't be taken for a chance of rain, and the chance of rain or snow
+// takes turns with the icon, 2 s each, from 10% up. Two panels have a line for it, dim under 10%.
 static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxHours + 1, wx.hrN), off = stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
+  int n = SM_FLIP_HOURS ? smHourN() : std::min(wxHours + 1, wx.hrN), off = SM_FLIP_HOURS ? smFlipOff(ms, n) : stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
   for (int c = 0; c < n; c++) {
     int cx = c * SM_COL + SM_COL / 2 + 1 - off, hr = wx.hr0 + c, top = smTall() ? 3 : 0;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0) continue;
@@ -223,9 +233,11 @@ static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
     String t((int)lroundf(wx.hrT[c]));
     uint32_t hc = it.rainbow ? hsv((millis() / 8 + c * 300) % 1536) : tempColor(wx.hrT[c]);
     if (!smTall()) {
-      smMini(wxKind(wx.hrCode[c]), wx.hrDay[c], cx, 8, frame + c * 7);
-      smC(t + "\x7f", cx + 1, 17, hc);
-      smRainPct(wx.hrPop[c], cx, 25);
+      if (wx.hrPop[c] >= 10 && ms / 2000 % 2) smRainPct(wx.hrPop[c], cx, 8); else smMini(wxKind(wx.hrCode[c]), wx.hrDay[c], cx, 8, frame + c * 7);
+      smFit(t, SM_COL - 4, {9, 8});
+      int w = textWidth(t), sign = w <= SM_COL - 5 ? 2 : 0, x = cx - (w + sign) / 2;
+      printAt(t, x, 19 + pjf->cap, hc);
+      for (int k = 0; k < 2 * sign; k++) px(x + w + 1 + k % 2, 19 + k / 2, hc);   // a small degree sign; no room beside 100 or -10
       continue;
     }
     smIcon(wxKind(wx.hrCode[c]), wx.hrDay[c], moon, cx, 23, true, frame + c * 7);
@@ -255,10 +267,9 @@ static void smMini(int kind, bool day, int cx, int top, uint32_t frame) {
   }
   if (kind == WX_STORM) for (int k = 0; k < 5; k++) { static const int8_t B[5] = {1, 0, 1, 0, -1}; px(cx + B[k], top + 3 + k, 0xFFE628); px(cx + 1 + B[k], top + 3 + k, 0xFFE628); }
 }
-// Days: high (item color) and low (blue). The chance of rain or snow: under them on two panels; on one it takes turns
-// with the icon, 2 s each, on days with 10% or more.
+// Days: high (item color) and low (blue).
 static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
+  int n = std::min(wxDays, wx.fcN), off = SM_FLIP_DAYS ? smFlipOff(ms, n) : stripOff(ms, dayStripW()), today = wxToday();
   for (int i = 0; i < n; i++) {
     int cx = i * SM_COL + SM_COL / 2 + 1 - off;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0 || isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) continue;

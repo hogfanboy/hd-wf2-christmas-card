@@ -878,8 +878,8 @@ static void playWeather(const ShowItem &item) {
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;
       }
-      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); wxTick = stripPx(); stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
-      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); wxTick = stripPx(); stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
+      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = smOn() && SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = smOn() && SM_FLIP_HOURS ? 40 : stripPx(); stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
+      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = smOn() && SM_FLIP_DAYS ? smFlipMs(std::min(wxDays, wx.fcN)) : stripMs(dayStripW()); wxTick = smOn() && SM_FLIP_DAYS ? 40 : stripPx(); stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
       case S_DETAILS: stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
       case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
