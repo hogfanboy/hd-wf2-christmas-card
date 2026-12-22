@@ -473,6 +473,7 @@ void loop() {
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
+  if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)

@@ -152,8 +152,8 @@ static void drawHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
   bool in = go < spot, away = 146 - out > spot; float x = in ? go : away ? 146 - out : spot;
   float here = ms / 1000.0f - (spot + 16) / 22;    // seconds on its spot
   bool tired = f >= WH_STICKY;
-  wnDress(ms0, x, in ? WW_WALK : away ? WW_LEAVE : tired || f == WH_DAMP ? WW_START : f == WH_COMFY && here < 1.4f ? WW_WAVE : WW_START);
-  if (ww.phase == WW_WAVE) ww.j = here * 25;
+  wnDress(ms0, x, in ? WW_WALK : away ? WW_LEAVE : WW_START);
+  if (f == WH_COMFY && !in && !away && here < 1.4f) ww.wv = 1 + (int)(here * 25);
   if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
   int lit = lroundf(hum * 32 / 100);
   for (int i = 0; i < 32; i++) {                   // the scale: bars from dry to humid, up to today's lit
@@ -182,4 +182,35 @@ static void drawHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
   wnHead(wnNum(wx.hum) + "%", "HUMIDITY", WORD[f], c);
   wnSmall("DEW POINT " + wnNum(wx.dew), 1, WG_LABEL, false);
   if (wx.day && !isnan(wx.uv) && wx.uv >= 0.5f) wnSmall("UV " + wnNum(wx.uv), W - 2, uvColor(wx.uv), true);
+}
+// ---------- Trying them out: made-up weather ----------
+// POST /api/buddy?k=41 a breezy day, 42 strong cold wind from the east, 43 strong wind with rain, 44 dry, 45 comfortable,
+// 46 muggy, 40 = all six in a row (buttons on the card's page /buddy). Only in memory, like wwDemo (wxwalk.ino).
+static uint8_t wnDemo = 0;                         // waiting to play, one bit each
+static void wnDemoAsk(int k) {
+  if (!wnOn()) return;
+  wnDemo = k == 40 ? 63 : 1 << (k - 41); buttonAction = BTN_NEXT;   // ends what is on now
+}
+bool wnDemoPlay() {                                // loop(): true = it played one
+  if (!wnDemo) return false;
+  static const struct { int8_t temp; uint8_t code, wind, gust; int16_t dir; uint8_t hum, dew, uv; } D[] = {
+    {24, 3, 14, 27, 315, 45, 6, 1}, {34, 2, 26, 41, 90, 50, 17, 1}, {58, 63, 24, 38, 270, 90, 55, 1},
+    {70, 1, 5, 9, 200, 18, 24, 5}, {68, 1, 5, 9, 200, 48, 48, 5}, {86, 2, 5, 9, 200, 82, 79, 8}};
+  int d = 0; while (!(wnDemo >> d & 1)) d++;
+  wnDemo &= ~(1 << d);
+  Weather *real = new (std::nothrow) Weather(wx);
+  if (!real) return false;
+  bool f = wx.key.length() ? wxF() : true;
+  if (!wx.key.length()) wx.key = "F";
+  auto deg = [&](int t) { return f ? (float)t : roundf((t - 32) / 1.8f); };
+  float mph = f ? 1 : 1.61f;
+  wx.temp = deg(D[d].temp); wx.dew = deg(D[d].dew); wx.code = D[d].code; wx.day = true;
+  wx.wind = D[d].wind * mph; wx.gust = D[d].gust * mph; wx.windDir = D[d].dir; wx.hum = D[d].hum; wx.uv = D[d].uv;
+  ShowItem it; it.type = 'w'; it.sec = 10; it.effect = FX_NONE; it.font = 12;
+  uint32_t frame = 0;
+  effectInit(it); pjLabels = true;
+  wxMinMs = wnMs(it);
+  if (wxScreen(it, frame, d < 3 ? drawWind : drawHumidity) && buttonAction != BTN_NEXT) wnDemo = 0;   // the button or the phone: enough
+  wx = *real; delete real;
+  return true;
 }
