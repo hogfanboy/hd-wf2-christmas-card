@@ -50,7 +50,7 @@ static int wwBest() {
   }
   return best;                                     // -1: rain or dark all along, the dog stays home
 }
-static float wwX(float h) {                        // where hour h is: under its number (wgX)
+static float wwX(float h) {                        // where hour h is: under its number
   int k = constrain((int)(h / 3), 0, 3);
   return wgX(k) + (wgX(k + 1) - wgX(k)) * (h / 3 - k);
 }
