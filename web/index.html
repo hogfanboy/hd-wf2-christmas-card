@@ -222,6 +222,34 @@
       <div class="status" id="tuneStatus"></div>
       </div>
     </details>
+    <details class="setting" id="wallBox" hidden>
+      <summary><b>Panels</b> <span class="muted" id="wallNow"></span></summary>
+      <div class="stack" style="margin-top:10px">
+        <div class="muted">Which LED panels are connected. <b>Save here first, then unplug the power and connect the new panels.</b></div>
+        <select class="s" id="wallLay" style="max-width:100%"></select>
+        <div class="stack" id="wallCable">
+          <div class="muted">How the ribbon cable runs from row to row</div>
+          <select class="s" id="wallRun" style="max-width:100%">
+            <option value="0,0">Starts at the top, every panel upright</option>
+            <option value="0,1">Starts at the top, every second row upside down (short cables)</option>
+            <option value="1,0">Starts at the bottom, every panel upright</option>
+            <option value="1,1">Starts at the bottom, every second row upside down (short cables)</option>
+          </select>
+        </div>
+        <div class="muted">Seen from the front. The card's cable goes to panel 1, then OUT of each panel to IN of the next number.</div>
+        <div id="wallMap"></div>
+        <label class="flex"><input type="checkbox" id="wallTurn" style="width:auto"> <span>Turn the whole picture upside down</span></label>
+        <div class="muted" id="wallInfo"></div>
+        <div class="flex">
+          <button class="primary" id="wallSave">Save and restart</button>
+          <button class="secondary" id="wallTest">Show panel test</button>
+          <button class="secondary" id="wallStop">Stop test</button>
+        </div>
+        <div class="muted">The panel test puts these same numbers on the panels, with every arrow pointing up. If yours look
+          different, change the cable choice above until they match.</div>
+        <div class="status" id="wallStatus"></div>
+      </div>
+    </details>
     <div class="setting stack" id="auBox" hidden>
       <h3>Software updates</h3>
       <label class="flex"><input type="checkbox" id="au" style="width:auto"> <span>Update by itself (checks the website at 3 am)</span></label>

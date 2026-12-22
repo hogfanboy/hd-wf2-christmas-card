@@ -1,7 +1,7 @@
 // Panel driver setup: RUL6024 config registers, fast scan for the QR screen, restarting the driver.
 
 // RUL6024 config registers, found by experiment on card 2 (no datasheet). A register is written by holding
-// LAT high for the last N clocks of a 128-bit chain; the panel keeps it until power-off.
+// LAT high for the last N clocks of the chain; the panel keeps it until power-off.
 //  - N=12/13 with the FM6126A values: smoother dark grays than the library's DP3246 init leaves.
 //  - N=11 all ones: LED current/brightness (Huidu-level bright; the library's value left it dim).
 //  - N=14 = 0x0100: removes the fixed noise in the lower middle-right. Other bits there either do nothing,
@@ -38,9 +38,10 @@ static void panelRegWrite(const bool reg[16], int latClocks) {
   uint32_t saved[sizeof(steal)];
   gpio_set_level((gpio_num_t)PINS.oe, 1); gpio_set_level((gpio_num_t)PINS.lat, 0); gpio_set_level((gpio_num_t)PINS.clk, 0);
   for (int i = 0; i < (int)sizeof(steal); i++) { saved[i] = GPIO.func_out_sel_cfg[steal[i]].val; GPIO.func_out_sel_cfg[steal[i]].val = 0x100; }
-  for (int l = 0; l < W; l++) {
+  const int len = wallPanelW() * wallChain();       // every chip in the chain gets the same 16 bits
+  for (int l = 0; l < len; l++) {
     for (uint8_t p : data) gpio_set_level((gpio_num_t)p, reg[l % 16]);
-    if (l == W - latClocks) gpio_set_level((gpio_num_t)PINS.lat, 1);
+    if (l == len - latClocks) gpio_set_level((gpio_num_t)PINS.lat, 1);
     gpio_set_level((gpio_num_t)PINS.clk, 1); gpio_set_level((gpio_num_t)PINS.clk, 0);
   }
   gpio_set_level((gpio_num_t)PINS.lat, 0);
@@ -79,7 +80,10 @@ static void panelStop() {
 }
 
 bool startPanel(bool dbl, bool fast) {
-  HUB75_I2S_CFG cfg(W, H, 1, PINS);
+  HUB75_I2S_CFG cfg(wallPanelW(), wallPanelH(), wallChain(), PINS);
+  // A long chain takes longer per row. The library counts with 8 MHz, but PSRAM boards run at 13.3 MHz, so 40 here is
+  // ~74 Hz for four 128x64 panels, with more gray steps than at the default 60.
+  if (!fast && wallPanelW() * wallChain() * wallPanelH() > 16384) cfg.min_refresh_rate = 40;
   if (fast) { cfg.setPixelColorDepthBits(fastBits); cfg.min_refresh_rate = fastBits <= 2 ? 300 : 120; }
   // One setup for both panel types the cards came with (FM6124C and RUL6024), tested 2026-11-18:
   // the library's DP3246 mode gives the 3-clock latch the RUL6024 needs, but it also inverts the clock,
@@ -87,7 +91,7 @@ bool startPanel(bool dbl, bool fast) {
   // the clock pin goes back to the original edge (the library applies the inversion in the GPIO matrix).
   cfg.driver = HUB75_I2S_CFG::DP3246;
   cfg.double_buff = dbl;
-  panel = new MatrixPanel_I2S_DMA(cfg);
+  panel = new WallPanel(cfg);
   if (panel->begin()) {
     GPIO.func_out_sel_cfg[PINS.clk].inv_sel = 0;
     panelMirrorX2();

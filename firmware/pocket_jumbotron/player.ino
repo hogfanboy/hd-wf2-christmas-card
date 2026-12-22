@@ -67,8 +67,9 @@ void pushCanvas() {
   static bool lastDither = false;
   if (pushDither != lastDither) { lastDither = pushDither; shownValid = false; }
   bool full = doubleBuffered || !shown || !shownValid;
-  if (panelPushFast((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
-                    pushDither ? linR : nullptr, linG, linB)) {
+  auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
+  if (push((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
+           pushDither ? linR : nullptr, linG, linB)) {
     if (doubleBuffered) panel->flipDMABuffer();
     if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;

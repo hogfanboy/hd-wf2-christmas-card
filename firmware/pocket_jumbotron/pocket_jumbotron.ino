@@ -1,5 +1,6 @@
 // Pocket Jumbotron firmware. Boards (board.h): Huidu HD-WF2 (ESP32-S3, 8 MB flash, no PSRAM) and Waveshare
-// ESP32-S3-RGB-Matrix; one 128x64 1/32-scan HUB75E panel. Arduino joins the .ino files into one program: this file
+// ESP32-S3-RGB-Matrix. Every screen draws one 128x64 picture; wall.cpp puts it on the panels.
+// Arduino joins the .ino files into one program: this file
 // first, then the others in name order, so shared types, globals and includes live here. One file per job:
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
@@ -12,6 +13,7 @@
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
+//   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
@@ -43,6 +45,7 @@
 
 // ---- Hardware (board.h: pins and features per board) ----
 #include "board.h"
+#include "wall.h"                              // the panels: type, how many, how they are chained
 static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
 static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
@@ -72,7 +75,7 @@ bool holdPlayback = false;                     // phone is replacing pictures: s
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
-MatrixPanel_I2S_DMA *panel = nullptr;
+WallPanel *panel = nullptr;
 bool doubleBuffered = false;
 // microSD = extra room for videos (HAS_SD; 1-bit SDMMC, pins from Waveshare's examples). Mounted BEFORE the panel's
 // DMA starts (Waveshare warns the card stops working once the display DMA runs). Videos (.pjv) sent from the phone are
@@ -315,7 +318,11 @@ void setup() {
     Serial.printf("SD card: %llu MB\n", SD_MMC.cardSize() / (1024 * 1024));
   } else Serial.printf("SD card: %s\n", sdWhy);
 #endif
-  if (!startPanel(USE_DOUBLE_BUFFER) && !startPanel(false)) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
+  esp_reset_reason_t rr = esp_reset_reason();
+  wallLoad(rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
+  bool panelOk = wallBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
+  if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); panelOk = startPanel(false); }
+  if (!panelOk) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();
@@ -415,6 +422,8 @@ void loop() {
     applyBrightness();                               // the QR screen sets its own brightness
   }
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
+  static bool wallKept = false;
+  if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); }   // a new panel layout has run fine: keep it
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   healthService();                                   // 4 am quiet restart, or at once if memory gets tight
   if (holdPlayback) { delay(5); return; }

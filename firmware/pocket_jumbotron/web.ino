@@ -56,7 +56,7 @@ uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByU
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
-  char buf[1800], cardId[8];
+  char buf[1960], cardId[8];
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
@@ -74,8 +74,9 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\"}",
-                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str()); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u}}",
+                                             JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
+                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS); }
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
@@ -439,8 +440,20 @@ static void handleSettings() {
   sendJson("{\"ok\":true}");
 }
 
+// Panels (wall.h): kind=0|1, cols=, rows=, first=0|1, snake=0|1, turn=0|1. Saved, then the card restarts with it.
+static void handleWall() {
+  if (!touch()) return;
+  WallCfg c;
+  c.kind = web->arg("kind").toInt(); c.cols = web->arg("cols").toInt(); c.rows = web->arg("rows").toInt();
+  c.first = web->arg("first").toInt(); c.snake = web->arg("snake").toInt(); c.turn = web->arg("turn").toInt();
+  if (!wallValid(c)) { web->send(400, "text/plain", "this card can't drive that many panels"); return; }
+  wallSave(c);
+  sendJson("{\"ok\":true}");
+  restartRequested = true;
+}
+
 // Color tune (tune.ino). GET: the table and what the test screen shows. POST (all optional, the screen comes up
-// for 10 minutes): level=0..4 (-1 = the normal level), pattern=1..4 (0 = stop), color=rrggbb, r=&g=&b= (percent,
+// for 10 minutes): level=0..4 (-1 = the normal level), pattern=1..5 (0 = stop), color=rrggbb, r=&g=&b= (percent,
 // for the level being tuned), pick=<row 0-4><col 0-6> (move the level to that grid patch), hwmin=, reset=1 (this
 // level back to the default), resetall=1, save=1 (keep the table and hwmin).
 static String calJson() {
@@ -479,7 +492,7 @@ static void handleCalPost() {
   int pat = web->hasArg("pattern") ? web->arg("pattern").toInt() : -1;
   if (pat == 0 || web->hasArg("stop")) tuneStop();
   else {
-    if (pat > 0) tunePat = constrain(pat, 1, 4);
+    if (pat > 0) tunePat = constrain(pat, 1, 5);
     if (pat > 0 || tuneUntil) { tuneUntil = (millis() + 10UL * 60 * 1000) | 1; tuneDirty = true; }
     applyBrightness();
   }
@@ -619,6 +632,7 @@ static void startHomeWeb() {
   web->on("/api/dates", HTTP_GET, handleDatesGet);
   web->on("/api/dates", HTTP_POST, handleDatesPost);
   web->on("/api/settings", HTTP_POST, handleSettings);
+  web->on("/api/wall", HTTP_POST, handleWall);
   web->on("/api/cal", HTTP_GET, handleCalGet);
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);

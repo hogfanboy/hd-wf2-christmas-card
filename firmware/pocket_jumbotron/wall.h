@@ -1,0 +1,46 @@
+// The wall: which panels are connected and how they are chained. Everything else in the firmware draws one
+// 128x64 picture; wall.cpp puts that picture on the real LEDs. One 128x64 P2.5 panel (the default) keeps the
+// original code path (panel_rows.cpp), so nothing changes there.
+#pragma once
+#include <stdint.h>
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
+#include "board.h"
+
+static const int PIC_W = 128, PIC_H = 64;        // the picture every screen draws (= W, H in the sketch)
+
+enum { WALL_P25 = 0, WALL_P5 = 1, WALL_KINDS };   // 128x64 1/32 scan (P2.5) | 64x32 1/16 scan (P5); both 320x160 mm
+struct WallCfg {
+  uint8_t kind = WALL_P25;
+  uint8_t cols = 1, rows = 1;                    // panels across and down, seen from the front
+  uint8_t first = 0;                             // row the card's cable goes to: 0 top, 1 bottom. Always its right end from the front.
+  uint8_t snake = 0;                             // 1: every second row is mounted upside down (short cables)
+  uint8_t turn = 0;                              // 1: turn the whole picture 180 degrees
+};
+extern WallCfg wall;
+
+// Panel output that knows the wall: everything drawn straight on the panel (setup screens, progress bars) uses
+// picture coordinates 0..127, 0..63 and lands on the right LEDs whatever the layout.
+class WallPanel : public MatrixPanel_I2S_DMA {
+ public:
+  explicit WallPanel(const HUB75_I2S_CFG &c);
+  void rawPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) { updateMatrixDMABuffer(x, y, r, g, b); }   // chain coordinates
+  void drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b);
+  void drawPixel(int16_t x, int16_t y, uint16_t color) override;
+  void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override;
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override;
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override;
+};
+extern WallPanel *panel;
+
+bool wallStd();                                  // one 128x64 panel, not turned: the original code path
+bool wallValid(const WallCfg &c);                // known panel, and small enough for this board
+int wallChain();                                 // panels in the chain
+int wallPanelW();
+int wallPanelH();
+void wallLoad(bool crashed);                     // before the panel starts: reads NVS; undoes a layout that crashed the card
+void wallSave(const WallCfg &c);                 // takes effect at the next start
+void wallStable();                               // running fine for a while: keep the layout
+bool wallBegin();                                // builds the lookup tables; false = no memory
+bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // whole picture; false = draw it pixel by pixel
+void wallTest();                                 // panel test screen: number, arrow and colors on every panel

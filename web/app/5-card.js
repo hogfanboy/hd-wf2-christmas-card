@@ -61,6 +61,7 @@ function cardReport(c) {
     ['Card', [c.name, c.id && 'id ' + c.id].filter(Boolean).join(', ')],
     ['Software', c.fw + ' · app ' + (location.pathname === '/local' ? 'built-in' : APP_BUILD)],
     ['Chip', c.chip],
+    ['Panels', c.wall && wallName(c.wall)],
     ['App size', c.app && kb(c.app) + ' of ' + kb(c.appMax)],
     ['Up', c.up !== undefined && dur(c.up) + ', started by ' + c.boot + (c.bootWhy ? ' (' + c.bootWhy + ')' : '')],
     ['Since power-on', c.crashes !== undefined && c.crashes + ' crashes, ' + c.quietRestarts + ' quiet restarts'],
@@ -412,6 +413,7 @@ $('au').onchange = async () => {
 };
 function showTime() {
   if (typeof tuneLoad === 'function') tuneLoad();
+  if (typeof wallLoad === 'function') wallLoad();
   if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }
