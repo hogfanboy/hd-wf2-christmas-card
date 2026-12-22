@@ -6,8 +6,9 @@
 // from "bad" on (over 150). Clothes, lantern and bedtime are the ones of the 12 hours.
 static const char *const XA_WORD[] = {"GOOD AIR", "FAIR AIR", "POOR AIR", "BAD AIR", "VERY BAD", "DANGER"};
 static int xaAqi(int h) {                          // hour h from now
-  int i = h ? h + (wx.hr0 - aq.hr0 + 24) % 24 : 0;
-  return !h ? aqiNow() : aq.h[std::min(i, aq.n - 1)];
+  int off = (wx.hr0 - aq.hr0 + 24) % 24;           // the air's hours can be older than the forecast's
+  if (off > 2) off = 0;                            // or an hour newer
+  return !h ? aqiNow() : aq.h[std::min(h + off, aq.n - 1)];
 }
 static bool xaOn() { return wwOn() && !smOn() && wgHoursOk() && aqiNow() >= 0 && aq.n >= 13; }
 static void xaSlots() {                            // no weather here, only the air
