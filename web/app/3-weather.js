@@ -189,27 +189,11 @@ function wgBig(t, cx, c) {
   const w = M(s); T(s, Math.max(0, Math.min(W - w, cx - tr(w / 2))), 1);
 }
 const wgX = (k) => 11 + k * 26 + (k === 4 ? 2 : 0);
-const wgSpan = (lo, hi, least) => hi - lo < least ? [(hi + lo) / 2 - least / 2, (hi + lo) / 2 + least / 2] : [lo, hi];
 const dimC = (hex) => hexC(mixC(0, parseInt(hex.slice(1), 16), 0.28));
-const wgTop = new Uint8Array(W);
-function wgPut(x, y, c) {                         // rain and snow stay off the numbers and behind the line
-  if (x < 0 || x >= W || y < 13 || y > 35 || y === wgTop[x] || y === wgTop[x] + 1) return;
-  P(x, y, c);
-}
 function wgKind(code, t, F, pop) {                // rain, snow or a storm only from a 50% chance, and then always
   const kind = wxKind(code), wet = ['rain', 'snow', 'storm'].includes(kind);
   if (!(pop >= 50)) return wet ? 'cloud' : kind;
   return wet ? kind : t <= (F ? 32 : 0) ? 'snow' : 'rain';
-}
-function wgFall(code, t, F, pop, x0, w, f) {      // only for a chance of 50% or more
-  if (pop < 50) return;
-  const kind = wgKind(code, t, F, pop), n = 2 + (pop >= 70) + (pop >= 90);
-  for (let i = 0; i < n; i++) {
-    const x = x0 + 1 + i * 3 % (w - 2);
-    if (kind === 'snow') { const y = 12 + (tr(f / 3) + i * 9) % 25; [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([a, b]) => wgPut(x + a, y + b, '#ffffff')); }
-    else { const y = 13 + (tr(f * 3 / 4) + i * 9) % 24; for (let j = 0; j < 3; j++) wgPut(x, y - j, WX_DROP); }
-  }
-  if (kind === 'storm' && tr(f / 4) % 14 < 2) [2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2].forEach((b, j) => { for (let d = 0; d < 2; d++) P(x0 + tr(w / 2) + b + d, 14 + j, '#fff07a'); });
 }
 // Snow (or about 1 inch / 24 mm of rain or more) expected on day k: { v: '3' or '<1', snow }, null when it isn't likely or too little.
 function wgAmount(w, k) {
@@ -242,7 +226,7 @@ function wgHolidays() {                           // the picture for each of the
   for (const i of items) if (i.kind === 'dates') for (const e of datesSorted(i.dates)) put(e.n, e.kind === 'a' ? 5 : 1);
   return pic;
 }
-// A steady day (within 5 °F / 3 °C) has a nearly flat line: the sky every 3 hours fills the room above it.
+// The sky over the 12 hours: an icon for every 3 hours, from the hour most likely to be wet when one reaches 50%.
 function wgSky(w, f) {
   for (let k = 0; k < 5; k++) {
     const c = k * 3; let best = c;
@@ -252,20 +236,15 @@ function wgSky(w, f) {
   }
 }
 function drawHoursGraph(w, f = 0) {
-  const T13 = w.hr.slice(0, 13).map(h => h[0]), sky = Math.max(...T13) - Math.min(...T13) <= (w.F ? 5.5 : 3);
-  if (sky) wgSky(w, f);
-  const [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
+  const T13 = w.hr.slice(0, 13).map(h => h[0]), min = Math.min(...T13), max = Math.max(...T13);
+  const span = Math.max(max - min, w.F ? 8 : 4.5), lo = (min + max) / 2 - span / 2;   // a steady day stays a nearly flat line
+  wgSky(w, f);
   for (let x = 4; x < 124; x++) {
     const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
-    const top = sky ? 34 - Math.round((t - lo) / (hi - lo) * 4) : 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
+    const top = 34 - Math.round((t - lo) / span * 4), c = tempColor(t, w.F), fill = dimC(c);
     for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
-    wgTop[x] = top;
     const pop = w.hr[Math.min(12, tr(h + 0.5))][2] || 0, b = Math.round(pop * 0.14);
     if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? wgRain(pop) : WG_BASE);
-  }
-  for (let k = 0; k < 13; k++) {
-    const a = Math.max(4, 4 + tr((k * 119 - 59) / 12)), z = Math.min(124, 4 + tr((k * 119 + 60) / 12));
-    if (!sky && z - a > 3) wgFall(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2] || 0, a, z - a, f + k * 11);
   }
   for (let k = 0; k < 5; k++) {
     wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));

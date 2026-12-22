@@ -1,6 +1,6 @@
 // ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
 // Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
-// bottom. In between, hours: a line in the temperature colors; days: the sky as an icon and the low under it.
+// bottom. In between the sky as icons; under them, hours: a slim line in the temperature colors; days: the low.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
 // A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
@@ -35,9 +35,6 @@ static void wgBig(float t, int cx, int top, uint32_t c) {             // an 11-L
   printAt(s, constrain(cx - w / 2, 0, W - w), top + pjf->cap, c);
 }
 static int wgX(int k) { return 11 + k * 26 + (k == 4 ? 2 : 0); }       // the middle of column k (0-4)
-static void wgSpan(float &lo, float &hi, float least) {               // a steady day stays a nearly flat line
-  if (hi - lo < least) { float m = (hi + lo) / 2; lo = m - least / 2; hi = m + least / 2; }
-}
 static bool wgHoursOk() { return wx.hrN >= 13; }
 static bool wgDaysOk() {
   if (wx.fcN < 5) return false;
@@ -51,31 +48,6 @@ static int wgKind(int code, float t, int pop) {
   if (pop < 50) return wet ? WX_CLOUD : kind;
   return wet ? kind : t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
 }
-// Rain, snow or lightning over the hours that expect it, in rows 13-35 only: never on a number, and behind the line
-// (wgTop = its row in each column).
-static uint8_t wgTop[W];
-static void wgPut(int x, int y, uint32_t c) {
-  if (x < 0 || x >= W || y < 13 || y > 35 || y == wgTop[x] || y == wgTop[x] + 1) return;
-  px(x, y, c);
-}
-static void wgFall(int code, float t, int pop, int x0, int w, uint32_t f) {
-  if (pop < 50) return;
-  int kind = wgKind(code, t, pop), n = 2 + (pop >= 70) + (pop >= 90);
-  for (int i = 0; i < n; i++) {
-    int x = x0 + 1 + i * 3 % (w - 2);
-    if (kind == WX_SNOW) {
-      int y = 12 + (f / 3 + i * 9) % 25;
-      wgPut(x, y, 0xFFFFFF); wgPut(x - 1, y, 0xFFFFFF); wgPut(x + 1, y, 0xFFFFFF); wgPut(x, y - 1, 0xFFFFFF); wgPut(x, y + 1, 0xFFFFFF);
-    } else {
-      int y = 13 + (f * 3 / 4 + i * 9) % 24;
-      wgPut(x, y, WX_DROP); wgPut(x, y - 1, WX_DROP); wgPut(x, y - 2, WX_DROP);
-    }
-  }
-  if (kind == WX_STORM && (f / 4) % 14 < 2) {      // a bolt
-    static const int8_t B[] = {2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2};
-    for (int j = 0; j < 11; j++) for (int d = 0; d < 2; d++) px(x0 + w / 2 + B[j] + d, 14 + j, 0xFFF07A);
-  }
-}
 // How much snow ("3", "<1"), or on a really wet day rain (about 1 inch / 24 mm or more), day k is expected to bring: inches
 // with °F, else cm of snow and mm of rain. "" when it isn't likely (under 50%) or too little to matter (light rain:
 // the bar says enough). A whole day's total: today's includes what already fell.
@@ -87,13 +59,7 @@ static String wgAmount(int k, bool *snow) {
   if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 24) return "";
   return String((int)lroundf(wx.fcWet[k] / (wxF() ? 25.4f : 1)));
 }
-// A steady day (the 12 hours stay within 5 °F / 3 °C) has a nearly flat line, so the sky fills the room above it: an
-// icon for every 3 hours, rain or snow only at 50% or more.
-static bool wgSteady() {
-  float lo = 999, hi = -999;
-  for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
-  return hi - lo <= (wxF() ? 5.5f : 3);
-}
+// The sky over the 12 hours: an icon for every 3 hours, from the hour most likely to be wet when one reaches 50%.
 static void wgSky(uint32_t frame) {
   for (int k = 0; k < 5; k++) {
     int c = k * 3, best = c;
@@ -104,23 +70,18 @@ static void wgSky(uint32_t frame) {
 static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
-  wgSpan(lo, hi, wxF() ? 8 : 4.5f);
-  bool sky = wgSteady();
-  if (sky) wgSky(frame);
+  float mid = (lo + hi) / 2, span = std::max(hi - lo, wxF() ? 8.f : 4.5f);   // a steady day stays a nearly flat line
+  lo = mid - span / 2;
+  wgSky(frame);
   for (int x = 4; x < 124; x++) {
     float h = (x - 4) / 119.0f * 12;
     int i = std::min(11, (int)h);
     float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
-    int top = sky ? 34 - (int)lroundf((t - lo) / (hi - lo) * 4) : 32 - (int)lroundf((t - lo) / (hi - lo) * 16);
+    int top = 34 - (int)lroundf((t - lo) / span * 4);
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
     for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
-    wgTop[x] = top;
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
     if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
-  }
-  for (int k = 0; k < 13; k++) {
-    int a = std::max(4, 4 + (k * 119 - 59) / 12), z = std::min(124, 4 + (k * 119 + 60) / 12);
-    if (!sky && z - a > 3) wgFall(wx.hrCode[k], wx.hrT[k], wx.hrPop[k], a, z - a, frame + k * 11);
   }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
