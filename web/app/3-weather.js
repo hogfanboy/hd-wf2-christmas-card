@@ -35,7 +35,7 @@ function wxIcon(kind, day, moon, f) {
 }
 const SAMPLE_WX = (() => {
   const off = -new Date().getTimezoneOffset() * 60, now = Math.floor(((Date.now() / 1000 + off) / 60) % 1440), h0 = Math.trunc(now / 60);
-  const days = [[2, 75, 58, 10], [61, 68, 55, 80], [3, 64, 50, 20], [0, 70, 49, 0], [71, 38, 29, 60], [0, 45, 30, 0], [2, 52, 36, 10], [3, 58, 44, 20],
+  const days = [[2, 75, 58, 10], [61, 68, 55, 80], [3, 64, 50, 20], [0, 70, 49, 0], [71, 38, 29, 60, 6], [0, 45, 30, 0], [2, 52, 36, 10], [3, 58, 44, 20],
     [61, 61, 50, 70], [80, 63, 52, 50], [2, 66, 51, 10], [0, 71, 54, 0], [0, 74, 57, 0], [2, 72, 58, 20], [95, 69, 57, 60], [3, 65, 53, 30]];
   const hr = Array.from({ length: 25 }, (_, i) => { const h = (h0 + i) % 24, day = h >= 7 && h < 18;
     return [Math.round(66 + 8 * Math.sin((h - 9) / 24 * 6.2832)), i >= 2 && i <= 6 ? 61 : day ? 2 : 0, i >= 1 && i <= 7 ? [20, 60, 80, 70, 50, 30, 15][i - 1] : 5, day]; });
@@ -55,7 +55,7 @@ function wxRainPct(pct, cx, top) {          // a drop and the chance, like the c
 const MINI_IX = { sun: 0, partly: 1, cloud: 2, fog: 3, rain: 4, snow: 5, storm: 6 };
 function wxMini(kind, cx, cy, f) {
   if (kind === 'rain' || kind === 'storm' || kind === 'snow') wxFall(kind === 'snow', cx - 6, 13, cy + 2, 8, 3, f);
-  if (kind === 'storm' && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
+  if (kind === 'storm' && tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
   wxSpr('MINI' + MINI_IX[kind], ['sun', 'partly', 'cloud'].includes(kind) ? cx : cx + 2, cy + 1);
 }
 // Hourly and daily strips (copies of the card's stripMs/stripOff): hold 3 s, slide left at 25 px/s, hold 2 s.
@@ -82,11 +82,12 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
 // [show.txt option, item key, checkbox text, toggle], in the order the card plays them after "now". A toggle
 // [item key, off text, on text, show.txt option when on] is a choice next to the checkbox: hourly = 12 hours
 // ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
+// 12 hours and 5 days are still graphs on screens that report wxgraph (older ones slide the hours).
 const WX_PAGES = [
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
-  ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours', 'chart']],
-  ['forecast', 'fc', 'Daily forecast', ['days10', '5 days', '10 days', 'days10']],
+  ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours (slides)', 'chart']],
+  ['forecast', 'fc', 'Daily forecast', ['days10', '5 days', '10 days (slides)', 'days10']],
   ['details', 'details', 'Wind, humidity, UV, dew point'],
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
@@ -161,6 +162,139 @@ function drawHourStrip(it, w, ms, f, t) {   // copy of the card's drawHourStrip:
     if (curLabels) { setF(9); tctx.textBaseline = 'top'; T(s, cx - Math.trunc(M(s) / 2), 35); } else LC(s, cx, 35, tctx.fillStyle);
     if (pop >= 10) { smallF(); tctx.textBaseline = 'top'; wxRainPct(pop, cx, 49); }
   }
+}
+// The next 12 hours and the next 5 days as still graphs (copy of the card's wxgraph.ino): numbers on top, a shape in the
+// temperature colors, bars for the chance of rain or snow, hours or weekdays below. For screens that have it.
+const wxGraph = () => card.wxgraph || card.fw === '?';   // '?' = no screen connected: show the newest look
+const hoursGraph = (it, w) => wxGraph() && !it.hours24 && w.hr?.length >= 13;
+const daysGraph = (it, w) => wxGraph() && !it.days10 && w.fc?.length >= 5 && w.fc.slice(0, 5).every(d => d[1] != null && d[2] != null);
+const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
+const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
+// The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
+const WG_CHARS = '"-0123456789<ACDEFHIMNOPRSTUW', WG_BITS = '000700070008080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
+function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
+  const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
+  let a = 0, b = 4;
+  while (a < 4 && !col[a]) a++;
+  while (b > a && !col[b]) b--;
+  if (c) for (let i = a; i <= b; i++) for (let y = 0; y < 8; y++) if (col[i] >> y & 1) P(x + i - a, top + y, c);
+  return b - a + 2;
+}
+function wgSmall(s, cx, top, c) {
+  let x = cx - tr(([...s].reduce((w, ch) => w + wgChar(ch), 0) - 1) / 2);
+  for (const ch of s) x += wgChar(ch, x, top, c);
+}
+function wgBig(t, cx, c) {
+  const s = String(Math.round(t)); setF(9); tctx.textBaseline = 'top'; tctx.fillStyle = c;
+  const w = M(s); T(s, Math.max(0, Math.min(W - w, cx - tr(w / 2))), 1);
+}
+const wgX = (k) => 11 + k * 26 + (k === 4 ? 2 : 0);
+const dimC = (hex) => hexC(mixC(0, parseInt(hex.slice(1), 16), 0.28));
+function wgKind(code, t, F, pop) {                // rain, snow or a storm only from a 50% chance, and then always
+  const kind = wxKind(code), wet = ['rain', 'snow', 'storm'].includes(kind);
+  if (!(pop >= 50)) return wet ? 'cloud' : kind;
+  return wet ? kind : t <= (F ? 32 : 0) ? 'snow' : 'rain';
+}
+// Snow (or about 1 inch / 24 mm of rain or more) expected on day k: { v: '3' or '<1', snow }, null when it isn't likely or too little.
+function wgAmount(w, k) {
+  const [, , , rain, cm, mm] = w.fc?.[k] || [];
+  if (!(rain >= 50)) return null;
+  const v = (cm || 0) / (w.F ? 2.54 : 1);
+  if (v >= 0.1) return { v: v < 1 ? '<1' : String(Math.round(v)), snow: true };
+  return mm >= 24 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
+}
+// The little pictures (9 x 11 LEDs) for holidays, birthdays and countdown days, as in the card's HOL_ART: letters are
+// colors, 1-3 the tree's lights.
+const HOL_ART = [
+  '....Y........G.......GGG.....GG1GG.....GGG.....G2GGG...GGGGG3G...GGGGG...GG1GGGG.GGGGGG2GG....N....',   // Christmas tree
+  '....Y........O........B........B......WWWWW...WPWPWPW..PPPPPPP..PYPYPYP..PPPPPPP..PPPPPPP.WWWWWWWWW',   // birthday cake
+  '.............Y....R...Y...B.R..Y..B...R...B..YYY.W.YYY..B...R...B..Y..R.B...Y...R....Y.............',   // fireworks
+  'S........SBWBRRRRRSWBWWWWWWSBWBRRRRRSWWWWWWWWSRRRRRRRRSWWWWWWWWSRRRRRRRRS........S........S........',   // flag
+  '.....G.......G......OOOOO...OOOOOOO.OOYOOOYOOOYYYOYYYOOOOOOOOOOOYOYOYOYOOOYYYYYOO.OOOOOOO...OOOOO..',   // pumpkin
+  '..........RR...RR.RRRR.RRRRRWWRRRRRRRWRRRRRRRRRRRRRRRR.RRRRRRR...RRRRR.....RRR.......R.............',   // heart
+  '...G.G.....GGGGG....GGGGG.....GGG....GG.G.GG.GGGGGGGGGGGGGGGGGG.GG.G.GG.....G........GG.........G..',   // shamrock
+  '...PPP.....PPPPP....YYYYY...PYPYPYP..BBBBBBB.BWBBWBBWBBBBBBBBBBPYPYPYPYPPPPPPPPPP.PPPPPPP...PPPPP..',   // egg
+  '..R.O.R..O.ROYOR.OYOROYOROYYOONNNOOY.YNWNWNY...NNYNN...NNNRNNN..NNNNNNN..NNNNNNN...NNNNN....Y...Y..',   // turkey
+  '..BBBBB.....BBB.......B.......BBB......BWB.....BBBBB....BWBBB....BBBWB....BBBBB.....BBB.......B....',   // tie
+];
+const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa' };
+const HOL_PIC = { christmas: 0, newyear: 2, halloween: 4, valentine: 5, mothers: 5, stpatrick: 6, easter: 7, thanksgiving: 8, fathers: 9 };   // the others: the flag (3)
+function wgHolidays() {                           // the picture for each of the 5 days (-1 = none), like the card's wgFindHolidays
+  const pic = [-1, -1, -1, -1, -1], put = (n, p) => { if (n >= 0 && n < 5) pic[n] = p; };
+  for (const i of items) if (i.kind === 'countdown') put(countdownDays(i.date).n, isBaby(i.date) ? 5 : 1);
+  for (const h of HOLIDAYS) put(countdownDays(h[0]).n, HOL_PIC[h[0]] ?? 3);
+  for (const i of items) if (i.kind === 'dates') for (const e of datesSorted(i.dates)) put(e.n, e.kind === 'a' ? 5 : 1);
+  return pic;
+}
+// The sky over the 12 hours: one picture glides across, over each hour that hour's sky, like the card's wgSky.
+const WG_PASS = W + 26, wgSkyMs = (it) => Math.ceil((it.secs || 10) * 1000 / (WG_PASS * 40)) * WG_PASS * 40;   // whole passes only
+function wgSky(w, f, ms) {
+  const x = tr(ms / 40) % WG_PASS - 13, h = Math.max(0, Math.min(12, (x - 4) / 119 * 12)), i = Math.min(11, tr(h)), u = h - i;
+  const sky = (n) => { const [t, code, pop, day] = w.hr[n], k = wgKind(code, t, w.F, pop); return !day && k === 'sun' ? 'MINI7' : !day && k === 'partly' ? 'MINI8' : k; };
+  const draw = (s, alpha) => { tctx.globalAlpha = Math.min(1, alpha); if (s.startsWith('MINI')) wxSpr(s, x, 22); else wxMini(s, x, 21, f); tctx.globalAlpha = 1; };
+  const a = sky(i), b = sky(i + 1);
+  draw(a, a === b ? 1 : 2 * (1 - u));
+  if (a !== b) draw(b, 2 * u);
+}
+const wgHour = (w, k) => k ? wxHourName(w.hr0 + k, w.F).replace(/M$/, '') : 'NOW';
+// The sunny hours stand still above the rain bars: a small sun and "2P", "3-6P" or "TO 4P", like the card's wgSuns.
+const wgSunny = (w, k) => w.hr[k][3] && wgKind(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2]) === 'sun';
+function wgSuns(w) {
+  let right = -4;                                 // where the last one ends: a sun or a time without room is left out
+  for (let k = 0; k < 13; k++) {
+    if (!wgSunny(w, k)) continue;
+    const a = k;
+    while (k < 12 && wgSunny(w, k + 1)) k++;
+    let s = wgHour(w, a);
+    if (k > a) { const end = wgHour(w, Math.min(12, k + 1)); s = a ? (w.F ? s.slice(0, -1) : s) + '-' + end : 'TO  ' + end; }
+    let sw = [...s].reduce((n, ch) => n + wgChar(ch), 0) - 1;
+    const mid = 4 + tr((a + k) * 119 / 24); let cx = Math.max(tr(sw / 2), Math.min(W - 1 - tr(sw / 2), mid));
+    const text = cx - tr(sw / 2) >= right + 3;
+    if (!text) { cx = mid; sw = 7; if (cx - 3 < right + 3) continue; }
+    [0x08, 0x22, 0x1C, 0x5D, 0x1C, 0x22, 0x08].forEach((r, y) => { for (let x = 0; x < 7; x++) if (r >> x & 1) P(cx - 3 + x, 37 + y, '#ffc81e'); });
+    if (text) wgSmall(s, cx, 44, '#ffc81e');
+    right = cx + tr(sw / 2);
+  }
+}
+function drawHoursGraph(w, f = 0, ms = f * 40) {
+  const T13 = w.hr.slice(0, 13).map(h => h[0]), min = Math.min(...T13), max = Math.max(...T13);
+  const span = Math.max(max - min, w.F ? 8 : 4.5), lo = (min + max) / 2 - span / 2;   // a steady day stays a nearly flat line
+  wgSky(w, f, ms);
+  for (let x = 4; x < 124; x++) {
+    const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
+    const top = 34 - Math.round((t - lo) / span * 4), c = tempColor(t, w.F), fill = dimC(c);
+    for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
+    const pop = w.hr[Math.min(12, tr(h + 0.5))][2] || 0, b = Math.round(pop * 0.14);
+    if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? wgRain(pop) : WG_BASE);
+  }
+  for (let k = 0; k < 5; k++) {
+    wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
+    wgSmall(wgHour(w, k * 3), wgX(k), 56, WG_LABEL);
+  }
+  wgSuns(w);
+}
+function drawDaysGraph(w, fr = 0) {
+  const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
+  const hol = wgHolidays();
+  d.forEach(([code, high, low, rain], k) => {
+    const cx = wgX(k), pop = tr(rain || 0), b = Math.round(pop * 0.08);
+    wxMini(wgKind(code, high, w.F, pop), cx, 22, fr + k * 7);
+    wgBig(high, cx, tempColor(high, w.F));
+    wgSmall(String(Math.round(low)), cx, 37, WX_LO);
+    let bx = cx - 8, bw = 17, right = 0;          // the chance bar; beside a picture it is narrower
+    if (hol[k] >= 0) {
+      const x = Math.max(0, cx - 12);
+      [...HOL_ART[hol[k]]].forEach((ch, i) => { if (ch !== '.') P(x + i % 9, 45 + tr(i / 9), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+      bx = cx - 1; bw = 11; right = 5;
+    }
+    const amt = wgAmount(w, k);
+    if (amt) {                                    // a snow day or a very wet one: how much, instead of the chance bar
+      if (!right && !amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
+      if (!right && w.F && amt.snow) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
+      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : ''), cx + (right || (w.F || !amt.snow ? 4 : 0)), 47, amt.snow ? '#ffffff' : WX_PCT);
+    } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(bx, 54 - b, bw, b + 1); }
+    wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
+  });
 }
 function drawDetails(it, w) {
   const DIR = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], unit = w.F ? ' MPH' : ' KM/H', num = (v) => v == null ? '-' : String(Math.round(v));
@@ -333,6 +467,8 @@ function wxSay(w, pj) {
   const say = [[wxWord(w.code), TH().acc]], rs = rainSoon(w);
   if (rs.m >= 0) say.push([rainSoonText(rs), rs.snow ? '#ffffff' : WX_PCT]);
   else if (w.fc?.[0]?.[3] >= 10) say.push([(wxKind(w.fc[0][0]) === 'snow' ? 'SNOW ' : 'RAIN ') + Math.round(w.fc[0][3]) + '%', TH().acc]);
+  const amt = wxGraph() && wgAmount(w, 0);
+  if (amt) say.push([`${amt.snow ? 'SNOW' : 'RAIN'} TODAY ${amt.v} ${w.F ? 'IN' : amt.snow ? 'CM' : 'MM'}`, amt.snow ? '#ffffff' : WX_PCT]);
   if (w.gust >= (w.F ? 30 : 50)) say.push(['GUSTS ' + Math.round(w.gust) + (w.F ? ' MPH' : ' KM/H'), TH().acc]);
   if (w.day && w.uv >= 6) say.push([`UV ${Math.round(w.uv)} ${uvWord(w.uv)}`, uvColor(w.uv)]);
   if (w.aqi > 100) say.push([`AIR ${w.aqi} ${aqiCat(w.aqi) === 2 ? 'POOR' : AQI_WORD[aqiCat(w.aqi)]}`, AQI_COLOR[aqiCat(w.aqi)]]);
@@ -342,9 +478,10 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: drawHourStrip, fc: (it, w, ms, f, t) => drawForecast(it, w, t, ms),
+const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w, f, ms) : drawHourStrip(it, w, ms, f, t),
+  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
-const WX_MINMS = { hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? wgSkyMs(it) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes and toggles use (for loading a show from the card).
@@ -390,13 +527,13 @@ async function wxFetch(it) {
   if (!it.lat || it.lat === 'auto') { it.wx = null; return; }
   const F = it.unit === 'F' || (it.unit === 'A' && usesF());
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
     const j = await r.json(), c = j.current, d = j.daily, h = j.hourly, m = j.minutely_15, rain = d.precipitation_probability_max || [];
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
     it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
       hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]),
-      fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i]]),
+      fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i]]),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi`).then(r => r.json())
@@ -545,6 +682,7 @@ function renderItem(it, t) {      // t = ms since the item started
     if (tc < al.length * 4500) { drawAlert(al[Math.floor(tc / 4500)], tc); return tctx.getImageData(0, 0, W, H); }
     let si = 0; while (si + 1 < screens.length && tc >= at0(si + 1)) si++;
     const tw0 = tc - at0(si);
+    if (si && it.effect === 'auto' && (screens[si] === 'hourly' ? hoursGraph(it, w) : screens[si] === 'fc' && daysGraph(it, w))) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (si) { WX_DRAW[screens[si]](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code), phase = moonPhase();
     wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);

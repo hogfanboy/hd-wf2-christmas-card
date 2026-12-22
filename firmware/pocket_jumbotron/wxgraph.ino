@@ -1,0 +1,198 @@
+// ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
+// Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
+// bottom. In between the sky: hours: one picture gliding across, over a slim line in the temperature colors; days: an
+// icon for each, over the low.
+// The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
+static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
+// A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
+// brighter blue in steps from 50%, 70% and 90%.
+static uint32_t wgRain(int pop) { return pop < 50 ? 0x34485E : pop < 70 ? 0x2878D2 : pop < 90 ? 0x46AAFF : 0x96E1FF; }
+class WgGlyph : public Adafruit_GFX {              // catches one letter of the built-in 5x7 font, a byte per column
+ public:
+  uint8_t col[6];
+  WgGlyph() : Adafruit_GFX(6, 8) {}
+  void drawPixel(int16_t x, int16_t y, uint16_t) override { if (x >= 0 && x < 6 && y >= 0 && y < 8) col[x] |= 1 << y; }
+};
+static int wgChar(char ch, int x, int top, uint32_t c, bool draw) {   // as wide as its ink; returns that + 1
+  static WgGlyph g;
+  memset(g.col, 0, sizeof(g.col));
+  g.drawChar(0, 0, ch, 1, 1, 1);
+  int a = 0, b = 5;
+  while (a < 5 && !g.col[a]) a++;
+  while (b > a && !g.col[b]) b--;
+  if (draw) for (int i = a; i <= b; i++) for (int y = 0; y < 8; y++) if (g.col[i] >> y & 1) px(x + i - a, top + y, c);
+  return b - a + 2;
+}
+static void wgSmall(const String &s, int cx, int top, uint32_t c) {   // small letters, centered
+  int w = -1;
+  for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
+  int x = cx - w / 2;
+  for (unsigned i = 0; i < s.length(); i++) x += wgChar(s[i], x, top, c, true);
+}
+static void wgBig(float t, int cx, int top, uint32_t c) {             // an 11-LED-high temperature, kept on the panel
+  String s = String((int)lroundf(t));
+  setFont(9);
+  int w = textWidth(s);
+  printAt(s, constrain(cx - w / 2, 0, W - w), top + pjf->cap, c);
+}
+static int wgX(int k) { return 11 + k * 26 + (k == 4 ? 2 : 0); }       // the middle of column k (0-4)
+static bool wgHoursOk() { return wx.hrN >= 13; }
+static bool wgDaysOk() {
+  if (wx.fcN < 5) return false;
+  for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
+  return true;
+}
+// What the sky is drawn as: rain, snow or a storm only from a 50% chance (like the bright bars), and then always.
+static int wgKind(int code, float t, int pop) {
+  int kind = wxKind(code);
+  bool wet = kind == WX_RAIN || kind == WX_SNOW || kind == WX_STORM;
+  if (pop < 50) return wet ? WX_CLOUD : kind;
+  return wet ? kind : t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
+}
+// How much snow ("3", "<1"), or on a really wet day rain (about 1 inch / 24 mm or more), day k is expected to bring: inches
+// with °F, else cm of snow and mm of rain. "" when it isn't likely (under 50%) or too little to matter (light rain:
+// the bar says enough). A whole day's total: today's includes what already fell.
+static String wgAmount(int k, bool *snow) {
+  *snow = false;
+  if (k >= wx.fcN || isnan(wx.fcRain[k]) || wx.fcRain[k] < 50) return "";
+  float v = isnan(wx.fcSnow[k]) ? 0 : wx.fcSnow[k] / (wxF() ? 2.54f : 1);
+  if (v >= 0.1f) { *snow = true; return v < 1 ? String("<1") : String((int)lroundf(v)); }
+  if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 24) return "";
+  return String((int)lroundf(wx.fcWet[k] / (wxF() ? 25.4f : 1)));
+}
+// The sky over the 12 hours: one picture glides from left to right, 1 LED per frame, and over each hour it is that hour's
+// sky; between two hours that differ, the next one appears over the old one, which then fades away.
+static const int WG_PASS = W + 26;                 // LEDs from just off the left edge to just off the right
+static uint32_t wgSkyMs(uint32_t sec) { uint32_t p = WG_PASS * 40; return (sec * 1000 + p - 1) / p * p; }   // whole passes only
+static void wgSky(uint32_t frame, uint32_t ms) {
+  int x = (int)(ms / 40 % WG_PASS) - 13;
+  float h = constrain((x - 4) / 119.0f * 12, 0.f, 12.f);
+  int i = std::min(11, (int)h);
+  float u = h - i;
+  int a = wgKind(wx.hrCode[i], wx.hrT[i], wx.hrPop[i]), b = wgKind(wx.hrCode[i + 1], wx.hrT[i + 1], wx.hrPop[i + 1]);
+  bool same = a == b && (wx.hrDay[i] == wx.hrDay[i + 1] || (a != WX_SUN && a != WX_PARTLY));
+  if (!same) wxAlpha = std::min(255, (int)(510 * (1 - u)));
+  wxMiniDN(a, wx.hrDay[i], x, 21, frame);
+  if (!same) { wxAlpha = std::min(255, (int)(510 * u)); wxMiniDN(b, wx.hrDay[i + 1], x, 21, frame); }
+  wxAlpha = 255;
+}
+static String wgHour(int k) {                       // "NOW", "6P" (5 of them fit) or "18H"
+  if (!k) return "NOW";
+  String s = hourName(wx.hr0 + k);
+  if (s.endsWith("M")) s.remove(s.length() - 1);
+  return s;
+}
+// The sunny hours stand still too, above the rain bars: a small sun and "2P", "3-6P" or "TO 4P" (Hog looks for the best
+// hour to walk the dog, and the gliding picture is over an hour in half a second).
+static bool wgSunny(int k) { return wx.hrDay[k] && wgKind(wx.hrCode[k], wx.hrT[k], wx.hrPop[k]) == WX_SUN; }
+static void wgSuns() {
+  static const uint8_t SUN[] = {0x08, 0x22, 0x1C, 0x5D, 0x1C, 0x22, 0x08};
+  const uint32_t GOLD = 0xFFC81E;
+  int right = -4;                                  // where the last one ends: a sun or a time without room is left out
+  for (int k = 0; k < 13; k++) {
+    if (!wgSunny(k)) continue;
+    int a = k;
+    while (k < 12 && wgSunny(k + 1)) k++;
+    String s = wgHour(a), end = wgHour(std::min(12, k + 1));
+    if (k > a) {
+      if (a && wxF()) s.remove(s.length() - 1);    // "3-6P"
+      s = a ? s + "-" + end : "TO  " + end;
+    }
+    int w = -1;
+    for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
+    int mid = 4 + (a + k) * 119 / 24, cx = constrain(mid, w / 2, W - 1 - w / 2);
+    bool text = cx - w / 2 >= right + 3;
+    if (!text) { cx = mid; w = 7; if (cx - 3 < right + 3) continue; }
+    for (int y = 0; y < 7; y++) for (int x = 0; x < 7; x++) if (SUN[y] >> x & 1) px(cx - 3 + x, 37 + y, GOLD);
+    if (text) wgSmall(s, cx, 44, GOLD);
+    right = cx + w / 2;
+  }
+}
+static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
+  float lo = 999, hi = -999;
+  for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
+  float mid = (lo + hi) / 2, span = std::max(hi - lo, wxF() ? 8.f : 4.5f);   // a steady day stays a nearly flat line
+  lo = mid - span / 2;
+  wgSky(frame, ms);
+  for (int x = 4; x < 124; x++) {
+    float h = (x - 4) / 119.0f * 12;
+    int i = std::min(11, (int)h);
+    float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
+    int top = 34 - (int)lroundf((t - lo) / span * 4);
+    uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
+    for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
+    int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
+    if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+  }
+  for (int k = 0; k < 5; k++) {
+    wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
+    wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);
+  }
+  wgSuns();
+}
+// A little picture (9 x 11 LEDs) for a holiday, birthday or countdown day among the 5 days, one per HO_* outfit.
+// Letters are colors (holColor); 1-3 are the tree's lights, which take turns.
+static const char *const HOL_ART[HO_COUNT] = {
+  "....Y....""....G....""...GGG...""..GG1GG..""...GGG...""..G2GGG.."".GGGGG3G.""..GGGGG.."".GG1GGGG.""GGGGGG2GG""....N....",   // Christmas tree
+  "....Y....""....O....""....B....""....B....""..WWWWW.."".WPWPWPW."".PPPPPPP."".PYPYPYP."".PPPPPPP."".PPPPPPP.""WWWWWWWWW",   // birthday cake
+  ".........""....Y....""R...Y...B"".R..Y..B.""..R...B..""YYY.W.YYY""..B...R.."".B..Y..R.""B...Y...R""....Y...."".........",  // fireworks
+  "S........""SBWBRRRRR""SWBWWWWWW""SBWBRRRRR""SWWWWWWWW""SRRRRRRRR""SWWWWWWWW""SRRRRRRRR""S........""S........""S........",   // flag
+  ".....G...""....G....""..OOOOO.."".OOOOOOO.""OOYOOOYOO""OYYYOYYYO""OOOOOOOOO""OYOYOYOYO""OOYYYYYOO"".OOOOOOO.""..OOOOO..",   // pumpkin
+  "........."".RR...RR.""RRRR.RRRR""RWWRRRRRR""RWRRRRRRR""RRRRRRRRR"".RRRRRRR.""..RRRRR..""...RRR...""....R...."".........",  // heart
+  "...G.G...""..GGGGG..""..GGGGG..""...GGG..."".GG.G.GG.""GGGGGGGGG""GGGGGGGGG"".GG.G.GG.""....G....""....GG...""......G..",   // shamrock
+  "...PPP...""..PPPPP..""..YYYYY.."".PYPYPYP."".BBBBBBB.""BWBBWBBWB""BBBBBBBBB""PYPYPYPYP""PPPPPPPPP"".PPPPPPP.""..PPPPP..",   // egg
+  "..R.O.R..""O.ROYOR.O""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN."".NNNNNNN.""..NNNNN..""..Y...Y..",   // turkey
+  "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BBBBB..""..BWBBB..""..BBBWB..""..BBBBB..""...BBB...""....B....",   // tie
+};
+static uint32_t holColor(char c, uint32_t frame) {
+  if (c >= '1' && c <= '3') c = "RYB"[(c - '1' + frame / 15) % 3];
+  switch (c) {
+    case 'G': return 0x1EC846; case 'R': return 0xFF2828; case 'Y': return 0xFFD23C; case 'B': return 0x3C78FF;
+    case 'O': return 0xFF7814; case 'W': return 0xFFFFFF; case 'P': return 0xFF6EB4; case 'N': return 0x96501E;
+    case 'S': return 0xA0A0AA; default: return 0;
+  }
+}
+static int8_t wgHol[5];                            // each day's picture (HO_*), -1 = none
+static void wgFindHolidays() {                     // the same days as budOutfit, the buddy's outfits
+  for (int k = 0; k < 5; k++) wgHol[k] = -1;
+  if (!timeValid()) return;
+  time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
+  bool dates = false;
+  for (auto &it : playlist) {
+    int n;
+    if (it.type == 'b') dates = true;
+    if (it.type == 'd' && (n = countdownDays(it.extra, nullptr)) >= 0 && n < 5) wgHol[n] = it.extra.startsWith("baby") ? HO_HEART : HO_BDAY;
+  }
+  for (int y = 0; y < 2; y++) for (int i = 0; i < N_HOLIDAYS; i++) {   // this year's and (from late December) next year's
+    int m, d; holidayDay(i, lt.tm_year + 1900 + y, m, d);
+    int n = daysTo(lt.tm_year + 1900 + y, m, d);
+    if (n >= 0 && n < 5) wgHol[n] = HOLIDAYS[i].bud;
+  }
+  if (dates) for (auto &h : datesComing(4, 8)) wgHol[h.days] = h.kind == 'a' ? HO_HEART : HO_BDAY;
+}
+static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
+  if (!ms) wgFindHolidays();
+  int today = wxToday();
+  for (int k = 0; k < 5; k++) {
+    int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
+    wxMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, 22, frame + k * 7);
+    wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
+    wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
+    int bx = cx - 8, bw = 17, right = 0;           // the chance bar; beside a picture it is narrower
+    if (wgHol[k] >= 0) {
+      const char *a = HOL_ART[wgHol[k]];
+      int x = std::max(0, cx - 12);
+      for (int i = 0; i < 99; i++) if (a[i] != '.') px(x + i % 9, 45 + i / 9, holColor(a[i], frame));
+      bx = cx - 1; bw = 11; right = 5;
+    }
+    bool snow; String amt = wgAmount(k, &snow);
+    if (amt.length()) {                            // a snow day or a very wet one: how much, instead of the chance bar
+      static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
+      bool icon = !right && (wxF() || !snow);                  // "20CM" needs the room; rain in mm: the drop and just the number
+      if (icon && !snow) wxDrop(cx - 10, 48);
+      if (icon && snow) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(cx - 10 + i, 48 + j, 0x96E1FF);
+      wgSmall(amt + (wxF() ? "\"" : snow ? "CM" : ""), cx + (right ? right : icon ? 4 : 0), 47, snow ? 0xFFFFFF : WX_PCT);
+    } else for (int x = bx; x < bx + bw; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+    wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
+  }
+}
