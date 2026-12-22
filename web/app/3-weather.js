@@ -236,6 +236,26 @@ function wgSky(w, f, ms) {
   draw(a, a === b ? 1 : 2 * (1 - u));
   if (a !== b) draw(b, 2 * u);
 }
+const wgHour = (w, k) => k ? wxHourName(w.hr0 + k, w.F).replace(/M$/, '') : 'NOW';
+// The sunny hours stand still above the rain bars: a small sun and "2P", "3-6P" or "TO 4P", like the card's wgSuns.
+const wgSunny = (w, k) => w.hr[k][3] && wgKind(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2]) === 'sun';
+function wgSuns(w) {
+  let right = -4;                                 // where the last one ends: a sun or a time without room is left out
+  for (let k = 0; k < 13; k++) {
+    if (!wgSunny(w, k)) continue;
+    const a = k;
+    while (k < 12 && wgSunny(w, k + 1)) k++;
+    let s = wgHour(w, a);
+    if (k > a) { const end = wgHour(w, Math.min(12, k + 1)); s = a ? (w.F ? s.slice(0, -1) : s) + '-' + end : 'TO  ' + end; }
+    let sw = [...s].reduce((n, ch) => n + wgChar(ch), 0) - 1;
+    const mid = 4 + tr((a + k) * 119 / 24); let cx = Math.max(tr(sw / 2), Math.min(W - 1 - tr(sw / 2), mid));
+    const text = cx - tr(sw / 2) >= right + 3;
+    if (!text) { cx = mid; sw = 7; if (cx - 3 < right + 3) continue; }
+    [0x08, 0x22, 0x1C, 0x5D, 0x1C, 0x22, 0x08].forEach((r, y) => { for (let x = 0; x < 7; x++) if (r >> x & 1) P(cx - 3 + x, 37 + y, '#ffc81e'); });
+    if (text) wgSmall(s, cx, 44, '#ffc81e');
+    right = cx + tr(sw / 2);
+  }
+}
 function drawHoursGraph(w, f = 0, ms = f * 40) {
   const T13 = w.hr.slice(0, 13).map(h => h[0]), min = Math.min(...T13), max = Math.max(...T13);
   const span = Math.max(max - min, w.F ? 8 : 4.5), lo = (min + max) / 2 - span / 2;   // a steady day stays a nearly flat line
@@ -249,8 +269,9 @@ function drawHoursGraph(w, f = 0, ms = f * 40) {
   }
   for (let k = 0; k < 5; k++) {
     wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
-    wgSmall(k ? wxHourName(w.hr0 + k * 3, w.F).replace(/M$/, '') : 'NOW', wgX(k), 56, WG_LABEL);
+    wgSmall(wgHour(w, k * 3), wgX(k), 56, WG_LABEL);
   }
+  wgSuns(w);
 }
 function drawDaysGraph(w, fr = 0) {
   const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();

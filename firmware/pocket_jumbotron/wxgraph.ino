@@ -76,6 +76,38 @@ static void wgSky(uint32_t frame, uint32_t ms) {
   if (!same) { wxAlpha = std::min(255, (int)(510 * u)); wxMiniDN(b, wx.hrDay[i + 1], x, 21, frame); }
   wxAlpha = 255;
 }
+static String wgHour(int k) {                       // "NOW", "6P" (5 of them fit) or "18H"
+  if (!k) return "NOW";
+  String s = hourName(wx.hr0 + k);
+  if (s.endsWith("M")) s.remove(s.length() - 1);
+  return s;
+}
+// The sunny hours stand still too, above the rain bars: a small sun and "2P", "3-6P" or "TO 4P" (Hog looks for the best
+// hour to walk the dog, and the gliding picture is over an hour in half a second).
+static bool wgSunny(int k) { return wx.hrDay[k] && wgKind(wx.hrCode[k], wx.hrT[k], wx.hrPop[k]) == WX_SUN; }
+static void wgSuns() {
+  static const uint8_t SUN[] = {0x08, 0x22, 0x1C, 0x5D, 0x1C, 0x22, 0x08};
+  const uint32_t GOLD = 0xFFC81E;
+  int right = -4;                                  // where the last one ends: a sun or a time without room is left out
+  for (int k = 0; k < 13; k++) {
+    if (!wgSunny(k)) continue;
+    int a = k;
+    while (k < 12 && wgSunny(k + 1)) k++;
+    String s = wgHour(a), end = wgHour(std::min(12, k + 1));
+    if (k > a) {
+      if (a && wxF()) s.remove(s.length() - 1);    // "3-6P"
+      s = a ? s + "-" + end : "TO  " + end;
+    }
+    int w = -1;
+    for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
+    int mid = 4 + (a + k) * 119 / 24, cx = constrain(mid, w / 2, W - 1 - w / 2);
+    bool text = cx - w / 2 >= right + 3;
+    if (!text) { cx = mid; w = 7; if (cx - 3 < right + 3) continue; }
+    for (int y = 0; y < 7; y++) for (int x = 0; x < 7; x++) if (SUN[y] >> x & 1) px(cx - 3 + x, 37 + y, GOLD);
+    if (text) wgSmall(s, cx, 44, GOLD);
+    right = cx + w / 2;
+  }
+}
 static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
@@ -94,10 +126,9 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
-    String s = k ? hourName(wx.hr0 + k * 3) : String("NOW");
-    if (s.endsWith("M")) s.remove(s.length() - 1);                    // "6P": 5 of them fit
-    wgSmall(s, wgX(k), 56, WG_LABEL);
+    wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);
   }
+  wgSuns();
 }
 // A little picture (9 x 11 LEDs) for a holiday, birthday or countdown day among the 5 days, one per HO_* outfit.
 // Letters are colors (holColor); 1-3 are the tree's lights, which take turns.
