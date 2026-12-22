@@ -39,6 +39,7 @@ bool finePushYuv(const uint8_t *i420, bool full, const FineLut &l);        // a 
 extern uint32_t finePushUs;                        // time the last push took (/api/info)
 #else
 static inline bool fineOn() { return false; }
+static const uint32_t finePushUs = 0;
 static inline bool fineBegin() { return true; }
 static inline void fineEnd() {}
 #endif
