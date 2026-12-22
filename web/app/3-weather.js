@@ -173,7 +173,7 @@ const daysGraph = (it, w) => wxGraph() && w.fc?.length >= 5 && w.fc.slice(0, 5).
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
-const WG_CHARS = '"-0123456789<ACDEFHIMNOPRSTUWY:', WG_BITS = '000700070008080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f03047804030000140000';
+const WG_CHARS = '"%-0123456789<ACDEFHIMNOPRSTUWY:', WG_BITS = '0007000700231308646208080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f03047804030000140000';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
   const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
   let a = 0, b = 4;
@@ -275,26 +275,30 @@ function drawHoursGraph(w, f = 0, ms = f * 40) {
   }
   wgSuns(w);
 }
+// No bars for the days: the chance of rain or snow is a number, from 30% on, gray under 50% (like the card's wgChance).
+const wgChance = (pop) => pop < 30 ? '' : pop < 100 ? pop + '%' : '100', wgChanceColor = (pop) => pop < 50 ? '#788caa' : pop < 90 ? '#46aaff' : '#96e1ff';
 function drawDaysGraph(w, fr = 0) {
   const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
   const hol = wgHolidays();
   d.forEach(([code, high, low, rain], k) => {
-    const cx = wgX(k), pop = tr(rain || 0), b = Math.round(pop * 0.08);
-    wxMini(wgKind(code, high, w.F, pop), cx, 22, fr + k * 7);
+    const cx = wgX(k), pop = tr(rain || 0), kind = wgKind(code, high, w.F, pop);
+    wxMini(kind, cx, 22, fr + k * 7);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
-    let bx = cx - 8, bw = 17, right = 0;          // the chance bar; beside a picture it is narrower
-    if (hol[k] >= 0) {
-      const x = Math.max(0, cx - 12);
+    // a snow day or a very wet one: how much, instead of the chance; a holiday's picture is centered when it is alone
+    const amt = wgAmount(w, k), pic = hol[k] >= 0;
+    let s = amt ? amt.v + (w.F ? '"' : amt.snow ? 'CM' : '') : wgChance(pop);
+    if (pic) {
+      const x = s ? Math.max(0, cx - 12 - (k === 4 ? 4 : 0)) : cx - 4;
       [...HOL_ART[hol[k]]].forEach((ch, i) => { if (ch !== '.') P(x + i % 9, 45 + tr(i / 9), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
-      bx = cx - 1; bw = 11; right = 5;
     }
-    const amt = wgAmount(w, k);
-    if (amt) {                                    // a snow day or a very wet one: how much, instead of the chance bar
-      if (!right && !amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
-      if (!right && w.F && amt.snow) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
-      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : ''), cx + (right || (w.F || !amt.snow ? 4 : 0)), 47, amt.snow ? '#ffffff' : WX_PCT);
-    } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(bx, 54 - b, bw, b + 1); }
+    if (s) {
+      const icon = !pic && s.length < 4 && (w.F || !amt || !amt.snow), left = Math.max(0, cx - (amt ? 10 : 12));
+      if (icon && !(amt ? amt.snow : kind === 'snow')) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(left + dx, 48 + dy, n, 1)); }
+      else if (icon) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(left + i, 48 + j, '#96e1ff'); });
+      if (pic) s = s.replace('%', '');            // beside a picture there is room for the number only
+      wgSmall(s, cx + (pic ? (k === 4 ? 4 : 6) : icon ? (amt ? 4 : 3) : 0), 47, amt ? (amt.snow ? '#ffffff' : WX_PCT) : wgChanceColor(pop));
+    }
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }
