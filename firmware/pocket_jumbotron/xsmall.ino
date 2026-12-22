@@ -209,32 +209,54 @@ static void smHourC(int hr, int cx, int top, uint32_t c) {
   int x = smText(s, cx - (smW(s) + 10) / 2, top, c);
   for (int r = 0; r < 5; r++) for (int i = 0; i < 9; i++) if (i < 3 ? ap[r] >> (2 - i) & 1 : i > 3 && M[r] >> (8 - i) & 1) px(x + i, top + 2 + r, c);
 }
-// Hours: three columns in view. One panel: hour, icon, temperature; two: also the chance of rain or snow.
+// Three columns at a time: each page stays 4 s (2 s for the icon, 2 s for the chance of rain), then a quick slide.
+static int smHourN() { return std::min(wxHours, wx.hrN); }
+static uint32_t smFlipMs(int n) { return (n + 2) / 3 * 4000; }
+static int smFlipOff(uint32_t ms, int n) {
+  const int pages = std::max(1, (n + 2) / 3), p = ms / 4000 % pages, t = ms % 4000, last = std::max(0, n - 3) * SM_COL;
+  int to = std::min(p * 3 * SM_COL, last), from = ms < 4000 ? to : p ? (p - 1) * 3 * SM_COL : last;
+  if (t >= 400) return to;
+  float k = 1 - t / 400.f;                         // fast start, soft landing
+  return to + (int)lroundf((from - to) * k * k * k);
+}
+// Hours and days share one look, three columns in view: name, icon, temperature, and a last line. On one panel all
+// numbers have their sign (34 degrees, 60%), so a low can't be taken for a chance of rain, and the chance of rain or snow
+// takes turns with the icon, 2 s each, from 10% up. Two panels have a line for it, dim under 10%.
 static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxHours + 1, wx.hrN), off = stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
+  int n = SM_FLIP_HOURS ? smHourN() : std::min(wxHours + 1, wx.hrN), off = SM_FLIP_HOURS ? smFlipOff(ms, n) : stripOff(ms, hourStripW()), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
   for (int c = 0; c < n; c++) {
     int cx = c * SM_COL + SM_COL / 2 + 1 - off, hr = wx.hr0 + c, top = smTall() ? 3 : 0;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0) continue;
     if (c == 0) smC("NOW", cx, top, th().acc);
     else if (hr % 24 == 0) smC(WX_DOW[(today + hr / 24) % 7], cx, top, 0xFFFFFF);
     else smHourC(hr, cx, top, th().acc);
-    smIcon(wxKind(wx.hrCode[c]), wx.hrDay[c], moon, cx, smTall() ? 23 : 16, true, frame + c * 7);
     String t((int)lroundf(wx.hrT[c]));
     uint32_t hc = it.rainbow ? hsv((millis() / 8 + c * 300) % 1536) : tempColor(wx.hrT[c]);
-    if (!smTall()) { smC(t + "\x7f", cx + 1, 25, hc); continue; }
+    if (!smTall()) {
+      if (wx.hrPop[c] >= 10 && ms / 2000 % 2) smRainPct(wx.hrPop[c], cx, 8); else smMini(wxKind(wx.hrCode[c]), wx.hrDay[c], cx, 8, frame + c * 7);
+      smFit(t, SM_COL - 4, {9, 8});
+      int w = textWidth(t), sign = w <= SM_COL - 5 ? 2 : 0, x = cx - (w + sign) / 2;
+      printAt(t, x, 19 + pjf->cap, hc);
+      for (int k = 0; k < 2 * sign; k++) px(x + w + 1 + k % 2, 19 + k / 2, hc);   // a small degree sign; no room beside 100 or -10
+      continue;
+    }
+    smIcon(wxKind(wx.hrCode[c]), wx.hrDay[c], moon, cx, 23, true, frame + c * 7);
     smFit(t, SM_COL - 2, {9, 8}); printAt(t, cx - textWidth(t) / 2, 37 + pjf->cap, hc);
-    if (wx.hrPop[c] >= 10) smRainPct(wx.hrPop[c], cx, 54);
+    smRainPct(wx.hrPop[c], cx, 54);
   }
 }
-static void smRainPct(int pct, int cx, int top) { smC(pct < 100 ? String(pct) + "%" : String("100"), cx, top, WX_PCT); }
-// The days' icon on one panel, 13 x 8 LEDs, so the high and the low both get full-size numbers.
-static void smMini(int kind, int cx, int top, uint32_t frame) {
+static void smRainPct(int pct, int cx, int top) { smC(pct < 100 ? String(pct) + "%" : String("100"), cx, top, pct < 10 ? 0x46586E : WX_PCT); }
+// The icon in the columns of one panel, 13 x 8 LEDs, so that two numbers fit under it.
+static void smMini(int kind, bool day, int cx, int top, uint32_t frame) {
   static const SmArt SUN = {11, "o....o....o" "..o.yyy.o.." "...yyyyy..." "oo.yyyyy.oo" "...yyyyy..." "..o.yyy.o.." "o....o....o"};
   static const SmArt PARTLY = {13, "..o.....o...." "....yyy......" "...yyyyy....." "o..yywwww...." "...ywwwwwwww." "..wwwwwwwwwww" "..wwwwwwwwwww" "...wwwwwwwww."};
   static const SmArt CLOUD = {13, "....####....." "..#######.##." ".###########." "#############" ".###########."};
+  static const SmArt MOON = {8, "..www..." ".www...." "www....." "www....." "www....w" "wwww..ww" ".wwwwww." "..wwww.."};
+  if (kind == WX_SUN && !day) { smArt(MOON, cx - 4, top, 0, false); pxAdd(cx + 2, top + 2, 0xFFFFFF, sin8(frame * 3)); return; }
   if (kind == WX_SUN) { smArt(SUN, cx - 5, top, 0, false); return; }
-  if (kind == WX_PARTLY) { smArt(PARTLY, cx - 6, top, 0, false); return; }
+  if (kind == WX_PARTLY && day) { smArt(PARTLY, cx - 6, top, 0, false); return; }
   const uint32_t WHITE = 0xE6EBF5, GREY = 0x8C96AA;
+  if (kind == WX_PARTLY) { smDisc(cx - 2, top + 3, 3, 0xFFF0B4); smArt(CLOUD, cx - 5, top + 3, GREY, false); return; }
   if (kind == WX_CLOUD) { smArt(CLOUD, cx - 7, top, 0x5F697D, false); smArt(CLOUD, cx - 5, top + 3, WHITE, false); return; }
   smArt(CLOUD, cx - 6, top, kind == WX_SNOW ? WHITE : GREY, false);
   if (kind == WX_FOG) { for (int i = 0; i < 11; i++) { px(cx - 5 + i, top + 5, 0); px(cx - 6 + i + (frame / 16) % 3, top + 6, WHITE); } return; }
@@ -245,20 +267,25 @@ static void smMini(int kind, int cx, int top, uint32_t frame) {
   }
   if (kind == WX_STORM) for (int k = 0; k < 5; k++) { static const int8_t B[5] = {1, 0, 1, 0, -1}; px(cx + B[k], top + 3 + k, 0xFFE628); px(cx + 1 + B[k], top + 3 + k, 0xFFE628); }
 }
-// Days: weekday, icon, high (item color), low (blue); two panels: also the chance of rain or snow.
+// Days: high (item color) and low (blue).
 static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
-  int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
+  int n = std::min(wxDays, wx.fcN), off = SM_FLIP_DAYS ? smFlipOff(ms, n) : stripOff(ms, dayStripW()), today = wxToday();
   for (int i = 0; i < n; i++) {
     int cx = i * SM_COL + SM_COL / 2 + 1 - off;
     if (cx - SM_COL / 2 >= vW || cx + SM_COL / 2 < 0 || isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) continue;
     String hi((int)lroundf(wx.fcHi[i])), lo((int)lroundf(wx.fcLo[i]));
     uint32_t hc = it.rainbow ? hsv((millis() / 8 + i * 300) % 1536) : it.fg;
     smC(WX_DOW[(today + i) % 7], cx, smTall() ? 1 : 0, th().acc);
-    if (!smTall()) { smMini(wxKind(wx.fcCode[i]), cx, 8, frame + i * 7); smC(hi, cx, 17, hc); smC(lo, cx, 25, WX_LO); continue; }
+    int rain = isnan(wx.fcRain[i]) ? 0 : (int)lroundf(wx.fcRain[i]);
+    if (!smTall()) {
+      if (rain >= 10 && ms / 2000 % 2) smRainPct(rain, cx, 8); else smMini(wxKind(wx.fcCode[i]), true, cx, 8, frame + i * 7);
+      smC(hi + "\x7f", cx + 1, 17, hc); smC(lo + "\x7f", cx + 1, 25, WX_LO);
+      continue;
+    }
     smIcon(wxKind(wx.fcCode[i]), true, 4, cx, 19, true, frame + i * 7);
     smFit(hi, SM_COL - 2, {9, 8}); printAt(hi, cx - textWidth(hi) / 2, 30 + pjf->cap, hc);
     smC(lo, cx, 44, WX_LO);
-    if (!isnan(wx.fcRain[i]) && wx.fcRain[i] >= 10) smRainPct((int)lroundf(wx.fcRain[i]), cx, 55);
+    smRainPct(rain, cx, 55);
   }
 }
 // Rain or snow coming: when, and a bar for every 15 minutes of the next 2 hours.

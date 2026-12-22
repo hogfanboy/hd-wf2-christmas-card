@@ -69,6 +69,7 @@ struct SmallView {
   static void set(int w, int h, bool native);     // xsmall.ino
 };
 static const int SM_COL = 21;                    // small walls: one hour or day of the weather strips, three in view
+static const bool SM_FLIP_HOURS = true, SM_FLIP_DAYS = false;   // small walls: three at a time with a quick slide, instead of a steady scroll
 static const uint32_t SM_GOLD = 0xFFBE3C, SM_SKY = 0x5AC8FF, SM_WHITE = 0xE6E6E6, SM_GREEN = 0x4EE08A, SM_PINK = 0xFF5A6E;   // the app's colors
 struct SmDirect {                                 // drawing straight on a small wall, LED by LED (xsmallmsg.ino)
   SmDirect() { wallDirect = true; }
