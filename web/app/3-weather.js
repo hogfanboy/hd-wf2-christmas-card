@@ -208,13 +208,13 @@ function wgFall(code, t, F, pop, x0, w, n, f) {   // only for a chance of 50% or
   }
   if (kind === 'storm' && tr(f / 4) % 14 < 2) [2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2].forEach((b, j) => { for (let d = 0; d < 2; d++) P(x0 + tr(w / 2) + b + d, 14 + j, '#fff07a'); });
 }
-// Snow (or 1 inch / 25 mm of rain or more) expected on day k: { v: '3' or '<1', snow }, null when it isn't likely or too little.
+// Snow (or about 1 inch / 24 mm of rain or more) expected on day k: { v: '3' or '<1', snow }, null when it isn't likely or too little.
 function wgAmount(w, k) {
   const [, , , rain, cm, mm] = w.fc?.[k] || [];
   if (!(rain >= 50)) return null;
   const v = (cm || 0) / (w.F ? 2.54 : 1);
   if (v >= 0.1) return { v: v < 1 ? '<1' : String(Math.round(v)), snow: true };
-  return mm >= 25 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
+  return mm >= 24 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
 }
 function drawHoursGraph(w, f = 0) {
   const T13 = w.hr.slice(0, 13).map(h => h[0]), [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);

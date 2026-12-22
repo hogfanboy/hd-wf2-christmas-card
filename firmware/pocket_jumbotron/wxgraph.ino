@@ -71,7 +71,7 @@ static void wgFall(int code, float t, int pop, int x0, int w, int n, uint32_t f)
     for (int j = 0; j < 11; j++) for (int d = 0; d < 2; d++) px(x0 + w / 2 + B[j] + d, 14 + j, 0xFFF07A);
   }
 }
-// How much snow ("3", "<1"), or on a really wet day rain (1 inch / 25 mm or more), day k is expected to bring: inches
+// How much snow ("3", "<1"), or on a really wet day rain (about 1 inch / 24 mm or more), day k is expected to bring: inches
 // with °F, else cm of snow and mm of rain. "" when it isn't likely (under 50%) or too little to matter (light rain:
 // the bar says enough). A whole day's total: today's includes what already fell.
 static String wgAmount(int k, bool *snow) {
@@ -79,7 +79,7 @@ static String wgAmount(int k, bool *snow) {
   if (k >= wx.fcN || isnan(wx.fcRain[k]) || wx.fcRain[k] < 50) return "";
   float v = isnan(wx.fcSnow[k]) ? 0 : wx.fcSnow[k] / (wxF() ? 2.54f : 1);
   if (v >= 0.1f) { *snow = true; return v < 1 ? String("<1") : String((int)lroundf(v)); }
-  if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 25) return "";
+  if (isnan(wx.fcWet[k]) || wx.fcWet[k] < 24) return "";
   return String((int)lroundf(wx.fcWet[k] / (wxF() ? 25.4f : 1)));
 }
 // A steady day (the 12 hours stay within 5 °F / 3 °C) has a nearly flat line, so the sky fills the room above it: an
