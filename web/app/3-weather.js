@@ -191,18 +191,21 @@ function wgBig(t, cx, c) {
 const wgX = (k) => 11 + k * 26 + (k === 4 ? 2 : 0);
 const wgSpan = (lo, hi, least) => hi - lo < least ? [(hi + lo) / 2 - least / 2, (hi + lo) / 2 + least / 2] : [lo, hi];
 const dimC = (hex) => hexC(mixC(0, parseInt(hex.slice(1), 16), 0.28));
-const wgTop = new Uint8Array(W), wgBot = new Uint8Array(W);
-function wgPut(x, y, c) {                         // rain and snow stay off the numbers and behind the lines
-  if (x < 0 || x >= W || y < 13 || y > 35 || y === wgTop[x] || y === wgTop[x] + 1 || y === wgBot[x] || y === wgBot[x] + 1) return;
+const wgTop = new Uint8Array(W);
+function wgPut(x, y, c) {                         // rain and snow stay off the numbers and behind the line
+  if (x < 0 || x >= W || y < 13 || y > 35 || y === wgTop[x] || y === wgTop[x] + 1) return;
   P(x, y, c);
 }
-function wgFall(code, t, F, pop, x0, w, n, f) {   // only for a chance of 50% or more
+function wgKind(code, t, F, pop) {                // rain, snow or a storm only from a 50% chance, and then always
+  const kind = wxKind(code), wet = ['rain', 'snow', 'storm'].includes(kind);
+  if (!(pop >= 50)) return wet ? 'cloud' : kind;
+  return wet ? kind : t <= (F ? 32 : 0) ? 'snow' : 'rain';
+}
+function wgFall(code, t, F, pop, x0, w, f) {      // only for a chance of 50% or more
   if (pop < 50) return;
-  let kind = wxKind(code);
-  if (!['rain', 'snow', 'storm'].includes(kind)) kind = t <= (F ? 32 : 0) ? 'snow' : 'rain';
-  n += (pop >= 70) + (pop >= 90);
+  const kind = wgKind(code, t, F, pop), n = 2 + (pop >= 70) + (pop >= 90);
   for (let i = 0; i < n; i++) {
-    const x = x0 + 1 + i * (w > 15 ? 8 : 3) % (w - 2);
+    const x = x0 + 1 + i * 3 % (w - 2);
     if (kind === 'snow') { const y = 12 + (tr(f / 3) + i * 9) % 25; [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([a, b]) => wgPut(x + a, y + b, '#ffffff')); }
     else { const y = 13 + (tr(f * 3 / 4) + i * 9) % 24; for (let j = 0; j < 3; j++) wgPut(x, y - j, WX_DROP); }
   }
@@ -216,19 +219,53 @@ function wgAmount(w, k) {
   if (v >= 0.1) return { v: v < 1 ? '<1' : String(Math.round(v)), snow: true };
   return mm >= 24 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
 }
+// The little pictures (9 x 11 LEDs) for holidays, birthdays and countdown days, as in the card's HOL_ART: letters are
+// colors, 1-3 the tree's lights.
+const HOL_ART = [
+  '....Y........G.......GGG.....GG1GG.....GGG.....G2GGG...GGGGG3G...GGGGG...GG1GGGG.GGGGGG2GG....N....',   // Christmas tree
+  '....Y........O........B........B......WWWWW...WPWPWPW..PPPPPPP..PYPYPYP..PPPPPPP..PPPPPPP.WWWWWWWWW',   // birthday cake
+  '.............Y....R...Y...B.R..Y..B...R...B..YYY.W.YYY..B...R...B..Y..R.B...Y...R....Y.............',   // fireworks
+  'S........SBWBRRRRRSWBWWWWWWSBWBRRRRRSWWWWWWWWSRRRRRRRRSWWWWWWWWSRRRRRRRRS........S........S........',   // flag
+  '.....G.......G......OOOOO...OOOOOOO.OOYOOOYOOOYYYOYYYOOOOOOOOOOOYOYOYOYOOOYYYYYOO.OOOOOOO...OOOOO..',   // pumpkin
+  '..........RR...RR.RRRR.RRRRRWWRRRRRRRWRRRRRRRRRRRRRRRR.RRRRRRR...RRRRR.....RRR.......R.............',   // heart
+  '...G.G.....GGGGG....GGGGG.....GGG....GG.G.GG.GGGGGGGGGGGGGGGGGG.GG.G.GG.....G........GG.........G..',   // shamrock
+  '...PPP.....PPPPP....YYYYY...PYPYPYP..BBBBBBB.BWBBWBBWBBBBBBBBBBPYPYPYPYPPPPPPPPPP.PPPPPPP...PPPPP..',   // egg
+  '..R.O.R..O.ROYOR.OYOROYOROYYOONNNOOY.YNWNWNY...NNYNN...NNNRNNN..NNNNNNN..NNNNNNN...NNNNN....Y...Y..',   // turkey
+  '..BBBBB.....BBB.......B.......BBB......BWB.....BBBBB....BWBBB....BBBWB....BBBBB.....BBB.......B....',   // tie
+];
+const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa' };
+const HOL_PIC = { christmas: 0, newyear: 2, halloween: 4, valentine: 5, mothers: 5, stpatrick: 6, easter: 7, thanksgiving: 8, fathers: 9 };   // the others: the flag (3)
+function wgHolidays() {                           // the picture for each of the 5 days (-1 = none), like the card's wgFindHolidays
+  const pic = [-1, -1, -1, -1, -1], put = (n, p) => { if (n >= 0 && n < 5) pic[n] = p; };
+  for (const i of items) if (i.kind === 'countdown') put(countdownDays(i.date).n, isBaby(i.date) ? 5 : 1);
+  for (const h of HOLIDAYS) put(countdownDays(h[0]).n, HOL_PIC[h[0]] ?? 3);
+  for (const i of items) if (i.kind === 'dates') for (const e of datesSorted(i.dates)) put(e.n, e.kind === 'a' ? 5 : 1);
+  return pic;
+}
+// A steady day (within 5 °F / 3 °C) has a nearly flat line: the sky every 3 hours fills the room above it.
+function wgSky(w, f) {
+  for (let k = 0; k < 5; k++) {
+    const c = k * 3; let best = c;
+    for (let i = c; i < c + 3 && i < 13; i++) if (w.hr[i][2] >= 50 && w.hr[i][2] > w.hr[best][2]) best = i;
+    const [t, code, pop, day] = w.hr[best], kind = wgKind(code, t, w.F, pop);
+    if (!day && (kind === 'sun' || kind === 'partly')) wxSpr(kind === 'sun' ? 'MINI7' : 'MINI8', wgX(k), 22); else wxMini(kind, wgX(k), 21, f + k * 7);
+  }
+}
 function drawHoursGraph(w, f = 0) {
-  const T13 = w.hr.slice(0, 13).map(h => h[0]), [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
+  const T13 = w.hr.slice(0, 13).map(h => h[0]), sky = Math.max(...T13) - Math.min(...T13) <= (w.F ? 5.5 : 3);
+  if (sky) wgSky(w, f);
+  const [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
   for (let x = 4; x < 124; x++) {
     const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
-    const top = 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
+    const top = sky ? 34 - Math.round((t - lo) / (hi - lo) * 4) : 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
     for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
-    wgTop[x] = wgBot[x] = top;
+    wgTop[x] = top;
     const pop = w.hr[Math.min(12, tr(h + 0.5))][2] || 0, b = Math.round(pop * 0.14);
     if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? wgRain(pop) : WG_BASE);
   }
   for (let k = 0; k < 13; k++) {
     const a = Math.max(4, 4 + tr((k * 119 - 59) / 12)), z = Math.min(124, 4 + tr((k * 119 + 60) / 12));
-    if (z - a > 3) wgFall(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2] || 0, a, z - a, 2, f + k * 11);
+    if (!sky && z - a > 3) wgFall(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2] || 0, a, z - a, f + k * 11);
   }
   for (let k = 0; k < 5; k++) {
     wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
@@ -236,27 +273,25 @@ function drawHoursGraph(w, f = 0) {
   }
 }
 function drawDaysGraph(w, fr = 0) {
-  const d = w.fc.slice(0, 5), [lo, hi] = wgSpan(Math.min(...d.map(v => v[2])), Math.max(...d.map(v => v[1])), w.F ? 12 : 7);
-  const rowOf = (t) => 33 - Math.round((t - lo) / (hi - lo) * 18), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
-  for (let x = 4; x < 124; x++) {
-    let i = 0;
-    while (i < 3 && x >= wgX(i + 1)) i++;
-    const f = Math.max(0, Math.min(1, (x - wgX(i)) / (wgX(i + 1) - wgX(i)))), H1 = d[i][1] * (1 - f) + d[i + 1][1] * f, L1 = d[i][2] * (1 - f) + d[i + 1][2] * f;
-    const a = rowOf(H1), b = Math.max(rowOf(L1), a + 1);
-    for (let y = a; y <= b + 1; y++) P(x, y, y < a + 2 ? tempColor(H1, w.F) : y >= b ? tempColor(L1, w.F) : dimC(tempColor(hi - (y - 15) / 18 * (hi - lo), w.F)));
-    wgTop[x] = a; wgBot[x] = b;
-  }
+  const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
+  const hol = wgHolidays();
   d.forEach(([code, high, low, rain], k) => {
     const cx = wgX(k), pop = tr(rain || 0), b = Math.round(pop * 0.08);
-    wgFall(code, high, w.F, pop, cx - 10, 21, 5, fr + k * 11);
+    wxMini(wgKind(code, high, w.F, pop), cx, 22, fr + k * 7);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
+    let bx = cx - 8, bw = 17, right = 0;          // the chance bar; beside a picture it is narrower
+    if (hol[k] >= 0) {
+      const x = Math.max(0, cx - 12);
+      [...HOL_ART[hol[k]]].forEach((ch, i) => { if (ch !== '.') P(x + i % 9, 45 + tr(i / 9), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+      bx = cx - 1; bw = 11; right = 5;
+    }
     const amt = wgAmount(w, k);
     if (amt) {                                    // a snow day or a very wet one: how much, instead of the chance bar
-      if (!amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
-      if (w.F && amt.snow) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
-      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : ''), cx + (w.F || !amt.snow ? 4 : 0), 47, amt.snow ? '#ffffff' : WX_PCT);
-    } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1); }
+      if (!right && !amt.snow) { tctx.fillStyle = WX_DROP; [[2, 0, 1], [1, 1, 3], [0, 2, 5], [0, 3, 5], [1, 4, 3]].forEach(([dx, dy, n]) => tctx.fillRect(cx - 10 + dx, 48 + dy, n, 1)); }
+      if (!right && w.F && amt.snow) [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((r, j) => { for (let i = 0; i < 5; i++) if (r >> i & 1) P(cx - 10 + i, 48 + j, '#96e1ff'); });
+      wgSmall(amt.v + (w.F ? '"' : amt.snow ? 'CM' : ''), cx + (right || (w.F || !amt.snow ? 4 : 0)), 47, amt.snow ? '#ffffff' : WX_PCT);
+    } else { tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(bx, 54 - b, bw, b + 1); }
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }

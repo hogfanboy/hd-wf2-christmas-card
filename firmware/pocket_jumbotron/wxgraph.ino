@@ -1,6 +1,6 @@
 // ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
-// Both read the same way: numbers on top, a shape in the temperature colors, blue bars for the chance of rain or
-// snow, and the hour or weekday at the bottom. Hours: one line. Days: a band from each day's low to its high.
+// Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
+// bottom. In between, hours: a line in the temperature colors; days: the sky as an icon and the low under it.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
 // A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
@@ -44,20 +44,25 @@ static bool wgDaysOk() {
   for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
   return true;
 }
-// Rain, snow or lightning over the hours and days that expect it (a chance of 50% or more, like the bright bars), in
-// rows 13-35 only: never on a number, and behind the lines (wgTop / wgBot = each column's line rows).
-static uint8_t wgTop[W], wgBot[W];
+// What the sky is drawn as: rain, snow or a storm only from a 50% chance (like the bright bars), and then always.
+static int wgKind(int code, float t, int pop) {
+  int kind = wxKind(code);
+  bool wet = kind == WX_RAIN || kind == WX_SNOW || kind == WX_STORM;
+  if (pop < 50) return wet ? WX_CLOUD : kind;
+  return wet ? kind : t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
+}
+// Rain, snow or lightning over the hours that expect it, in rows 13-35 only: never on a number, and behind the line
+// (wgTop = its row in each column).
+static uint8_t wgTop[W];
 static void wgPut(int x, int y, uint32_t c) {
-  if (x < 0 || x >= W || y < 13 || y > 35 || y == wgTop[x] || y == wgTop[x] + 1 || y == wgBot[x] || y == wgBot[x] + 1) return;
+  if (x < 0 || x >= W || y < 13 || y > 35 || y == wgTop[x] || y == wgTop[x] + 1) return;
   px(x, y, c);
 }
-static void wgFall(int code, float t, int pop, int x0, int w, int n, uint32_t f) {   // n = drops at 50%; 70% and 90% add more
+static void wgFall(int code, float t, int pop, int x0, int w, uint32_t f) {
   if (pop < 50) return;
-  int kind = wxKind(code);
-  if (kind != WX_RAIN && kind != WX_SNOW && kind != WX_STORM) kind = t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
-  n += (pop >= 70) + (pop >= 90);
+  int kind = wgKind(code, t, pop), n = 2 + (pop >= 70) + (pop >= 90);
   for (int i = 0; i < n; i++) {
-    int x = x0 + 1 + i * (w > 15 ? 8 : 3) % (w - 2);
+    int x = x0 + 1 + i * 3 % (w - 2);
     if (kind == WX_SNOW) {
       int y = 12 + (f / 3 + i * 9) % 25;
       wgPut(x, y, 0xFFFFFF); wgPut(x - 1, y, 0xFFFFFF); wgPut(x + 1, y, 0xFFFFFF); wgPut(x, y - 1, 0xFFFFFF); wgPut(x, y + 1, 0xFFFFFF);
@@ -93,9 +98,7 @@ static void wgSky(uint32_t frame) {
   for (int k = 0; k < 5; k++) {
     int c = k * 3, best = c;
     for (int i = c; i < c + 3 && i < 13; i++) if (wx.hrPop[i] >= 50 && wx.hrPop[i] > wx.hrPop[best]) best = i;
-    int kind = wxKind(wx.hrCode[best]);
-    if (wx.hrPop[best] < 50 && (kind == WX_RAIN || kind == WX_SNOW || kind == WX_STORM)) kind = WX_CLOUD;
-    wxMiniDN(kind, wx.hrDay[best], wgX(k), 21, frame + k * 7);
+    wxMiniDN(wgKind(wx.hrCode[best], wx.hrT[best], wx.hrPop[best]), wx.hrDay[best], wgX(k), 21, frame + k * 7);
   }
 }
 static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
@@ -111,13 +114,13 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
     int top = sky ? 34 - (int)lroundf((t - lo) / (hi - lo) * 4) : 32 - (int)lroundf((t - lo) / (hi - lo) * 16);
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
     for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
-    wgTop[x] = wgBot[x] = top;
+    wgTop[x] = top;
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
     if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
   }
   for (int k = 0; k < 13; k++) {
     int a = std::max(4, 4 + (k * 119 - 59) / 12), z = std::min(124, 4 + (k * 119 + 60) / 12);
-    if (!sky && z - a > 3) wgFall(wx.hrCode[k], wx.hrT[k], wx.hrPop[k], a, z - a, 2, frame + k * 11);
+    if (!sky && z - a > 3) wgFall(wx.hrCode[k], wx.hrT[k], wx.hrPop[k], a, z - a, frame + k * 11);
   }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
@@ -168,27 +171,10 @@ static void wgFindHolidays() {                     // the same days the buddy dr
 }
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   if (!ms) wgFindHolidays();
-  float lo = 999, hi = -999;
-  for (int i = 0; i < 5; i++) { lo = std::min(lo, wx.fcLo[i]); hi = std::max(hi, wx.fcHi[i]); }
-  wgSpan(lo, hi, wxF() ? 12 : 7);
-  auto rowOf = [&](float t) { return 33 - (int)lroundf((t - lo) / (hi - lo) * 18); };
-  for (int x = 4; x < 124; x++) {
-    int i = 0;
-    while (i < 3 && x >= wgX(i + 1)) i++;
-    float f = constrain((x - wgX(i)) / (float)(wgX(i + 1) - wgX(i)), 0.f, 1.f);
-    float H1 = wx.fcHi[i] * (1 - f) + wx.fcHi[i + 1] * f, L1 = wx.fcLo[i] * (1 - f) + wx.fcLo[i + 1] * f;
-    int a = rowOf(H1), b = std::max(rowOf(L1), a + 1);
-    for (int y = a; y <= b + 1; y++) {
-      float t = hi - (y - 15) / 18.0f * (hi - lo);
-      uint32_t c = y < a + 2 ? tempColor(H1) : y >= b ? tempColor(L1) : mix(0, tempColor(t), 0.28f);
-      px(x, y, c);
-    }
-    wgTop[x] = a; wgBot[x] = b;
-  }
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
-    wgFall(wx.fcCode[k], wx.fcHi[k], pop, cx - 10, 21, 5, frame + k * 11);
+    wxMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, 22, frame + k * 7);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
     int bx = cx - 8, bw = 17, right = 0;           // the chance bar; beside a picture it is narrower
