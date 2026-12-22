@@ -182,12 +182,13 @@ static bool wsWash(bool snow) {
 }
 // ---------- The nudge: rain or snow is close, so its screen breaks into the show once ----------
 // Before each show item loop() asks wsNudge(): when rain or snow starts within 30 minutes (and it is more than a trace), its
-// screen plays right away, with a soft chime on boards with a speaker (mute silences it). Once per rain: the next nudge
-// comes only after an hour without any rain in the coming 2 hours. Not at night: the night hours from Settings, or 10 pm
+// screen plays right away, with a soft chime on boards with a speaker (mute silences it). Once per rain: showers less than
+// WS_GAP apart count as one, and so does a rain whose start moves in the forecast. Not at night: the night hours from Settings, or 10 pm
 // to 6 am when none are set. It watches the town of the show's first weather item with the "rainsoon" screen; option
 // "nonudge" there turns it off. It uses the forecast that item has already brought and never waits or interrupts a picture
 // or video. Rain that is falling already doesn't nudge.
 static const int WS_LEAD = 30;                     // minutes ahead
+static const int WS_GAP = 90;                      // minutes dry before a rain counts as a new one
 static const float WS_TRACE = 0.3f;                // mm in the coming 2 hours: less isn't worth it
 static void wsShow(bool nudge) {
   bool snow; int ends;
@@ -204,20 +205,20 @@ static void wsShow(bool nudge) {
   else wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon);
 }
 bool wsNudge() {                                   // true = it played
-  static bool told = false; static uint32_t wetAt = 0;   // this rain has had its nudge; when rain was last in sight
+  static time_t wet = 0;                           // when it last rained, or when the rain that had its nudge starts
   if (!timeValid() || !wx.ok || millis() - wx.at > 40UL * 60 * 1000) return false;
   const ShowItem *home = nullptr;
   for (const ShowItem &p : playlist) if (p.type == 'w' && (p.wxPages & WXP_RAINSOON)) { home = &p; break; }
   if (!home || (home->wxPages & WXP_NONUDGE) || wx.key != wxTown(*home)) return false;
   bool snow; int ends, m = rainSoon(&snow, &ends);
-  if (m < 0) { if (told && millis() - wetAt > 3600000UL) told = false; return false; }
-  wetAt = millis();
-  if (told) return false;
-  if (!m) { told = true; return false; }
+  if (m < 0) return false;
+  time_t starts = time(nullptr) + m * 60;
+  if (!m) wet = std::max(wet, starts);             // raining
+  if (!m || starts - wet < WS_GAP * 60) return false;
   int hour = nowMin() / 60; float mm = 0;
   for (int i = 0; i < wx.mnN; i++) mm += wx.mnRain[i];
   if (m > WS_LEAD || mm < WS_TRACE || nightNow || (nightFrom < 0 && (hour >= 22 || hour < 6))) return false;
-  told = true;
+  wet = starts;
   Serial.printf("Nudge: %s in %d min\n", snow ? "snow" : "rain", m);
   wsShow(true);
   return true;
