@@ -1,7 +1,6 @@
 // ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
 // Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
-// bottom. In between the sky: hours: one picture gliding across (or walking along with the weather
-// buddy, wxwalk.ino), over a slim line in the temperature colors; days: an
+// bottom. In between the sky: hours: one picture gliding across, over a slim line in the temperature colors; days: an
 // icon for each, over the low.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
@@ -109,33 +108,17 @@ static void wgSuns() {
     right = cx + w / 2;
   }
 }
-static float wgLo, wgSpan;                         // the temperatures the line runs between
-static float wgTemp(int x) {                       // the temperature at column x of the line
-  float h = constrain((x - 4) / 119.0f * 12, 0.f, 12.f);
-  int i = std::min(11, (int)h);
-  return wx.hrT[i] * (1 - h + i) + wx.hrT[i + 1] * (h - i);
-}
-static int wgTop(int x) { return 34 - (int)lroundf((wgTemp(x) - wgLo) / wgSpan * 4); }   // the line's top row there
-static uint32_t wgHoursMs(uint32_t sec) {          // how long the 12 hours stay on: whole passes of the sky, or whole walks
-#if HAS_BUDWALK
-  return wwMs(sec);
-#else
-  return wgSkyMs(sec);
-#endif
-}
 static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
-  wgSpan = std::max(hi - lo, wxF() ? 8.f : 4.5f);  // a steady day stays a nearly flat line
-  wgLo = (lo + hi) / 2 - wgSpan / 2;
-#if HAS_BUDWALK
-  wwPlay(ms); wwSky(frame);                        // the weather buddy walks through the hours (wxwalk.ino)
-#else
+  float mid = (lo + hi) / 2, span = std::max(hi - lo, wxF() ? 8.f : 4.5f);   // a steady day stays a nearly flat line
+  lo = mid - span / 2;
   wgSky(frame, ms);
-#endif
   for (int x = 4; x < 124; x++) {
-    float h = (x - 4) / 119.0f * 12, t = wgTemp(x);
-    int top = wgTop(x);
+    float h = (x - 4) / 119.0f * 12;
+    int i = std::min(11, (int)h);
+    float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
+    int top = 34 - (int)lroundf((t - lo) / span * 4);
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
     for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
@@ -145,11 +128,7 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
     wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);
   }
-#if HAS_BUDWALK
-  wwDraw();                                        // its dog marks the best hour, instead of the small suns
-#else
   wgSuns();
-#endif
 }
 // A little picture (9 x 11 LEDs) for a holiday, birthday or countdown day among the 5 days, one per HO_* outfit.
 // Letters are colors (holColor); 1-3 are the tree's lights, which take turns.

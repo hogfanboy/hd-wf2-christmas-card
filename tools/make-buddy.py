@@ -3,7 +3,7 @@
 # buddies look round and still stay sharp on the panel. Writes firmware/pocket_jumbotron/bud_sprites.h (palette +
 # run-length coded poses); buddy.ino moves the poses by whole LEDs and draws the live bits (rain, flakes, breath,
 # sweat, sparkles). Usage: python3 tools/make-buddy.py [preview.png]
-import os, sys
+import math, os, sys
 import numpy as np
 
 # materials: base, dark (away from the light), shine colour, shine strength
@@ -504,6 +504,17 @@ WALK_POSES = [
  ('TAIL',      lambda: piece((["CTT", "CTT"], -2, 9, 'cylh'))),
  ('TAIL_UP',   lambda: piece(([".TT", "CT.", "C.."], -2, 9, 'cylh'))),
 ]
+def cloud_bank():             # a long bumpy bank, 64 x 6, that repeats; the card cuts any stretch out of it
+    puffs = [(4, 5.2, 5), (12, 3.6, 3.4), (19, 5.4, 5.2), (27, 3.8, 3.6), (34, 4.6, 4.4), (42, 5.2, 5), (49, 3.4, 3.2), (56, 4.4, 4.2), (62, 3.4, 3)]
+    p = Pose(64, 38)
+    for x in range(64):
+        lift, lean = max((ry * math.sqrt(1 - ((x + .5 - cx - k) / rx) ** 2), (x + .5 - cx - k) / rx) for cx, rx, ry in puffs for k in (-64, 0, 64) if abs(x + .5 - cx - k) < rx)
+        top = 5 - int(round(lift))
+        for y in range(max(0, top), 6):         # white on top and to the left of each puff, a soft gray belly
+            v = max(0, min(1, 1.05 - 0.16 * (y - top) - 0.16 * max(0, lean) - (0.12 if y == 5 else 0)))
+            p.c[y][x] = tuple(int(round(d + (h - d) * v)) for d, h in zip((96, 106, 140), (252, 253, 255)))
+    return p
+WALK_POSES.append(('CLOUDS', cloud_bank))
 for _n, _f in WALK_POSES:
     _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
 
@@ -571,7 +582,7 @@ def main():
             i = j
         total += len(bs) + 8
         lines.append('static const uint8_t BUD_%s_D[] PROGMEM = {%s};' % (name, ','.join(map(str, bs))))
-        a = (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
+        a = (0, 0) if name == 'WALK_CLOUDS' else (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
         spr.append((name, x1 - x0, y1 - y0, a[0] - x0, a[1] - y0))
     lines.append('#endif')
     lines.append('struct BudSprite { uint8_t w, h; int8_t ax, ay; const uint8_t *d; };')
