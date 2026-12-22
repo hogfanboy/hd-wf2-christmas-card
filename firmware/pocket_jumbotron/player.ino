@@ -95,6 +95,7 @@ void pushCanvas() {
 }
 
 void showMessage(const char *line1, const char *line2) {
+  if (wallSmall()) { smNote(upcase(line1), SM_GOLD, upcase(line2), SM_SKY, "", 0, true); return; }
   panel->clearScreen();
   panel->setTextColor(panel->color565(255, 190, 60));
   panel->setCursor(2, 20); panel->print(line1);
@@ -161,6 +162,7 @@ void playOne(const String &name, uint16_t sec) {
 // Startup screen: the "POCKET JUMBOTRON" arcade marquee, built into the firmware (intro_gif.h), two loops
 // (~5 s). A button press skips it.
 void playIntro() {
+  if (wallSmall()) { smIntro(); while (digitalRead(BUTTON_PIN) == LOW) delay(5); return; }
   if (!gif.open((uint8_t *)INTRO_GIF, INTRO_GIF_LEN, gifDraw)) return;
   offX = (W - gif.getCanvasWidth()) / 2;
   offY = (H - gif.getCanvasHeight()) / 2;

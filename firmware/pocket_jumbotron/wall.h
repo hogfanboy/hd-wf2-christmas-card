@@ -36,6 +36,7 @@ extern WallPanel *panel;
 
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
+extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
 int wallH();                                     // rows of LEDs
 bool wallStd();                                  // one 128x64 panel, not turned: the original code path
 bool wallValid(const WallCfg &c);                // known panel, and small enough for this board

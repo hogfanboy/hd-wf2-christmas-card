@@ -242,6 +242,7 @@ static void brandLine(int cx, int base) {
 static uint32_t portalStartedAt = 0;
 static void showHotspotScreen(const char *status) {
   panelSetFast(true);
+  if (wallSmall()) { smHotspot(status); return; }
   panel->clearScreen();
   panel->setBrightness8(96);
   qrSmall = false;
@@ -285,6 +286,7 @@ void addressTick() {
 static void drawAddress() {
   addrHasQr = false;
   panelSetFast(true);                         // fast scan for phone cameras and the colors above (back to full color after)
+  if (wallSmall()) { smAddress(); return; }
   panel->clearScreen();
   panel->setTextSize(1);
   if (staSsid.isEmpty()) {
@@ -424,6 +426,7 @@ void netService() {
     dns.processNextRequest();
     web->handleClient();
     if (restartRequested) { delay(800); ESP.restart(); }
+    smPortalTick();
     if (millis() - lastActivity > PORTAL_IDLE_MS) portalStop();
     return;
   }
@@ -506,8 +509,11 @@ static void imCommand(const uint8_t *d, uint8_t n) {
     Serial.printf("Improv: joining %s ...\n", ssid.c_str());
     imState(0x03);
     playerFree();
-    panel->fillScreen(0); panel->setFont(nullptr); panel->setTextSize(1);
-    text(20, "Joining WiFi", C(90, 200, 255)); text(32, ssid.c_str(), C(255, 255, 255));
+    if (wallSmall()) smNote("JOINING WIFI", SM_SKY, ssid, SM_WHITE, "", 0, true);
+    else {
+      panel->fillScreen(0); panel->setFont(nullptr); panel->setTextSize(1);
+      text(20, "Joining WiFi", C(90, 200, 255)); text(32, ssid.c_str(), C(255, 255, 255));
+    }
     if (!portalActive) WiFi.mode(WIFI_STA);
     WiFi.setHostname(hostName.c_str());
     WiFi.begin(ssid.c_str(), pass.c_str());
@@ -516,7 +522,8 @@ static void imCommand(const uint8_t *d, uint8_t n) {
     if (WiFi.status() != WL_CONNECTED) {
       Serial.println("Improv: couldn't join");
       imError(0x03); imState(0x02);
-      text(44, "Wrong password?", C(255, 90, 110));
+      if (wallSmall()) smNote("WRONG", SM_PINK, "PASSWORD?", SM_PINK, "", 0, true);
+      else text(44, "Wrong password?", C(255, 90, 110));
       delay(1500);
       WiFi.disconnect();                                     // back to how it was; the page lets them try again
       if (!staSsid.isEmpty()) WiFi.begin(staSsid.c_str(), staPass.c_str());
@@ -530,7 +537,8 @@ static void imCommand(const uint8_t *d, uint8_t n) {
     Serial.printf("Improv: joined, %s\n", myUrl().c_str());
     imState(0x04);
     imResult(0x01, {myUrl()});
-    text(44, myUrl().substring(7).c_str(), C(60, 220, 120));
+    if (wallSmall()) smNote("ON WIFI", SM_GREEN, "", 0, "", 0, true);
+    else text(44, myUrl().substring(7).c_str(), C(60, 220, 120));
     delay(1500);
     ESP.restart();
   } else imError(0x02);

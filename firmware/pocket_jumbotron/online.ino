@@ -217,6 +217,7 @@ static long verNum(const String &v) {
   return ((long)a * 10000 + b * 100 + c) * 100 + pre;
 }
 static void updateScreen(const String &ver, int pct) {
+  if (wallSmall()) { smUpdating(ver, pct); return; }
   panel->fillScreen(0);
   panel->setFont(nullptr); panel->setTextSize(1);
   text(14, "UPDATING TO", C(255, 190, 60));
@@ -231,11 +232,14 @@ String updTooBig;
 static bool updateManual = false;                // updateCheck runs for the page's "Update now"                                // the version that didn't fit ("" = none)
 static void textC(int y, const char *s, uint16_t color) { panel->setTextColor(color); panel->setCursor((W - 6 * (int)strlen(s)) / 2, y); panel->print(s); }
 void showTooBig() {
-  panel->fillScreen(0);
-  panel->setFont(nullptr); panel->setTextSize(1);
-  textC(12, "NEW VERSION IS", C(255, 190, 60));
-  textC(24, "TOO BIG FOR WIFI", C(255, 190, 60));
-  textC(42, "REINSTALL OVER USB", C(230, 230, 230));
+  if (wallSmall()) smNote("NEW VERSION", SM_GOLD, "REINSTALL", SM_WHITE, "OVER USB", SM_WHITE, true);
+  else {
+    panel->fillScreen(0);
+    panel->setFont(nullptr); panel->setTextSize(1);
+    textC(12, "NEW VERSION IS", C(255, 190, 60));
+    textC(24, "TOO BIG FOR WIFI", C(255, 190, 60));
+    textC(42, "REINSTALL OVER USB", C(230, 230, 230));
+  }
   if (doubleBuffered) panel->flipDMABuffer();
   shownValid = false;
   holdPlayback = true; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on

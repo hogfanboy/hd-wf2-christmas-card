@@ -27,12 +27,14 @@ static int smChar(char ch, int x, int top, uint32_t c, bool draw) {   // returns
   int a = 0, b = 5;
   while (a < 5 && !g.col[a]) a++;
   while (b > a && !g.col[b]) b--;
-  if (draw) for (int i = a; i <= b; i++) for (int y = 0; y < 8; y++) if (g.col[i] >> y & 1) px(x + i - a, top + y, c);
+  if (draw) for (int i = a; i <= b; i++) for (int y = 0; y < 8; y++) if (g.col[i] >> y & 1) {
+    if (wallDirect) panel->drawPixelRGB888(x + i - a, top + y, c >> 16, c >> 8, c); else px(x + i - a, top + y, c);
+  }
   return b - a + 2;
 }
 static int smW(const String &s) { int w = 0; for (unsigned i = 0; i < s.length(); i++) w += smChar(s[i], 0, 0, 0, false); return w - 1; }
 static int smText(const String &s, int x, int top, uint32_t c) {      // returns the x after it
-  if (textEdge) for (int k = 0; k < 9; k++) for (int i = 0, X = x + k % 3 - 1; i < (int)s.length(); i++) X += smChar(s[i], X, top + k / 3 - 1, 0, true);
+  if (textEdge && !wallDirect) for (int k = 0; k < 9; k++) for (int i = 0, X = x + k % 3 - 1; i < (int)s.length(); i++) X += smChar(s[i], X, top + k / 3 - 1, 0, true);
   for (unsigned i = 0; i < s.length(); i++) x += smChar(s[i], x, top, c, true);
   return x;
 }

@@ -106,7 +106,9 @@ function showList() {
   }
 }
 
-const addr = decodeURIComponent(location.hash.slice(1)).trim();
+let addr = decodeURIComponent(location.hash.slice(1)).trim();
+// The code on one P5 panel has room only for the address as one number: 3232235778 = 192.168.1.2.
+if (/^\d{9,10}$/.test(addr) && +addr < 2 ** 32) addr = [24, 16, 8, 0].map(s => Math.floor(+addr / 2 ** s) % 256).join('.');
 if (new URLSearchParams(location.search).has('test')) {
   $('home').hidden = true; $('test').hidden = false;
   const s = document.createElement('script');

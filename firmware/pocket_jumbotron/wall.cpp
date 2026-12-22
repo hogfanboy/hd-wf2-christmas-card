@@ -12,7 +12,7 @@
 #pragma GCC optimize("O2")
 
 WallCfg wall;
-bool wallNative = false;
+bool wallNative = false, wallDirect = false;
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
 // ---------- Layout ----------
@@ -118,6 +118,12 @@ bool wallBegin() {
 WallPanel::WallPanel(const HUB75_I2S_CFG &c) : MatrixPanel_I2S_DMA(c) { if (!wallStd()) { _width = PIC_W; _height = PIC_H; } }
 void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixelRGB888(x, y, r, g, b); return; }
+  if (wallDirect) {
+    int cx, cy;
+    if (x < 0 || y < 0 || x >= ww || y >= wh) return;
+    wallToChain(x, y, cx, cy); updateMatrixDMABuffer(cx, cy, r, g, b);
+    return;
+  }
   if (x < 0 || y < 0 || x >= PIC_W || y >= PIC_H) return;
   if (!zoom) { if ((x | y) & 1) return; x /= 2; y /= 2; }   // half size: every second pixel (QR codes with 2 LEDs per module still work, small text does not)
   int z = zoom ? zoom : 1, sh = zoom ? PIC_H : PIC_H / 2, cx, cy;

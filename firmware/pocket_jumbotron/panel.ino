@@ -84,6 +84,10 @@ bool startPanel(bool dbl, bool fast) {
   // A long chain takes longer per row. The library counts with 8 MHz, but PSRAM boards run at 13.3 MHz, so 40 here is
   // ~74 Hz for four 128x64 panels, with more gray steps than at the default 60.
   if (!fast && wallPanelW() * wallChain() * wallPanelH() > 16384) cfg.min_refresh_rate = 40;
+  // A small wall is sent out in a quarter or half of the time. Left at 60, the library would spend all of that on more
+  // gray steps and the rows would light up ~9 ms apart, which shows as rows moving late in a slide. Asked for this, one
+  // P5 runs at ~340 Hz and two at ~170 Hz with the same gray steps as a 128x64 panel (~85 Hz).
+  else if (!fast && wallSmall()) cfg.min_refresh_rate = 60 * 4 / wallChain();
   if (fast) { cfg.setPixelColorDepthBits(fastBits); cfg.min_refresh_rate = fastBits <= 2 ? 300 : 120; }
   // One setup for both panel types the cards came with (FM6124C and RUL6024), tested 2026-11-18:
   // the library's DP3246 mode gives the 3-clock latch the RUL6024 needs, but it also inverts the clock,

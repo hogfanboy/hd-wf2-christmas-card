@@ -417,8 +417,9 @@ static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
 // 25 px/s = exactly 1 px per 40-ms frame (wxScreen runs on a fixed clock), so every step is the same size.
 static const uint32_t STRIP_HOLD0 = 3000, STRIP_HOLD1 = 2000, STRIP_PXMS = 40;
 static int stripMax(int w) { return std::max(0, w - vW); }                    // how far a strip w px wide slides
-static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * STRIP_PXMS + STRIP_HOLD1 : 0; }
-static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / STRIP_PXMS)); }
+static uint32_t stripPx() { return smOn() ? 2 * STRIP_PXMS : STRIP_PXMS; }        // small walls: one LED every second frame (three columns in view)
+static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * stripPx() + STRIP_HOLD1 : 0; }
+static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / stripPx())); }
 static void wxMiniDN(int kind, bool day, int cx, int cy, uint32_t frame) {   // moon icons at night
   if (!day && (kind == WX_SUN || kind == WX_PARTLY)) wxSprite(kind == WX_SUN ? WXS_MINI7 : WXS_MINI8, cx, cy + 1);
   else wxMini(kind, cx, cy, frame);

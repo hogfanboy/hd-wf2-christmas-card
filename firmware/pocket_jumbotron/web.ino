@@ -138,8 +138,8 @@ static void handleClear() {
   playOrder.clear();
   upCount = 0;
   Serial.printf("Cleared %u pictures, %u KB used\n", (unsigned)names.size(), (unsigned)(LittleFS.usedBytes() / 1024));
-  panel->clearScreen();
-  text(28, "Receiving pictures", C(78, 224, 138));
+  if (wallSmall()) smNote("RECEIVING", SM_GREEN, "PICTURES", SM_GREEN, "", 0, true);
+  else { panel->clearScreen(); text(28, "Receiving pictures", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
   sendJson("{\"ok\":true,\"kept\":[" + kept + "]}");
 }
@@ -154,9 +154,15 @@ static char upTitle[24];
 // one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
 // bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
 static void upTitleScreen() {
+  if (wallSmall()) { smNote("RECEIVING", SM_GREEN, strchr(upTitle, '#') ? strchr(upTitle, '#') : "", SM_WHITE, "", 0, false); if (upTotal) smBar(0); return; }
   panel->clearScreen();
   text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
   if (upTotal) panel->drawRect(13, 48, 102, 6, C(90, 90, 90));
+  if (doubleBuffered) panel->flipDMABuffer();
+}
+static void savedScreen() {
+  if (wallSmall()) smNote("SAVED", SM_GREEN, "", 0, "", 0, false);
+  else { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void upProgress(uint32_t got) {
@@ -164,6 +170,7 @@ static void upProgress(uint32_t got) {
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
+  if (wallSmall()) { smBar(pc); return; }
   char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
   dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
   panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
@@ -202,8 +209,7 @@ static void handleUploadData() {
     if (upFile) upFile.close();
     if (up.status == UPLOAD_FILE_ABORTED) upError = "upload interrupted";
     if (!upError.length() && upTotal) {            // done: replace the bar at once, so no old bar waits on screen for the next file
-      panel->clearScreen(); text(28, "Saved", C(78, 224, 138));
-      if (doubleBuffered) panel->flipDMABuffer();
+      savedScreen();
     }
     if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
     if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }   // no half pictures left taking up space
@@ -321,7 +327,7 @@ static void handlePutData() {
       if (upFile) upFile.close();
       if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
     }
-    if (!upError.length() && upTotal) { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); if (doubleBuffered) panel->flipDMABuffer(); }
+    if (!upError.length() && upTotal) savedScreen();
     if (upError.length()) holdIdleMs = 10000;
     upPath = "";
     uint32_t ms = millis() - upT0;
