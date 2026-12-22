@@ -115,16 +115,24 @@ static void sndNote(float hz, int ms, float vol) {
 }
 
 // One spoken prompt (voice_clips.h): mu-law 16 kHz, expanded and tripled to 48 kHz stereo (linear). A prompt always
-// finishes (Hog: cut-off words were hard to follow); quick taps don't queue a string of words because sndReq holds only
-// the newest request, so after "3 minutes" comes straight to the latest count. Only a video's sound cuts it short, with
-// a 10 ms fade (no click).
+// plays to the end (Hog: cut-off words were hard to follow); quick taps don't queue a string of words because sndReq
+// holds only the newest request, so after "3 minutes" comes straight to the latest count. If a video starts while a
+// prompt is being said (e.g. "No weather" and the show moves on to a video), the rest of the prompt is mixed into the
+// video's sound instead of being cut off; if the video stops first, the prompt carries on from where it was.
 static int16_t ulaw(uint8_t u) { u = ~u; int t = (((u & 0x0F) << 3) + 0x84) << ((u & 0x70) >> 4); return (u & 0x80) ? 0x84 - t : t - 0x84; }
-static void sndClip(uint8_t c) {
-  if (c >= SAY_COUNT) return;
+static volatile int8_t mixReq = -1;               // SAY_* waiting to be mixed into a video's sound
+static volatile uint32_t sayFrom = 0;             // where the next prompt starts (16 kHz samples): >0 = carrying on
+static const uint8_t *mixD = nullptr;
+static uint32_t mixN = 0, mixPos = 0;             // clip length and position in 48 kHz samples (each 16 kHz sample x3)
+static uint8_t mixClip = 0;
+// Returns true if a video took over and the rest of the prompt went to the mixer.
+static bool sndClip(uint8_t c, uint32_t from) {
+  if (c >= SAY_COUNT) return false;
   const uint8_t *d = voiceData + voiceClipAt[c][0]; uint32_t n = voiceClipAt[c][1];
+  if (from >= n) return false;
   int16_t out[128 * 6];
-  int prev = ulaw(d[0]) * 15 / 16;                 // near full scale (Hog: 9/16 was too quiet)
-  uint32_t i = 0;
+  int prev = ulaw(d[from]) * 15 / 16;              // near full scale (Hog: 9/16 was too quiet)
+  uint32_t i = from;
   for (; i < n && sndReq != 3 && sndReq != 5;) {
     int k = 0;
     for (; k < 128 && i < n; k++, i++) {
@@ -134,25 +142,20 @@ static void sndClip(uint8_t c) {
     }
     i2s.write((uint8_t *)out, k * 12);
   }
-  if (i < n) {                                     // cut short by a video: fade out over 10 ms
-    const int F = SND_RATE / 100;
-    for (int m = 0; m < F;) {
-      int k = 0;
-      for (; k < 128 * 3 && m < F; k++, m++) out[2 * k] = out[2 * k + 1] = (int16_t)(prev * (F - m) / F);
-      i2s.write((uint8_t *)out, k * 4);
-    }
-  }
+  if (i >= n) return false;
+  mixClip = c; mixD = d; mixN = n * 3; mixPos = i * 3;   // a video started: the mixer says the rest over it
+  return true;
 }
 
 // A spoken prompt during a video (Hog: a top double tap while a video played started the timer silently): the sound
-// task mixes it into the video's sound, which drops to a third while the words play. Muted video stays silent.
-static volatile int8_t mixReq = -1;               // SAY_* waiting to be mixed in
-static const uint8_t *mixD = nullptr;
-static uint32_t mixN = 0, mixPos = 0;             // clip length and position in 48 kHz samples (each 16 kHz sample x3)
-static uint8_t mixClip = 0;
+// task mixes it into the video's sound, which drops to a third while the words play. Muted video stays silent. A new
+// prompt waits for the one being said to finish (never cut off mid-word); only the newest waiting one is kept.
 static void mixStart() {
   int8_t c = mixReq;
-  if (c >= 0) { mixReq = -1; mixClip = c; mixD = voiceData + voiceClipAt[c][0]; mixN = voiceClipAt[c][1] * 3; mixPos = 0; }   // newest wins
+  if (c >= 0 && !mixN) {
+    mixReq = -1; mixClip = c; mixD = voiceData + voiceClipAt[c][0]; mixN = voiceClipAt[c][1] * 3;
+    mixPos = sayFrom * 3; sayFrom = 0; if (mixPos >= mixN) mixN = 0;
+  }
 }
 static inline int16_t mixOne(int16_t v) {
   if (soundMuted) v = 0;
@@ -163,12 +166,14 @@ static inline int16_t mixOne(int16_t v) {
 }
 
 // The video stopped before its prompt was said (the tap itself usually ends the video, e.g. starting the timer): say
-// it on its own right after.
+// it on its own right after. One that was half said carries on from where it was (no repeated words).
 static void mixLeftover() {
-  int8_t c = mixReq; if (c < 0 && mixN) c = mixClip;
-  mixReq = -1; mixN = 0;
-  if (c >= 0 && !sndReq) sndReq = 0x80 + c;
+  if (mixN) { if (!sndReq) { sayFrom = mixPos / 3; sndReq = 0x80 + mixClip; } mixN = 0; return; }   // a waiting mixReq follows
+  int8_t c = mixReq;
+  if (c >= 0 && !sndReq) { mixReq = -1; sndReq = 0x80 + c; }
 }
+// A video is starting: a prompt still waiting in sndReq would be overwritten, so it moves to the mixer.
+static void sayOverVideo() { uint8_t q = sndReq; if (q >= 0x80) mixReq = q - 0x80; }
 
 static void soundTask(void *) {
   bool ampWarm = false;                            // the amp is still on from the sound just before
@@ -180,7 +185,7 @@ static void soundTask(void *) {
     // Tap feedback (ticks, mute blips, spoken prompts) and the timer alarm ignore mute (Hog): mute is for content sound.
     bool always = r >= 6;
     if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes are skipped, video sound plays silently
-    bool ampOn = always || !soundMuted;
+    bool ampOn = always || !soundMuted || mixN || mixReq >= 0;   // a prompt carries on over muted video
     if (ampOn && !ampWarm) {                       // amp waking up: 120 ms of silence first so the first word isn't lost
       digitalWrite(PIN_AMP, HIGH); delay(30);
       int16_t z[128 * 2] = {0}; for (int i = 0; i < 23; i++) i2s.write((uint8_t *)z, sizeof(z));
@@ -191,13 +196,16 @@ static void soundTask(void *) {
       bool want = !soundMuted || mixN;
       if (want != ampOn) { ampOn = want; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); }
     };
-    if (r >= 0x80) sndClip(r - 0x80);                                              // spoken prompt
+    if (r >= 0x80) {                                                               // spoken prompt
+      uint32_t from = sayFrom; sayFrom = 0;
+      if (sndClip(r - 0x80, from)) { ampWarm = ampOn; continue; }                  // a video took over: it says the rest
+    }
     else if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }     // muted: falling blip
     else if (r == 7) { sndNote(880.0f, 90, 0.4f); sndNote(1318.5f, 160, 0.4f); }     // unmuted: rising blip
     else if (r == 9) sndNote(2637.0f, 40, 0.35f);                                   // tap ack: forward / more
     else if (r == 10) sndNote(1760.0f, 40, 0.35f);                                  // tap ack: back / less
     else if (r == 8) {                                                              // timer alarm (even when muted)
-      if (alarmVoice) { alarmVoice = false; sndClip(SAY_TIMES_UP); for (int i = 0; i < 2; i++) { sndNote(2093.0f, 120, 0.5f); sndNote(1568.0f, 120, 0.5f); } }
+      if (alarmVoice) { alarmVoice = false; sndClip(SAY_TIMES_UP, 0); for (int i = 0; i < 2; i++) { sndNote(2093.0f, 120, 0.5f); sndNote(1568.0f, 120, 0.5f); } }
       else for (int i = 0; i < 3; i++) { sndNote(2093.0f, 120, 0.5f); sndNote(1568.0f, 120, 0.5f); }
     }
     else if (r == 4) { sndNote(2093.0f, 90, 0.22f); sndNote(2637.0f, 90, 0.22f); sndNote(3136.0f, 90, 0.22f); sndNote(4186.0f, 260, 0.2f); }   // soft music-box tinkle (snow globe)
@@ -235,7 +243,7 @@ static void soundTask(void *) {
     else sndNote(880.0f, 250, 0.5f);
     int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
     delay(20);
-    pcmBusy = false;
+    if (sndReq != 3 && sndReq != 5) pcmBusy = false;   // a video asked to start meanwhile: it is still busy
     if (sndReq && ampOn) ampWarm = true;           // another sound is waiting: keep the amp on (no lost start)
     else digitalWrite(PIN_AMP, LOW);
   }
@@ -246,7 +254,7 @@ void soundStopPcm() { pcmStop = true; uint32_t t = millis(); while (pcmBusy && m
 void soundPlayPcm(const int16_t *d, uint32_t n) {
   if (!soundOk || !d || !n) return;
   soundStopPcm();
-  pcmData = d; pcmN = n; pcmStop = false; pcmBusy = true; sndReq = 3;
+  pcmData = d; pcmN = n; pcmStop = false; pcmBusy = true; sayOverVideo(); sndReq = 3;
 }
 // Streamed video sound: open a ring of n samples (PSRAM), write into it as the video is read, start it with the first
 // picture, close at the end. soundStreamRoom() = samples that fit now.
@@ -263,20 +271,21 @@ void soundStreamWrite(const int16_t *d, uint32_t n) {     // the caller checked 
   __sync_synchronize();
   pcmWr += n;
 }
-void soundStreamPlay() { if (pcmRing) { pcmStop = false; pcmBusy = true; sndReq = 5; } }
+void soundStreamPlay() { if (pcmRing) { pcmStop = false; pcmBusy = true; sayOverVideo(); sndReq = 5; } }
 uint32_t soundStreamClose() { soundStopPcm(); uint32_t u = pcmUnder; free(pcmRing); pcmRing = nullptr; pcmRingN = 0; return u; }
-void soundChime() { if (soundOk) sndReq = 1; }
-void soundBeep() { if (soundOk) sndReq = 2; }
-void soundTinkle() { if (soundOk) sndReq = 4; }       // the snow globe's shake sound
+// Show sounds never replace a prompt that is waiting to be said.
+void soundChime() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 1; }
+void soundBeep() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 2; }
+void soundTinkle() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 4; }       // the snow globe's shake sound
 // Kitchen timer: rings every 2 s even when muted; says "Time's up!" on the first two rings and then every 5th.
 void soundAlarm() {
   static uint32_t lastMs = 0, ring = 0;
-  if (!soundOk || pcmBusy) return;
+  if (!soundOk || pcmBusy || sndReq >= 0x80) return;   // let a waiting prompt be said first
   uint32_t now = millis(); if (now - lastMs > 5000) ring = 0; lastMs = now;
   alarmVoice = ring < 2 || ring % 5 == 0; ring++;
   sndReq = 8;
 }
-static void sndAck(uint8_t r) { if (soundOk && !pcmBusy) sndReq = r; }   // tap acknowledgement (silent during a video)
+static void sndAck(uint8_t r) { if (soundOk && !pcmBusy) { if (r >= 0x80) sayFrom = 0; sndReq = r; } }   // tap acknowledgement (silent during a video)
 static void sndSay(uint8_t c) { if (soundOk && pcmBusy) mixReq = c; else sndAck(0x80 + c); }   // spoken prompt (voice_clips.h); over a video: mixed in
 static void sayMinutesLeft(uint32_t ms) {                                     // "7 minutes" after a timer change
   uint32_t m = (ms + 30000) / 60000; if (!m) m = 1;
