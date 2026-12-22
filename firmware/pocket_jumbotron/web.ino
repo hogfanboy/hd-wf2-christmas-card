@@ -1,4 +1,4 @@
-// Web API for the app, the starter page that loads the app from the website, and the built-in app (/local).
+// Web API for the app, the starter page that loads the app from the website, and the built-in app (/local, HAS_LOCAL_APP).
 
 // ---------- Common HTTP helpers ----------
 // Only the card's own page may use the API. Any website the owner visits could otherwise make their browser POST
@@ -35,7 +35,9 @@ static void sendPage(const uint8_t *gz, size_t len) {
 }
 
 // ---------- Home-WiFi page + API ----------
+#if HAS_LOCAL_APP
 static void handleIndex() { if (!touch()) return; sendPage(WEB_INDEX_GZ, WEB_INDEX_GZ_LEN); }
+#endif
 
 static int countPictures() {
   int n = 0;
@@ -586,18 +588,25 @@ static void handleForgetWifi() {
 // The card's front page is a tiny starter: it loads the app (the full page) from the website, so the app
 // updates without new firmware, and keeps a copy on the phone for when the website can't be reached. The app
 // then runs on the card's own address, so its /api calls go straight to the card (an https page can't call
-// http devices; an http page may load https code). No app at all: the built-in copy at /local.
+// http devices; an http page may load https code). No app at all: the built-in copy at /local, or on boards without
+// room for one a line that says what to do. The first load gets longer, as there is nothing to fall back on.
 static const char SHELL_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Pocket Jumbotron</title><link rel=icon href=/favicon.ico></head>
 <body style="background:#0b0d12;color:#9aa;font:16px system-ui,sans-serif;padding:20px"><p>Loading...</p><script>
 (async()=>{
  const APP='https://hogfanboy.github.io/hd-wf2-christmas-card/app/index.html';
- let h=null,ls=null;try{ls=localStorage}catch(e){}
- try{const c=new AbortController();setTimeout(()=>c.abort(),5000);
+ let h=null,ls=null,old=null;try{ls=localStorage;old=ls.getItem('pjApp')}catch(e){}
+ try{const c=new AbortController();setTimeout(()=>c.abort(),old?5000:20000);
   const r=await fetch(APP,{cache:'no-cache',signal:c.signal});
   if(r.ok){h=await r.text();try{ls&&ls.setItem('pjApp',h)}catch(e){}}}catch(e){}
- if(!h)try{h=ls&&ls.getItem('pjApp')}catch(e){}
- if(!h)return location.replace('/local');
+ if(!h)h=old;
+ if(!h){)HTML"
+#if HAS_LOCAL_APP
+  "location.replace('/local');"
+#else
+  "document.body.innerHTML='<h2 style=\"color:#ffbe3c\">No internet</h2><p>Your phone found the screen, but it needs internet to load the app the first time. Check that this WiFi has internet, then try again. The screen keeps playing.</p><p><button style=\"font-size:18px;padding:12px 20px\" onclick=\"location.reload()\">Try again</button></p>';"
+#endif
+  R"HTML(return;}
  document.open();document.write(h);document.close();
 })();
 </script></body></html>)HTML";
@@ -609,7 +618,11 @@ static void handleShell() { if (!touch()) return; web->sendHeader("Cache-Control
 static void startHomeWeb() {
   web = new WebServer(80);
   web->on("/", HTTP_GET, handleShell);
+#if HAS_LOCAL_APP
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
+#else
+  web->on("/local", HTTP_GET, [] { web->sendHeader("Location", "/"); web->send(302, "text/plain", ""); });   // old bookmarks
+#endif
   web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"): /local and no internet
     web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
     web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });

@@ -25,7 +25,6 @@ A family kitchen display that feels alive and proactive, not a voice assistant: 
 - **Family notes**: a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it.
 
 ## Housekeeping
-- **Free flash** (approved 2026-11-29, do only when a feature needs room): move the built-in app copy (`/local`, `WEB_INDEX_GZ`, 106 KB) out of firmware; the card downloads it from the website into LittleFS. Risks: `/api/clear` must keep it, a card that never reached the site needs a tiny fallback page. Don't repartition (needs a USB reinstall).
 
 ## Dropped (decided with Hog, don't re-propose)
 Voice listening, remote control, sports, flights, news/sports tickers, living-window weather, card fetching packs by itself + "new pack" hint, bigger sleigh scene, soft font edges, more weather icon frames, Bluetooth setup, "on this day" photo memories, per-clip crop/zoom, YouTube to the board, fingernail swipe gesture, picture sharing between owners, GitHub/HDPlayer research scan, public-history cleanup, VBUS check, dark-gray/color-depth tests, Huidu WiFi-update (LedArt) long shot (mail a pre-flashed spare instead).

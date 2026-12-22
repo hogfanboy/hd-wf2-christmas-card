@@ -18,6 +18,7 @@
 #define HAS_75EX2 0            // second panel header: none (those GPIOs are address, colour and I2S lines here)
 #define WALL_MAX_LEDS 32768    // wall.h: 4 panels of 128x64 or 16 of 64x32 in one chain (panel buffers in PSRAM)
 #define HAS_FINE 1             // fine.h: walls of 256x128 LEDs in full detail (needs PSRAM)
+#define HAS_LOCAL_APP 1        // a built-in copy of the app at /local, for phones without internet (~120 KB)
 #define HAS_RGB_LED 1          // keep the core's RGB LED driver (noled.cpp)
 #else
 // Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md): 8 MB flash, no PSRAM.
@@ -34,5 +35,6 @@
 #define HAS_75EX2 1            // colour data mirrored to 75EX2 (R1/G1/B1 4/8/12, R2/G2/B2 5/9/13; verified card 1)
 #define WALL_MAX_LEDS 8192     // wall.h: 1 panel of 128x64 or 4 of 64x32: the same LEDs, so the same memory
 #define HAS_FINE 0
+#define HAS_LOCAL_APP 0        // no room for it: the app comes from the website, and the phone keeps a copy
 #define HAS_RGB_LED 0          // no RGB LED: noled.cpp stubs the driver out (-21 KB flash)
 #endif
