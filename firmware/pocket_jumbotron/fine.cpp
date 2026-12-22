@@ -4,6 +4,7 @@
 // on the wall is known by a checksum per row of LEDs instead of a copy of the picture.
 #include "fine.h"
 #if HAS_FINE
+#include <esp_async_memcpy.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <string.h>
@@ -33,7 +34,7 @@ bool fineBegin() {
   if (!wallFine()) return true;
   half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg;
   lineBuf = (uint8_t *)heap_caps_malloc(FINE_H / half * FINE_W * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  rowOut = (uint32_t *)heap_caps_malloc(cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  rowOut = (uint32_t *)heap_caps_aligned_alloc(64, cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
   ditherLv = (uint8_t (*)[3][256])heap_caps_malloc(16 * 3 * 256, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   FineLayer *f = (FineLayer *)heap_caps_calloc(1, sizeof(FineLayer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!lineBuf || !rowOut || !ditherLv || !f) { free(f); fineEnd(); return false; }
@@ -42,6 +43,39 @@ bool fineBegin() {
 }
 
 void fineEnd() { free(fine); free(lineBuf); free(rowOut); free(ditherLv); fine = nullptr; lineBuf = nullptr; rowOut = nullptr; ditherLv = nullptr; }
+
+// A finished row goes to PSRAM by DMA while the next one is being worked out; the processor's own copy took 12 ms of every
+// picture (it first reads each piece of PSRAM it is about to overwrite). No DMA channel, or a copy that never ends: the
+// processor does it, for good.
+static async_memcpy_handle_t mover = nullptr;
+static bool moverBad = false;
+static volatile bool moving = false;
+static IRAM_ATTR bool moved(async_memcpy_handle_t, async_memcpy_event_t *, void *) { moving = false; return false; }
+static void rowWait() {
+  if (!moving) return;
+  for (int64_t t = esp_timer_get_time(); moving && esp_timer_get_time() - t < 20000;) {}
+  if (moving) { moverBad = true; moving = false; }
+}
+static void rowSend(void *dma, size_t n) {
+  if (!mover && !moverBad) {
+    async_memcpy_config_t c = ASYNC_MEMCPY_DEFAULT_CONFIG();
+    c.backlog = 2; c.dma_burst_size = 64;
+    moverBad = esp_async_memcpy_install(&c, &mover) != ESP_OK;
+  }
+  if (!moverBad) {                                             // (the driver drops the cache's old copy of these bytes)
+    static bool proven = false;
+    moving = true;
+    if (esp_async_memcpy(mover, dma, rowOut, n, moved, nullptr) != ESP_OK) moving = false;
+    else if (proven) return;
+    else {                                                     // the very first row: look if it really arrived
+      rowWait();
+      if (!moverBad && !memcmp(dma, rowOut, n)) { proven = true; return; }
+      moverBad = true;
+    }
+  }
+  memcpy(dma, rowOut, n);
+  dmaFlush(dma, n);
+}
 
 static void readControl(frameStruct *f) {
   runs.clear(); runAt.clear();
@@ -124,6 +158,7 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
       }
     }
     if (!changed) continue;
+    rowWait();                                                 // the row before this one is on its way from rowOut
     for (int s = 0; s < nSeg; s++) {
       const WallSeg &g = wallSegs[r * nSeg + s];
       const uint8_t *t = lineBuf + g.yTop / half * LB + g.x * 3, *b = lineBuf + g.yBot / half * LB + g.x * 3;
@@ -164,10 +199,9 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
         if (n & 1) *w++ |= q->v;
       }
     }
-    uint16_t *dma = f->rowBits[r]->getDataPtr(0);
-    memcpy(dma, rowOut, cw * 16);
-    dmaFlush(dma, cw * 16);
+    rowSend(f->rowBits[r]->getDataPtr(0), cw * 16);
   }
+  rowWait();
   finePushUs = esp_timer_get_time() - t0;
   return true;
 }
