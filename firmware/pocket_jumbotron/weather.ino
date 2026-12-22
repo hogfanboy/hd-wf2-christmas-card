@@ -897,7 +897,6 @@ static void playWeather(const ShowItem &item) {
       case S_NOW: stop = nowScreen(); break;
       case S_RAINSOON: stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
       case S_RADAR: {
-        SmallView full(false);                     // the map is a picture: half size
         int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;

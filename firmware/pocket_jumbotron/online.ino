@@ -158,6 +158,7 @@ static void playStocks(const ShowItem &it) {
     for (auto &l : lines) if (l.startsWith(sym + "\t")) { pick.push_back(l); break; }
   }
   if (pick.empty()) return;
+  SmallView sv;
   pjLabels = isPJ(it.font);
   effectInit(it); FxGuard fxg;
   uint32_t per = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / pick.size()) : 5000, frame = 0;
@@ -176,6 +177,15 @@ static void playStocks(const ShowItem &it) {
     while (millis() - start < per) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
+      if (smOn()) {                             // small walls (xsmall.ino)
+        smStock(it, name, price, pct + "%", up, v, n, millis() - start);
+        if (smTall()) budDraw(bud, millis() - itemStart);
+        pushCanvas();
+        frame++;
+        int32_t rest = 40 - (int32_t)(millis() - t0);
+        if (waitMs(rest > 0 ? rest : 1)) return;
+        continue;
+      }
       ::label(name, 2, 1, th().acc);
       ::label(pctS, W - 1 - labelW(pctS), 1, col);
       uint8_t f = fitBig(std::min<uint8_t>(it.font, isPJ(it.font) ? 11 : 3), price, W - 2, 0);   // big would overflow the 64 rows
