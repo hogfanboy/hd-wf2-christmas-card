@@ -13,7 +13,9 @@
 // lightning makes it jump. POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
-enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_YAWN, WW_END, WW_LEAVE, WW_DONE };
+enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_YAWN, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
+// What it walks through: 13 hours, or the next 2 hours by quarters (wxsoon.ino: soon, up to 8 of them, 16 LEDs each).
+static struct { bool soon; uint8_t n; float t[13]; uint8_t kind[13], pop[13], bar[13], lvl[13]; bool day[13]; } wwF;
 // On one picture of 128x64: small P5 walls have their own hours (xsmall.ino), 256x128 walls the graph in full detail.
 static bool wwOn() { return !wallSmall() && !(HAS_FINE && wallFine()); }
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
@@ -33,26 +35,36 @@ static struct {
   int8_t hol[13]; uint8_t hat;                     // each hour's outfit (HO_*, -1 = none), the one it wears
   uint16_t whistle, kick, wave, yawn;              // what it does in which hour, one bit each
   int8_t zap; uint8_t bolt;                        // steps since the last lightning, which bolt
+  uint8_t hop; bool dripped, caught, rainbow;      // the rain screen: steps left of a jump into a puddle, first drop, a flake caught
+  float hx;                                        // where the last jump lands
   bool ball, snowball; uint8_t kicked, turn;       // the leaf or snowball: there, which; steps left of a kick, how it lies
   float bx, by, bvx, bvy;                          // where it is (LEDs above the ground) and how it flies
 } ww;
 static bool wwIsWet(int k) { return k == WX_RAIN || k == WX_SNOW || k == WX_STORM; }
-static int wwKind(int h) { return wgKind(wx.hrCode[h], wx.hrT[h], wx.hrPop[h]); }
-static int wwSkyId(int h) { int k = wwKind(h); return k + (!wx.hrDay[h] && (k == WX_SUN || k == WX_PARTLY) ? WW_NIGHT : 0); }
+static int wwKind(int h) { return wwF.kind[h]; }
+static int wwLast() { return wwF.n - 1; }
+static void wwHours() {                            // the 12 hours from the forecast
+  wwF.soon = false; wwF.n = 13;
+  for (int h = 0; h < 13; h++) {
+    wwF.t[h] = wx.hrT[h]; wwF.pop[h] = wx.hrPop[h]; wwF.day[h] = wx.hrDay[h]; wwF.lvl[h] = 0;
+    wwF.kind[h] = wgKind(wx.hrCode[h], wx.hrT[h], wx.hrPop[h]); wwF.bar[h] = lroundf(wx.hrPop[h] * 0.13f);
+  }
+}
+static int wwSkyId(int h) { int k = wwKind(h); return k + (!wwF.day[h] && (k == WX_SUN || k == WX_PARTLY) ? WW_NIGHT : 0); }
 // The whole wardrobe rule: which pieces hour h needs. was = what it wears now: a few degrees of slack, so it doesn't
 // dress and undress at every degree. Cold = 40F / 4C or less, hot = 85F / 29C or more.
 static void wwDress(int h, const uint8_t *was, uint8_t *o) {
-  float t = wx.hrT[h]; bool f = wxF(); int k = wwKind(h);
+  float t = wwF.t[h]; bool f = wxF(); int k = wwKind(h);
   bool cold = t <= (f ? 40 : 4) + (was && was[WC_SCARF] ? (f ? 3 : 2) : 0);
   bool hot = t >= (f ? 85 : 29) - (was && was[WC_BAND] ? (f ? 3 : 2) : 0);
   bool wet = k == WX_RAIN || k == WX_STORM;
   uint8_t r[WC_COUNT] = {0};
   r[WC_UMB] = wet; r[WC_SCARF] = cold; r[WC_HAT] = k == WX_SNOW;
   r[WC_MUFFS] = cold && k != WX_SNOW; r[WC_BAND] = hot && !cold && !wet && k != WX_SNOW;
-  r[WC_LAMP] = !wx.hrDay[h] && !wet;               // (one hand: the umbrella goes first)
+  r[WC_LAMP] = !wwF.day[h] && !wet;               // (one hand: the umbrella goes first)
   r[WC_HOL] = ww.hol[h] >= 0;
   if (r[WC_HOL]) r[WC_HAT] = r[WC_BAND] = 0;       // the day's hat instead of the wool hat or sweatband
-  if (wx.hrDay[h] && (k == WX_SUN || k == WX_PARTLY)) r[WC_SHADES] = k == WX_SUN ? 2 : r[WC_HOL] ? 0 : r[WC_MUFFS] || r[WC_BAND] ? 2 : 1;   // no room on the forehead then
+  if (wwF.day[h] && (k == WX_SUN || k == WX_PARTLY)) r[WC_SHADES] = k == WX_SUN ? 2 : r[WC_HOL] ? 0 : r[WC_MUFFS] || r[WC_BAND] ? 2 : 1;   // no room on the forehead then
   memcpy(o, r, sizeof(r));
 }
 // The nicest hour to be outside: dry (under 30%), daylight, the best sky, then the most comfortable temperature (55-75F).
@@ -61,18 +73,19 @@ static int wwBest() {
   int best = -1; float top = -1;
   for (int h = 0; h < 13; h++) {
     int k = wwKind(h);
-    if (!wx.hrDay[h] || wx.hrPop[h] >= 30 || wwIsWet(k) || k > WX_FOG) continue;
-    float t = wxF() ? wx.hrT[h] : wx.hrT[h] * 1.8f + 32;
-    float s = SKY[k] - wx.hrPop[h] / 40.0f - fabsf(t - constrain(t, 55.f, 75.f)) / 12 + t / 500;
+    if (!wwF.day[h] || wwF.pop[h] >= 30 || wwIsWet(k) || k > WX_FOG) continue;
+    float t = wxF() ? wwF.t[h] : wwF.t[h] * 1.8f + 32;
+    float s = SKY[k] - wwF.pop[h] / 40.0f - fabsf(t - constrain(t, 55.f, 75.f)) / 12 + t / 500;
     if (best < 0 || s > top) { best = h; top = s; }
   }
   return best;                                     // -1: rain or dark all along, the dog stays home
 }
 static float wwX(float h) {                        // where hour h is: under its number
+  if (wwF.soon) return (h + 0.5f) * W / wwF.n;
   int k = constrain((int)(h / 3), 0, 3);
   return wgX(k) + (wgX(k + 1) - wgX(k)) * (h / 3 - k);
 }
-static int wwEdge(int h) { return h <= 0 ? 0 : h >= 13 ? W : (int)lroundf((wwX(h - 1) + wwX(std::min(h, 12))) / 2); }   // the first column of hour h
+static int wwEdge(int h) { return h <= 0 ? 0 : h >= wwF.n ? W : wwF.soon ? h * W / wwF.n : (int)lroundf((wwX(h - 1) + wwX(std::min(h, 12))) / 2); }   // the first column of hour h
 static float wwLight(int sky) {                    // how bright it is under each sky
   static const float L[] = {1, 0.97f, 0.9f, 0.86f, 0.88f, 0.94f, 0.82f};
   return sky >= WW_NIGHT ? 0.86f : L[sky];
@@ -81,10 +94,11 @@ static int8_t wwHolTest = -1;                      // demo: this outfit all day
 // Which hours have something to do. Dry cloudy daytime: from 2 hours on it whistles, from 4 on it also waves and then kicks
 // something along. Bedtime (9 pm to 6 am, dry): a yawn, and another one 5 hours later.
 static void wwPlan() {
+  if (wwF.soon) { wsPlan(); return; }
   for (int h = 0; h < 13; h++) {
     int k = wwKind(h), n = 0, clock = (wx.hr0 + h) % 24;
-    if (!wx.hrDay[h] && !wwIsWet(k) && (clock >= 21 || clock < 6) && !(ww.yawn & (0x1F << h >> 4))) ww.yawn |= 1 << h;
-    auto calm = [&](int i) { int q = wwKind(i); return i < 13 && wx.hrDay[i] && q >= WX_PARTLY && q <= WX_FOG; };
+    if (!wwF.day[h] && !wwIsWet(k) && (clock >= 21 || clock < 6) && !(ww.yawn & (0x1F << h >> 4))) ww.yawn |= 1 << h;
+    auto calm = [&](int i) { return i < 13 && wwF.day[i] && wwKind(i) >= WX_PARTLY && wwKind(i) <= WX_FOG; };
     if (h && calm(h - 1)) continue;                // the first hour of a calm stretch
     while (calm(h + n)) n++;
     int w = n < 4 ? n : (n + 2) / 3;
@@ -94,24 +108,27 @@ static void wwPlan() {
   }
 }
 static void wwStart() {
+  if (wwF.soon) wsSlots(); else wwHours();
   memset(&ww, 0, sizeof(ww));
-  for (int h = 0; h < 13; h++) ww.hol[h] = wwHolTest >= 0 ? wwHolTest : wgHol[(wx.hr0 + h) / 24];
+  for (int h = 0; h < 13; h++) ww.hol[h] = wwHolTest >= 0 ? wwHolTest : wgHol[wwF.soon ? 0 : (wx.hr0 + h) / 24];
   ww.hat = std::max<int>(0, ww.hol[0]);
   wwPlan();
   uint8_t a[WC_COUNT], b[WC_COUNT]; int changes = 0;
   wwDress(0, nullptr, a);
   for (int k = 0; k < WC_COUNT; k++) { ww.to[k] = a[k]; ww.val[k] = a[k]; }
-  for (int h = 1; h < 13; h++) { wwDress(h, a, b); changes += memcmp(a, b, sizeof(a)) != 0; memcpy(a, b, sizeof(a)); }
+  for (int h = 1; h < wwF.n; h++) { wwDress(h, a, b); changes += memcmp(a, b, sizeof(a)) != 0; memcpy(a, b, sizeof(a)); }
   ww.pace = std::min(0.95f, 6.5f / std::max(1, changes));
-  for (int h = 0; h < 13; h++) {                   // snow stays lying while it is freezing
+  for (int h = 0; h < wwF.n; h++) {                   // snow stays lying while it is freezing
     ww.kind[h] = wwSkyId(h);
-    ww.snowy[h] = ww.kind[h] == WX_SNOW || (h && ww.snowy[h - 1] && wx.hrT[h] <= (wxF() ? 34 : 1));
+    ww.snowy[h] = ww.kind[h] == WX_SNOW || (h && ww.snowy[h - 1] && wwF.t[h] <= (wxF() ? 34 : 1));
   }
   ww.sky = ww.kind[0]; ww.age = 0; ww.light = wwLight(ww.sky);
   ww.i = 1; ww.x = -16; ww.face = 1;
-  ww.best = wwDogOn ? wwBest() : -1; ww.side = 1;
+  if (wwF.soon) ww.h = std::max(0.f, 11.f * wwF.n / W - 0.5f);
+  ww.best = wwDogOn && !wwF.soon ? wwBest() : -1; ww.side = 1;
   if (ww.best >= 0) { ww.dog = wwX(ww.best); if (ww.dog > 100) ww.side = -1; }
 }
+static int wwHour() { return wwF.soon ? constrain((int)lroundf(ww.h), 0, wwLast()) : std::min(12, (int)ww.h); }
 static void wwPhase(int p) { ww.phase = p; ww.j = 0; }
 static void wwFollow() {                           // the dog, the light and the sun follow the buddy
   if (ww.best >= 0) {
@@ -127,11 +144,11 @@ static void wwFollow() {                           // the dog, the light and the
 // The leaf falls from the clouds in front of it (a snowball rolls itself up on the ground), the foot sends it off in a
 // low arc, and when there is nothing more to play the last kick sends it off the screen.
 static void wwBall() {
-  int h = std::min(12, (int)ww.h); bool walk = ww.phase == WW_WALK || ww.phase == WW_LEAVE;
+  int h = wwHour(); bool walk = ww.phase == WW_WALK || ww.phase == WW_LEAVE;
   if (ww.kicked) ww.kicked--;
   bool play = ww.kick >> h & 1 && ww.phase != WW_LEAVE && (ww.best < 0 || ww.h > ww.best + 1);   // (not into the waiting dog)
   if (!ww.ball) {
-    if (!play || ww.phase != WW_WALK || ww.x > W - 40 || !(ww.kick >> std::min(12, h + 2) & 1)) return;
+    if (!play || ww.phase != WW_WALK || ww.x > W - 40 || !(ww.kick >> std::min(wwLast(), h + 2) & 1)) return;
     ww.ball = true; ww.snowball = ww.snowy[h];
     ww.bx = ww.x + 25; ww.by = ww.snowball ? 0 : 25; ww.bvx = ww.bvy = 0; ww.turn = 0;
     return;
@@ -147,27 +164,31 @@ static void wwBall() {
   }
   if (ww.bx > W + 4) ww.ball = false;
 }
+static void wwInto() {                             // into the next hour: its sky, and its clothes if they differ
+  if (ww.kind[ww.i] != ww.sky) { ww.sky = ww.kind[ww.i]; ww.age = 0; if (ww.sky == WX_STORM) ww.zap = -1; }
+  if (ww.hol[ww.i] >= 0) ww.hat = ww.hol[ww.i];
+  memcpy(ww.from, ww.to, sizeof(ww.to));
+  wwDress(ww.i++, ww.from, ww.to);
+  ww.off = ww.on = false;
+  for (int k = 0; k < WC_COUNT; k++) { ww.off |= ww.to[k] < ww.from[k]; ww.on |= ww.to[k] > ww.from[k]; }
+  if (ww.off || ww.on) { ww.len = std::max(6, (int)(ww.pace * (ww.off && ww.on ? 25 : 18.75f))); wwPhase(WW_CHANGE); }
+}
 static void wwNext() {                             // one step of 40 ms
   ww.n++; ww.age += 0.04f; ww.j++;
+  if (ww.hop) ww.hop--;
   if (++ww.zap >= 37) { ww.zap = 0; ww.bolt++; }
   switch (ww.phase) {
     case WW_ENTER: ww.x += WW_STEP * 1.5f; if (ww.x >= 11) { ww.x = 11; wwPhase(WW_START); } break;
     case WW_START: if (ww.j >= 17) wwPhase(WW_WALK); break;
     case WW_WALK: {
+      if (wwF.soon) { wsWalk(); break; }
       ww.h = std::min(12.f, ww.h + WW_STEP * 12 / 106); ww.x = wwX(ww.h);
       if (ww.best >= 0 && !ww.met && ww.h >= std::min(12.f, ww.best + 0.1f)) { ww.met = true; wwPhase(WW_PLAY); break; }
       uint16_t now = 1 << (int)ww.h;               // stops for a moment to wave or yawn
       if (ww.wave & now) { ww.wave &= ~now; wwPhase(WW_WAVE); break; }
       if (ww.yawn & now) { ww.yawn &= ~now; wwPhase(WW_YAWN); break; }
-      if (ww.i < 13 && ww.h >= ww.i - 0.5f) {      // into the next hour: its sky, and its clothes if they differ
-        if (ww.kind[ww.i] != ww.sky) { ww.sky = ww.kind[ww.i]; ww.age = 0; if (ww.sky == WX_STORM) ww.zap = -1; }
-        if (ww.hol[ww.i] >= 0) ww.hat = ww.hol[ww.i];
-        memcpy(ww.from, ww.to, sizeof(ww.to));
-        wwDress(ww.i++, ww.from, ww.to);
-        ww.off = ww.on = false;
-        for (int k = 0; k < WC_COUNT; k++) { ww.off |= ww.to[k] < ww.from[k]; ww.on |= ww.to[k] > ww.from[k]; }
-        if (ww.off || ww.on) { ww.len = std::max(6, (int)(ww.pace * (ww.off && ww.on ? 25 : 18.75f))); wwPhase(WW_CHANGE); }
-      } else if (ww.h >= 12) wwPhase(WW_END);
+      if (ww.i < 13 && ww.h >= ww.i - 0.5f) wwInto();
+      else if (ww.h >= 12) wwPhase(WW_END);
       break; }
     case WW_CHANGE: {
       float q = ww.j / (float)ww.len;              // first off, then on
@@ -181,14 +202,16 @@ static void wwNext() {                             // one step of 40 ms
     case WW_PLAY: if (ww.j >= 47) wwPhase(WW_WALK); break;
     case WW_WAVE: if (ww.j >= 34) wwPhase(WW_WALK); break;
     case WW_YAWN: if (ww.j >= 34) wwPhase(WW_WALK); break;
-    case WW_END: if (ww.j >= 35) wwPhase(WW_LEAVE); break;
+    case WW_DRIP: if (ww.j >= 26) wwInto(); if (ww.phase == WW_DRIP && ww.j >= 26) wwPhase(WW_WALK); break;
+    case WW_CATCH: if (ww.j >= 40) wwPhase(WW_WALK); break;
+    case WW_END: if (ww.j >= (wwF.soon ? 48 : 35)) wwPhase(WW_LEAVE); break;
     case WW_LEAVE: ww.x += WW_STEP * 1.5f; if (ww.x >= 146) wwPhase(WW_DONE); break;
   }
   wwBall();
   wwFollow();
 }
-static uint32_t wwMs(uint32_t sec, bool dog) {     // how long the screen lasts: whole walks, at least sec seconds
-  wwDogOn = dog;
+static uint32_t wwMs(uint32_t sec, bool dog, bool soon) {   // how long the screen lasts: whole walks, at least sec seconds
+  wwDogOn = dog; wwF.soon = soon;
   wgFindHolidays();
   uint32_t n = 0;
   for (wwStart(); ww.phase != WW_DONE && n < 2000; n++) wwNext();
@@ -222,10 +245,10 @@ static void wwToss(int id, float on, int x, int y) {
   float q = 1 - on;
   wwPiece(id, x - lroundf(24 * q), y + lroundf(18 * q * q - 11 * sinf(PI * std::min(1.f, q * 1.15f))));
 }
-static bool wwWhistles() { return ww.phase == WW_WALK && ww.whistle >> (int)ww.h & 1 && ww.val[WC_BAND] < 0.5f; }   // (too hot: it pants)
+static bool wwWhistles() { return !ww.dripped && ww.phase == WW_WALK && ww.whistle >> wwHour() & 1 && ww.val[WC_BAND] < 0.5f; }   // (too hot: it pants)
 static bool wwAir() { return ww.sky == WX_STORM && ww.phase != WW_CHANGE && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
 static void wwBuddyDraw(int x, int y) {
-  const float *v = ww.val; bool air = wwAir();
+  const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
   int k = ww.sky & 15; bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE;
   if (air) walk = false;
   bool cold = v[WC_SCARF] > 0.5f, hot = v[WC_BAND] > 0.5f;
@@ -250,7 +273,12 @@ static void wwBuddyDraw(int x, int y) {
   else if (ww.phase == WW_YAWN) {                  // sleepy, a big yawn, and on
     bool wide = ww.j > 7 && ww.j < 28;
     eyes = ww.j > 3 && ww.j < 31 ? BS_WALK_EYES_BLINK : BS_WALK_EYES; mouth = wide ? BS_WALK_YAWN : ww.j > 3 && ww.j < 31 ? BS_WALK_OH : BS_WALK_SMILE;
-  } else if (air) { eyes = BS_WALK_EYES_UP; mouth = BS_WALK_OH; }
+  } else if (ww.phase == WW_DRIP) {                // looks around happily, plonk, up
+    eyes = ww.j < 9 ? BS_WALK_EYES : ww.j < 12 ? BS_WALK_EYES_SHUT : BS_WALK_EYES_UP; mouth = ww.j < 9 ? BS_WALK_WHISTLE : BS_WALK_OH;
+  } else if (ww.phase == WW_CATCH) {               // a flake on its tongue
+    eyes = ww.j < 28 ? BS_WALK_EYES_UP : BS_WALK_EYES_HAPPY; mouth = ww.j < 4 ? BS_WALK_SMILE : ww.j < 28 ? BS_WALK_PANT : BS_WALK_GRIN;
+  } else if (ww.hop) { eyes = BS_WALK_EYES_HAPPY; mouth = BS_WALK_GRIN; }
+  else if (air) { eyes = BS_WALK_EYES_UP; mouth = BS_WALK_OH; }
   else if (k == WX_STORM && ww.zap > 12 && ww.zap < 22) { eyes = BS_WALK_EYES_SHUT; mouth = BS_WALK_WAVY; }
   else {
     if (ww.n % 70 < 4) eyes = BS_WALK_EYES_BLINK;
@@ -349,21 +377,21 @@ static void wwSky() {                              // the sky of all 13 hours
   // shaded and lit color under each sky: (sun), partly, cloud, fog, rain, snow, storm
   static const uint32_t TONE[][2] = {{0x7884AA, 0xFFFFFF}, {0x7884AA, 0xFFFFFF}, {0x5F6A8C, 0xF5F7FF}, {0x505A6E, 0xBEC6D2}, {0x3C465F, 0xAAB4CD}, {0x6E7DAA, 0xF0F5FF}, {0x232841, 0x7D82A0}};
   uint8_t hour[W]; float t = ww.n * 0.04f;
-  for (int h = 0; h < 13; h++) for (int x = wwEdge(h); x < wwEdge(h + 1); x++) hour[x] = h;
+  for (int h = 0; h < wwF.n; h++) for (int x = wwEdge(h); x < wwEdge(h + 1); x++) hour[x] = h;
   bool lit = wwFlash();
   for (int x = 0; x < W; x++) {                    // cloud colors melt into each other over 10 columns
     float s[2][3] = {{0}}; int n = 0;
     for (int i = x - 5; i <= x + 5; i++) if ((unsigned)i < (unsigned)W) {
-      int k = ww.kind[hour[i]] & 15; float b = wx.hrDay[hour[i]] ? 1 : 0.72f;
+      int k = ww.kind[hour[i]] & 15; float b = wwF.day[hour[i]] ? 1 : 0.72f;
       if (!wwBank(k) && wwBank(ww.kind[hour[x]])) continue;
       for (int q = 0; q < 2; q++) { uint32_t c = TONE[k == WX_STORM && lit ? WX_SNOW : k][q]; for (int j = 0; j < 3; j++) s[q][j] += (c >> (16 - 8 * j) & 255) * b; }
       n++;
     }
     for (int q = 0; q < 2; q++) for (int j = 0; j < 3; j++) wwTone[x][q][j] = s[q][j] / n;
   }
-  for (int pass = 0; pass < 2; pass++) for (int h = 0; h < 13;) {   // one stretch of the same kind of sky at a time, cloudy ones first
+  for (int pass = 0; pass < 2; pass++) for (int h = 0; h < wwF.n;) {   // one stretch of the same kind of sky at a time, cloudy ones first
     int k = ww.kind[h], e = h + 1; bool bank = wwBank(k);
-    while (e < 13 && (bank ? wwBank(ww.kind[e]) : ww.kind[e] == k)) e++;
+    while (e < wwF.n && (bank ? wwBank(ww.kind[e]) : ww.kind[e] == k)) e++;
     int a = wwEdge(h), b = wwEdge(e), mid = (a + b) / 2;
     int from = h; h = e;
     if (bank != !pass) continue;
@@ -374,7 +402,8 @@ static void wwSky() {                              // the sky of all 13 hours
     if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
       memset(wwFade, 255, sizeof(wwFade));
       wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1);
-    } else if (bank) {                             // clouds of all sizes in two layers, drifting at their own speeds
+    } else if (bank && wwF.soon) wsClouds(a, b);
+    else if (bank) {                               // clouds of all sizes in two layers, drifting at their own speeds
       for (int x = 0; x < W; x++) wwFade[x] = 255 * budClamp(std::min(a ? (x - a + 3) / 6.0f : 1, b < W ? (b + 2 - x) / 6.0f : 1));
       static const uint8_t BACK[][3] = {{1, 14, 12}, {3, 53, 13}, {0, 80, 12}, {2, 126, 13}}, FRONT[][3] = {{0, 0, 14}, {3, 42, 18}, {2, 66, 14}, {1, 94, 16}, {3, 129, 13}};
       auto layer = [&](const uint8_t (*L)[3], int n, int len, float speed, float dim) {
@@ -384,11 +413,11 @@ static void wwSky() {                              // the sky of all 13 hours
       layer(BACK, 4, 156, 1.2f, 0.42f);
       layer(FRONT, 5, 152, 2.6f, 1);
     } else if ((k & 15) == WX_SUN) {               // clear: the sun (or moon) moves along over the buddy
-      int cx = constrain((int)lroundf(ww.x), std::min(mid, a + 8), std::max(mid, b - 9));
+      int cx = constrain(wwF.soon ? (from ? W : 0) : (int)lroundf(ww.x), std::min(mid, a + 8), std::max(mid, b - 9));
       if (k == WX_SUN) wxMini(WX_SUN, cx, 21, ww.n); else wwDisc(cx, 20, false);
     } else {                                       // partly: clouds, each with the sun (or moon) looking out behind it
       int n = std::max(1, (b - a + 8) / 27);
-      bool moon = (from && ww.kind[from - 1] == WX_SUN + WW_NIGHT) || (e < 13 && ww.kind[e] == WX_SUN + WW_NIGHT);   // one moon is enough
+      bool moon = (from && ww.kind[from - 1] == WX_SUN + WW_NIGHT) || (e < wwF.n && ww.kind[e] == WX_SUN + WW_NIGHT);   // one moon is enough
       memset(wwFade, 255, sizeof(wwFade));
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
@@ -398,22 +427,23 @@ static void wwSky() {                              // the sky of all 13 hours
     }
   }
 }
-static int wwBar(int h) { return (int)lroundf(wx.hrPop[h] * 0.13f); }
+static int wwBar(int h) { return wwF.bar[h]; }
 static int wwBarTop(int h) { return WW_FLOOR - 1 - wwBar(h) - (ww.snowy[h] ? 1 : 0); }   // the first row of hour h's bar (or the snow on it)
 static void wwBars() {                             // the chance of rain, each bar under its own stretch of sky
-  for (int h = 0; h < 13; h++) for (int x = std::max(4, wwEdge(h)); x < std::min(124, wwEdge(h + 1) - 1); x++) {
-    int pop = wx.hrPop[h], b = wwBar(h);
-    for (int y = WW_FLOOR - 1 - b; y < WW_FLOOR; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+  int side = wwF.soon ? 0 : 4;
+  for (int h = 0; h < wwF.n; h++) for (int x = std::max(side, wwEdge(h)); x < std::min(W - side, wwEdge(h + 1) - 1); x++) {
+    int pop = wwF.pop[h], b = wwBar(h);
+    for (int y = WW_FLOOR - 1 - b; y < WW_FLOOR; y++) px(x, y, !b ? WG_BASE : wwF.soon ? wsColor(h) : wgRain(pop));
     if (ww.snowy[h]) { px(x, WW_FLOOR - 1 - b, 0xFFFFFF); px(x, WW_FLOOR - 2 - b, x % 5 < 3 ? 0xE6F0FF : 0x8296BE); }   // snow lies on it
   }
 }
 static void wwWeather() {                          // what falls: onto the bars, and on the buddy where it stands
   float t = ww.n * 0.04f;
-  for (int h = 0; h < 13; h++) {
+  for (int h = 0; h < wwF.n; h++) {
     int k = ww.kind[h], a = wwEdge(h), b = wwEdge(h + 1);
     for (int x = a; x < b; x++) {
       int top = std::min<int>(wwTopRow[x], wwBarTop(h)), seed = (x * x * 7 + x * 31 + 5) % 23;
-      if ((k == WX_RAIN && x % 3 == 1) || (k == WX_STORM && x % 2)) {
+      if ((k == WX_RAIN && (wwF.lvl[h] ? x % 2 : x % 3 == 1)) || (k == WX_STORM && x % 2)) {
         for (int two = 0; two < 3; two++) {
           int y = 27 + (int)fmodf(t * (26 + seed % 9) + seed * 3.7f + two * 9.3f, 28);
           if (y < top) { wwDot(x, y, 0x82C8FF); if (y > 27) wwDot(x, y - 1, 0x2A64D2); }
@@ -431,7 +461,7 @@ static void wwWeather() {                          // what falls: onto the bars,
       if (((x + (int)(4 * sinf(t * 0.7f + i * 1.7f)) + i * 9 + 64) % 19) < 14) budPx(x, y, 0x8C96A8, 0.45f);
     }
     if (k == WX_STORM && wwFlash() && (h == 0 || ww.kind[h - 1] != WX_STORM)) {   // one bolt per storm, somewhere else each time
-      int e = h; while (e < 12 && ww.kind[e + 1] == WX_STORM) e++;
+      int e = h; while (e < wwLast() && ww.kind[e + 1] == WX_STORM) e++;
       static const int8_t BOLT[] = {0, 0, -1, -1, -2, -2, -3, -1, 0, 0, -1, -1, -2, -2, -3, -3, -4, -4};
       int w = wwEdge(e + 1) - a, x = a + 4 + (ww.bolt * 13) % std::max(1, w - 4);
       for (int i = 0; i < 18; i++) for (int d = 0; d < 2; d++) if (26 + i < std::min<int>(wwBarTop(h), wwTopRow[constrain(x + BOLT[i] + d, 0, W - 1)])) wwDot(x + BOLT[i] + d, 26 + i, d ? 0xFFC828 : 0xFFF7AA);
@@ -442,7 +472,7 @@ static void wwBallDraw() {                         // the leaf (green when it's 
   static const char *const LEAF = "...r....r.r.r..rrorr.rrrorrr.rrorr....b......b...";
   static const char *const SNOW = "..www...wwwww.wwwwwwswwwwwwswwwwwss.wwsss...sss..";
   if (!ww.ball) return;
-  bool warm = wx.hrT[std::min(12, (int)ww.h)] >= (wxF() ? 65 : 18);
+  bool warm = wwF.t[wwHour()] >= (wxF() ? 65 : 18);
   int x = lroundf(ww.bx) - 3, y = WW_FLOOR - 7 - lroundf(ww.by);
   for (int r = 0; r < 7; r++) for (int c = 0; c < 7; c++) {
     int t = ww.turn & 3, i = t == 0 ? r * 7 + c : t == 1 ? (6 - c) * 7 + r : t == 2 ? 48 - r * 7 - c : c * 7 + 6 - r;   // quarter turns
@@ -475,6 +505,7 @@ static void wwBuddyScene() {
   auto hop = [&](float shift) { return (ww.phase == WW_PLAY || cheer) && ww.j > 6 && ww.j < 40 ? (int)lroundf(2 * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
   int x = bx - 10, y = WW_FLOOR - 21 - hop(0);
   if (wwAir()) y -= lroundf(6 * sinf(PI * ww.zap / 13));
+  if (ww.hop > 10) y -= lroundf(8 * sinf(PI * (ww.hop - 10) / 14));
   if (ww.phase == WW_YAWN && ww.j > 7 && ww.j < 28) y--;                 // stretches
   if (k == WX_STORM && wwFlash()) ww.light = 1;
   for (int i = 0; i < W; i++) wwTopRow[i] = 99;
@@ -547,7 +578,7 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
   effectInit(it);
-  wxMinMs = wwMs(1, false);
+  wxMinMs = wwMs(1, false, false);
   if (wxScreen(it, frame, drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
   return true;

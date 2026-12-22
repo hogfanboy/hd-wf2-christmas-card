@@ -867,7 +867,9 @@ static void playWeather(const ShowItem &item) {
     bool stop = false;
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
-      case S_RAINSOON: stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
+      case S_RAINSOON:
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, true); stop = wxScreen(graph, frame, drawRainWalk); break; }   // xrain.ino
+        stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
       case S_RADAR: {
         int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
@@ -876,7 +878,7 @@ static void playWeather(const ShowItem &item) {
       // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)
       case S_HOURS:
         if (smStillHours()) { stop = wxScreen(it, frame, smHours12); break; }   // one P5: a still screen
-        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
         if (!smOn()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smHours); break;
