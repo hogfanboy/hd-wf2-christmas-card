@@ -153,7 +153,7 @@ static uint32_t holColor(char c, uint32_t frame) {
   }
 }
 static int8_t wgHol[5];                            // each day's picture (HO_*), -1 = none
-static void wgFindHolidays() {                     // the same days the buddy dresses up for (budOutfit)
+static void wgFindHolidays() {                     // the same days as budOutfit, the buddy's outfits
   for (int k = 0; k < 5; k++) wgHol[k] = -1;
   if (!timeValid()) return;
   time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
