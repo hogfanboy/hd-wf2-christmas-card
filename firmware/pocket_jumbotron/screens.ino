@@ -70,6 +70,7 @@ static void playClock(const ShowItem &item) {
 // Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
 // 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute each, front = pause, double tap on top or front = cancel.
 static void playTimer() {
+  SmallView sv;
   ShowItem it; it.font = 12; it.type = 't';
   uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
   pjLabels = true;
@@ -87,9 +88,12 @@ static void playTimer() {
       float pt = (t0 - rangAt) / 1000.0f;
       if (pt >= PARTY_LEN / 1000.0f) {
         bool on = (t0 - rangAt - PARTY_LEN) % 1000 < 600;
+        if (smOn()) smTimer("DONE", on, -1, "TAP TO STOP", th().acc);   // xsmall.ino
+        else {
         fitBig(12, "DONE", W - 4, 0);
         if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
         labelC("TAP TO STOP", W / 2, 50, th().main);
+        }
       }
       partyDraw(BS_CHEF, BS_CHEF_CHEER, pt);
     } else {
@@ -98,17 +102,21 @@ static void playTimer() {
       char mmss[12];
       if (left >= 3600) snprintf(mmss, sizeof(mmss), "%u:%02u:%02u", (unsigned)(left / 3600), (unsigned)(left / 60 % 60), (unsigned)(left % 60));
       else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
-      fitBig(12, mmss, W - 4, 0);
-      int base = textBaseline(curFont, 4, 38);
-      if (!kTimerPaused || (t0 / 500) % 2) printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);   // paused: blinks
-      int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
-      for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
+      const bool lit = !kTimerPaused || (t0 / 500) % 2;   // paused: blinks
       // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
       uint32_t since = t0 - hintFrom;
       bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
+      if (smOn()) smTimer(mmss, lit, total ? (int)((uint64_t)1000 * (kTimerEnd - t0) / total) : 0, kTimerPaused ? "PAUSED" : hint ? "2 TAPS: STOP" : "TIMER", hint ? th().main : th().acc);
+      else {
+      fitBig(12, mmss, W - 4, 0);
+      int base = textBaseline(curFont, 4, 38);
+      if (lit) printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);
+      int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
+      for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
       // Hint must fit the 128-wide panel (Hog: "DOUBLE TAP TOP: CANCEL" ran off the edges); top or front double tap both stop it.
       const char *hintTxt = labelW("DOUBLE TAP: STOP") <= W - 2 ? "DOUBLE TAP: STOP" : "TAP TAP: STOP";
       labelC(kTimerPaused ? "PAUSED" : hint ? hintTxt : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+      }
     }
     pushCanvas();
     frame++;

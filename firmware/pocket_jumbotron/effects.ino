@@ -64,6 +64,7 @@ static void fxFireworks(uint32_t frame) {
     if ((frame & 3) == 0) { s.vx = s.vx * 7 / 8; s.vy = s.vy * 7 / 8; }
     s.life--;
     uint8_t v = 255 * s.life / s.max;
+    if (smOn()) v = std::min(255, v * 2);                                          // fewer LEDs: keep them bright for longer
     if (s.life < 8 && rnd(3) == 0) continue;                                       // crackle at the end
     uint32_t c = s.life > s.max - 4 ? 0xFFFFFF : hsv(s.hue);
     pxAdd(s.x / 16, s.y / 16, c, v);
@@ -342,7 +343,8 @@ static void fxBunny(uint32_t frame, bool behind) {
     if (x % 19 == 7) px(x, vH - 5, x % 38 == 7 ? 0xFF8CB4 : 0xFFE040);
   }
   static const uint8_t EGG_X[5] = {8, 32, 60, 86, 112};
-  for (int e = 0; e < 5; e++) fxSpr(FXS_EGG, EGG_X[e], vH - 11, false, PASTEL[e]);
+  static const uint8_t EGG_S[3] = {4, 28, 52};                   // two stacked P5
+  for (int e = 0; e < (smOn() ? 3 : 5); e++) fxSpr(FXS_EGG, smOn() ? EGG_S[e] : EGG_X[e], vH - 11, false, PASTEL[e]);
   if (sleighWait) { sleighWait--; return; }
   int ph = frame % 30, hop = 0;
   if (ph < 20) { hop = ((int)sin8(ph * 128 / 20) - 128) * 14 / 127; sleighX += 28; }   // in the air: moving
@@ -354,12 +356,12 @@ static void fxBunny(uint32_t frame, bool behind) {
 static void fxBats(uint32_t frame, bool behind) {
   if (!behind) {
     for (int i = 0; i < 16; i++) { Flake &f = flakes[i]; pxAdd(f.x / 16, f.y / 32, 0xFFFFFF, (sin8(frame * 2 + i * 41) * f.bri) >> 10); }
-    fxSpr(FXS_MOON_O, 98, 3, false, 0);
+    fxSpr(FXS_MOON_O, smOn() ? 42 : 98, 3, false, 0);
     uint32_t glow = mixC(0xFFE040, 0xFF8000, sin8(frame * 5) / 2 + rnd(40), 255);
-    fxSpr(FXS_PUMPKIN, 8, vH - 14, false, glow);
-    fxSpr(FXS_PUMPKIN, 102, vH - 14, true, mixC(glow, 0xFF8000, 1, 3));
+    fxSpr(FXS_PUMPKIN, smOn() ? 3 : 8, vH - 14, false, glow);
+    fxSpr(FXS_PUMPKIN, smOn() ? 45 : 102, vH - 14, true, mixC(glow, 0xFF8000, 1, 3));
   }
-  for (int i = 0; i < (behind ? 4 : 6); i++) {
+  for (int i = 0; i < (smOn() ? 3 : behind ? 4 : 6); i++) {
     Flake &f = flakes[40 + i];                                   // bri bit 7: flies left
     bool left = f.bri & 128;
     f.x += left ? -(f.spd / 3 + 4) : f.spd / 3 + 4;
@@ -374,7 +376,7 @@ static void fxBats(uint32_t frame, bool behind) {
 
 // St Patrick's: shamrocks drifting down, big and small, with gold twinkles (full screen).
 static void fxShamrocks(uint32_t frame, bool behind) {
-  for (int i = 0; i < (behind ? 10 : 18); i++) {
+  for (int i = 0; i < (smOn() ? 9 : behind ? 10 : 18); i++) {
     Flake &f = flakes[i];
     f.y += f.spd / 4 + 1;
     if (f.y >= vH * 16) { f.y = -14 * 16; f.x = rnd(vW) * 16; }
@@ -419,7 +421,7 @@ static void fxFlag(uint32_t frame, bool behind) {
 // (small along the top behind words, like the sleigh), its cloth a different pastel each trip.
 static const uint32_t BABYC[4] = {0xFF8CC0, 0x7CC0FF, 0xFFD870, 0x8CE8A8};   // pink, blue, yellow, mint
 static void fxBaby(uint32_t frame, bool behind) {
-  for (int i = 0; i < (behind ? 8 : 14); i++) {
+  for (int i = 0; i < (smOn() ? (behind ? 5 : 7) : behind ? 8 : 14); i++) {
     Flake &f = flakes[i];
     f.y -= f.spd / 4 + 1;
     if (f.y < -14 * 16) { f.y = vH * 16 + rnd(320); f.x = rnd(vW - 12) * 16; }

@@ -255,23 +255,33 @@ static String rdClock(uint32_t t, bool h12) {
 static void rdCompose(const uint8_t *map, const uint8_t *ring, const uint8_t *frame, uint8_t z,
                       const String &corner, uint32_t cornerC, bool homeOn) {
   const uint32_t road = z <= 5 ? RD_C_ROAD_DIM : RD_C_ROAD;
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
+  // Small walls: two P5 show the 64 columns around home at full detail, one P5 the whole map at half size (strongest
+  // LED of each 2x2, so thin lines and light rain stay).
+  const int f = smOn() && !smTall() ? 2 : 1, ox = smOn() && smTall() ? RD_HX - 40 : 0;
+  for (int y = 0; y < vH; y++)
+    for (int x = 0; x < vW; x++) {
       uint32_t c = 0;
-      uint8_t k = map ? map[y * W + x] : 0;
+      uint8_t k = 0, lv = 0;
+      bool dot = false;
+      for (int i = 0; i < f * f; i++) {
+        int j = (y * f + i / 2) * W + x * f + ox + i % 2;
+        if (map && map[j] && (!k || map[j] < k)) k = map[j];
+        dot |= (ring[j >> 3] & (0x80 >> (j & 7))) != 0;
+        if (frame) lv = std::max<uint8_t>(lv, (frame[j >> 1] >> ((~j & 1) * 4)) & 15);
+      }
       if (k == 1) c = RD_C_WATER; else if (k == 2) c = RD_C_SHORE; else if (k == 3) c = road; else if (k == 4) c = RD_C_STATE;
       else if (k == 5) c = RD_C_COUNTY;
-      else if (ring[(y * W + x) >> 3] & (0x80 >> (x & 7))) c = RD_C_RING;
-      if (frame) { int i = y * W + x; uint8_t lv = (frame[i >> 1] >> ((~i & 1) * 4)) & 15; if (lv) c = RD_LED[lv]; }
+      else if (dot) c = RD_C_RING;
+      if (lv) c = RD_LED[lv];
       px(x, y, c);
     }
-  const int cx = RD_HX, cy = H / 2;
+  const int cx = (RD_HX - ox) / f, cy = vH / 2;
   for (int d = -3; d <= 3; d++) { px(cx + d, cy - 1, 0); px(cx + d, cy + 1, 0); px(cx - 1, cy + d, 0); px(cx + 1, cy + d, 0); }   // black ring
   if (homeOn) for (int d = -2; d <= 2; d++) { px(cx + d, cy, 0xFFFFFF); px(cx, cy + d, 0xFFFFFF); }
   else px(cx, cy, 0);
   String sc = String(rdRingMiles(z)) + " MI";
-  rdText(sc, W - rdTextW(sc) - 1, H - 6, RD_C_TIME_OLD);
-  if (corner.length()) rdText(corner, W - rdTextW(corner) - 1, 1, cornerC);
+  rdText(sc, vW - rdTextW(sc) - 1, vH - 6, RD_C_TIME_OLD);
+  if (corner.length()) rdText(corner, vW - rdTextW(corner) - 1, 1, cornerC);
 }
 // The dotted ring around home as a bitmask (1 KB, freed by the caller).
 static uint8_t *rdRing(float lat, uint8_t z) {

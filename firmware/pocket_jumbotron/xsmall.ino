@@ -341,3 +341,28 @@ static void smAlert(const WxAlert &a, const String &until, bool lit, uint32_t fr
   printAt(a.title, over <= 0 ? (vW - w) / 2 : 1 - std::min(over, std::max(0, t - 25)), textBaseline(curFont, smTall() ? 14 : 11, smTall() ? 34 : 11), 0xFFFFFF);
   smLine(until, smTall() ? 53 : 24, col, frame);
 }
+// ---- Stocks ----
+// Two panels: name, price, the day's change and today's line. One: the line moves up beside the change.
+static void smStock(const ShowItem &it, const String &name, const String &price, const String &pct, bool up, const uint8_t *v, int n, uint32_t ms) {
+  const uint32_t col = up ? 0x30DC6E : 0xFF4650;
+  smLine(name, smTall() ? 1 : 0, th().acc, ms / 40);
+  int bw = smW(pct) + 7, bx = smTall() ? (vW - bw) / 2 : 1, by = smTall() ? 28 : 24;
+  if (smTall()) { smFit(price, vW - 2, {10, 9, 8}); drawText(price, (vW - textWidth(price)) / 2, textBaseline(curFont, 10, 16), it, millis()); }
+  else { smFit(price, vW - 2, {9, 8}); drawText(price, (vW - textWidth(price)) / 2, textBaseline(curFont, 8, 14), it, millis()); }
+  for (int r = 0; r < 3; r++) for (int x = -r; x <= r; x++) px(bx + 2 + x, up ? by + 2 + r : by + 4 - r, col);   // up or down
+  smText(pct, bx + 7, by, col);
+  int x0 = smTall() ? 1 : bx + bw + 3, w = vW - 1 - x0, h = smTall() ? 22 : 8, y1 = vH - 1;
+  if (n < 2 || w < 8) return;
+  cg.rgb(col);
+  for (int i = 1; i < n; i++) cg.drawLine(x0 + (i - 1) * (w - 1) / (n - 1), y1 - v[i - 1] * (h - 1) / 15, x0 + i * (w - 1) / (n - 1), y1 - v[i] * (h - 1) / 15, 0);
+}
+// ---- Kitchen timer (boards with motion taps) ----
+// Big minutes:seconds, a bar that empties (part 0..1000), and a short word. Also DONE, flashing (show).
+static void smTimer(const String &num, bool show, int part, const String &word, uint32_t wordC) {
+  const bool digits = isdigit((unsigned char)num[0]);   // fonts 13 and 14 have no letters
+  smFit(num, vW - 2, {uint8_t(!digits ? 10 : smTall() ? 14 : 13), uint8_t(digits ? 13 : 9), 10, 9});
+  int h = smTall() ? 38 : 21;
+  if (show) printAt(num, (vW - textWidth(num)) / 2, textBaseline(curFont, 0, h), th().main);
+  if (part >= 0) for (int x = 2; x < vW - 2; x++) for (int y = 0; y < (smTall() ? 3 : 1); y++) px(x, h + (smTall() ? 4 : 1) + y, (x - 2) * 1000 < part * (vW - 4) ? th().acc : 0x202020);
+  smC(word, vW / 2, smTall() ? 53 : 25, wordC);
+}
