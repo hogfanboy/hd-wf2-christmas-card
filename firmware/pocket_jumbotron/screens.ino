@@ -172,6 +172,7 @@ static void playHello() {
     paintBackground(it, frame);
     const int cx = 34, cy = 34, R = 16;
     const uint32_t body = 0xFFBE3C;
+    { FineMask fm;
     for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) if (x * x + y * y <= R * R) px(cx + x, cy + y, body);
     bool blink = frame % 60 < 4;
     for (int e : {-6, 6}) for (int y = blink ? 2 : 0; y < (blink ? 3 : 5); y++) for (int x = 0; x < 3; x++) px(cx + e - 1 + x, cy - 7 + y, 0);
@@ -180,6 +181,7 @@ static void playHello() {
     int wy = cy - 14 + ((frame / 5) % 2 ? -3 : 0);                                         // waving hand
     for (int i = 0; i < 6; i++) px(cx + R - 2 + i, cy - 4 - (i * (cy - 4 - wy)) / 6, body);
     for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) if (x * x + y * y <= 9) px(cx + R + 5 + x, wy + y, body);
+    }
     fitBig(12, "HI!", W - 64, 0);
     printAt("HI!", 64 + (W - 64 - textWidth("HI!")) / 2, textBaseline(curFont, 0, H), th().main);
     pushCanvas();

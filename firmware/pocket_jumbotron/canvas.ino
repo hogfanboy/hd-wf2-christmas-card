@@ -1,12 +1,63 @@
 // Drawing helpers: text and pixels into the RGB canvas (pushed by player.ino), and plain panel text.
 
 // ---------- Drawing text into the canvas (so updates go through pushCanvas: no flicker) ----------
+// Walls of 256x128 LEDs (fine.h): while a FineMask is up, what px() and cg draw is collected per color and put on the
+// wall with its diagonal steps smoothed (Scale2x), instead of as 2x2 blocks. For small shapes and the classic fonts; the
+// PJ letters and the weather icons have their own pictures at that size, the effects stay pixel art.
+#if HAS_FINE
+static uint8_t *fineMask = nullptr;                // W x H, 1 = drawn; only used while maskOn
+static bool maskOn = false;
+static uint32_t maskC = 0;
+static int maskX0 = W, maskY0 = H, maskX1 = -1, maskY1 = -1;
+static void fineDot(int X, int Y, uint32_t c) { finePut(canvas, X, Y, c >> 16, c >> 8, c); }
+static void maskFlush() {
+  auto at = [](int x, int y) { return (unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H ? fineMask[y * W + x] : 0; };
+  for (int y = maskY0 - 1; y <= maskY1 + 1; y++) for (int x = maskX0 - 1; x <= maskX1 + 1; x++) {
+    const uint8_t e = at(x, y), b = at(x, y - 1), d = at(x - 1, y), f = at(x + 1, y), h = at(x, y + 1);
+    if (!(e | b | d | f | h)) continue;
+    if (d == b && b != f && d != h ? d : e) fineDot(2 * x, 2 * y, maskC);
+    if (b == f && b != d && f != h ? f : e) fineDot(2 * x + 1, 2 * y, maskC);
+    if (d == h && d != b && h != f ? d : e) fineDot(2 * x, 2 * y + 1, maskC);
+    if (h == f && d != h && b != f ? f : e) fineDot(2 * x + 1, 2 * y + 1, maskC);
+  }
+  for (int y = maskY0; y <= maskY1; y++) memset(fineMask + y * W + maskX0, 0, maskX1 - maskX0 + 1);
+  maskX0 = W; maskY0 = H; maskX1 = maskY1 = -1;
+}
+static void maskPut(int x, int y, uint32_t c) {      // x, y on the canvas
+  if (c != maskC && maskX1 >= 0) maskFlush();
+  maskC = c;
+  fineMask[y * W + x] = 1;
+  maskX0 = std::min(maskX0, x); maskX1 = std::max(maskX1, x); maskY0 = std::min(maskY0, y); maskY1 = std::max(maskY1, y);
+}
+struct FineMask {
+  bool mine = false;
+  FineMask() {
+    if (!fineOn() || maskOn) return;
+    if (!fineMask) fineMask = (uint8_t *)calloc(1, W * H);
+    mine = maskOn = fineMask != nullptr;
+  }
+  ~FineMask() { if (mine) { if (maskX1 >= 0) maskFlush(); maskOn = false; } }
+};
+// A straight line on the fine layer, w LEDs thick, between points in half picture pixels.
+static void fineLine(float x0, float y0, float x1, float y1, float w, uint32_t c) {
+  const float r = w / 2, vx = x1 - x0, vy = y1 - y0, l2 = vx * vx + vy * vy;
+  for (int Y = floorf(std::min(y0, y1) - r); Y <= std::max(y0, y1) + r; Y++) for (int X = floorf(std::min(x0, x1) - r); X <= std::max(x0, x1) + r; X++) {
+    const float qx = X + 0.5f - x0, qy = Y + 0.5f - y0, t = l2 ? constrain((qx * vx + qy * vy) / l2, 0.f, 1.f) : 0, ex = vx * t - qx, ey = vy * t - qy;
+    if (ex * ex + ey * ey <= r * r) fineDot(X, Y, c);
+  }
+}
+#else
+static const bool maskOn = false;
+static void maskPut(int, int, uint32_t) {}
+struct FineMask { FineMask() {} };
+#endif
 class CanvasGFX : public Adafruit_GFX {
  public:
   uint8_t r = 255, g = 255, b = 255;
   CanvasGFX() : Adafruit_GFX(W, H) {}
   void drawPixel(int16_t x, int16_t y, uint16_t) override {
     if (x < 0 || y < 0 || x >= W || y >= H) return;
+    if (maskOn) { maskPut(x, y, r << 16 | g << 8 | b); return; }
     canvas[y][x][0] = r; canvas[y][x][1] = g; canvas[y][x][2] = b;
   }
   void rgb(uint32_t c) { r = c >> 16; g = c >> 8; b = c; }
@@ -60,8 +111,22 @@ static inline const PJGlyph &pjGlyph(char c) { uint8_t u = c; return pjf->g[(u >
 static bool textEdge = false;
 static void pjEdge(const String &s, int x, int base);
 // Draws one PJ glyph into the canvas (each pixel on or off); returns the advance.
+#if HAS_FINE
+// One glyph with every LED of a 256x128 wall; X, base: LEDs.
+static void fineGlyph(const PJFontDef &f, char c, int X, int base, uint32_t col) {
+  const uint8_t u = c;
+  const PJGlyph &g = f.g[(u >= 32 && u <= 127 ? u : '?') - 32];
+  const uint8_t *bits = f.bits + g.off;
+  X += g.dx; base += g.dy;
+  if (X >= FINE_W || X + g.w <= 0) return;
+  for (int i = 0, n = g.w * g.h; i < n; i++) if (bits[i >> 3] << (i & 7) & 128) fineDot(X + i % g.w, base + i / g.w, col);
+}
+#endif
 static int pjChar(char c, int x, int base, uint32_t col) {
   const PJGlyph &g = pjGlyph(c);
+#if HAS_FINE
+  if (fineOn() && isPJ(curFont)) { fineGlyph(PJX2_FONTS[curFont - 8], c, 2 * x, 2 * base, col); return g.adv; }
+#endif
   const uint8_t *bits = pjf->bits + g.off;
   uint8_t r = col >> 16, gg = col >> 8, b = col;
   for (int i = 0, n = g.w * g.h; i < n; i++) {
@@ -107,6 +172,7 @@ static void pjEdge(const String &s, int x, int base) {
 // Draws s at x (left) on baseline y in color c (current font); returns the x after it.
 static int printAt(const String &s, int x, int y, uint32_t c) {
   if (pjf) { pjEdge(s, x, y); for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, c); return x; }
+  FineMask fm;
   if (textEdge) { cg.rgb(0); for (int i = 0; i < 9; i++) { cg.setCursor(x + i % 3 - 1, y + i / 3 - 1); cg.print(s); } }
   cg.rgb(c); cg.setCursor(x, y); cg.print(s); return cg.getCursorX();
 }
@@ -114,6 +180,7 @@ static int printAt(const String &s, int x, int y, uint32_t c) {
 static void drawText(const String &s, int x, int y, const ShowItem &it, uint32_t now) {
   if (!it.rainbow) { printAt(s, x, y, it.fg); return; }
   if (pjf) { pjEdge(s, x, y); for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, hsv((now / 4 + i * 120) % 1536)); return; }
+  FineMask fm;
   cg.setCursor(x, y);
   for (unsigned i = 0; i < s.length(); i++) { cg.rgb(hsv((now / 4 + i * 120) % 1536)); cg.write(s[i]); }
 }
@@ -133,6 +200,7 @@ static inline uint32_t rnd() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; re
 static inline uint32_t rnd(uint32_t n) { return rnd() % n; }
 static inline void px(int x, int y, uint32_t c) {
   if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
+  if (maskOn) { maskPut(x, y, c & 0xFFFFFF); return; }
   canvas[y][x][0] = c >> 16; canvas[y][x][1] = c >> 8; canvas[y][x][2] = c;
 }
 static inline void pxAdd(int x, int y, uint32_t c, uint8_t v) {      // additive glow, v = 0..255

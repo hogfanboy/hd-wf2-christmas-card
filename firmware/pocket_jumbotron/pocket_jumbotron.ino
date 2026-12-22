@@ -51,6 +51,10 @@
 #include "board.h"
 #include "wall.h"                              // the panels: type, how many, how they are chained
 #include "fine.h"                              // walls of 256x128 LEDs in full detail
+#if HAS_FINE
+#include "pj_font2.h"                          // letters and weather icons at twice the size
+#include "wx_icons2.h"
+#endif
 static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
 static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;

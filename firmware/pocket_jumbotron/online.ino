@@ -182,10 +182,13 @@ static void playStocks(const ShowItem &it) {
       drawText(price, (W - textWidth(price)) / 2, textBaseline(f, 9, 30), it, t0);
       int cw = labelW(chgS), cx = (W - cw - 9) / 2;
       cg.rgb(col);
-      if (up) cg.fillTriangle(cx, 47, cx + 6, 47, cx + 3, 41, 0); else cg.fillTriangle(cx, 41, cx + 6, 41, cx + 3, 47, 0);
+      { FineMask fm; if (up) cg.fillTriangle(cx, 47, cx + 6, 47, cx + 3, 41, 0); else cg.fillTriangle(cx, 41, cx + 6, 41, cx + 3, 47, 0); }
       ::label(chgS, cx + 9, pjLabels ? 40 : 41, col);
       for (int i = 1; i < n; i++) {             // today's prices, rows 49-63
         int x0 = 2 + (i - 1) * (W - 4) / (n - 1), x1 = 2 + i * (W - 4) / (n - 1);
+#if HAS_FINE
+        if (fineOn()) { fineLine(4 + (i - 1) * 247.f / (n - 1), 125 - v[i - 1] * 28 / 15.f, 4 + i * 247.f / (n - 1), 125 - v[i] * 28 / 15.f, 2.4f, col); continue; }
+#endif
         cg.drawLine(x0, 63 - v[i - 1] * 14 / 15, x1, 63 - v[i] * 14 / 15, 0);
       }
       budDraw(bud, millis() - itemStart);

@@ -245,6 +245,15 @@ static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
 static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
+#if HAS_FINE
+  if (fineOn()) {
+    const WxSprite2 &s2 = WX_SPR2[id];
+    const uint16_t *q = s2.px;
+    for (int j = 0; j < s2.h; j++) for (int i = 0; i < s2.w; i++, q++)
+      if (const uint16_t c = *q) finePut(canvas, 2 * x + s2.ox + i, 2 * y + s2.oy + j, (c >> 11) << 3 | (c >> 13), ((c >> 5) & 63) << 2 | ((c >> 9) & 3), (c & 31) << 3 | ((c >> 2) & 7));
+    return;
+  }
+#endif
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
   int x0 = x + sp.ox, y0 = y + sp.oy;
@@ -262,6 +271,18 @@ static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
 }
 // Rain drops (2 px, slanted fall) or snowflakes (solid plus) falling through rows [y0, y0+h) across x0..x0+w.
 static void wxFall(bool snow, int x0, int w, int y0, int h, int n, uint32_t frame) {
+#if HAS_FINE
+  if (fineOn()) {                                  // the same fall with every LED: thin slanted streaks, small six-armed flakes
+    for (int i = 0; i < n; i++) {
+      const int X = 2 * (x0 + (i * 37) % w), Y = (int)((snow ? frame * 2 / 3 : frame * 5) + i * 22) % (2 * h);
+      if (!snow) { for (int k = 0; k < 7; k++) for (int d = 0; d < 2; d++) if (Y >= k) fineDot(X - (Y - k) / 4 + d, 2 * y0 + Y - k, k < 4 ? 0x46AAFF : 0x2A6EB4); continue; }
+      static const uint8_t FL[7] = {0x08, 0x49, 0x2A, 0x1C, 0x2A, 0x49, 0x08};
+      const int sx = X + (sin8(frame * 3 + i * 50) - 128) / 32;
+      for (int j = 0; j < 7; j++) for (int k = 0; k < 7; k++) if (FL[j] >> k & 1) fineDot(sx + k - 3, 2 * y0 + Y + j - 3, 0xFFFFFF);
+    }
+    return;
+  }
+#endif
   for (int i = 0; i < n; i++) {
     int x = x0 + (i * 37) % w, sp = snow ? 1 : 5;
     int y = (int)((frame * sp / (snow ? 3 : 2) + i * 11) % h);
@@ -310,11 +331,12 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
 // Small icons for the column screens (5 days, next hours), with rain/snow falling and the storm flashing.
 static void wxMini(int kind, int cx, int cy, uint32_t frame) {
   if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) wxFall(kind == WX_SNOW, cx - 6, 13, cy + 2, 8, 3, frame);
-  if (kind == WX_STORM && (frame / 4) % 12 < 2) { cg.rgb(0xFFF07A); cg.drawLine(cx + 1, cy + 2, cx - 2, cy + 6, 0); cg.drawLine(cx - 2, cy + 6, cx + 1, cy + 6, 0); cg.drawLine(cx + 1, cy + 6, cx - 2, cy + 10, 0); }
+  if (kind == WX_STORM && (frame / 4) % 12 < 2) { FineMask fm; cg.rgb(0xFFF07A); cg.drawLine(cx + 1, cy + 2, cx - 2, cy + 6, 0); cg.drawLine(cx - 2, cy + 6, cx + 1, cy + 6, 0); cg.drawLine(cx + 1, cy + 6, cx - 2, cy + 10, 0); }
   wxSprite(WXS_MINI0 + kind, kind == WX_SUN || kind == WX_PARTLY || kind == WX_CLOUD ? cx : cx + 2, cy + 1);
 }
 static const uint32_t WX_DROP = 0x46AAFF, WX_PCT = 0xC8E6FF;
 static void wxDrop(int x, int y) {                 // 5x5 rain drop, top-left at x, y
+  FineMask fm;
   static const uint8_t D[5] = {0x04, 0x0E, 0x1F, 0x1F, 0x0E};
   for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (D[j] >> (4 - i) & 1) px(x + i, y + j, WX_DROP);
 }
@@ -501,10 +523,12 @@ static void drawAir(const ShowItem &it, uint32_t frame, uint32_t) {
   labelC(AQI_WORD[c], W / 2, 42, AQI_COLOR[c]);
   for (int k = 0; k < 6; k++) for (int x = 4 + k * 20; x < 4 + k * 20 + 19; x++) for (int y = 58; y < 61; y++) px(x, y, AQI_COLOR[k]);
   int p = 4 + c * 20 + aqiPos(a, 19);
+  FineMask fm;
   for (int r = 0; r < 3; r++) for (int x = p - 2 + r; x <= p + 2 - r; x++) px(x, 53 + r, 0xFFFFFF);
 }
 // Sun and moon: the moon tonight (big, its phase name below), sunrise and sunset, and how long the day is.
 static void sunGlyph(int x, int y, bool rise) {  // 11 x 9: an arrow (up for sunrise) over half a sun on the horizon
+  FineMask fm;
   uint32_t c = rise ? 0xFFC83C : 0xFF8C32;
   for (int r = 0; r < 3; r++) { int half = rise ? r : 2 - r; for (int d = -half; d <= half; d++) px(x + 5 + d, y + r, c); }
   for (int j = 0; j < 4; j++) { int dy = 4 - j; for (int i = -4; i <= 4; i++) if (i * i + dy * dy <= 20) px(x + 5 + i, y + 4 + j, c); }
@@ -683,6 +707,7 @@ static String alertUntil(time_t u) {
   return s;
 }
 static void alertTriangle(int cx, int top, uint32_t c, uint32_t mark) {   // 11 x 10 warning sign with a "!"
+  FineMask fm;
   for (int r = 0; r < 10; r++) { int half = r * 5 / 9; for (int x = cx - half; x <= cx + half; x++) px(x, top + r, c); }
   for (int r = 3; r <= 6; r++) px(cx, top + r, mark);
   px(cx, top + 8, mark);
@@ -826,7 +851,7 @@ static void playWeather(const ShowItem &item) {
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
     int y1 = digitTop(base);
     drawText(temp, x, base, it, millis());
-    if (!pjLabels) { cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
+    if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
     {   // centered under the temperature; a long one slides left so it fits (the icon ends above it)
       const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
       int ww = labelW(w.s), wx0 = std::max(0, std::min(48 + 40 - ww / 2, W - 1 - ww));
