@@ -2,7 +2,7 @@
 // Only in the website copy of the app (tools/build-web.mjs WEBSITE_ONLY). Pictures: web/budwalk.js (tools/make-buddy.py).
 // What it walks through is wwF: the 13 hours, or the next 2 hours by quarters (wwF.soon, 9-rain.js).
 // Everything is drawn into one 128x64 buffer first (wwBuf), the numbers go on top with the app's own letters.
-const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 17 * 0.04;
+const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 17 * 0.04, WW_HSTEP = 0.6;   // LEDs per step: the next 2 hours, the 12 hours
 const WW_KIND = ['sun', 'partly', 'cloud', 'fog', 'rain', 'snow', 'storm'], [K_SUN, K_PARTLY, K_CLOUD, K_FOG, K_RAIN, K_SNOW, K_STORM] = WW_KIND.keys();
 const WC = ['shades', 'umb', 'hat', 'muffs', 'band', 'scarf', 'lamp', 'hol'], [C_SHADES, C_UMB, C_HAT, C_MUFFS, C_BAND, C_SCARF, C_LAMP, C_HOL] = WC.keys();
 const wwRound = (v) => Math.sign(v) * Math.round(Math.abs(v)), wwClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -56,7 +56,7 @@ function wwPlan(s) {                              // which hours have something 
 function wwStart(w, dog, f = wwHours(w)) {
   wwF = f;
   const s = { w, f, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
-    kind: [], snowy: [], x: -16, h: 0, age: 0, dog: 0, zap: 0, bolt: 0, kicked: 0, ball: null };
+    kind: [], snowy: [], x: -16, h: 0, age: 0, dog: 0, zap: 0, bolt: 0, kicked: 0, ball: null, cj: 0, wv: 0 };
   const pics = wgHolidays();
   s.hol = f.t.map((_, h) => pics[f.soon ? 0 : tr((w.hr0 + h) / 24)]); s.hat = Math.max(0, s.hol[0]);
   wwPlan(s);
@@ -91,14 +91,28 @@ function wwBall(s) {                              // the leaf or snowball it kic
   if (b.x > W + 4) s.ball = null;
 }
 const wwAsleep = (s) => s.sleep.has(Math.min(12, tr(s.h + 0.5)));                // sleepwalks through bedtime, without stopping
-const wwParty = (s) => (s.phase === 'end' || (s.phase === 'leave' && wwAsleep(s))) && s.val[C_HOL] > 0.9;   // confetti time
+const wwParty = (s) => s.phase === (wwF.soon ? 'end' : 'leave') && s.val[C_HOL] > 0.9;   // confetti time
 const wwGo = (s, p) => { s.phase = p; s.j = 0; };
 function wwInto(s) {                              // into the next hour: its sky, and its clothes if they differ
   if (s.kind[s.i] !== s.sky) { s.sky = s.kind[s.i]; s.age = 0; if (s.sky === K_STORM) s.zap = -1; }
   if (s.hol[s.i] >= 0) s.hat = s.hol[s.i];
-  s.from = s.to; s.to = wwDress(s.w, s.i++, s.from, s.hol);
-  s.off = s.to.some((v, k) => v < s.from[k]); s.on = s.to.some((v, k) => v > s.from[k]);
-  if (s.off || s.on) { s.len = Math.max(6, tr(s.pace * (s.off && s.on ? 25 : 18.75))); if (wwAsleep(s)) s.len = Math.min(s.len, 12); wwGo(s, 'change'); }
+  const o = wwDress(s.w, s.i++, s.to, s.hol);
+  if (o.every((v, k) => v === s.to[k])) return;
+  s.from = s.to; s.to = o; s.cj = 0;
+  s.off = o.some((v, k) => v < s.from[k]); s.on = o.some((v, k) => v > s.from[k]); s.len = s.off && s.on ? 25 : 18;
+  if (wwF.soon) { s.len = Math.max(6, tr(s.pace * s.len)); wwGo(s, 'change'); return; }   // (stands still for it)
+  let h = s.i; while (h < 13 && wwDress(s.w, h, o, s.hol).every((v, k) => v === o[k])) h++;   // done before the next change
+  if (h < 13) s.len = Math.min(s.len, tr(tr((h - s.i + 1) * 106 / 12) / WW_HSTEP - 1));
+}
+function wwChange(s) {                            // one step of dressing: first off, then on
+  if (!s.len) return;
+  const q = ++s.cj / s.len;
+  WC.forEach((_, k) => {
+    const a = s.from[k], b = s.to[k];
+    if (b < a) s.val[k] = a + (b - a) * wwSmooth((q - 0.12) / (s.on ? 0.4 : 0.75));
+    if (b > a) s.val[k] = a + (b - a) * wwSmooth((q - (s.off ? 0.5 : 0.15)) / (s.off ? 0.42 : 0.65));
+  });
+  if (s.cj >= s.len) { s.val = s.to.slice(); s.len = 0; if (s.sky === K_STORM) s.zap = -1; }
 }
 function wwNext(s) {                              // one step of 40 ms
   const go = (p) => wwGo(s, p);
@@ -106,30 +120,26 @@ function wwNext(s) {                              // one step of 40 ms
   s.n++; s.age += 0.04; s.j++;
   if (s.hop) s.hop--;
   if (++s.zap >= 37) { s.zap = 0; s.bolt++; }
-  if (s.phase === 'enter') { s.x += WW_STEP * 1.5; if (s.x >= 11) { s.x = 11; go(wwAsleep(s) ? 'walk' : 'start'); } }
+  if (s.wv && ++s.wv >= 34) s.wv = 0;
+  wwChange(s);
+  if (s.phase === 'enter') { s.x += wwF.soon ? WW_STEP * 1.5 : WW_HSTEP; if (s.x > 10.9) { s.x = 11; go(wwF.soon ? 'start' : 'walk'); } }
   else if (s.phase === 'start') { if (s.j >= 17) go('walk'); }
   else if (s.phase === 'walk' && wwF.soon) wsWalk(s);
   else if (s.phase === 'walk') {
-    s.h = Math.min(12, s.h + WW_STEP * 12 / 106); s.x = wwX(s.h);
+    s.h = Math.min(12, s.h + WW_HSTEP * 12 / 106); s.x = wwX(s.h);
     if (s.best >= 0 && !s.met && s.h >= Math.min(12, s.best + 0.1)) { s.met = true; if (!wwAsleep(s)) go('play'); }
-    else if (s.wave.delete(tr(s.h))) go('wave');
-    else if (s.i < 13 && s.h >= s.i - 0.5) wwInto(s);
-    else if (s.h >= 12) go(wwAsleep(s) ? 'leave' : 'end');
-  } else if (s.phase === 'change') {
-    if (wwAsleep(s)) { s.h = Math.min(12, s.h + WW_STEP * 12 / 106); s.x = wwX(s.h); }
-    const q = s.j / s.len;                        // first off, then on
-    WC.forEach((_, k) => {
-      const a = s.from[k], b = s.to[k];
-      if (b < a) s.val[k] = a + (b - a) * wwSmooth((q - 0.12) / (s.on ? 0.4 : 0.75));
-      if (b > a) s.val[k] = a + (b - a) * wwSmooth((q - (s.off ? 0.5 : 0.15)) / (s.off ? 0.42 : 0.65));
-    });
-    if (s.j >= s.len) { s.val = s.to.slice(); go('walk'); if (s.sky === K_STORM) s.zap = -1; }
-  } else if (s.phase === 'play') { if (s.j >= 47) go('walk'); }
-  else if (s.phase === 'wave') { if (s.j >= 34) go('walk'); }
+    else {
+      if (s.wave.delete(tr(s.h))) s.wv = 1;
+      const soon = s.i < 13 && !s.len && wwIsWet(s.kind[s.i]) && !wwIsWet(s.sky);   // the umbrella opens before the rain
+      if (s.i < 13 && s.h >= s.i - (soon ? 1.3 : 0.5)) wwInto(s);
+      if (s.h >= 12) go('leave');
+    }
+  } else if (s.phase === 'change') { if (!s.len) go('walk'); }   // (the next 2 hours only)
+  else if (s.phase === 'play') { if (s.j >= 47) go('walk'); }
   else if (s.phase === 'drip') { if (s.j >= 26) { wwInto(s); if (s.phase === 'drip') go('walk'); } }
   else if (s.phase === 'catch') { if (s.j >= 40) go('walk'); }
-  else if (s.phase === 'end') { if (s.j >= (wwF.soon ? 48 : 35)) go('leave'); }
-  else if (s.phase === 'leave') { s.x += WW_STEP * 1.5; if (s.x >= 146 && !(wwParty(s) && s.j < 42)) go('done'); }
+  else if (s.phase === 'end') { if (s.j >= 48) go('leave'); }
+  else if (s.phase === 'leave') { s.x += wwF.soon ? WW_STEP * 1.5 : WW_HSTEP; if (s.x >= 146) go('done'); }
   s.nap = wwAsleep(s) ? s.nap + 1 : 0;
   wwBall(s);
   if (s.best >= 0) {                              // the dog follows
@@ -179,10 +189,10 @@ function wwToss(s, id, on, x, y) {                // on its way: over the should
   const q = 1 - on;
   wwPiece(s, id, x - wwRound(24 * q), y + wwRound(18 * q * q - 11 * Math.sin(Math.PI * Math.min(1, q * 1.15))));
 }
-const wwWhistles = (s) => !s.dripped && s.phase === 'walk' && s.whistle.has(wwHour(s)) && s.val[C_BAND] < 0.5;
-const wwAir = (s) => s.sky === K_STORM && s.phase !== 'change' && s.zap >= 1 && s.zap <= 12;   // jumping at the lightning
+const wwWhistles = (s) => !s.dripped && s.phase === 'walk' && !s.len && !s.wv && s.whistle.has(wwHour(s)) && s.val[C_BAND] < 0.5;
+const wwAir = (s) => s.sky === K_STORM && !s.len && s.zap >= 1 && s.zap <= 12;   // jumping at the lightning
 function wwBuddyDraw(s, x, y) {
-  const v = s.val, k = s.sky & 15, air = wwAir(s) || s.hop > 10, walk = !air && (['enter', 'walk', 'leave'].includes(s.phase) || wwAsleep(s)), cold = v[C_SCARF] > 0.5, hot = v[C_BAND] > 0.5;
+  const v = s.val, k = s.sky & 15, air = wwAir(s) || s.hop > 10, walk = !air && ['enter', 'walk', 'leave'].includes(s.phase), cold = v[C_SCARF] > 0.5, hot = v[C_BAND] > 0.5;
   const step = walk ? tr((s.x + 16) / 4) & 1 : 0;
   for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
     const kick = f && s.kicked && !air, fx = kick ? 15 : walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4), up = kick || (walk && (f === 0) === (step === 1));
@@ -193,11 +203,11 @@ function wwBuddyDraw(s, x, y) {
   P('BODY'); P(cold && k !== K_SNOW ? 'CHEEKS_COLD' : hot ? 'CHEEKS_HOT' : 'CHEEKS');
   let eyes = walk ? 'EYES_RIGHT' : 'EYES', mouth = 'SMILE';
   if (wwAsleep(s)) { eyes = 'EYES_BLINK'; mouth = s.nap % 50 < 25 ? 'SMILE' : 'OH'; }
-  else if (s.phase === 'change') {
-    const q = s.j / s.len;
+  else if (s.len && (wwF.soon || s.cj * 2 < s.len)) {
+    const q = s.cj / s.len;
     eyes = q < 0.3 ? 'EYES_UP' : q > 0.85 ? 'EYES_HAPPY' : 'EYES'; mouth = q < 0.55 ? 'OH' : q > 0.85 ? 'GRIN' : 'SMILE';
   } else if ((s.phase === 'play' && s.j > 6) || (s.phase === 'end' && s.j > 7) || s.phase === 'leave') { eyes = 'EYES_HAPPY'; mouth = 'GRIN'; }
-  else if (s.phase === 'wave') { eyes = s.j > 5 ? 'EYES_HAPPY' : 'EYES'; mouth = 'GRIN'; }
+  else if (s.wv) { eyes = 'EYES_HAPPY'; mouth = 'GRIN'; }
   else if (s.phase === 'drip') { eyes = s.j < 9 ? 'EYES' : s.j < 12 ? 'EYES_SHUT' : 'EYES_UP'; mouth = s.j < 9 ? 'WHISTLE' : 'OH'; }
   else if (s.phase === 'catch') { eyes = s.j < 28 ? 'EYES_UP' : 'EYES_HAPPY'; mouth = s.j < 4 ? 'SMILE' : s.j < 28 ? 'PANT' : 'GRIN'; }
   else if (s.hop) { eyes = 'EYES_HAPPY'; mouth = 'GRIN'; }
@@ -216,7 +226,7 @@ function wwBuddyDraw(s, x, y) {
   const g = v[C_SHADES], glass = g === 2 && s.n % 60 >= 20 && s.n % 60 < 27 ? 'SHADES_GLINT' : 'SHADES';
   if (g >= 1) P(glass, -wwRound(4 * (2 - g))); else wwToss(s, glass, g, x, y - 4);
   wwToss(s, 'LAMP', v[C_LAMP], x, y);
-  if (s.phase === 'wave') wwPiece(s, 'HAND', x + (s.j > 4 && s.j < 30 && tr(s.j / 5) & 1 ? 2 : 0), y + (s.j < 3 || s.j > 31 ? 4 : 0));
+  if (s.wv) wwPiece(s, 'HAND', x + (s.wv > 4 && s.wv < 30 && tr(s.wv / 5) & 1 ? 2 : 0), y + (s.wv < 3 || s.wv > 31 ? 4 : 0));
   const u = v[C_UMB];
   if (u > 0.12) P(u < 0.4 ? 'UMB_SHUT' : u < 0.8 ? 'UMB_HALF' : 'UMB');
 }
@@ -380,7 +390,7 @@ function wwExtras(s, bx) {                        // notes, confetti
 }
 function wwScene(s) {
   const bx = wwRound(s.x), k = s.sky, light = s.light, t = s.n * 0.04;
-  const hop = (shift) => (s.phase === 'play' || (s.phase === 'end' && s.val[C_HOL] > 0.9)) && s.j > 6 && s.j < 40 ? wwRound(2 * Math.abs(Math.sin(Math.PI * s.j * 0.1 + shift))) : 0;
+  const hop = (shift) => (s.phase === 'play' || (wwParty(s) && !wwAsleep(s))) && s.j > 6 && s.j < 40 ? wwRound(2 * Math.abs(Math.sin(Math.PI * s.j * 0.1 + shift))) : 0;
   const x = bx - 10, y = WW_FLOOR - 21 - hop(0) - (wwAir(s) ? wwRound(6 * Math.sin(Math.PI * s.zap / 13)) : 0) - (s.hop > 10 ? wwRound(8 * Math.sin(Math.PI * (s.hop - 10) / 14)) : 0);
   if (k === K_STORM && wwFlash(s)) s.light = 1;
   wwTopRow.fill(99);
@@ -394,7 +404,7 @@ function wwScene(s) {
     const deep = s.age < 1.6 ? 0 : s.age < 3 ? 1 : 2;
     for (let i = 0; i < deep; i++) for (let X = bx - 8 + i * 2; X <= bx + 7 - i * 2; X++) if (X >= 0 && X < W && wwTopRow[X] < 99) wwDot(X, wwTopRow[X] - 1 - i, 0xFFFFFF);
   }
-  if (s.phase === 'change') {
+  if (s.len) {
     if (s.from[C_HAT] && !s.to[C_HAT] && s.age < 0.7) for (let i = 0; i < 8; i++) { const an = Math.PI + i * Math.PI / 7, r = 9 + s.age * 20; wwDot(bx + wwRound(r * Math.cos(an)), y + 2 + wwRound(r * Math.sin(an) + s.age * s.age * 24), 0xFFFFFF); }
     return;
   }
