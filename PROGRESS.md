@@ -41,7 +41,8 @@
 - No sports scores. Test uploads with curl: `-H "Content-Type: text/plain"` for /api/show, then POST /api/play.
 
 ## Next
-- `noi2c.cpp` leaves out the I2C driver (22 KB) that the panel library drags in and the WF2 never uses;.
+- **Open: card 2 (one P5) froze once on 1.2.0** (2026-12-22, 12.5 minutes after the update, in the clock or the video after it: TG0 watchdog reset, nothing printed, no core dump, Saved PC = ROM `wdt_hal_write_protect_enable`, so probably a crash whose handler hung). Not seen again in 20 + 48 minutes; card 1 (one P2.5) had none in 15. A flight recorder that keeps the place in RTC memory is in commit 4116978 (`firmware/probes/diag-freeze.patch`; needs `#include <esp_cpu_utils.h>` in diag.cpp and the linker flags `-Wl,--wrap=panicHandler -Wl,--wrap=xt_unhandled_exception`): use it in card 2's test builds.
+- `noi2c.cpp` leaves out the I2C driver (22 KB) that the panel library drags in and the WF2 never uses.
 0. Small-wall layouts and effects on card 2 (one P5): Hog judges the still hours and days, the start-up/QR screens (does a phone read both codes?) and the effects. Then P5 walls: 1x2, 2x2, then 4x2 on the Waveshare. Judge refresh and dark shades by eye on the long chains (`min_refresh_rate` 40 above 16384 LEDs, panel.ino).
 2. Open asks: judge new effects (`tools/effects-probe.ps1`), fonts/icons, QR distance; tester 2 install report; Hog times a 25-min movie on the Waveshare.
 3. Waveshare top tap (sound on/off, timer) now needs 0.6 g (`topG` in sensors.ino; was 0.3 g) so a glass set on the counter doesn't toggle sound. Tune live: `POST /api/sensors?top=0.5`; `GET /api/sensors` shows `knockG` of the last knock. Hog to flash and check his kitchen board.
