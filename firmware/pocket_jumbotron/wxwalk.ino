@@ -228,7 +228,9 @@ static int8_t wwTopRow[W];                           // the buddy's highest LED 
 static uint8_t wwPass;                             // 0 = a black edge around everything, 1 = the colors
 static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= WW_TOP && y < WW_FLOOR; }
 static void wwDot(int x, int y, uint32_t c) { if (wwFree(x, y)) px(x, y, c); }
+static int8_t wwLean = 0, wwBlown = 0;             // the wind screen (xwind.ino): LEDs its head is ahead of its feet; the scarf's end flies
 static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
+  if (buddy && wwLean) x += (WW_FLOOR - y) * wwLean / 16;
   if (!wwFree(x, y)) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) wwDot(x + i, y + j, 0);
@@ -288,7 +290,7 @@ static void wwBuddyDraw(int x, int y) {
   }
   if (v[WC_SHADES] < 1.7f || eyes == BS_WALK_EYES_BLINK) wwPiece(eyes, x, y);   // (else hidden by the shades)
   wwPiece(mouth, x, y);
-  if (v[WC_SCARF] > 0.05f) { wwPiece(BS_WALK_SCARF, x, y, lroundf(v[WC_SCARF] * 20)); wwPiece(walk && (ww.n / 5) & 1 ? BS_WALK_TAIL_UP : BS_WALK_TAIL, x, y); }
+  if (v[WC_SCARF] > 0.05f) { wwPiece(BS_WALK_SCARF, x, y, lroundf(v[WC_SCARF] * 20)); if (!wwBlown) wwPiece(walk && (ww.n / 5) & 1 ? BS_WALK_TAIL_UP : BS_WALK_TAIL, x, y); }
   wwToss(BS_WALK_BAND, v[WC_BAND], x, y);
   wwToss(BS_WALK_MUFFS, v[WC_MUFFS], x, y);
   wwToss(BS_WALK_HAT, v[WC_HAT], x, y);

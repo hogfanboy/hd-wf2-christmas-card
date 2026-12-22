@@ -1,0 +1,185 @@
+// ---------- Wind, and humidity: two still screens with the walking buddy ----------
+// Wind: the speed in big numbers, a word for it, an arrow flying the way the wind blows, gusts and direction below.
+// Between them pines, grass and leaves (rain or snow when it falls) move as hard as it really blows, east or west like
+// outside, and the buddy walks through it: whistling when it is calm, flying a kite in a breeze, leaning into a strong wind that blows
+// its hat off. A gust bends everything and lights up the gust number.
+// Humidity: the number and how it feels, over a scale from dry to humid. The buddy walks along the scale and stops at
+// today's spot. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats; damp: mist.
+// The art and clothes are those of the 12 hours (wxwalk.ino). Everything is worked out from the time, nothing is kept.
+static bool wnOn() { return !smOn() && !(HAS_FINE && wallFine()); }
+static uint32_t wnMs(const ShowItem &it) { return std::max<int>(9, it.sec ? it.sec : 10) * 1000UL; }
+static uint32_t wnWalk(uint32_t ms, uint32_t all) {   // one walk takes 9-14 s; long screens have more. Returns its length
+  uint32_t n = std::max<uint32_t>(1, all / 9000);
+  return all / n;
+}
+static float wnMph(float v) { return isnan(v) ? 0 : wxF() ? v : v * 0.621f; }
+static String wnNum(float v) { return isnan(v) ? String("-") : String((int)lroundf(v)); }
+static int wnSmall(const String &s, int x, uint32_t c, bool right) {   // small letters on the bottom row from x, or ending there
+  int w = wsW(s); wgSmall(s, right ? x - w + w / 2 + 1 : x + w / 2, 56, c); return w;
+}
+// The big number on the left with its unit, and a word for it below the unit.
+static void wnHead(const String &n, const char *unit, const char *word, uint32_t c) {
+  setFont(11);
+  int x = printAt(n, 1, 1 + pjf->cap, th().main) + 1;
+  label(unit, x, 1, th().dim);
+  setFont(9);
+  printAt(word, x, 14 + pjf->cap, c);
+}
+static int wnKind() { return wgKind(wx.code, wx.temp, wx.code > 48 ? 100 : 0); }   // what the sky does now
+static void wnDress(uint32_t ms, float x, int phase) {   // the buddy's state for wwBuddyDraw: today's clothes, now
+  float t = wxF() ? wx.temp : wx.temp * 1.8f + 32;
+  int k = wnKind();
+  memset(&ww, 0, sizeof(ww));
+  ww.n = ms / 40; ww.zap = 30; ww.best = -1; ww.phase = phase; ww.x = x;
+  ww.sky = k == WX_STORM ? WX_RAIN : k; ww.light = wx.day ? 1 : 0.88f;
+  bool wet = k == WX_RAIN || k == WX_STORM;
+  ww.val[WC_SCARF] = t <= 45; ww.val[WC_UMB] = wet; ww.val[WC_HAT] = k == WX_SNOW;
+  ww.val[WC_MUFFS] = t <= 32 && k != WX_SNOW; ww.val[WC_BAND] = t >= 85 && !wet;
+  ww.val[WC_SHADES] = wx.day && k == WX_SUN ? 2 : 0;
+}
+static void wnBuddy(int up) {
+  int x = lroundf(ww.x) - 10, y = WW_FLOOR - 21 - up;
+  for (wwPass = 0; wwPass < 2; wwPass++) wwBuddyDraw(x, y);
+}
+
+// ---------- Wind ----------
+static const char *wnWord(float m, uint32_t *c) {
+  static const uint8_t TO[] = {3, 13, 20, 30, 40, 255};
+  static const char *const S[] = {"CALM", "LIGHT", "BREEZY", "WINDY", "STRONG", "GALE"};
+  static const uint32_t C[] = {0x64DC78, 0x64DC78, 0x5AC8FF, 0xFFD23C, 0xFF8232, 0xFF3C3C};
+  int i = 0; while (m >= TO[i]) i++;
+  *c = C[i]; return S[i];
+}
+static void wnArrow(float deg) {                   // a dial, north marked, with an arrow flying where the wind goes
+  const int cx = 114, cy = 13; float a = (deg + 180) * PI / 180, s = sinf(a), c = -cosf(a);
+  for (int y = -13; y <= 13; y++) for (int x = -13; x <= 13; x++) {
+    int r = x * x + y * y;
+    if (r >= 143 && r < 170) px(cx + x, cy + y, y < -10 && abs(x) < 2 ? 0xFF5046 : (!x || !y) ? 0xC8D2E6 : 0x3C5078);
+    float u = x * s + y * c, v = fabsf(y * s - x * c);
+    if ((u > 0 && u < 9.5f && v < (9.5f - u) * 0.62f) || (u <= 0 && u > -9 && v < 1.3f)) px(cx + x, cy + y, u > 0 ? 0xFFE15A : 0xFFB428);
+  }
+}
+static void wnPine(int x, int h, float bend, bool snow) {   // three layers of branches; the higher, the further it bends
+  for (int r = 0; r < h; r++) {
+    float up = (h - r) / (float)h; int dx = lroundf(bend * up * up), w = r > h - 4 ? 1 : 1 + r % (h / 3) * 2 / 3 + r / 5;
+    for (int i = -w; i <= w; i++) wwDot(x + i + dx, WW_FLOOR - h + r, r > h - 4 ? 0x6E4623 : snow && r % (h / 3) < 2 ? 0xDCE6FF : i < 0 ? 0x2D965A : 0x14643C);
+  }
+}
+static void drawWind(const ShowItem &it, uint32_t, uint32_t ms0) {
+  const uint32_t all = wnMs(it), P = wnWalk(ms0, all), ms = ms0 % P;
+  const float wind = wnMph(wx.wind), gust = std::max(wind, wnMph(wx.gust)), feel = std::max(wind, gust * 0.7f), t = ms0 / 1000.0f;
+  const int dir = wx.windDir > 0 && wx.windDir < 180 ? -1 : 1;   // from the east it blows to the left
+  // a gust every 4.5 s: g = how far it is up, blown = how far the air has moved
+  float q = std::max(0.f, fmodf(t + 3, 4.5f) - 2.5f), g = gust > wind + 4 ? sinf(PI * q / 2) * sinf(PI * q / 2) : 0;
+  float blown = wind * t + (gust - wind) * (floorf((t + 3) / 4.5f) + q / 2 - sinf(PI * q) / (2 * PI));
+  float now = wind + (gust - wind) * g;
+  const bool rain = wwIsWet(wnKind()), strong = feel >= 20, kite = feel >= 8 && !strong && !rain;
+  float bend = dir * (std::min(now, 45.f) * 0.2f + std::min(1.5f, now * 0.08f) * sinf(t * 5));
+  // the walk: a gust from ahead pushes it back for a moment, one from behind along
+  float u = ms / (float)P;
+  wnDress(ms0, -16 + 160 * u + dir * g * (strong ? 7 : 2), WW_WALK);
+  const bool snow = ww.sky == WX_SNOW;
+  for (int x = 0; x < W; x++) {                    // grass
+    wwDot(x, WW_FLOOR - 1, snow ? 0xDCE6FF : 0x286E32);
+    if (x % 4 == 1) for (int i = 1; i < 4 + x % 3; i++) wwDot(x + lroundf(bend * i * i * 0.05f), WW_FLOOR - 1 - i, snow ? 0x8296BE : 0x3CA046);
+  }
+  wnPine(17, 25, bend, snow); wnPine(71, 19, bend, snow); wnPine(107, 26, bend, snow);
+  if (feel >= 3) for (int i = 0; i < 5; i++) {     // streaks of wind, the end of some curls up
+    int len = 10 + std::min<int>(24, now * 0.8f), span = W + 60, y = 29 + i * 5 + (i * 7) % 3;
+    int x = (int)fmodf(blown * (1.6f + i % 3 * 0.4f) + i * 53, span) - 30;
+    for (int k = 0; k < len; k++) { int X = x - k; budPx(dir > 0 ? X : W - 1 - X, y, 0xA0C8F0, 0.75f * (1 - k / (float)len)); }
+    if (i % 2) { static const int8_t CX[] = {1, 2, 3, 3, 2, 1}, CY[] = {0, 0, -1, -2, -3, -3}; for (int k = 0; k < 6; k++) { int X = x + CX[k]; budPx(dir > 0 ? X : W - 1 - X, y + CY[k], 0xA0C8F0, 0.75f); } }
+  }
+  if (rain) for (int i = 0; i < 40; i++) {         // rain or snow comes in at a slant
+    int y = (int)fmodf(t * (snow ? 9 : 34) + i * 7.3f, 28), X = (int)fmodf(blown * (snow ? 1.2f : 0.5f) + dir * y * 0.3f + i * 37 + 512, W);
+    if (dir < 0) X = W - 1 - X;
+    wwDot(X, 27 + y, snow ? 0xFFFFFF : 0x82C8FF); if (!snow) wwDot(X - (now > 12 ? dir : 0), 26 + y, 0x2A64D2);
+  }
+  // in a strong wind the umbrella, or on cold days the hat, is only held until halfway: then it flies off
+  const bool umb = ww.val[WC_UMB] > 0, loose = strong && (umb || ww.val[WC_SCARF] > 0);
+  const float fly = loose ? ((int)ms - (int)(P * 0.45f)) / 1000.0f : -1;
+  if (loose) { ww.val[WC_UMB] = umb && fly < 0; ww.val[WC_HAT] = !umb && fly < 0; ww.val[WC_MUFFS] = 0; }
+  if (strong) wwLean = dir < 0 ? 2 + lroundf(2 * g) : -1 - lroundf(2 * g);   // into the wind, or leaning back on it
+  wwBlown = feel >= 8 ? dir : 0;
+  if (feel < 3 && !rain) ww.whistle = 0xFFFF;
+  int bx = lroundf(ww.x);
+  wnBuddy(0);
+  if (wwBlown && ww.val[WC_SCARF] > 0.5f) for (int i = 0; i < 9 + std::min(5, (int)now / 8); i++) {   // the scarf's end flies
+    int y = WW_FLOOR - 8 - i / 5 + lroundf(1.3f * sinf(i * 0.7f - t * 14)), x = bx + dir * (7 + i) + wwLean / 2;
+    for (int k = 0; k < 3; k++) wwDot(x, y + k, i % 5 > 2 ? 0xE6FFFA : k < 2 ? 0x28C8BE : 0x147D82);
+  }
+  if (fly >= 0) { int x = bx - 10 + lroundf(dir * fly * 45), y = WW_FLOOR - 21 - lroundf(10 * sinf(std::min(3.f, fly * 2.2f))); for (wwPass = 0; wwPass < 2; wwPass++) wwPiece(umb ? BS_WALK_UMB : BS_WALK_HAT, x, y); }
+  wwLean = wwBlown = 0;
+  if (kite) {                                      // the string from its hand, the kite downwind, tugging
+    float kx = bx + dir * (29 + 3 * sinf(t * 1.9f) + 3 * g), ky = 34 - 4 * g + 2.5f * sinf(t * 2.7f), hx = bx + dir * 8;
+    for (int i = 0; i <= 20; i++) { float f = i / 20.0f; wwDot(lroundf(hx + (kx - hx) * f), lroundf(43 + (ky - 43) * f + 4 * f * (1 - f)), 0xB4B4C8); }
+    for (int y = -8; y <= 8; y++) for (int x = -8; x <= 8; x++) {
+      float a = (x * dir - y) * 0.7f, b = (x * dir + y) * 0.7f;   // along the kite, across it
+      if (fabsf(a - 1) / 8.5f + fabsf(b) / 6 < 1) px(lroundf(kx) + x, lroundf(ky) + y, (a > 1) == (b > 0) ? 0xFF3C3C : 0xFFD228);
+    }
+    for (int i = 0; i < 9; i++) { int x = lroundf(kx - dir * (4 + i * 0.6f)), y = lroundf(ky + 6.5f + i); wwDot(x + lroundf(1.6f * sinf(i * 0.9f - t * 9)), y, i % 3 ? 0x78B4FF : 0xFFFFFF); }
+  }
+  if (feel >= 8 && !rain) for (int i = 0; i < (strong ? 9 : 3); i++) {   // leaves tumble by
+    int X = (int)fmodf(blown * (1.1f + i % 4 * 0.2f) + i * 41, W + 20) - 10, y = 30 + (i * 11) % 20 + lroundf(3 * sinf(t * 4 + i * 2));
+    if (dir < 0) X = W - 1 - X;
+    uint32_t c = i % 3 == 0 ? 0xFF6414 : i % 3 == 1 ? 0xFFB428 : 0x96C83C;
+    bool flat = (ww.n / 3 + i) & 1; wwDot(X, y, c); wwDot(X + 1, y, c); if (flat) wwDot(X + 2, y - 1, c); else { wwDot(X, y - 1, c); wwDot(X + 1, y + 1, c); }
+  }
+  uint32_t c; const char *w = wnWord(feel, &c);
+  wnHead(wnNum(wx.wind), wxF() ? "WIND MPH" : "WIND KMH", w, c);
+  if (wx.windDir >= 0 && !isnan(wx.wind)) {
+    wnArrow(wx.windDir + (3 + 9 * g) * sinf(t * 7) * std::min(1.f, now / 15));
+    wnSmall(String("FROM ") + WIND_DIR[((wx.windDir + 22) / 45) % 8], W - 2, WG_LABEL, true);
+  }
+  wnSmall("GUSTS " + wnNum(wx.gust), 1, mix(0xFFB428, 0xFFFFFF, g), false);
+}
+
+// ---------- Humidity ----------
+// How the air feels: sticky and muggy go by the dew point, dry and damp by the humidity.
+enum { WH_DRY, WH_COMFY, WH_DAMP, WH_STICKY, WH_MUGGY };
+static int whFeel() {
+  float d = isnan(wx.dew) ? 0 : wxF() ? wx.dew : wx.dew * 1.8f + 32;
+  return d >= 70 ? WH_MUGGY : d >= 62 ? WH_STICKY : wx.hum >= 80 ? WH_DAMP : wx.hum < 32 ? WH_DRY : WH_COMFY;
+}
+static uint32_t whColor(float v) { return v < 0.5f ? mix(0xFF9632, 0x46D25A, std::max(0.f, v * 4 - 1)) : mix(0x46D25A, 0x2D82FF, v * 2 - 1); }   // tan, green, blue
+static void drawHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
+  static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
+  const uint32_t all = wnMs(it), P = wnWalk(ms0, all), ms = ms0 % P;
+  const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * W / 100, 14.f, 114.f), t = ms0 / 1000.0f;
+  const int f = whFeel(); const uint32_t c = whColor(hum / 100);
+  // in to its spot, there until the last moment, then on
+  float go = ms / 1000.0f * 22 - 16, out = (P - ms) / 1000.0f * 30;
+  bool in = go < spot, away = 146 - out > spot; float x = in ? go : away ? 146 - out : spot;
+  float here = ms / 1000.0f - (spot + 16) / 22;    // seconds on its spot
+  bool tired = f >= WH_STICKY;
+  wnDress(ms0, x, in ? WW_WALK : away ? WW_LEAVE : tired || f == WH_DAMP ? WW_START : f == WH_COMFY && here < 1.4f ? WW_WAVE : WW_START);
+  if (ww.phase == WW_WAVE) ww.j = here * 25;
+  if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
+  int lit = lroundf(hum * 32 / 100);
+  for (int i = 0; i < 32; i++) {                   // the scale: bars from dry to humid, up to today's lit
+    int h = 3 + i * 10 / 31; uint32_t b = whColor(i / 31.0f);
+    for (int y = WW_FLOOR - h; y < WW_FLOOR; y++) for (int k = 0; k < 3; k++) px(i * 4 + k, y, i < lit ? b : mix(0, b, 0.2f));
+  }
+  if (hum >= 40) for (int i = 0; i < (hum - 30) / 2; i++) {   // the water in the air: drops floating up
+    int X = (i * 37 + 11) % W + lroundf(1.5f * sinf(t + i)), y = 52 - (int)fmodf(t * (2.5f + i % 3) + i * 7.7f, 25);
+    wwDot(X, y, 0x6EBEFF); wwDot(X, y - 1, 0x2A64B4);
+  }
+  if (f == WH_DAMP) for (int i = 0; i < 5; i++) for (int X = 0; X < W; X++)
+    if ((X + (int)(5 * sinf(t * 0.6f + i * 1.7f)) + i * 13 + 64) % 23 < 16) { budPx(X, 30 + i * 5, 0x96A5BE, 0.3f); budPx(X + 3, 31 + i * 5, 0x96A5BE, 0.18f); }
+  // the tumbleweed comes from the right, passing its spot at 1.6 s
+  float weed = spot - (here - 1.6f) * 34, up = f == WH_DRY && !in && !away ? 1 - (here - 1.6f) * (here - 1.6f) / 0.17f : 0;
+  if (up > 0) ww.hop = 20;
+  wnBuddy(up > 0 ? lroundf(12 * up) : 0);
+  if (f == WH_DRY && !in) for (int y = -5; y <= 5; y++) for (int X = -5; X <= 5; X++) {
+    int r = X * X + y * y; if (r > 29) continue;
+    float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
+    if (r > 19 || fabsf(p) < 0.6f || fabsf(q - 2) < 0.6f || fabsf(p + q + 2) < 0.8f) wwDot(lroundf(weed) + X, WW_FLOOR - 6 + y - abs((int)(3 * sinf(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);
+  }
+  if (tired && !in) for (int i = 0; i < 3; i++) {  // sweat
+    float q = fmodf(t * 0.9f + i * 0.37f, 1); int X = lroundf(ww.x) + (i == 1 ? 12 : -12 - i), y = WW_FLOOR - 17 + (int)(13 * q * q);
+    wwDot(X, y, 0x3C96FF); wwDot(X, y - 1, 0x8CD2FF);
+  }
+  wnHead(wnNum(wx.hum) + "%", "HUMIDITY", WORD[f], c);
+  wnSmall("DEW POINT " + wnNum(wx.dew), 1, WG_LABEL, false);
+  if (wx.day && !isnan(wx.uv) && wx.uv >= 0.5f) wnSmall("UV " + wnNum(wx.uv), W - 2, uvColor(wx.uv), true);
+}
