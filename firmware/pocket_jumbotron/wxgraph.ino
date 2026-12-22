@@ -44,7 +44,34 @@ static bool wgDaysOk() {
   for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
   return true;
 }
-static void drawHoursGraph(const ShowItem &, uint32_t, uint32_t) {
+// Rain, snow or lightning over the hours and days that expect it (a chance of 50% or more, like the bright bars), in
+// rows 13-35 only: never on a number, and behind the lines (wgTop / wgBot = each column's line rows).
+static uint8_t wgTop[W], wgBot[W];
+static void wgPut(int x, int y, uint32_t c) {
+  if (x < 0 || x >= W || y < 13 || y > 35 || y == wgTop[x] || y == wgTop[x] + 1 || y == wgBot[x] || y == wgBot[x] + 1) return;
+  px(x, y, c);
+}
+static void wgFall(int code, float t, int pop, int x0, int w, int n, uint32_t f) {   // n = drops at 50%; 70% and 90% add more
+  if (pop < 50) return;
+  int kind = wxKind(code);
+  if (kind != WX_RAIN && kind != WX_SNOW && kind != WX_STORM) kind = t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
+  n += (pop >= 70) + (pop >= 90);
+  for (int i = 0; i < n; i++) {
+    int x = x0 + 1 + i * (w > 15 ? 8 : 3) % (w - 2);
+    if (kind == WX_SNOW) {
+      int y = 12 + (f / 3 + i * 9) % 25;
+      wgPut(x, y, 0xFFFFFF); wgPut(x - 1, y, 0xFFFFFF); wgPut(x + 1, y, 0xFFFFFF); wgPut(x, y - 1, 0xFFFFFF); wgPut(x, y + 1, 0xFFFFFF);
+    } else {
+      int y = 13 + (f * 3 / 4 + i * 9) % 24;
+      wgPut(x, y, WX_DROP); wgPut(x, y - 1, WX_DROP); wgPut(x, y - 2, WX_DROP);
+    }
+  }
+  if (kind == WX_STORM && (f / 4) % 14 < 2) {      // a bolt
+    static const int8_t B[] = {2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2};
+    for (int j = 0; j < 11; j++) for (int d = 0; d < 2; d++) px(x0 + w / 2 + B[j] + d, 14 + j, 0xFFF07A);
+  }
+}
+static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
   wgSpan(lo, hi, wxF() ? 8 : 4.5f);
@@ -55,8 +82,13 @@ static void drawHoursGraph(const ShowItem &, uint32_t, uint32_t) {
     int top = 32 - (int)lroundf((t - lo) / (hi - lo) * 16);
     uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
     for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
+    wgTop[x] = wgBot[x] = top;
     int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
     if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+  }
+  for (int k = 0; k < 13; k++) {
+    int a = std::max(4, 4 + (k * 119 - 59) / 12), z = std::min(124, 4 + (k * 119 + 60) / 12);
+    if (z - a > 3) wgFall(wx.hrCode[k], wx.hrT[k], wx.hrPop[k], a, z - a, 2, frame + k * 11);
   }
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
@@ -65,7 +97,7 @@ static void drawHoursGraph(const ShowItem &, uint32_t, uint32_t) {
     wgSmall(s, wgX(k), 56, WG_LABEL);
   }
 }
-static void drawDaysGraph(const ShowItem &, uint32_t, uint32_t) {
+static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t) {
   float lo = 999, hi = -999;
   for (int i = 0; i < 5; i++) { lo = std::min(lo, wx.fcLo[i]); hi = std::max(hi, wx.fcHi[i]); }
   wgSpan(lo, hi, wxF() ? 12 : 7);
@@ -81,10 +113,12 @@ static void drawDaysGraph(const ShowItem &, uint32_t, uint32_t) {
       uint32_t c = y < a + 2 ? tempColor(H1) : y >= b ? tempColor(L1) : mix(0, tempColor(t), 0.28f);
       px(x, y, c);
     }
+    wgTop[x] = a; wgBot[x] = b;
   }
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
+    wgFall(wx.fcCode[k], wx.fcHi[k], pop, cx - 10, 21, 5, frame + k * 11);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
     for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);

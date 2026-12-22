@@ -752,6 +752,7 @@ static void playWeather(const ShowItem &item) {
   }
   if (!weatherFetch(it)) return;
   if (!weatherQuick) airFetch(it.extra);
+  bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;
   String temp = String((int)lroundf(wx.temp));
@@ -835,6 +836,8 @@ static void playWeather(const ShowItem &item) {
   if (pg & WXP_SUN) steps.push_back(S_SUN);
   wxNav = 0;
   inWeather = true;
+  ShowItem graph = it;                             // the graphs have their own rain and snow, only where it's expected
+  if (matchFx) graph.effect = FX_NONE;
   for (int i = 0; i < (int)steps.size();) {
     bool stop = false;
     switch (steps[i]) {
@@ -847,10 +850,10 @@ static void playWeather(const ShowItem &item) {
       }
       // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips
       case S_HOURS:
-        if (!(pg & WXP_CHART) && wgHoursOk()) { stop = wxScreen(it, frame, drawHoursGraph); break; }
+        if (!(pg & WXP_CHART) && wgHoursOk()) { stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
       case S_DAYS:
-        if (!(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(it, frame, drawDaysGraph); break; }
+        if (!(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
         wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, drawDays5); break;
       case S_DETAILS: stop = wxScreen(it, frame, drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, drawAir); break;

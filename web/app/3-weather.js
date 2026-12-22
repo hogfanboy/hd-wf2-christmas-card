@@ -191,21 +191,43 @@ function wgBig(t, cx, c) {
 const wgX = (k) => 11 + k * 26 + (k === 4 ? 2 : 0);
 const wgSpan = (lo, hi, least) => hi - lo < least ? [(hi + lo) / 2 - least / 2, (hi + lo) / 2 + least / 2] : [lo, hi];
 const dimC = (hex) => hexC(mixC(0, parseInt(hex.slice(1), 16), 0.28));
-function drawHoursGraph(w) {
+const wgTop = new Uint8Array(W), wgBot = new Uint8Array(W);
+function wgPut(x, y, c) {                         // rain and snow stay off the numbers and behind the lines
+  if (x < 0 || x >= W || y < 13 || y > 35 || y === wgTop[x] || y === wgTop[x] + 1 || y === wgBot[x] || y === wgBot[x] + 1) return;
+  P(x, y, c);
+}
+function wgFall(code, t, F, pop, x0, w, n, f) {   // only for a chance of 50% or more
+  if (pop < 50) return;
+  let kind = wxKind(code);
+  if (!['rain', 'snow', 'storm'].includes(kind)) kind = t <= (F ? 32 : 0) ? 'snow' : 'rain';
+  n += (pop >= 70) + (pop >= 90);
+  for (let i = 0; i < n; i++) {
+    const x = x0 + 1 + i * (w > 15 ? 8 : 3) % (w - 2);
+    if (kind === 'snow') { const y = 12 + (tr(f / 3) + i * 9) % 25; [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([a, b]) => wgPut(x + a, y + b, '#ffffff')); }
+    else { const y = 13 + (tr(f * 3 / 4) + i * 9) % 24; for (let j = 0; j < 3; j++) wgPut(x, y - j, WX_DROP); }
+  }
+  if (kind === 'storm' && tr(f / 4) % 14 < 2) [2, 1, 0, 0, -1, 2, 1, 0, 0, -1, -2].forEach((b, j) => { for (let d = 0; d < 2; d++) P(x0 + tr(w / 2) + b + d, 14 + j, '#fff07a'); });
+}
+function drawHoursGraph(w, f = 0) {
   const T13 = w.hr.slice(0, 13).map(h => h[0]), [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
   for (let x = 4; x < 124; x++) {
     const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
     const top = 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
     for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
+    wgTop[x] = wgBot[x] = top;
     const pop = w.hr[Math.min(12, tr(h + 0.5))][2] || 0, b = Math.round(pop * 0.14);
     if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? wgRain(pop) : WG_BASE);
+  }
+  for (let k = 0; k < 13; k++) {
+    const a = Math.max(4, 4 + tr((k * 119 - 59) / 12)), z = Math.min(124, 4 + tr((k * 119 + 60) / 12));
+    if (z - a > 3) wgFall(w.hr[k][1], w.hr[k][0], w.F, w.hr[k][2] || 0, a, z - a, 2, f + k * 11);
   }
   for (let k = 0; k < 5; k++) {
     wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
     wgSmall(k ? wxHourName(w.hr0 + k * 3, w.F).replace(/M$/, '') : 'NOW', wgX(k), 56, WG_LABEL);
   }
 }
-function drawDaysGraph(w) {
+function drawDaysGraph(w, fr = 0) {
   const d = w.fc.slice(0, 5), [lo, hi] = wgSpan(Math.min(...d.map(v => v[2])), Math.max(...d.map(v => v[1])), w.F ? 12 : 7);
   const rowOf = (t) => 33 - Math.round((t - lo) / (hi - lo) * 18), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
   for (let x = 4; x < 124; x++) {
@@ -214,9 +236,11 @@ function drawDaysGraph(w) {
     const f = Math.max(0, Math.min(1, (x - wgX(i)) / (wgX(i + 1) - wgX(i)))), H1 = d[i][1] * (1 - f) + d[i + 1][1] * f, L1 = d[i][2] * (1 - f) + d[i + 1][2] * f;
     const a = rowOf(H1), b = Math.max(rowOf(L1), a + 1);
     for (let y = a; y <= b + 1; y++) P(x, y, y < a + 2 ? tempColor(H1, w.F) : y >= b ? tempColor(L1, w.F) : dimC(tempColor(hi - (y - 15) / 18 * (hi - lo), w.F)));
+    wgTop[x] = a; wgBot[x] = b;
   }
-  d.forEach(([, high, low, rain], k) => {
+  d.forEach(([code, high, low, rain], k) => {
     const cx = wgX(k), pop = tr(rain || 0), b = Math.round(pop * 0.08);
+    wgFall(code, high, w.F, pop, cx - 10, 21, 5, fr + k * 11);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
     tctx.fillStyle = b ? wgRain(pop) : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1);
@@ -403,8 +427,8 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w) : drawHourStrip(it, w, ms, f, t),
-  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w) : drawForecast(it, w, t, ms),
+const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w, f) : drawHourStrip(it, w, ms, f, t),
+  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
 const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? 0 : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
@@ -607,6 +631,7 @@ function renderItem(it, t) {      // t = ms since the item started
     if (tc < al.length * 4500) { drawAlert(al[Math.floor(tc / 4500)], tc); return tctx.getImageData(0, 0, W, H); }
     let si = 0; while (si + 1 < screens.length && tc >= at0(si + 1)) si++;
     const tw0 = tc - at0(si);
+    if (si && it.effect === 'auto' && (screens[si] === 'hourly' ? hoursGraph(it, w) : screens[si] === 'fc' && daysGraph(it, w))) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (si) { WX_DRAW[screens[si]](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code), phase = moonPhase();
     wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);
