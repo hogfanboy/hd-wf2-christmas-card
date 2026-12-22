@@ -135,7 +135,7 @@ static uint32_t wwMs(uint32_t sec, bool dog) {     // how long the screen lasts:
 }
 
 // ---------- Drawing ----------
-static int wwTopRow[W];                            // the buddy's highest LED in each column (99 = none), for rain and snow
+static int8_t wwTopRow[W];                           // the buddy's highest LED in each column (99 = none), for rain and snow
 static uint8_t wwPass;                             // 0 = a black edge around everything, 1 = the colors
 static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= WW_TOP && y < WW_FLOOR; }
 static void wwDot(int x, int y, uint32_t c) { if (wwFree(x, y)) px(x, y, c); }
@@ -238,12 +238,13 @@ static const WwShape WW_SHAPE[] = {
   {22, 11, 3.5f, {{8.5f, 5.5f, 5.5f}, {15, 7, 3.6f}, {15, 7, 3.6f}}},
   {17, 9, 3, {{7, 4.5f, 4.5f}, {12, 5.6f, 3}, {12, 5.6f, 3}}},
 };
-static uint32_t wwTone[W][2];                      // each column's cloud color: shaded and lit
-static float wwFade[W];                            // 0..1: clouds thin out where a clear sky begins
+static uint8_t wwTone[W][2][3];                    // each column's cloud color: shaded and lit
+static uint8_t wwFade[W];                          // 0..255: clouds thin out where a clear sky begins
 static void wwCloud(int id, int x0, int y0, float dim) {
   const WwShape &c = WW_SHAPE[id];
   for (int x = std::max(0, -x0); x < c.w && x0 + x < W; x++) {
-    float f = wwFade[x0 + x] * dim;
+    float f = wwFade[x0 + x] / 255.0f * dim;
+    const uint8_t (*c2)[3] = wwTone[x0 + x];
     if (f > 0.05f) for (int y = 0; y < c.h; y++) {
       float X = x + 0.5f, Y = y + 0.5f, best = -1, nx = 0, ny = 0, r = c.rb;
       float ax = X - constrain(X, r, c.w - r), ay = Y - (c.h - r), z = r * r - ax * ax - ay * ay;
@@ -254,7 +255,9 @@ static void wwCloud(int id, int x0, int y0, float dim) {
       }
       if (best < 0) continue;
       float v = budClamp(0.55f - 0.3f * nx - 0.5f * ny - 0.35f * (Y / c.h - 0.4f));
-      px(x0 + x, y0 + y, mix(0, mix(wwTone[x0 + x][0], wwTone[x0 + x][1], v), f));
+      uint32_t rgb = 0;
+      for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)((c2[0][j] + (c2[1][j] - c2[0][j]) * v) * f);
+      px(x0 + x, y0 + y, rgb);
     }
   }
 }
@@ -280,7 +283,7 @@ static void wwSky() {                              // the sky of all 13 hours
       for (int q = 0; q < 2; q++) { uint32_t c = TONE[k == WX_STORM && lit ? WX_SNOW : k][q]; for (int j = 0; j < 3; j++) s[q][j] += (c >> (16 - 8 * j) & 255) * b; }
       n++;
     }
-    for (int q = 0; q < 2; q++) wwTone[x][q] = (uint32_t)(s[q][0] / n) << 16 | (uint32_t)(s[q][1] / n) << 8 | (uint32_t)(s[q][2] / n);
+    for (int q = 0; q < 2; q++) for (int j = 0; j < 3; j++) wwTone[x][q][j] = s[q][j] / n;
   }
   for (int pass = 0; pass < 2; pass++) for (int h = 0; h < 13;) {   // one stretch of the same kind of sky at a time, cloudy ones first
     int k = ww.kind[h], e = h + 1; bool bank = wwBank(k);
@@ -293,10 +296,10 @@ static void wwSky() {                              // the sky of all 13 hours
       if (x >= a && x < b) wwDot(x, y, v << 16 | v << 8 | v);
     }
     if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
-      for (float &f : wwFade) f = 1;
+      memset(wwFade, 255, sizeof(wwFade));
       wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1);
     } else if (bank) {                             // clouds of all sizes in two layers, drifting at their own speeds
-      for (int x = 0; x < W; x++) wwFade[x] = budClamp(std::min(a ? (x - a + 3) / 6.0f : 1, b < W ? (b + 2 - x) / 6.0f : 1));
+      for (int x = 0; x < W; x++) wwFade[x] = 255 * budClamp(std::min(a ? (x - a + 3) / 6.0f : 1, b < W ? (b + 2 - x) / 6.0f : 1));
       static const uint8_t BACK[][3] = {{1, 14, 12}, {3, 53, 13}, {0, 80, 12}, {2, 126, 13}}, FRONT[][3] = {{0, 0, 14}, {3, 42, 18}, {2, 66, 14}, {1, 94, 16}, {3, 129, 13}};
       auto layer = [&](const uint8_t (*L)[3], int n, int len, float speed, float dim) {
         int off = (int)(t * speed + 1000 * len) % len;
@@ -310,7 +313,7 @@ static void wwSky() {                              // the sky of all 13 hours
     } else {                                       // partly: clouds, each with the sun (or moon) looking out behind it
       int n = std::max(1, (b - a + 8) / 27);
       bool moon = (from && ww.kind[from - 1] == WX_SUN + WW_NIGHT) || (e < 13 && ww.kind[e] == WX_SUN + WW_NIGHT);   // one moon is enough
-      for (float &f : wwFade) f = 1;
+      memset(wwFade, 255, sizeof(wwFade));
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
         if (k == WX_PARTLY || !moon) wwDisc(c - 4, 18 + i % 2, k == WX_PARTLY);
@@ -333,7 +336,7 @@ static void wwWeather() {                          // what falls: onto the bars,
   for (int h = 0; h < 13; h++) {
     int k = ww.kind[h], a = wwEdge(h), b = wwEdge(h + 1);
     for (int x = a; x < b; x++) {
-      int top = std::min(wwTopRow[x], wwBarTop(h)), seed = (x * x * 7 + x * 31 + 5) % 23;
+      int top = std::min<int>(wwTopRow[x], wwBarTop(h)), seed = (x * x * 7 + x * 31 + 5) % 23;
       if ((k == WX_RAIN && x % 3 == 1) || (k == WX_STORM && x % 2)) {
         for (int two = 0; two < 3; two++) {
           int y = 27 + (int)fmodf(t * (26 + seed % 9) + seed * 3.7f + two * 9.3f, 28);
@@ -355,7 +358,7 @@ static void wwWeather() {                          // what falls: onto the bars,
       int e = h; while (e < 12 && ww.kind[e + 1] == WX_STORM) e++;
       static const int8_t BOLT[] = {0, 0, -1, -1, -2, -2, -3, -1, 0, 0, -1, -1, -2, -2, -3, -3, -4, -4};
       int w = wwEdge(e + 1) - a, x = a + 4 + (ww.n / 37 * 13) % std::max(1, w - 4);
-      for (int i = 0; i < 18; i++) for (int d = 0; d < 2; d++) if (26 + i < std::min(wwBarTop(h), wwTopRow[constrain(x + BOLT[i] + d, 0, W - 1)])) wwDot(x + BOLT[i] + d, 26 + i, d ? 0xFFC828 : 0xFFF7AA);
+      for (int i = 0; i < 18; i++) for (int d = 0; d < 2; d++) if (26 + i < std::min<int>(wwBarTop(h), wwTopRow[constrain(x + BOLT[i] + d, 0, W - 1)])) wwDot(x + BOLT[i] + d, 26 + i, d ? 0xFFC828 : 0xFFF7AA);
     }
   }
 }
