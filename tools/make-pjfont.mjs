@@ -33,7 +33,25 @@ for (const n of Object.keys(PJ.SIZES)) {
   h += `static const uint8_t PJ${n}_BITS[] = {${hex}\n};\nstatic const PJGlyph PJ${n}_G[] = {${gl.join(',')}};\n`;
   names.push(`{PJ${n}_BITS, PJ${n}_G, ${f.cap}, ${f.w}, ${f.gap}}`);
 }
-h += `static const PJFontDef PJ_FONTS[] = {${names.join(', ')}};   // font numbers ${Object.keys(PJ.SIZES).join(', ')}\n`;
+// Tall, narrow digits for walls only 64 LEDs wide (xsmall.ino): "12:34" fills the width. Digits, colon, minus and degree
+// sign only; the other characters are empty.
+const TALL = { 13: [20, 3, 0.94, 2], 14: [32, 4, 0.55, 2] };   // font number: cap height, stroke, squeeze, gap
+for (const [n, [cap, w, sx, gap]] of Object.entries(TALL)) {
+  const bytes = [], gl = [], own = Math.max(1, Math.round(w * 0.6 + cap * 0.05));
+  for (let c = PJ.FIRST; c <= PJ.LAST; c++) {
+    const ch = String.fromCharCode(c);
+    if (!'0123456789:-\x7f'.includes(ch)) { gl.push('{0,0,0,0,0,0}'); continue; }
+    const g = PJ.glyph(ch, cap, w, ch === '\x7f' ? Math.max(sx, 0.7) : sx), off = bytes.length;
+    for (let i = 0; i < g.a.length; i += 2) bytes.push(g.a[i] << 4 | (g.a[i + 1] ?? 0));
+    gl.push(`{${off},${g.w},${g.h},${g.dx},${g.dy},${g.adv - own + gap}}`);
+  }
+  total += bytes.length + gl.length * 10;
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) hex += (i % 24 === 0 ? '\n  ' : '') + '0x' + bytes[i].toString(16).padStart(2, '0') + ',';
+  h += `static const uint8_t PJ${n}_BITS[] = {${hex}\n};\nstatic const PJGlyph PJ${n}_G[] = {${gl.join(',')}};\n`;
+  names.push(`{PJ${n}_BITS, PJ${n}_G, ${cap}, ${w}, ${gap}}`);
+}
+h += `static const PJFontDef PJ_FONTS[] = {${names.join(', ')}};   // font numbers ${[...Object.keys(PJ.SIZES), ...Object.keys(TALL)].join(', ')}\n`;
 fs.writeFileSync(path.join(root, 'firmware/pocket_jumbotron/pj_font.h'), h);
 console.log(`pj_font.h: ${(total / 1024).toFixed(1)} KB of font data`);
 

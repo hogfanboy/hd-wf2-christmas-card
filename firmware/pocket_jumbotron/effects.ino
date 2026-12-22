@@ -14,15 +14,25 @@ static int16_t sleighX; static uint8_t sleighWait, sleighBundle;  // sleigh posi
 static const char MGLYPHS[] = "0123456789ABCDEFXZ$#@%&*+=<>";
 
 static void starReset(Flake &f) { f.x = (int16_t)rnd(1024) - 512; f.y = (int16_t)rnd(512) - 256; f.bri = 200 + rnd(56); f.spd = 1 + rnd(3); }
+// Small walls (vW x vH, xsmall.ino): effects draw LED by LED. On one P5 (64x32) the ones with big pictures would not fit,
+// so those are drawn 128x64 as usual and shrunk.
+static bool fxShrinks(uint8_t e) { return vW != W && vH == 32 && (e == FX_FIREWORKS || e == FX_HEARTS || e == FX_SLEIGH || e == FX_BALLOONS || (e >= FX_TURKEY && e <= FX_BABY)); }
+static void fxShrink(bool brightest) {               // 128x64 -> 64x32 in the top left corner: the average of each 2x2 block, or its brightest (sparks)
+  for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) for (int k = 0; k < 3; k++) {
+    int a = canvas[2 * y][2 * x][k], b = canvas[2 * y][2 * x + 1][k], c = canvas[2 * y + 1][2 * x][k], d = canvas[2 * y + 1][2 * x + 1][k];
+    canvas[y][x][k] = brightest ? std::max(std::max(a, b), std::max(c, d)) : (a + b + c + d + 2) >> 2;
+  }
+}
 static void effectInit(const ShowItem &it) {
+  if (fxShrinks(it.effect)) { int w = vW, h = vH; vW = W; vH = H; effectInit(it); vW = w; vH = h; return; }
   rs ^= millis() | 1;
-  for (auto &f : flakes) { f.x = random(W * 16); f.y = random(H * 16); f.spd = 4 + random(10); f.bri = 90 + random(166); }
+  for (auto &f : flakes) { f.x = random(vW * 16); f.y = random(vH * 16); f.spd = 4 + random(10); f.bri = 90 + random(166); }
   if (it.effect == FX_STARS) for (auto &f : flakes) { starReset(f); f.bri = 30 + rnd(225); }
-  if (it.effect == FX_HEARTS) for (auto &f : flakes) f.y = random(H * 24);
+  if (it.effect == FX_HEARTS) for (auto &f : flakes) f.y = random(vH * 24);
   for (auto &s : sparks) s.life = 0;
   for (auto &r : rockets) r.on = false;
   for (int c = 0; c < 22; c++) { mHead[c] = rnd(40); mLen[c] = 3 + rnd(5); mSpd[c] = 1 + rnd(3); for (int r = 0; r < 8; r++) mGlyph[c][r] = MGLYPHS[rnd(sizeof(MGLYPHS) - 1)]; }
-  if (it.effect == FX_FIRE && !heat) heat = (uint8_t *)calloc(W, H);
+  if (it.effect == FX_FIRE && !heat) heat = (uint8_t *)calloc(vW, vH);
   sleighX = it.effect == FX_SLEIGH && it.type == 'f' ? -94 * 16 : it.effect == FX_TURKEY ? -36 * 16 : it.effect == FX_BUNNY ? -32 * 16 : it.effect == FX_BABY ? -36 * 16 : -50 * 16;
   sleighWait = 0;
 }
@@ -35,7 +45,7 @@ static void fxFireworks(uint32_t frame) {
   for (auto &r : rockets) any |= r.on;
   for (auto &r : rockets) {
     if (!r.on && (frame == 0 || (!any && rnd(12) == 0) || rnd(70) == 0)) {          // launch
-      r = {(int16_t)((14 + rnd(W - 28)) * 16), (int16_t)(H * 16), (int16_t)-(34 + rnd(13)), (uint16_t)rnd(1536), true};
+      r = {(int16_t)((14 + rnd(vW - 28)) * 16), (int16_t)(vH * 16), (int16_t)-(34 + rnd(13)), (uint16_t)rnd(1536), true};
       any = true; break;
     }
   }
@@ -71,18 +81,18 @@ static void fxFireworks(uint32_t frame) {
 
 static void fxFire(bool behind) {
   if (!heat) return;
-  for (int x = 0; x < W; x++) heat[(H - 1) * W + x] = rnd(3) ? 36 : 12 + rnd(20);
-  for (int y = 0; y < H - 1; y++)
-    for (int x = 0; x < W; x++) {
+  for (int x = 0; x < vW; x++) heat[(vH - 1) * vW + x] = rnd(3) ? 36 : 12 + rnd(20);
+  for (int y = 0; y < vH - 1; y++)
+    for (int x = 0; x < vW; x++) {
       uint32_t r = rnd();
-      int sx = x + (int)(r % 3) - 1; if (sx < 0) sx = 0; if (sx >= W) sx = W - 1;
+      int sx = x + (int)(r % 3) - 1; if (sx < 0) sx = 0; if (sx >= vW) sx = vW - 1;
       int d = (r >> 4) & 3, decay = behind ? (d < 2 ? d : 2) : (d ? 1 : 0);
-      int v = heat[(y + 1) * W + sx] - decay;
-      heat[y * W + x] = v < 0 ? 0 : v;
+      int v = heat[(y + 1) * vW + sx] - decay;
+      heat[y * vW + x] = v < 0 ? 0 : v;
     }
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      int v = heat[y * W + x];
+  for (int y = 0; y < vH; y++)
+    for (int x = 0; x < vW; x++) {
+      int v = heat[y * vW + x];
       if (v < 2) continue;
       int t = v * 255 / 36;                                                      // black-red-orange-yellow-white
       canvas[y][x][0] = std::min(255, t * 3);
@@ -130,7 +140,7 @@ static void fxSpr(int id, int x, int y, bool flip, uint32_t col) {
     if (!*ix) continue;
     const uint8_t *p = s.pal + (*ix - 1) * 3 - 1;   // p[1..3] = the palette color, as in the old 4-byte layout
     int X = x + (flip ? s.w - 1 - i : i), Y = y + j;
-    if ((unsigned)X >= (unsigned)W || (unsigned)Y >= (unsigned)H) continue;
+    if ((unsigned)X >= (unsigned)vW || (unsigned)Y >= (unsigned)vH) continue;
     uint8_t *q = canvas[Y][X];
     if (s.tint) {
       int sh = p[1], wt = p[2], r = cr * sh / 255, g = cgg * sh / 255, b = cb * sh / 255;
@@ -151,9 +161,9 @@ static void fxLine(int x0, int y0, int x1, int y1, uint32_t c) {     // reins
 }
 // Night sky: deep blue fading lighter toward the horizon, with twinkling stars (flakes 0..n-1).
 static void fxNightSky(uint32_t frame, int n) {
-  for (int y = 0; y < H; y++) {
+  for (int y = 0; y < vH; y++) {
     uint32_t c = mixC(0x00020C, 0x0E1434, y < 44 ? y : 44, 44);
-    for (int x = 0; x < W; x++) px(x, y, c);
+    for (int x = 0; x < vW; x++) px(x, y, c);
   }
   for (int i = 0; i < n; i++) {
     Flake &f = flakes[i];
@@ -167,19 +177,19 @@ static void fxSleigh(uint32_t frame, bool behind) {
   if (!behind) {
     fxNightSky(frame, 24);
     fxSpr(FXS_MOON, 99, 2, false, 0);
-    fxSpr(FXS_TOWN, 0, H - 30, false, 0);
+    fxSpr(FXS_TOWN, 0, vH - 30, false, 0);
     int nw = sizeof(FX_WINDOWS) / sizeof(FX_WINDOWS[0]);
     for (int k = 0; k < nw; k++) {
       const uint8_t *w = FX_WINDOWS[k];
       bool dark = (frame / 150 + k * 3) % 9 == 0;
       for (int y = 0; y < w[3]; y++) for (int x = 0; x < w[2]; x++)
-        px(w[0] + x, H - 30 + w[1] + y, dark ? 0x241810 : (y == 0 || x == w[2] - 1) ? 0xD88A28 : 0xFFC860);
+        px(w[0] + x, vH - 30 + w[1] + y, dark ? 0x241810 : (y == 0 || x == w[2] - 1) ? 0xD88A28 : 0xFFC860);
     }
   }
   // sizes in design units (make-fxsprites.mjs): big sprites are 0.8 px per unit, small ones 0.42
   int team = behind ? 50 : 94;                                    // whole team's width + gap, in px
   if (sleighWait) sleighWait--;
-  else if ((sleighX += behind ? 9 : 16) > (W + 4) * 16) { sleighX = -team * 16; sleighWait = 20 + rnd(60); }
+  else if ((sleighX += behind ? 9 : 16) > (vW + 4) * 16) { sleighX = -team * 16; sleighWait = 20 + rnd(60); }
   float k = behind ? 0.42f : 0.8f;
   int x = sleighX / 16, y = (behind ? 1 : 5) + ((int)sin8(frame * 2) - 128) / (behind ? 40 : 26);
   for (int n = 0; !sleighWait && n < 3; n++)                      // glitter from the back of the sleigh
@@ -207,7 +217,7 @@ static void fxSleigh(uint32_t frame, bool behind) {
   for (int i = 24; !behind && i < 44; i++) {                     // gentle snow in front
     Flake &f = flakes[i];
     f.y += f.spd / 3 + 2;
-    if (f.y >= H * 16) { f.y = 0; f.x = rnd(W) * 16; }
+    if (f.y >= vH * 16) { f.y = 0; f.x = rnd(vW) * 16; }
     pxAdd(f.x / 16 + (((frame + i * 7) / 24) & 1), f.y / 16, 0xFFFFFF, f.bri * 3 / 4);
   }
 }
@@ -216,7 +226,7 @@ static void fxBalloons(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 6 : 10); i++) {
     Flake &f = flakes[i];
     f.y -= f.spd / 3 + 2;
-    if (f.y < -21 * 16) { f.y = H * 16 + rnd(320); f.x = rnd(W - 10) * 16; f.bri = rnd(7); }
+    if (f.y < -21 * 16) { f.y = vH * 16 + rnd(320); f.x = rnd(vW - 10) * 16; f.bri = rnd(7); }
     int x = f.x / 16 + ((int)sin8(frame * 2 + i * 50) - 128) / 48, y = f.y / 16;
     for (int r = 0; r < 7; r++) px(x + 5 + (((frame / 6 + r + i) & 2) ? 1 : 0), y + 14 + r, 0x8C8C8C);   // string
     fxSpr(FXS_BALLOON, x, y, false, PARTY[f.bri % 7]);
@@ -228,7 +238,7 @@ static void fxFish(uint32_t frame, bool behind) {
   for (int i = 16; i < (behind ? 26 : 36); i++) {                // bubbles
     Flake &f = flakes[i];
     f.y -= f.spd / 3 + 3;
-    if (f.y < 0) { f.y = H * 16 + rnd(400); f.x = rnd(W) * 16; }
+    if (f.y < 0) { f.y = vH * 16 + rnd(400); f.x = rnd(vW) * 16; }
     int x = f.x / 16 + (((frame / 8 + i) & 1) ? 1 : 0), y = f.y / 16;
     if (f.spd > 10) { pxAdd(x, y, 0x80B0FF, 150); pxAdd(x + 1, y, 0x80B0FF, 150); pxAdd(x, y + 1, 0x80B0FF, 90); pxAdd(x + 1, y + 1, 0x80B0FF, 90); }
     else pxAdd(x, y, 0xA0C8FF, 170);
@@ -237,9 +247,9 @@ static void fxFish(uint32_t frame, bool behind) {
     Flake &f = flakes[i];
     bool left = f.bri & 128;
     f.x += left ? -(f.spd / 3 + 2) : f.spd / 3 + 2;
-    if (f.x < -16 * 16 || f.x > (W + 4) * 16) {
+    if (f.x < -16 * 16 || f.x > (vW + 4) * 16) {
       f.bri = (rnd(2) ? 128 : 0) | rnd(7); f.spd = 4 + rnd(10);
-      f.x = (f.bri & 128) ? (W + 2) * 16 : -16 * 16; f.y = (2 + rnd(H - 12)) * 16;
+      f.x = (f.bri & 128) ? (vW + 2) * 16 : -16 * 16; f.y = (2 + rnd(vH - 12)) * 16;
     }
     int y = f.y / 16 + ((int)sin8(frame * 3 + i * 70) - 128) / 64;
     fxSpr(FXS_FISH, f.x / 16, y, left, PARTY[(f.bri & 7) % 7]);
@@ -250,9 +260,9 @@ static void fxRain(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 28 : 48); i++) {
     Flake &f = flakes[i];
     f.y += f.spd * 2 + 14; f.x -= 3;
-    if (f.y >= H * 16) {
-      if (!behind) { pxAdd(f.x / 16 - 1, H - 1, 0x8CAAFF, 140); pxAdd(f.x / 16 + 1, H - 1, 0x8CAAFF, 140); }   // splash
-      f.y = -(int)rnd(64); f.x = rnd(W + 16) * 16;
+    if (f.y >= vH * 16) {
+      if (!behind) { pxAdd(f.x / 16 - 1, vH - 1, 0x8CAAFF, 140); pxAdd(f.x / 16 + 1, vH - 1, 0x8CAAFF, 140); }   // splash
+      f.y = -(int)rnd(64); f.x = rnd(vW + 16) * 16;
     }
     int x = f.x / 16, y = f.y / 16;
     uint8_t v = behind ? f.bri * 3 / 4 : f.bri;
@@ -265,25 +275,26 @@ static void fxRain(uint32_t frame, bool behind) {
 // a message it only twinkles. Bulb i goes clockwise from the top left (page preview: the same order and colors).
 static const uint32_t BULB[4] = {0xFF1020, 0xFFB020, 0x20E040, 0x2050FF};
 static void bulbPos(int i, int &x, int &y) {
-  if (i < 16) { x = 3 + i * 8; y = 1; }                          // top, left to right
-  else if (i < 22) { x = W - 3; y = 9 + (i - 16) * 8; }          // right, down
-  else if (i < 38) { x = 3 + (37 - i) * 8; y = H - 3; }          // bottom, right to left
-  else { x = 1; y = 9 + (43 - i) * 8; }                          // left, up
+  const int nx = vW / 8, ny = vH / 8 - 2;                        // bulbs across and down: 16 and 6
+  if (i < nx) { x = 3 + i * 8; y = 1; }                          // top, left to right
+  else if (i < nx + ny) { x = vW - 3; y = 9 + (i - nx) * 8; }    // right, down
+  else if (i < 2 * nx + ny) { x = 3 + (2 * nx + ny - 1 - i) * 8; y = vH - 3; }   // bottom, right to left
+  else { x = 1; y = 9 + (2 * (nx + ny) - 1 - i) * 8; }           // left, up
 }
 static void fxLights(uint32_t frame, bool behind) {
   if (!behind)
     for (int i = 0; i < 24; i++) {                               // snow inside the frame
       Flake &f = flakes[i];
       f.y += f.spd / 2 + 1;
-      if (f.y >= (H - 4) * 16) { f.y = 4 * 16; f.x = (4 + rnd(W - 8)) * 16; }
+      if (f.y >= (vH - 4) * 16) { f.y = 4 * 16; f.x = (4 + rnd(vW - 8)) * 16; }
       if (f.y < 4 * 16) f.y = 4 * 16;
-      int x = f.x / 16; if (x < 4 || x >= W - 4) { f.x = (4 + rnd(W - 8)) * 16; continue; }
+      int x = f.x / 16; if (x < 4 || x >= vW - 4) { f.x = (4 + rnd(vW - 8)) * 16; continue; }
       pxAdd(x, f.y / 16, 0xFFFFFF, f.bri * 2 / 3);
     }
-  for (int x = 0; x < W; x++) { px(x, 0, 0x0C3812); px(x, H - 1, 0x0C3812); }
-  for (int y = 0; y < H; y++) { px(0, y, 0x0C3812); px(W - 1, y, 0x0C3812); }
+  for (int x = 0; x < vW; x++) { px(x, 0, 0x0C3812); px(x, vH - 1, 0x0C3812); }
+  for (int y = 0; y < vH; y++) { px(0, y, 0x0C3812); px(vW - 1, y, 0x0C3812); }
   int mode = behind ? 0 : (frame / 200) % 3;
-  for (int i = 0; i < 44; i++) {
+  for (int i = 0; i < 2 * (vW / 8 + vH / 8 - 2); i++) {
     int v = mode == 0 ? 70 + (sin8(frame * 3 + i * 53) * 185 >> 8)
           : mode == 1 ? (((i + frame / 5) % 4) == 0 ? 255 : 45)
           : ((int)(i & 1) == (int)((frame / 20) & 1) ? 255 : 45);
@@ -303,7 +314,7 @@ static void fxTurkey(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 14 : 30); i++) {
     Flake &f = flakes[i];
     f.y += f.spd / 4 + 1;
-    if (f.y >= H * 16) { f.y = -32; f.x = rnd(W) * 16; }
+    if (f.y >= vH * 16) { f.y = -32; f.x = rnd(vW) * 16; }
     int x = f.x / 16 + ((int)sin8(frame * 2 + i * 37) - 128) / 36, y = f.y / 16;
     uint32_t c = LEAF[i & 3];
     px(x, y, c);
@@ -311,11 +322,11 @@ static void fxTurkey(uint32_t frame, bool behind) {
     if (f.spd > 10) px(x + 1, y + 1, c);
   }
   if (behind) return;
-  for (int x = 0; x < W; x++) { px(x, H - 1, 0x4A2810); px(x, H - 2, mixC(LEAF[(x * 7 + x / 3) & 3], 0, 1, 2)); }   // leafy ground
+  for (int x = 0; x < vW; x++) { px(x, vH - 1, 0x4A2810); px(x, vH - 2, mixC(LEAF[(x * 7 + x / 3) & 3], 0, 1, 2)); }   // leafy ground
   if (sleighWait) { sleighWait--; return; }
-  if ((sleighX += 9) > (W + 2) * 16) { sleighX = -36 * 16; sleighWait = 40 + rnd(60); return; }
+  if ((sleighX += 9) > (vW + 2) * 16) { sleighX = -36 * 16; sleighWait = 40 + rnd(60); return; }
   bool step = (frame / 6) & 1;
-  fxSpr(step ? FXS_TURKEY1 : FXS_TURKEY0, sleighX / 16, H - 2 - 34 + 1 - step, false, 0);
+  fxSpr(step ? FXS_TURKEY1 : FXS_TURKEY0, sleighX / 16, vH - 2 - 34 + 1 - step, false, 0);
 }
 
 // Easter: a bunny hops across the grass past painted eggs; behind a message, eggs float up.
@@ -324,26 +335,26 @@ static void fxBunny(uint32_t frame, bool behind) {
     for (int i = 0; i < 7; i++) {
       Flake &f = flakes[i];
       f.y -= f.spd / 4 + 1;
-      if (f.y < -11 * 16) { f.y = H * 16 + rnd(320); f.x = rnd(W - 8) * 16; }
+      if (f.y < -11 * 16) { f.y = vH * 16 + rnd(320); f.x = rnd(vW - 8) * 16; }
       fxSpr(FXS_EGG, f.x / 16 + ((int)sin8(frame * 2 + i * 50) - 128) / 60, f.y / 16, false, PASTEL[i % 5]);
     }
     return;
   }
   for (int i = 0; i < 16; i++) { Flake &f = flakes[i]; pxAdd(f.x / 16, f.y / 32, 0xFFFFFF, (sin8(frame * 2 + i * 41) * f.bri) >> 10); }   // faint stars
-  for (int x = 0; x < W; x++) {                                  // grass with blades and a few flowers
-    for (int y = H - 3; y < H; y++) px(x, y, y == H - 3 ? 0x28922F : 0x1E7A28);
+  for (int x = 0; x < vW; x++) {                                  // grass with blades and a few flowers
+    for (int y = vH - 3; y < vH; y++) px(x, y, y == vH - 3 ? 0x28922F : 0x1E7A28);
     int k = (x * 37) % 11;
-    if (k < 4) px(x, H - 4, 0x30B040);
-    if (k == 0 && (x & 1)) px(x, H - 5, 0x30B040);
-    if (x % 19 == 7) px(x, H - 5, x % 38 == 7 ? 0xFF8CB4 : 0xFFE040);
+    if (k < 4) px(x, vH - 4, 0x30B040);
+    if (k == 0 && (x & 1)) px(x, vH - 5, 0x30B040);
+    if (x % 19 == 7) px(x, vH - 5, x % 38 == 7 ? 0xFF8CB4 : 0xFFE040);
   }
   static const uint8_t EGG_X[5] = {8, 32, 60, 86, 112};
-  for (int e = 0; e < 5; e++) fxSpr(FXS_EGG, EGG_X[e], H - 11, false, PASTEL[e]);
+  for (int e = 0; e < 5; e++) fxSpr(FXS_EGG, EGG_X[e], vH - 11, false, PASTEL[e]);
   if (sleighWait) { sleighWait--; return; }
   int ph = frame % 30, hop = 0;
   if (ph < 20) { hop = ((int)sin8(ph * 128 / 20) - 128) * 14 / 127; sleighX += 28; }   // in the air: moving
-  if (sleighX > (W + 2) * 16) { sleighX = -32 * 16; sleighWait = 30 + rnd(50); return; }
-  fxSpr(hop > 3 ? FXS_BUNNY1 : FXS_BUNNY0, sleighX / 16, H - 3 - 26 - hop, false, 0);
+  if (sleighX > (vW + 2) * 16) { sleighX = -32 * 16; sleighWait = 30 + rnd(50); return; }
+  fxSpr(hop > 3 ? FXS_BUNNY1 : FXS_BUNNY0, sleighX / 16, vH - 3 - 26 - hop, false, 0);
 }
 
 // Halloween: bats flapping across; full screen with an orange moon and two flickering jack-o-lanterns.
@@ -352,16 +363,16 @@ static void fxBats(uint32_t frame, bool behind) {
     for (int i = 0; i < 16; i++) { Flake &f = flakes[i]; pxAdd(f.x / 16, f.y / 32, 0xFFFFFF, (sin8(frame * 2 + i * 41) * f.bri) >> 10); }
     fxSpr(FXS_MOON_O, 98, 3, false, 0);
     uint32_t glow = mixC(0xFFE040, 0xFF8000, sin8(frame * 5) / 2 + rnd(40), 255);
-    fxSpr(FXS_PUMPKIN, 8, H - 14, false, glow);
-    fxSpr(FXS_PUMPKIN, 102, H - 14, true, mixC(glow, 0xFF8000, 1, 3));
+    fxSpr(FXS_PUMPKIN, 8, vH - 14, false, glow);
+    fxSpr(FXS_PUMPKIN, 102, vH - 14, true, mixC(glow, 0xFF8000, 1, 3));
   }
   for (int i = 0; i < (behind ? 4 : 6); i++) {
     Flake &f = flakes[40 + i];                                   // bri bit 7: flies left
     bool left = f.bri & 128;
     f.x += left ? -(f.spd / 3 + 4) : f.spd / 3 + 4;
-    if (f.x < -22 * 16 || f.x > (W + 3) * 16) {
+    if (f.x < -22 * 16 || f.x > (vW + 3) * 16) {
       f.bri = rnd(2) ? 128 : 0; f.spd = 4 + rnd(10);
-      f.x = (f.bri & 128) ? (W + 2) * 16 : -21 * 16; f.y = (2 + rnd(behind ? 20 : 34)) * 16;
+      f.x = (f.bri & 128) ? (vW + 2) * 16 : -21 * 16; f.y = (2 + rnd(behind ? 20 : 34)) * 16;
     }
     int y = f.y / 16 + ((int)sin8(frame * 4 + i * 60) - 128) / 32;
     fxSpr(((frame / 5 + i) & 1) ? FXS_BAT0 : FXS_BAT1, f.x / 16, y, false, 0);
@@ -373,14 +384,14 @@ static void fxShamrocks(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 10 : 18); i++) {
     Flake &f = flakes[i];
     f.y += f.spd / 4 + 1;
-    if (f.y >= H * 16) { f.y = -14 * 16; f.x = rnd(W) * 16; }
+    if (f.y >= vH * 16) { f.y = -14 * 16; f.x = rnd(vW) * 16; }
     int x = f.x / 16 + ((int)sin8(frame * 3 + i * 40) - 128) / 40, y = f.y / 16;
     fxSpr(f.spd > 8 ? FXS_CLOVER : FXS_CLOVER_S, x, y, false, GREENS[i % 3]);
   }
   for (int i = 30; !behind && i < 42; i++) {
     Flake &f = flakes[i];
     int ph = (frame * 2 + i * 23) % 80;
-    if (ph == 0) { f.x = rnd(W) * 16; f.y = rnd(H) * 16; }
+    if (ph == 0) { f.x = rnd(vW) * 16; f.y = rnd(vH) * 16; }
     int v = ph < 20 ? ph * 12 : ph < 40 ? (40 - ph) * 12 : 0, x = f.x / 16, y = f.y / 16;
     pxAdd(x, y, 0xFFC830, v);
     if (v > 150) { pxAdd(x + 1, y, 0xFFC830, v / 3); pxAdd(x - 1, y, 0xFFC830, v / 3); pxAdd(x, y + 1, 0xFFC830, v / 3); pxAdd(x, y - 1, 0xFFC830, v / 3); }
@@ -391,12 +402,12 @@ static void fxShamrocks(uint32_t frame, bool behind) {
 static void fxFlag(uint32_t frame, bool behind) {
   const int top = 6, x0 = 3;
   if (!behind) {
-    for (int y = top - 2; y < H; y++) { px(0, y, 0x909090); px(1, y, 0x6A6A6A); }
+    for (int y = top - 2; y < vH; y++) { px(0, y, 0x909090); px(1, y, 0x6A6A6A); }
     for (int y = top - 4; y < top - 2; y++) { px(0, y, 0xFFC830); px(1, y, 0xFFC830); }
   }
-  for (int x = x0; x < W; x++) {
+  for (int x = x0; x < vW; x++) {
     int a = x * 4 - (int)frame * 5, fx = x - x0;
-    int dy = ((int)sin8(a) - 128) * 3 * fx / (127 * (W - x0));
+    int dy = ((int)sin8(a) - 128) * 3 * fx / (127 * (vW - x0));
     int k = 200 + ((int)sin8(a + 64) - 128) * 55 / 127;          // crests lighter, troughs darker
     if (behind) k /= 4;
     for (int y = 0; y < 52; y++) {
@@ -418,28 +429,29 @@ static void fxBaby(uint32_t frame, bool behind) {
   for (int i = 0; i < (behind ? 8 : 14); i++) {
     Flake &f = flakes[i];
     f.y -= f.spd / 4 + 1;
-    if (f.y < -14 * 16) { f.y = H * 16 + rnd(320); f.x = rnd(W - 12) * 16; }
+    if (f.y < -14 * 16) { f.y = vH * 16 + rnd(320); f.x = rnd(vW - 12) * 16; }
     int x = f.x / 16 + ((int)sin8(frame * 2 + i * 45) - 128) / 50, y = f.y / 16, k = i % 3;
     fxSpr(k == 0 ? FXS_FEET : k == 1 ? FXS_RATTLE : FXS_HEART_S, x, y, false, BABYC[(i / 3 + k) & 3]);
   }
   if (sleighWait) { sleighWait--; return; }
-  if ((sleighX += behind ? 10 : 12) > (W + 2) * 16) { sleighX = -36 * 16; sleighWait = 30 + rnd(50); sleighBundle++; return; }
+  if ((sleighX += behind ? 10 : 12) > (vW + 2) * 16) { sleighX = -36 * 16; sleighWait = 30 + rnd(50); sleighBundle++; return; }
   int y = (behind ? 1 : 12) + ((int)sin8(frame * 4) - 128) / 40;
   bool up = (frame / 6) & 1;
   fxSpr(behind ? (up ? FXS_STORK0_S : FXS_STORK1_S) : (up ? FXS_STORK0 : FXS_STORK1), sleighX / 16, y, false, BABYC[sleighBundle & 3]);
 }
 
 static void paintBackground(const ShowItem &it, uint32_t frame) {
+  if (fxShrinks(it.effect)) { int w = vW, h = vH; vW = W; vH = H; paintBackground(it, frame); vW = w; vH = h; fxShrink(it.effect == FX_FIREWORKS); return; }
   uint8_t br = it.bg >> 16, bgg = it.bg >> 8, bb = it.bg;
   bool behind = it.type != 'f';                  // something is drawn on top: keep busy effects calmer
-  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { canvas[y][x][0] = br; canvas[y][x][1] = bgg; canvas[y][x][2] = bb; }
+  for (int y = 0; y < vH; y++) for (int x = 0; x < vW; x++) { canvas[y][x][0] = br; canvas[y][x][1] = bgg; canvas[y][x][2] = bb; }
   switch (it.effect) {
     case FX_SNOW:
     case FX_SNOWGLOBE:                           // WF2 and behind text: plain snow (the globe itself is Waveshare + full screen)
       for (auto &f : flakes) {
-        f.y += f.spd; f.x = (f.x + (((frame + f.spd) % 16 < 8) ? 1 : -1) + W * 16) % (W * 16);
-        if (f.y >= H * 16) { f.y = 0; f.x = random(W * 16); }
-        int x = (f.x / 16 + W) % W, y = f.y / 16;
+        f.y += f.spd; f.x = (f.x + (((frame + f.spd) % 16 < 8) ? 1 : -1) + vW * 16) % (vW * 16);
+        if (f.y >= vH * 16) { f.y = 0; f.x = random(vW * 16); }
+        int x = (f.x / 16 + vW) % vW, y = f.y / 16;
         canvas[y][x][0] = canvas[y][x][1] = canvas[y][x][2] = f.bri;
         if (!behind && f.spd > 10) { pxAdd(x + 1, y, 0xFFFFFF, f.bri / 2); pxAdd(x, y + 1, 0xFFFFFF, f.bri / 2); }   // big near flakes
       }
@@ -449,7 +461,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
         Flake &f = flakes[i];
         int phase = (frame * f.spd / 4 + i * 37) % 64;                 // twinkle up and down
         uint8_t v = phase < 32 ? phase * 8 : (63 - phase) * 8;
-        if (phase == 63) { f.x = random(W * 16); f.y = random(H * 16); }
+        if (phase == 63) { f.x = random(vW * 16); f.y = random(vH * 16); }
         pxAdd(f.x / 16, f.y / 16, hsv((i * 200) % 1536), v);
       }
       break;
@@ -457,7 +469,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
       for (int i = 0; i < (behind ? 10 : 18); i++) {
         Flake &f = flakes[i];
         f.y -= f.spd / 2 + 1;
-        if (f.y < -9 * 16) { f.y = H * 16 + random(64); f.x = random(W * 16); }
+        if (f.y < -9 * 16) { f.y = vH * 16 + random(64); f.x = random(vW * 16); }
         int x = f.x / 16 + (sin8(frame * 3 + i * 40) - 128) / 40, y = f.y / 16;
         uint32_t c = (255UL << 16) | ((uint32_t)(30 + i * 37 % 90) << 8) | (90 + i * 53 % 120);
         fxSpr(f.spd > 8 ? FXS_HEART : FXS_HEART_S, x, y, false, c);
@@ -467,7 +479,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
       for (int i = 0; i < 48; i++) {
         Flake &f = flakes[i];
         f.y += f.spd / 2 + 2;
-        if (f.y >= H * 16) { f.y = -16; f.x = random(W * 16); }
+        if (f.y >= vH * 16) { f.y = -16; f.x = random(vW * 16); }
         int x = f.x / 16 + (sin8(frame * 4 + i * 23) - 128) / 50, y = f.y / 16;
         uint32_t c = hsv(i * 97 % 1536);
         int o = (frame / 4 + i) % 3;
@@ -481,9 +493,9 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
         int z0 = f.bri;
         f.bri = z0 > f.spd * 2 ? z0 - f.spd * 2 : 0;
         if (f.bri < 8) { starReset(f); continue; }
-        int x = W / 2 + f.x * 16 / f.bri, y = H / 2 + f.y * 16 / f.bri;
-        int x0 = W / 2 + f.x * 16 / z0, y0 = H / 2 + f.y * 16 / z0;
-        if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) { starReset(f); continue; }
+        int x = vW / 2 + f.x * 16 / f.bri, y = vH / 2 + f.y * 16 / f.bri;
+        int x0 = vW / 2 + f.x * 16 / z0, y0 = vH / 2 + f.y * 16 / z0;
+        if ((unsigned)x >= (unsigned)vW || (unsigned)y >= (unsigned)vH) { starReset(f); continue; }
         uint8_t v = 255 - f.bri;
         pxAdd(x, y, 0xDCE6FF, v);
         if (x0 != x || y0 != y) pxAdd(x0, y0, 0xDCE6FF, v / 3);
@@ -711,6 +723,7 @@ static void playFx(const ShowItem &it) {
 #if HAS_SENSORS
   if (it.effect == FX_SNOWGLOBE) { playSnowGlobe(it); return; }
 #endif
+  SmallView sv;
   effectInit(it); FxGuard fxg;
   uint32_t total = (it.sec ? it.sec : 10) * 1000UL, start = millis(), frame = 0;
   shownValid = false;

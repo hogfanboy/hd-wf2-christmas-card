@@ -279,8 +279,7 @@ static void wxStars(int cx, int cy, uint32_t frame) {
   static const int8_t S[][2] = {{-17, -12}, {13, -16}, {18, 4}, {-19, 9}, {4, 17}};
   for (int i = 0; i < 5; i++) pxAdd(cx + S[i][0], cy + S[i][1], 0xFFFFFF, sin8(frame * 3 + i * 51));
 }
-static void wxIcon(int kind, bool day, int moon, uint32_t frame) {
-  const int cx = 23, cy = 21;
+static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy) {
   int drift = (sin8(frame * 2) - 128) / 64;
   int sunF = (frame / 5) % 6;
   bool flash = kind == WX_STORM && (frame / 4) % 12 < 2;
@@ -298,12 +297,12 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame) {
       for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 15 + ((frame / 6 + i * 3) % 6), cy + 10 + i * 4, 26, 0); }
       break;
     case WX_RAIN: case WX_STORM:
-      wxFall(false, cx - 12, 26, cy + 4, 20, 8, frame);
+      wxFall(false, cx - 12, 26, cy + 4, smOn() ? 13 : 20, 8, frame);   // small walls: the temperature is right below
       if (flash) wxSprite(WXS_BOLT, cx + 1, cy + 12);
       wxSprite(flash ? WXS_CLOUD_L : kind == WX_STORM ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 6);
       break;
     case WX_SNOW:
-      wxFall(true, cx - 13, 28, cy + 3, 20, 9, frame);
+      wxFall(true, cx - 13, 28, cy + 3, smOn() ? 13 : 20, 9, frame);
       wxSprite(WXS_CLOUD_L, cx + 1, cy - 6);
       break;
   }
@@ -388,6 +387,15 @@ static String rainSoonText(int m, bool snow, int ends) {
   if (ends > 0) return w + " STOPS IN " + r5(ends) + " MIN";
   return snow ? "SNOWING NOW" : "RAINING NOW";
 }
+// Quarter hour i of the next 2 hours: its bar (up to maxH LEDs, by how hard it rains) and its radar color.
+static int wxRainBar(int i, int maxH) {
+  if (wx.mnRain[i] < 0.05f) return 0;
+  return constrain((int)lroundf(maxH / 2 * (log10f(wx.mnRain[i] * 4) + 1)), 3, maxH);
+}
+static uint32_t wxRainColor(int i) {
+  float rate = wx.mnRain[i] * 4;                 // mm per hour
+  return wx.mnSnow[i] > 0 ? 0xDCF0FF : rate < 2.5f ? 0x32D250 : rate < 7.6f ? 0xFFD200 : rate < 25 ? 0xFF8C00 : 0xFF1E1E;
+}
 // Rain or snow coming: a radar-colored bar for every 15 minutes of the next 2 hours (height = how hard).
 static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
   bool snow; int ends, m = rainSoon(&snow, &ends);
@@ -395,10 +403,8 @@ static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
   const int base = 51;
   float grow = std::min(1.f, ms / 600.f);
   for (int i = 0; i < wx.mnN; i++) {
-    float rate = wx.mnRain[i] * 4;               // mm per hour
-    int h = wx.mnRain[i] >= 0.05f ? constrain((int)lroundf(18 * (log10f(rate) + 1)), 3, 36) : 0;
-    h = (int)(h * grow);
-    uint32_t c = wx.mnSnow[i] > 0 ? 0xDCF0FF : rate < 2.5f ? 0x32D250 : rate < 7.6f ? 0xFFD200 : rate < 25 ? 0xFF8C00 : 0xFF1E1E;
+    int h = (int)(wxRainBar(i, 36) * grow);
+    uint32_t c = wxRainColor(i);
     for (int y = base - h; y < base; y++) for (int dx = 0; dx < 12; dx++) px(1 + i * 14 + dx, y, c);
   }
   for (int x = 1; x < W - 1; x++) px(x, base, 0x505A6E);
@@ -410,7 +416,7 @@ static void drawRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
 // 3 s, slide left at 25 px/s until the last column is in, and hold 2 s (a strip that fits just stands still).
 // 25 px/s = exactly 1 px per 40-ms frame (wxScreen runs on a fixed clock), so every step is the same size.
 static const uint32_t STRIP_HOLD0 = 3000, STRIP_HOLD1 = 2000, STRIP_PXMS = 40;
-static int stripMax(int w) { return std::max(0, w - W); }                     // how far a strip w px wide slides
+static int stripMax(int w) { return std::max(0, w - vW); }                    // how far a strip w px wide slides
 static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * STRIP_PXMS + STRIP_HOLD1 : 0; }
 static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / STRIP_PXMS)); }
 static void wxMiniDN(int kind, bool day, int cx, int cy, uint32_t frame) {   // moon icons at night
@@ -441,7 +447,7 @@ static void drawHourStrip(const ShowItem &it, uint32_t frame, uint32_t ms) {
 // Days: 25-px columns like before (5 days fit and stand still; 10 days slide): weekday, small icon, high (item
 // color), low (blue), chance of rain/snow (a drop and the %, only on days with 10% or more).
 static int wxDays = 5;                           // 5 or 10
-static int dayStripW() { return 3 + std::min(wxDays, wx.fcN) * 25; }
+static int dayStripW() { return smOn() ? std::min(wxDays, wx.fcN) * 32 : 3 + std::min(wxDays, wx.fcN) * 25; }
 static void drawDays5(const ShowItem &it, uint32_t frame, uint32_t ms) {
   int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
   for (int i = 0; i < n; i++) {
@@ -459,12 +465,12 @@ static void drawDays5(const ShowItem &it, uint32_t frame, uint32_t ms) {
   }
 }
 // Details: wind (direction it comes from), gusts, humidity, UV index (colored by level), dew point.
+static const char *const WIND_DIR[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
 static void drawDetails(const ShowItem &it, uint32_t frame, uint32_t) {
-  static const char *const DIR[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
   String unit = wxF() ? " MPH" : " KM/H";
   auto num = [](float v) { return isnan(v) ? String("-") : String((int)lroundf(v)); };
   String rows[5][2] = {
-    {"WIND", (wx.windDir >= 0 ? String(DIR[((wx.windDir + 22) / 45) % 8]) + " " : String("")) + num(wx.wind) + unit},
+    {"WIND", (wx.windDir >= 0 ? String(WIND_DIR[((wx.windDir + 22) / 45) % 8]) + " " : String("")) + num(wx.wind) + unit},
     {"GUSTS", num(wx.gust) + unit},
     {"HUMIDITY", num(wx.hum) + "%"},
     {"UV INDEX", num(wx.uv) + (isnan(wx.uv) ? "" : String(" ") + uvWord(wx.uv))},
@@ -476,6 +482,12 @@ static void drawDetails(const ShowItem &it, uint32_t frame, uint32_t) {
     label(rows[r][1], W - 2 - labelW(rows[r][1]), y, r == 3 && !isnan(wx.uv) ? uvColor(wx.uv) : th().main);
   }
 }
+// Where an AQI sits within its level's part of the scale, 0..w-1.
+static int aqiPos(int a, int w) {
+  static const int B[] = {0, 50, 100, 150, 200, 300, 500};
+  int c = aqiCat(a);
+  return constrain((a - B[c]) * w / (B[c + 1] - B[c]), 0, w - 1);
+}
 // Air quality: the US AQI in big numbers in its color, the level, and the color scale with a marker.
 static void drawAir(const ShowItem &it, uint32_t frame, uint32_t) {
   int a = aqiNow();
@@ -486,9 +498,8 @@ static void drawAir(const ShowItem &it, uint32_t frame, uint32_t) {
   uint8_t f = fitBig(std::min<uint8_t>(it.font, isPJ(it.font) ? 11 : 3), s, 90, 0);   // not the huge size: it would reach the title
   printAt(s, (W - textWidth(s)) / 2, textBaseline(f, 11, 28), AQI_COLOR[c]);
   labelC(AQI_WORD[c], W / 2, 42, AQI_COLOR[c]);
-  static const int B[] = {0, 50, 100, 150, 200, 300, 500};
   for (int k = 0; k < 6; k++) for (int x = 4 + k * 20; x < 4 + k * 20 + 19; x++) for (int y = 58; y < 61; y++) px(x, y, AQI_COLOR[k]);
-  int p = 4 + c * 20 + constrain((a - B[c]) * 19 / (B[c + 1] - B[c]), 0, 18);
+  int p = 4 + c * 20 + aqiPos(a, 19);
   for (int r = 0; r < 3; r++) for (int x = p - 2 + r; x <= p + 2 - r; x++) px(x, 53 + r, 0xFFFFFF);
 }
 // Sun and moon: the moon tonight (big, its phase name below), sunrise and sunset, and how long the day is.
@@ -678,7 +689,8 @@ static void alertTriangle(int cx, int top, uint32_t c, uint32_t mark) {   // 11 
 // One alert, full screen: a colored bar with the level ("WARNING", flashing for warnings), what it is in big
 // letters (wrapped, largest font that fits) and until when. Black around everything, no effects: it should stand out.
 static bool playAlert(const WxAlert &a, uint32_t ms) {
-  uint32_t col = ALERT_COLOR[a.level], start = millis();
+  SmallView sv;
+  uint32_t col = ALERT_COLOR[a.level], start = millis(), frame = 0;
   String until = alertUntil(a.until);
   // pick the biggest Jumbo font where the title fits in at most 2 lines (3 in the thin one) between the bar and the bottom
   std::vector<String> words, lines;
@@ -703,6 +715,8 @@ static bool playAlert(const WxAlert &a, uint32_t ms) {
     uint32_t t0 = millis();
     memset(canvas, 0, CANVAS_BYTES);
     bool lit = a.level < 3 || (millis() / 400) % 2 == 0;   // warnings flash
+    if (smOn()) smAlert(a, until, lit, frame++);   // xsmall.ino
+    else {
     uint32_t barC = lit ? col : 0, ink = lit ? 0 : col;
     for (int y = 0; y < 13; y++) for (int x = 0; x < W; x++) px(x, y, barC);
     if (!lit) for (int x = 0; x < W; x++) { px(x, 0, col); px(x, 12, col); }
@@ -715,6 +729,7 @@ static bool playAlert(const WxAlert &a, uint32_t ms) {
     for (auto &l : lines) { printAt(l, (W - textWidth(l)) / 2, y + lh, 0xFFFFFF); y += lh + 4; }
     setFont(8);
     printAt(until, (W - textWidth(until)) / 2, 54 + pjf->cap, col);
+    }
     pushCanvas();
     int32_t wait = 40 - (int32_t)(millis() - t0);
     if (waitMs(wait > 0 ? wait : 1)) return true;
@@ -739,6 +754,7 @@ void alertsBetweenItems() {
 }
 
 static void playWeather(const ShowItem &item) {
+  SmallView sv;
   ShowItem it = item;
   if (it.extra.indexOf("auto") > 0) {            // "weather here": the card's own location (online.ino)
     // No location found (no internet lookup answer): Naperville, IL, so a fresh card still shows weather.
@@ -779,6 +795,13 @@ static void playWeather(const ShowItem &item) {
   int aqi = aqiNow();
   if (aqi > 100) say.push_back({"AIR " + String(aqi) + " " + (aqiCat(aqi) == 2 ? "POOR" : AQI_WORD[aqiCat(aqi)]), AQI_COLOR[aqiCat(aqi)]});
   say.push_back({"FEELS " + String((int)lroundf(wx.feels)) + (pjLabels ? "\x7f" : ""), th().acc});
+  if (smOn()) {                                    // small walls (xsmall.ino): short words; one line for everything, so high and low take a turn
+    for (auto &w : say) w.s = smShort(w.s);
+    if (!smTall()) say.insert(say.begin() + 1, {"", 0});
+    int towns = 0;
+    for (auto &p : playlist) towns += p.type == 'w';
+    if (towns > 1 && it.text.length()) say.insert(say.begin(), {upcase(it.text), th().main});   // more than one town: say which
+  }
   int moon = moonIcon(moonPhase(), wxLatNow);
   uint32_t total = std::max<uint32_t>((it.sec ? it.sec : 10) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
   uint32_t per = total / say.size();
@@ -787,11 +810,16 @@ static void playWeather(const ShowItem &item) {
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
   shownValid = false;
+  size_t sayWas = 99; uint32_t sayFrom = 0;
   while (millis() - start < total) {
     uint32_t t0 = millis();
     paintBackground(it, frame);
-    wxIcon(kind, wx.day, moon, frame);
-    if (warn && (millis() / 400) % 2 == 0) alertTriangle(5, 0, ALERT_COLOR[3], 0);   // a warning is on: flashing sign
+    if (smOn()) {
+      size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
+      if (si != sayWas) { sayWas = si; sayFrom = frame; }
+      smNow(it, kind, moon, !budHere(bud, millis() - start), say[si].s, say[si].c, frame - sayFrom, frame);
+    } else {
+    wxIcon(kind, wx.day, moon, frame, 23, 21);
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
@@ -812,6 +840,8 @@ static void playWeather(const ShowItem &item) {
         if (k == 0 || (int)k == lPos) x++;
       }
     }
+    }
+    if (warn && (millis() / 400) % 2 == 0) alertTriangle(5, 0, ALERT_COLOR[3], 0);   // a warning is on: flashing sign
     budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
@@ -839,17 +869,18 @@ static void playWeather(const ShowItem &item) {
     bool stop = false;
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
-      case S_RAINSOON: stop = wxScreen(it, frame, drawRainSoon); break;
+      case S_RAINSOON: stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
       case S_RADAR: {
+        SmallView full(false);                     // the map is a picture: half size
         int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;
       }
-      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
-      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, drawDays5); break;
-      case S_DETAILS: stop = wxScreen(it, frame, drawDetails); break;
-      case S_AIR: stop = wxScreen(it, frame, drawAir); break;
-      case S_SUN: stop = wxScreen(it, frame, drawSun); break;
+      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, smOn() ? smHours : drawHourStrip); break;
+      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, smOn() ? smDays : drawDays5); break;
+      case S_DETAILS: stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
+      case S_AIR: stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
+      case S_SUN: stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
     if (!stop) { i++; continue; }
     int8_t nav = wxNav; wxNav = 0;

@@ -59,14 +59,21 @@ static int budTop(int id, int ax, int ay, int x) {
 // A falling streak: bright head at (x, y), dimmer tail above.
 static void budDrop(int x, int y, uint32_t head, uint32_t tail, float a) { budPx(x, y, head, a); budPx(x, y - 1, tail, a); }
 
+// Where the body's bottom centre rests. Small walls (xsmall.ino): in the weather icon's place, which makes room (budHere).
+static void budSpot(int &ax, int &ay) {
+  if (!budSlot) { ax = vW - 12; ay = vH + 2; }
+  else if (vW == W) { ax = 117; ay = 42; }
+  else { ax = vH == 32 ? 15 : 34; ay = vH == 32 ? 23 : 33; }
+}
+static bool budHere(uint8_t k, uint32_t ms) { return k && ms >= BUD_DELAY && (k == BUD_DEMO || k == BUD_HOL_DEMO || ms < BUD_DELAY + BUD_LEN); }
 // One cameo of mood k at t seconds (0..3.4).
 static void budCameo(uint8_t k, float t) {
   const float T_IN = 0.15f, T_OUT = 2.75f;
   // where the body's bottom centre rests: right of the temperature / the clock's bottom right corner
-  int ax = budSlot ? 117 : W - 12, ay = budSlot ? 42 : H + 2;
+  int ax, ay; budSpot(ax, ay);
   float in = budSpring((t - T_IN) * 0.8f), out = t > T_OUT ? budSmooth((t - T_OUT) / 0.5f) : 0;
   float away = (1 - in) + out * out;             // 0 = in place
-  if (budSlot) ax += (int)lroundf(away * 40); else ay += (int)lroundf(away * 30);
+  if (budSlot) ax += (int)lroundf(away * (vH == 32 ? -40 : 40)); else ay += (int)lroundf(away * 30);
   if (away > 0.98f) return;
   float live = away < 0.06f ? 1 : 0;             // the live bits only once it has arrived
   auto in_ = [&](float a, float b) { return t >= a && t < b; };
@@ -167,10 +174,10 @@ static const uint32_t BUD_PARTY[6] = {0xFF3C64, 0xFFDC32, 0x3CC8FF, 0x64F05A, 0x
 // One holiday cameo of outfit o at t seconds: arrives, two little hops, a happy face, the day's live bits, leaves.
 static void holCameo(uint8_t o, float t) {
   const float T_IN = 0.15f, T_OUT = 2.75f;
-  int ax = budSlot ? 117 : W - 12, ay = budSlot ? 42 : H + 2;
+  int ax, ay; budSpot(ax, ay);
   float in = budSpring((t - T_IN) * 0.8f), out = t > T_OUT ? budSmooth((t - T_OUT) / 0.5f) : 0;
   float away = (1 - in) + out * out;
-  if (budSlot) ax += (int)lroundf(away * 40); else ay += (int)lroundf(away * 30);
+  if (budSlot) ax += (int)lroundf(away * (vH == 32 ? -40 : 40)); else ay += (int)lroundf(away * 30);
   if (away > 0.98f) return;
   bool live = away < 0.06f;
   auto in_ = [&](float a, float b) { return t >= a && t < b; };
@@ -258,7 +265,7 @@ static void partyConfetti(float t) {
     if (tb < 0.18f)                              // a pop at each cannon's mouth
       for (int s = 0; s < 2; s++) for (int i = 0; i < 6; i++) {
         float an = -PI / 2 + (i - 2.5f) * 0.45f + (s ? -0.5f : 0.5f), rr = 2 + 18 * tb;
-        budPx((s ? W - 3 : 2) + (int)lroundf(rr * cosf(an)), H - 2 + (int)lroundf(rr * sinf(an)), 0xFFF0B4, 1 - tb / 0.18f);
+        budPx((s ? vW - 3 : 2) + (int)lroundf(rr * cosf(an)), vH - 2 + (int)lroundf(rr * sinf(an)), 0xFFF0B4, 1 - tb / 0.18f);
       }
     for (int i = 0; i < 60; i++) {
       uint32_t h = (uint32_t)(i * 2654435761u) ^ (b * 0x9E3779B9u);
@@ -266,9 +273,9 @@ static void partyConfetti(float t) {
       bool right = i & 1;
       float an = (0.12f + 0.8f * r(0)) * (right ? -1 : 1), sp = 150 + 90 * r(8);   // from straight up, tipped inwards
       float vx = sp * sinf(an), vy = -sp * cosf(an), k = 3.4f + 1.4f * r(16), g = 60, e = expf(-k * tb), ft = g / k;
-      float x = (right ? W - 3 : 2) + vx * (1 - e) / k + sinf(tb * (3 + 2 * r(24)) + i) * 2.5f * budClamp(tb - 0.6f);
-      float y = H - 2 + (vy + ft) * (1 - e) / k - ft * tb;
-      if (y >= H) continue;
+      float x = (right ? vW - 3 : 2) + vx * (1 - e) / k + sinf(tb * (3 + 2 * r(24)) + i) * 2.5f * budClamp(tb - 0.6f);
+      float y = vH - 2 + (vy + ft) * (1 - e) / k - ft * tb;
+      if (y >= vH) continue;
       uint32_t c = BUD_PARTY[(i >> 1) % 6];
       int xi = (int)lroundf(x), yi = (int)lroundf(y), turn = ((int)(tb * (8 + 6 * r(4)) + i)) & 3;   // tumbles as it falls
       if (turn == 0) { budPx(xi, yi, c); budPx(xi + 1, yi, c); }
@@ -284,8 +291,8 @@ void partyDraw(int pose0, int pose1, float t) {
     float in = budSpring((t - 0.05f) * 0.8f), out = t > 2.35f ? budSmooth((t - 2.35f) / 0.4f) : 0;
     int dy = 0;
     for (float b0 : {0.95f, 1.35f, 1.75f}) if (t >= b0 && t < b0 + 0.3f) dy = -(int)lroundf(3 * sinf(PI * (t - b0) / 0.3f));
-    int by = 52 + (int)lroundf(((1 - in) + out * out) * 40) + dy;
-    budSprite(t >= 0.85f ? pose1 : pose0, W / 2, by, 999);
+    int by = (vH == 32 ? 31 : 52) + (int)lroundf(((1 - in) + out * out) * 40) + dy;
+    budSprite(t >= 0.85f ? pose1 : pose0, vW / 2, by, 999);
   }
   partyConfetti(t);
 }

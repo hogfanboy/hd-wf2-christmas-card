@@ -108,10 +108,10 @@
   const K = { '\x7f': 0.55 };                     // stroke weight factor for single glyphs
 
   // One stroke in pixels: snapped corners, rounded with quadratic curves, as a list of segments.
-  function strokeSegs(st, s, w, ox) {
+  function strokeSegs(st, s, w, ox, sx) {
     const closed = !Array.isArray(st), src = closed ? st.pts : st;
     const snap = (v) => (Math.round(w) % 2 ? Math.floor(v) + 0.5 : Math.round(v));
-    const P = src.map(([x, y, r]) => ({ x: snap(ox + x * s), y: snap((y - 100) * s - w / 2), r: (r ?? R) * s }));
+    const P = src.map(([x, y, r]) => ({ x: snap(ox + x * s * sx), y: snap((y - 100) * s - w / 2), r: (r ?? R) * s }));
     if (P.length === 1) return [[P[0].x, P[0].y, P[0].x, P[0].y]];
     const out = [];                                // polyline points
     const n = P.length;
@@ -140,14 +140,15 @@
   // SOFT keeps the old 4-bit soft edges (e.g. SOFT = { 34: 1 } brings them back for the huge font).
   const SOFT = {}, CRISP = 0.42;                  // CRISP: share of a pixel a stroke must cover to light it
   // Renders one glyph:{ w, h, dx, dy, adv, a: Uint8Array alpha 0..15 } (dx/dy = bitmap offset from pen/baseline).
-  function glyph(ch, cap, w) {
+  // sx squeezes the shapes sideways (the tall digits for 64-wide panels, make-pjfont.mjs).
+  function glyph(ch, cap, w, sx = 1) {
     const g = GL[ch] || GL['?'];
     const s = (cap - w) / 100;
     const segs = [];
     const wk = K[ch] ? Math.max(1, Math.round(w * K[ch])) : w;
-    for (const st of g.slice(1)) segs.push(...strokeSegs(st, s, wk, w / 2));
+    for (const st of g.slice(1)) segs.push(...strokeSegs(st, s, wk, w / 2, sx));
     const gap = Math.max(1, Math.round(w * 0.6 + cap * 0.05));
-    const adv = ch === ' ' ? Math.max(2, Math.round(cap * 0.32)) + gap : Math.ceil(g[0] * s + w) + gap;
+    const adv = ch === ' ' ? Math.max(2, Math.round(cap * 0.32)) + gap : Math.ceil(g[0] * s * sx + w) + gap;
     if (!segs.length) return { w: 0, h: 0, dx: 0, dy: 0, adv, a: new Uint8Array(0) };
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const [ax, ay, bx, by] of segs) { x0 = Math.min(x0, ax, bx); x1 = Math.max(x1, ax, bx); y0 = Math.min(y0, ay, by); y1 = Math.max(y1, ay, by); }

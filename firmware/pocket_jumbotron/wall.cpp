@@ -1,5 +1,5 @@
 // Panel walls: other panel types and several panels in one chain (wall.h). Three coordinate systems:
-//   picture  128x64, what every screen draws
+//   picture  128x64, what every screen draws (on small walls some screens draw only its top left corner: wallNative)
 //   wall     the LEDs as you see them from the front, all panels together
 //   chain    what the card shifts out: all panels side by side in cable order. The panel on the card's cable gets the
 //            last pixels of each row, so it is the right end of the chain; from the front each row runs right to left.
@@ -12,6 +12,7 @@
 #pragma GCC optimize("O2")
 
 WallCfg wall;
+bool wallNative = false;
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
 // ---------- Layout ----------
@@ -20,6 +21,8 @@ int wallPanelW() { return KIND_W[wall.kind]; }
 int wallPanelH() { return KIND_H[wall.kind]; }
 int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
+bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
+int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
   if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 1 || c.turn > 1) return false;
   return (int)c.cols * c.rows * KIND_W[c.kind] * KIND_H[c.kind] <= WALL_MAX_LEDS;
@@ -58,6 +61,7 @@ static int pw = 128, ph = 64, half = 32;          // one panel; rows per address
 static int ww = 128, wh = 64, cw = 128;           // wall and chain size
 static int zoom = 1;                              // LEDs per picture pixel; 0 = picture at half size
 static int srcW = 128;                            // width of the picture copy that is shown (64 at half size)
+static int copX = 1, copY = 1, left = 0, top = 0;     // copies of the picture across and down; black LEDs beside and above them
 static int16_t *colSrc = nullptr, *rowSrc = nullptr;   // wall column / row -> picture column / row, -1 = black
 struct Seg { int16_t x, yTop, yBot; int8_t dir; };     // one panel's part of a chain row: wall x of its first pixel, wall rows
 static Seg *segs = nullptr;                       // [half][panels]
@@ -93,9 +97,10 @@ bool wallBegin() {
 #endif
     if (!colSrc || !rowSrc || !segs || !rowNeeds || (!zoom && !halfPic)) return false;
   }
-  int nx = ww / (srcW * z), ny = wh / (srcH * z), left = (ww - nx * srcW * z) / 2, top = (wh - ny * srcH * z) / 2;
-  for (int x = 0; x < ww; x++) colSrc[x] = x < left || x >= left + nx * srcW * z ? -1 : ((x - left) / z) % srcW;
-  for (int y = 0; y < wh; y++) rowSrc[y] = y < top || y >= top + ny * srcH * z ? -1 : ((y - top) / z) % srcH;
+  copX = ww / (srcW * z); copY = zoom ? wh / (srcH * z) : 1;   // two P5 one above the other: one picture in the middle
+  left = (ww - copX * srcW * z) / 2; top = (wh - copY * srcH * z) / 2;
+  for (int x = 0; x < ww; x++) colSrc[x] = x < left || x >= left + copX * srcW * z ? -1 : ((x - left) / z) % srcW;
+  for (int y = 0; y < wh; y++) rowSrc[y] = y < top || y >= top + copY * srcH * z ? -1 : ((y - top) / z) % srcH;
   for (int y = 0; y < wh; y++)
     for (int c = 0; c < wall.cols; c++) {
       int x0, x1, cy, y1;
@@ -116,7 +121,6 @@ void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint
   if (x < 0 || y < 0 || x >= PIC_W || y >= PIC_H) return;
   if (!zoom) { if ((x | y) & 1) return; x /= 2; y /= 2; }   // half size: every second pixel (QR codes with 2 LEDs per module still work, small text does not)
   int z = zoom ? zoom : 1, sh = zoom ? PIC_H : PIC_H / 2, cx, cy;
-  int left = (ww % (srcW * z)) / 2, top = (wh % (sh * z)) / 2;
   for (int Y = top + y * z; Y + z <= wh - top; Y += sh * z)
     for (int X = left + x * z; X + z <= ww - left; X += srcW * z)
       for (int j = 0; j < z; j++) for (int i = 0; i < z; i++) { wallToChain(X + i, Y + j, cx, cy); updateMatrixDMABuffer(cx, cy, r, g, b); }
@@ -156,7 +160,9 @@ bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const 
     if (!changed) return true;
   }
   const uint8_t *src = rgb;
-  if (!zoom) {                                     // half size: the average of each 2x2 block
+  const bool native = wallNative && wallSmall();     // rows and columns 1:1
+  const int stride = native ? PIC_W : srcW;
+  if (!zoom && !native) {                          // half size: the average of each 2x2 block
     for (int y = 0; y < PIC_H / 2; y++) {
       if (!(changed >> (2 * y) & 3)) continue;
       const uint8_t *a = rgb + 2 * y * PIC_W * 3, *b = a + PIC_W * 3;
@@ -170,17 +176,21 @@ bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const 
   const uint16_t *lin[3] = {linR, linG, linB};
   const int n = wallChain();
   for (int r = 0; r < half; r++) {
-    if (prev && !(rowNeeds[r] & changed)) continue;
+    if (prev) {
+      uint64_t need = rowNeeds[r];
+      if (native) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
+      if (!(need & changed)) continue;
+    }
     uint16_t *dma = f->rowBits[r]->getDataPtr(0), *row = dma;
     if (rowBuf) { memcpy(rowBuf, dma, cw * 8 * sizeof(uint16_t)); row = rowBuf; }
     for (int s = 0; s < n; s++) {
       const Seg &g = segs[r * n + s];
-      const uint8_t *top = rowSrc[g.yTop] < 0 ? nullptr : src + rowSrc[g.yTop] * srcW * 3;
-      const uint8_t *bot = rowSrc[g.yBot] < 0 ? nullptr : src + rowSrc[g.yBot] * srcW * 3;
+      const int yt = native ? g.yTop : rowSrc[g.yTop], yb = native ? g.yBot : rowSrc[g.yBot];
+      const uint8_t *rowT = yt < 0 ? nullptr : src + yt * stride * 3, *rowB = yb < 0 ? nullptr : src + yb * stride * 3;
       uint16_t *out = row + s * pw;
       for (int i = 0, x = g.x; i < pw; i++, x += g.dir, out++) {
-        int c = colSrc[x];
-        const uint8_t *t = top && c >= 0 ? top + c * 3 : black, *b = bot && c >= 0 ? bot + c * 3 : black;
+        int c = native ? x : colSrc[x];
+        const uint8_t *t = rowT && c >= 0 ? rowT + c * 3 : black, *b = rowB && c >= 0 ? rowB + c * 3 : black;
         uint64_t v;
         if (!dither) {
           v = spread[lr[t[0]]] | spread[lg[t[1]]] << 1 | spread[lb[t[2]]] << 2

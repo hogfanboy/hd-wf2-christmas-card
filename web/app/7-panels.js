@@ -1,9 +1,9 @@
 // Panels: which LED panels are connected and how they are chained (the card's wall.cpp).
 // Part of the card app: tools/build-web.mjs joins web/app/*.js in name order into one <script> in web/index.html.
 const WALL_KIND = [{ n: 'P2.5', w: 128, h: 64 }, { n: 'P5', w: 64, h: 32 }];   // = WALL_P25, WALL_P5; both 320 x 160 mm
-const WALL_LAYOUTS = [[0, 1, 1], [1, 2, 2], [1, 4, 2], [1, 4, 4], [0, 2, 2], [1, 1, 1]];   // kind, across, down
+const WALL_LAYOUTS = [[0, 1, 1], [1, 1, 1], [1, 1, 2], [1, 2, 2], [1, 4, 2], [1, 4, 4], [0, 2, 2]];   // kind, across, down
 const wallName = (w) => { const k = WALL_KIND[w.kind], n = w.cols * w.rows;
-  return `${n} ${k.n} panel${n > 1 ? 's' : ''}` + (n > 1 ? `, ${w.cols} across x ${w.rows} down` : ` (${k.w}x${k.h})`); };
+  return `${n} ${k.n} panel${n > 1 ? 's' : ''}` + (n === 2 && w.rows === 2 ? ', one above the other' : n > 1 ? `, ${w.cols} across x ${w.rows} down` : ` (${k.w}x${k.h})`); };
 function wallPicked() {
   const [kind, cols, rows] = $('wallLay').value.split(',').map(Number), [first, snake] = $('wallRun').value.split(',').map(Number);
   return { kind, cols, rows, first: rows > 1 ? first : 0, snake: rows > 1 ? snake : 0, turn: $('wallTurn').checked ? 1 : 0 };
@@ -27,7 +27,7 @@ function wallDraw() {
   $('wallCable').hidden = w.rows < 2;
   const copies = Math.floor(ww / 128) * Math.floor(wh / 64) / Math.max(1, Math.min(Math.floor(ww / 128), Math.floor(wh / 64))) ** 2;
   $('wallInfo').textContent = `${(w.cols * 12.6).toFixed(0)} x ${(w.rows * 6.3).toFixed(0)} inches, ${ww} x ${wh} LEDs. ` +
-    (ww < 128 ? 'Too few LEDs for small text: the picture is shown at half size. Good for a first test. ' : copies > 1 ? 'Shows the picture twice, side by side. ' : '') +
+    (ww < 128 ? 'Clock, weather, countdown and text have their own big-letter layout for this size. Photos and videos are shown at half size. ' : copies > 1 ? 'Shows the picture twice, side by side. ' : '') +
     (n > 1 ? `Power: a 5 V supply of at least ${n * 4} A, with its own power lead to every panel. Never power the panels through the card.` : '');
 }
 function wallLoad() {

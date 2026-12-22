@@ -7,6 +7,8 @@
 #include "board.h"
 
 static const int PIC_W = 128, PIC_H = 64;        // the picture every screen draws (= W, H in the sketch)
+// Small walls (one P5 = 64x32, two P5 one above the other = 64x64): pictures and video show at half size, but clock,
+// weather, countdown, dates, text and effects are drawn LED by LED in the picture's top left corner (wallNative on).
 
 enum { WALL_P25 = 0, WALL_P5 = 1, WALL_KINDS };   // 128x64 1/32 scan (P2.5) | 64x32 1/16 scan (P5); both 320x160 mm
 struct WallCfg {
@@ -32,6 +34,9 @@ class WallPanel : public MatrixPanel_I2S_DMA {
 };
 extern WallPanel *panel;
 
+extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
+bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
+int wallH();                                     // rows of LEDs
 bool wallStd();                                  // one 128x64 panel, not turned: the original code path
 bool wallValid(const WallCfg &c);                // known panel, and small enough for this board
 int wallChain();                                 // panels in the chain

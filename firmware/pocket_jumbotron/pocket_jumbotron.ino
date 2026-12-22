@@ -18,6 +18,7 @@
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
+//   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -49,6 +50,15 @@
 static const HUB75_I2S_CFG::i2s_pins PINS = HUB75_PINS;
 static const uint8_t BUTTON_PIN = BUTTON_GPIO;
 static const int W = 128, H = 64;
+// The part of the picture a screen lays itself out in: all of it, or 64x32 / 64x64 in the top left corner while a
+// SmallView is up on a small wall (wall.h). A SmallView switches back by itself however the screen ends.
+int vW = W, vH = H;
+struct SmallView {
+  int w = vW, h = vH; bool n = wallNative;
+  explicit SmallView(bool on = true) { if (wallSmall()) set(on ? 64 : W, on ? wallH() : H, on); }
+  ~SmallView() { if (n != wallNative) set(w, h, n); }
+  static void set(int w, int h, bool native);     // xsmall.ino
+};
 
 // ---- Tuning ----
 static const char *FW_VERSION = "1.1.16";

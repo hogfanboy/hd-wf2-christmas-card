@@ -1,0 +1,307 @@
+// ---------- Small walls: one P5 (64x32 LEDs) or two, one above the other (64x64) ----------
+// The normal screens are laid out for 128x64; shrunk to half their size, small letters fall apart, big ones get grey
+// edges and slides wobble. So on a small wall a SmallView (main file) makes the card draw LED by LED, and the screens
+// use the layouts here. Every letter is fully lit or off (no in-between shades): the 5x7 font with tight spacing for
+// words, the tall narrow digits (fonts 13 and 14, 20 and 32 LEDs high) for numbers. Slides move one LED per frame.
+void SmallView::set(int w, int h, bool native) {
+  vW = w; vH = h; wallNative = native;
+  shownValid = false;                              // every LED means something else now: draw them all
+}
+static inline bool smOn() { return vW != W; }      // a small layout is wanted
+static inline bool smTall() { return vH == 64; }   // two panels
+
+// ---- 5x7 letters, only as wide as their ink ----
+class SmGlyph : public Adafruit_GFX {              // catches one letter of the built-in font, a byte per column
+ public:
+  uint8_t col[6];
+  SmGlyph() : Adafruit_GFX(6, 8) {}
+  void drawPixel(int16_t x, int16_t y, uint16_t) override { if (x >= 0 && x < 6 && y >= 0 && y < 8) col[x] |= 1 << y; }
+};
+static int smChar(char ch, int x, int top, uint32_t c, bool draw) {   // returns the width with 1 LED of space
+  static SmGlyph g;
+  if (ch == ' ') return 4;
+  memset(g.col, 0, sizeof(g.col));
+  if (ch == '\x7f') { g.col[0] = g.col[2] = 7; g.col[1] = 5; }        // degree sign
+  else g.drawChar(0, 0, ch, 1, 1, 1);
+  int a = 0, b = 5;
+  while (a < 5 && !g.col[a]) a++;
+  while (b > a && !g.col[b]) b--;
+  if (draw) for (int i = a; i <= b; i++) for (int y = 0; y < 8; y++) if (g.col[i] >> y & 1) px(x + i - a, top + y, c);
+  return b - a + 2;
+}
+static int smW(const String &s) { int w = 0; for (unsigned i = 0; i < s.length(); i++) w += smChar(s[i], 0, 0, 0, false); return w - 1; }
+static int smText(const String &s, int x, int top, uint32_t c) {      // returns the x after it
+  for (unsigned i = 0; i < s.length(); i++) x += smChar(s[i], x, top, c, true);
+  return x;
+}
+static void smC(const String &s, int cx, int top, uint32_t c) { smText(s, cx - smW(s) / 2, top, c); }
+// A line that fits is centered. A longer one shows its start, slides to its end and starts over.
+static void smLine(const String &s, int top, uint32_t c, uint32_t frame) {
+  int w = smW(s), over = w - (vW - 2);
+  if (over <= 0) { smText(s, (vW - w) / 2, top, c); return; }
+  int t = frame % (30 + over + 30);
+  smText(s, 1 - std::min(over, std::max(0, t - 30)), top, c);
+}
+// The first of these fonts in which s is at most maxW wide (else the last one).
+static void smFit(const String &s, int maxW, std::initializer_list<uint8_t> fonts) {
+  for (uint8_t f : fonts) { setFont(f); if (textWidth(s) <= maxW) return; }
+}
+
+// ---- Clock ----
+static void smClock(const ShowItem &it, const struct tm &lt, const char *hm, bool h12, uint32_t now) {
+  setFont(smTall() ? 14 : 13);
+  int top = smTall() ? 4 : 1;
+  drawText(hm, (vW - textWidth(hm)) / 2, top + pjf->cap, it, now);
+  char d[16];
+  if (!smTall()) {                                 // no room for AM / PM on one panel
+    strftime(d, sizeof(d), "%a %b ", &lt);
+    smC(upcase(String(d) + String(lt.tm_mday)), vW / 2, 24, th().acc);
+    return;
+  }
+  strftime(d, sizeof(d), "%A", &lt);
+  smC(upcase(d), vW / 2, 42, th().acc);
+  strftime(d, sizeof(d), "%b ", &lt);
+  String day = upcase(String(d) + String(lt.tm_mday)), pm = h12 ? (lt.tm_hour < 12 ? "AM" : "PM") : "";
+  int w = smW(day) + (h12 ? 6 + smW(pm) : 0), x = smText(day, (vW - w) / 2, 53, th().acc);
+  if (h12) smText(pm, x + 5, 53, th().main);
+}
+
+// ---- Countdown and dates: a number with "DAYS UNTIL" and a name, or a word ("TODAY!") with a line under it ----
+static void smCount(const ShowItem &it, const String &big, const String &l1, const String &l2, int drop, uint32_t frame, uint32_t now) {
+  bool num = isdigit((unsigned char)big[0]);
+  if (smTall()) {
+    smFit(big, vW - 2, {uint8_t(num ? 14 : 10), 9, 8});
+    drawText(big, (vW - textWidth(big)) / 2, textBaseline(curFont, 2, 38) - drop, it, now);
+    smLine(l1, 42 - drop, th().main, frame);
+    smLine(l2, 53 - drop, th().acc, frame);
+    return;
+  }
+  if (!num) {
+    smFit(big, vW - 2, {10, 9, 8});
+    drawText(big, (vW - textWidth(big)) / 2, textBaseline(curFont, 1, 20) - drop, it, now);
+    smLine(l2.length() ? l1 + " " + l2 : l1, 24 - drop, th().acc, frame);
+    return;
+  }
+  String side = l1.substring(0, l1.indexOf(' '));   // "DAYS" over "TO", right of the number
+  int sw = smW(side);
+  smFit(big, vW - 6 - sw, {13, 10, 9});
+  int bw = textWidth(big), x = (vW - bw - 4 - sw) / 2;
+  drawText(big, x, textBaseline(curFont, 1, 20) - drop, it, now);
+  smText(side, x + bw + 4, 3 - drop, th().main);
+  smText("TO", x + bw + 4 + (sw - smW("TO")) / 2, 13 - drop, th().main);
+  smLine(l2, 24 - drop, th().acc, frame);
+}
+
+// ---- Weather icons, 23 x 21 LEDs around cx, cy: flat colors and clear shapes (the shaded ones turn to crumbs this small).
+// low: the 17-row version for the columns of one panel, between the label and the temperature. ----
+static void smDisc(int cx, int cy, float r, uint32_t c) {
+  for (int y = -(int)r; y <= (int)r; y++) for (int x = -(int)r; x <= (int)r; x++) if (x * x + y * y <= r * r + 0.5f) px(cx + x, cy + y, c);
+}
+static void smSunIcon(int cx, int cy, int r, int ray, uint32_t frame) {   // the rays (ray LEDs long) grow and shrink in turn
+  for (int i = 0; i < 8; i++) {
+    static const int8_t D[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+    bool diag = i & 1, lng = ((frame / 12 + i) & 1);
+    int from = diag ? r : r + 2;
+    for (int k = 0; k < ray - !lng; k++) px(cx + D[i][0] * (from + k), cy + D[i][1] * (from + k), 0xFFA000);
+  }
+  smDisc(cx, cy, r, 0xFFC828);
+}
+static void smCloud(int x, int y, uint32_t c) {                      // 17 x 10, top left at x, y
+  static const uint8_t L[10] = {6, 5, 4, 2, 1, 0, 0, 0, 0, 1}, E[10] = {9, 11, 12, 13, 15, 16, 16, 16, 16, 15};   // first and last LED of each row
+  for (int r = 0; r < 10; r++) for (int i = L[r]; i <= E[r]; i++) px(x + i, y + r, c);
+}
+static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint32_t frame) {
+  const uint32_t WHITE = 0xE6EBF5, GREY = 0x8C96AA, DARK = 0x5F697D;
+  int drift = (sin8(frame * 2) - 128) / 100;
+  switch (kind) {
+    case WX_SUN:
+      if (day) { smSunIcon(cx, cy, low ? 4 : 5, low ? 2 : 3, frame); break; }
+      [[fallthrough]];
+    case WX_PARTLY:
+      if (kind == WX_PARTLY && day) smSunIcon(cx - 3, cy - 3, low ? 3 : 4, low ? 2 : 3, frame);
+      else {                                       // the moon as it is tonight, with a few stars
+        int mx = kind == WX_SUN ? cx : cx - 3, my = kind == WX_SUN ? cy : cy - 3, r = kind == WX_SUN ? 7 : 5;
+        for (int i = 0; i < 3; i++) { static const int8_t S[3][2] = {{-10, -7}, {9, -8}, {10, 5}}; pxAdd(cx + S[i][0], cy + S[i][1], 0xFFFFFF, sin8(frame * 3 + i * 80)); }
+        float edge = cosf(moon * PI / 4) * r;      // where light and dark meet on the middle row
+        for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+          if (x * x + y * y > r * r + 1) continue;
+          float e = edge * sqrtf(std::max(0.f, 1 - (float)(y * y) / (r * r + 1)));
+          bool lit = moon == 4 || (moon && (moon < 4 ? x >= e : x <= -e));
+          px(mx + x, my + y, lit ? 0xFFF0B4 : 0x1E2332);
+        }
+      }
+      if (kind == WX_PARTLY) smCloud(cx - 6 + drift, cy - 1, WHITE);
+      break;
+    case WX_CLOUD: smCloud(cx - 11 - drift, cy - 7, GREY); smCloud(cx - 6 + drift, cy - 2, WHITE); break;
+    case WX_FOG:
+      smCloud(cx - 8, cy - 9, GREY);
+      for (int i = 0; i < 3; i++) for (int x = 0; x < 17; x++) px(cx - 10 + x + (frame / 8 + i * 3) % 5, cy + 3 + i * 3, i == 1 ? WHITE : GREY);
+      break;
+    default: {                                     // rain, storm, snow
+      const int fall = low ? 8 : 11;               // rows below the cloud
+      bool snow = kind == WX_SNOW, flash = kind == WX_STORM && (frame / 4) % 14 < 4;
+      for (int i = 0; i < (snow ? 5 : 6); i++) {
+        int y = (int)((snow ? frame / 5 : frame * 2 / 5) + i * 7) % fall, x = cx - 7 + i * (snow ? 4 : 3) - (snow ? 0 : y / 4);
+        if (snow) { px(x + ((frame / 20 + i) & 1), cy + y, 0xFFFFFF); continue; }
+        for (int k = 0; k < 3; k++) if (y - k >= 0) px(x, cy + y - k, 0x3C96FF);
+      }
+      if (flash) for (int k = 0; k < fall - 2; k++) { static const int8_t B[9] = {2, 1, 0, -1, 2, 1, 0, -1, -2}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, cy + 1 + k, 0xFFE628); }
+      smCloud(cx - 8, cy - 9, kind == WX_STORM && !flash ? DARK : snow || flash ? WHITE : GREY);
+    }
+  }
+}
+
+// ---- Weather ----
+static String smShort(String s) {                  // the longest weather words, shorter
+  static const char *const R[][2] = {{"PARTLY CLOUDY", "SOME CLOUDS"}, {"MOSTLY CLEAR", "CLEAR"}, {"THUNDERSTORM", "STORMS"}, {"SNOW SHOWERS", "SNOW"},
+    {"RAIN STOPS IN", "DRY IN"}, {"SNOW STOPS IN", "ENDS IN"}, {"RAINING NOW", "RAIN NOW"}, {"SNOWING NOW", "SNOW NOW"}, {" MPH", ""}, {" KM/H", ""}};
+  for (auto &r : R) s.replace(r[0], r[1]);
+  if (smW(s) > vW - 2) s.replace(" MIN", "M");
+  return s;
+}
+static void smHiLo(int x, int top, bool stacked) {  // "H45" warm letter, "L32" cool letter
+  String h((int)lroundf(wx.hi)), l((int)lroundf(wx.lo));
+  int x1 = smText(h, smText("H", x, top, WX_HI), top, th().main);
+  if (stacked) { x1 = x; top += 10; } else x1 += 5;
+  smText(l, smText("L", x1, top, WX_LO), top, th().main);
+}
+static int smHiLoW() { return std::max(smW("H" + String((int)lroundf(wx.hi))), smW("L" + String((int)lroundf(wx.lo)))); }
+// line: what the bottom line says now ("" = high and low). icon = false while the buddy stands in its place.
+static void smNow(const ShowItem &it, int kind, int moon, bool icon, const String &line, uint32_t lineC, uint32_t lineFrame, uint32_t frame) {
+  String t = String((int)lroundf(wx.temp)) + "\x7f";
+  if (smTall()) {
+    if (icon) wxIcon(kind, wx.day, moon, frame, 32, 17);
+    int hw = smHiLoW();
+    smFit(t, vW - 7 - hw, {13, 10, 9});
+    int tw = textWidth(t), x = (vW - tw - 5 - hw) / 2;
+    drawText(t, x, textBaseline(curFont, 35, 20), it, millis());
+    smHiLo(x + tw + 5, 37, true);
+    smLine(line, 57, lineC, lineFrame);
+    return;
+  }
+  if (icon) smIcon(kind, wx.day, moon, 12, 11, false, frame);
+  smFit(t, vW - 26, {13, 10, 9});
+  drawText(t, 26 + (vW - 26 - textWidth(t)) / 2, textBaseline(curFont, 1, 20), it, millis());
+  if (line.length()) smLine(line, 24, lineC, lineFrame);
+  else {
+    int w = smW("H" + String((int)lroundf(wx.hi)) + "L" + String((int)lroundf(wx.lo))) + 5;
+    smHiLo((vW - w) / 2, 24, false);
+  }
+}
+// Hours: 32-LED columns, two in view. One panel: hour, icon, temperature; two: also the chance of rain or snow.
+static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  int n = std::min(wxHours + 1, wx.hrN), off = stripOff(ms, n * 32), today = wxToday(), moon = moonIcon(moonPhase(), wxLatNow);
+  for (int c = 0; c < n; c++) {
+    int x0 = c * 32 - off, cx = x0 + 16, hr = wx.hr0 + c;
+    if (x0 >= vW || x0 + 32 <= 0) continue;
+    bool midnight = c && hr % 24 == 0;
+    smC(c == 0 ? String("NOW") : midnight ? String(WX_DOW[(today + hr / 24) % 7]) : hourName(hr), cx, smTall() ? 3 : 0, midnight ? 0xFFFFFF : th().acc);
+    smIcon(wxKind(wx.hrCode[c]), wx.hrDay[c], moon, cx, smTall() ? 23 : 16, !smTall(), frame + c * 7);
+    String t = String((int)lroundf(wx.hrT[c])) + "\x7f";
+    uint32_t hc = it.rainbow ? hsv((millis() / 8 + c * 300) % 1536) : tempColor(wx.hrT[c]);
+    if (!smTall()) { smC(t, cx + 1, 25, hc); continue; }
+    setFont(9); printAt(t, cx + 1 - textWidth(t) / 2, 37 + pjf->cap, hc);
+    if (wx.hrPop[c] >= 10) smRainPct(wx.hrPop[c], cx, 54);
+  }
+}
+static void smRainPct(int pct, int cx, int top) {
+  String s = String(pct) + "%";
+  int x = cx - (smW(s) + 7) / 2;
+  wxDrop(x, top + 1); smText(s, x + 7, top, WX_PCT);
+}
+// Days: the same columns with the day's high and low side by side (two panels: under each other).
+static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
+  for (int i = 0; i < n; i++) {
+    int cx = i * 32 + 16 - off;
+    if (cx - 16 >= vW || cx + 16 <= 0 || isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) continue;
+    String hi((int)lroundf(wx.fcHi[i])), lo((int)lroundf(wx.fcLo[i]));
+    uint32_t hc = it.rainbow ? hsv((millis() / 8 + i * 300) % 1536) : it.fg;
+    smC(WX_DOW[(today + i) % 7], cx, smTall() ? 1 : 0, th().acc);
+    smIcon(wxKind(wx.fcCode[i]), true, 4, cx, smTall() ? 19 : 16, !smTall(), frame + i * 7);
+    if (!smTall()) { int x = cx - (smW(hi) + 4 + smW(lo)) / 2; smText(lo, smText(hi, x, 25, hc) + 3, 25, WX_LO); continue; }
+    setFont(9); printAt(hi, cx - textWidth(hi) / 2, 30 + pjf->cap, hc);
+    smC(lo, cx, 44, WX_LO);
+    if (!isnan(wx.fcRain[i]) && wx.fcRain[i] >= 10) smRainPct((int)lroundf(wx.fcRain[i]), cx, 55);
+  }
+}
+// Rain or snow coming: when, and a bar for every 15 minutes of the next 2 hours.
+static void smRainSoon(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  bool snow; int ends, m = rainSoon(&snow, &ends);
+  smLine(smShort(rainSoonText(m, snow, ends)), 0, snow ? 0xFFFFFF : WX_PCT, ms / 40);
+  const int base = smTall() ? 52 : 30, room = base - 10;
+  float grow = std::min(1.f, ms / 600.f);
+  for (int i = 0; i < wx.mnN; i++) {
+    int h = (int)(wxRainBar(i, room) * grow);
+    for (int y = base - h; y < base; y++) for (int dx = 0; dx < 6; dx++) px(1 + i * 7 + dx, y, wxRainColor(i));
+  }
+  for (int x = 0; x < vW; x++) px(x, base, 0x505A6E);
+  if (smTall()) { smText("NOW", 1, 56, th().acc); smC("1H", 32, 56, th().dim); smText("2H", vW - 1 - smW("2H"), 56, th().dim); }
+}
+// Details: two panels show all five; one panel shows them in turn, name above, value below.
+static void smDetails(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  static const char *const NAME[] = {"WIND", "GUSTS", "HUMID", "UV", "DEW"}, *const LONG_NAME[] = {"WIND", "GUSTS", "HUMIDITY", "UV INDEX", "DEW POINT"};
+  auto num = [](float v) { return isnan(v) ? String("-") : String((int)lroundf(v)); };
+  String v[5] = {(wx.windDir >= 0 ? String(WIND_DIR[((wx.windDir + 22) / 45) % 8]) + " " : String("")) + num(wx.wind), num(wx.gust),
+                 num(wx.hum) + "%", num(wx.uv), num(wx.dew) + "\x7f"};
+  uint32_t uc = isnan(wx.uv) ? th().main : uvColor(wx.uv);
+  if (smTall()) {
+    for (int r = 0; r < 5; r++) { smText(NAME[r], 2, 3 + r * 12, th().acc); smText(v[r], vW - 2 - smW(v[r]), 3 + r * 12, r == 3 ? uc : th().main); }
+    return;
+  }
+  int r = ms / 2000 % 5;
+  smC(LONG_NAME[r], vW / 2, 2, th().acc);
+  String unit = r < 2 ? (wxF() ? "MPH" : "KMH") : "";
+  setFont(10);
+  // wind: the direction small, in front of the number
+  String dir = r == 0 && wx.windDir >= 0 ? v[0].substring(0, v[0].indexOf(' ')) : "", big = r == 0 ? num(wx.wind) : r == 2 ? num(wx.hum) : v[r];
+  if (r == 2) unit = "%";
+  int bw = textWidth(big), x = (vW - bw - (dir.length() ? smW(dir) + 3 : 0) - (unit.length() ? smW(unit) + 3 : 0)) / 2;
+  if (dir.length()) x = smText(dir, x, 22, th().main) + 2;
+  printAt(big, x, 13 + pjf->cap, r == 3 ? uc : th().main);
+  smText(unit, x + bw + 3, 22, th().main);
+}
+// Air quality: the number and its level in the level's color, and the scale with a marker.
+static void smAir(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  int a = aqiNow();
+  if (a < 0) return;
+  uint8_t c = aqiCat(a);
+  String s(a);
+  int bar = smTall() ? 57 : 20;
+  if (smTall()) {
+    smC("AIR QUALITY", vW / 2, 2, th().acc);
+    setFont(13); printAt(s, (vW - textWidth(s)) / 2, 14 + pjf->cap, AQI_COLOR[c]);
+    smLine(AQI_WORD[c], 41, AQI_COLOR[c], ms / 40);
+  } else {
+    setFont(10);
+    int w = smW("AIR") + 5, x = (vW - w - textWidth(s)) / 2;
+    smText("AIR", x, 5, th().acc); printAt(s, x + w, 0 + pjf->cap, AQI_COLOR[c]);
+    smLine(AQI_WORD[c], 24, AQI_COLOR[c], ms / 40);
+  }
+  for (int k = 0; k < 6; k++) for (int x = 2 + k * 10; x < 11 + k * 10; x++) for (int y = bar; y < bar + 2; y++) px(x, y, AQI_COLOR[k]);
+  int p = 2 + c * 10 + aqiPos(a, 9);
+  for (int y = bar - 2; y < bar + 2; y++) px(p, y, 0xFFFFFF);
+}
+// Sun and moon: the moon tonight and its name, sunrise and sunset; two panels also how long the day is.
+static void smSun(const ShowItem &it, uint32_t frame, uint32_t ms) {
+  int phase = moonPhase(), y = smTall() ? 6 : 0;
+  auto hm = [](int m) { String s = hhmm(m); int sp = s.indexOf(' '); return sp < 0 ? s : s.substring(0, sp); };   // the arrow says which half of the day
+  wxSprite(WXS_MOON0 + moonIcon(phase, wxLatNow), 12, y + 11);
+  if (wx.sunrise >= 0) { sunGlyph(27, y + 1, true); smText(hm(wx.sunrise), 41, y + 2, th().main); }
+  if (wx.sunset >= 0) { sunGlyph(27, y + 13, false); smText(hm(wx.sunset), 41, y + 14, th().main); }
+  if (smTall() && wx.sunrise >= 0 && wx.sunset > wx.sunrise) {
+    int d = wx.sunset - wx.sunrise;
+    smC("DAY " + String(d / 60) + "H " + String(d % 60) + "M", vW / 2, 39, th().dim);
+  }
+  smLine(MOON_NAME[phase], smTall() ? 53 : 24, th().acc, ms / 40);
+}
+// One alert: a bar with the level (flashing for warnings), what it is, and until when.
+static void smAlert(const WxAlert &a, const String &until, bool lit, uint32_t frame) {
+  uint32_t col = ALERT_COLOR[a.level], ink = lit ? 0 : col;
+  for (int y = 0; y < 9; y++) for (int x = 0; x < vW; x++) px(x, y, lit || y == 0 || y == 8 ? col : 0);
+  smC(ALERT_WORD[a.level], vW / 2, 1, ink);
+  setFont(smTall() ? 10 : 9);
+  int w = textWidth(a.title), over = w - (vW - 2), t = frame % (50 + std::max(over, 0));
+  printAt(a.title, over <= 0 ? (vW - w) / 2 : 1 - std::min(over, std::max(0, t - 25)), textBaseline(curFont, smTall() ? 14 : 11, smTall() ? 34 : 11), 0xFFFFFF);
+  smLine(until, smTall() ? 53 : 24, col, frame);
+}

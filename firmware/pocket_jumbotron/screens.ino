@@ -1,20 +1,23 @@
 // ---------- Text / clock / countdown items ----------
 
-static void playText(const ShowItem &it) {
+static void playText(const ShowItem &item) {
+  SmallView sv;
+  ShowItem it = item;
+  if (vH == 32) it.font = it.font == 12 ? 11 : it.font == 4 ? 3 : it.font;   // one P5: the largest letters are too tall
   pjLabels = isPJ(it.font);
   setFont(it.font);
   effectInit(it); FxGuard fxg;
   int tw = textWidth(it.text);
-  int base = textBaseline(it.font, 0, H);
-  bool scroll = tw > W - 4;
+  int base = textBaseline(it.font, 0, vH);
+  bool scroll = tw > vW - 4;
   // Scrolling moves exactly 1 px per 40-ms frame on a fixed clock (25 px/s, same as the weather strips): every step
-  // the same size, so it looks smooth. One pass = W + tw frames.
-  uint32_t total = it.sec ? it.sec * 1000UL : scroll ? (uint32_t)(W + tw) * 40 : 6000;
+  // the same size, so it looks smooth. One pass = vW + tw frames.
+  uint32_t total = it.sec ? it.sec * 1000UL : scroll ? (uint32_t)(vW + tw) * 40 : 6000;
   uint32_t start = millis(), frame = 0;
   shownValid = false;
   for (uint32_t k = 0; k * 40 < total; k++) {
     paintBackground(it, frame);
-    int x = scroll ? W - (int)(k % (uint32_t)(W + tw)) : (W - tw) / 2;
+    int x = scroll ? vW - (int)(k % (uint32_t)(vW + tw)) : (vW - tw) / 2;
     drawText(it.text, x, base, it, start + k * 40);
     pushCanvas();
     frame++;
@@ -25,13 +28,14 @@ static void playText(const ShowItem &it) {
 
 static void playClock(const ShowItem &item) {
   if (!timeValid()) return;
+  SmallView sv;
   ShowItem it = item;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather" (weather.ino)
   effectInit(it); FxGuard fxg;
   uint32_t total = (it.sec ? it.sec : 8) * 1000UL, start = millis(), frame = 0;
   bool h12 = it.extra != "24";
   pjLabels = isPJ(it.font);
-  uint8_t bud = budPick(false);                  // weather buddy cameo (weather.ino)
+  uint8_t bud = vH == 32 ? 0 : budPick(false);   // weather buddy cameo (weather.ino); on one P5 it would hide the time
   start = millis();
   shownValid = false;
   while (millis() - start < total) {
@@ -42,6 +46,8 @@ static void playClock(const ShowItem &item) {
     snprintf(hm, sizeof(hm), h12 ? "%d:%02d" : "%02d:%02d", hour, lt.tm_min);
     strftime(date, sizeof(date), "%a %b %e", &lt);
     paintBackground(it, frame);
+    if (smOn()) smClock(it, lt, hm, h12, millis());   // xsmall.ino
+    else {
     // 12-hour: a small AM/PM beside the time, its top level with the digits (11 px wide + 2 px gap).
     const int PM_W = h12 ? labelW("PM") + 2 : 0;
     fitBig(it.font, hm, W - 2, PM_W);
@@ -50,6 +56,7 @@ static void playClock(const ShowItem &item) {
     drawText(hm, x, base, it, millis());
     if (h12) label(lt.tm_hour < 12 ? "AM" : "PM", x + tw + 2, top, it.rainbow ? 0xFFFFFF : it.fg);
     labelC(upcase(date), W / 2, 50, th().acc);     // accent, not dim: the brown-ish dims read muddy on LEDs
+    }
     budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
@@ -268,6 +275,7 @@ static void playCountdown(const ShowItem &item) {
   int hol, days = countdownDays(item.extra, &hol), bd = 0;
   if (days < 0) return;
   bool baby = babyDue(item.extra, bd);
+  SmallView sv;
   ShowItem it = item;
   if (it.effect == FX_AUTO) it.effect = baby ? FX_BABY : hol >= 0 ? HOLIDAYS[hol].fx : FX_SPARKLE;   // "match the holiday"
   if (days == 0 && it.lead >= 0 && !baby) it.effect = FX_FIREWORKS;   // a reminder's big day
@@ -290,7 +298,8 @@ static void playCountdown(const ShowItem &item) {
     float pt = (t0 - start) / 1000.0f;
     int drop = party ? partyTextDrop(pt) : 0;
     paintBackground(it, frame);
-    if (drop < 99) {
+    if (drop < 99 && smOn()) smCount(it, big, l1, l2, drop, frame, millis());   // xsmall.ino
+    else if (drop < 99) {
       fitBig(it.font, big, W - 2, 0);
       drawText(big, (W - textWidth(big)) / 2, textBaseline(curFont, 0, 40) - drop, it, millis());
       if (l1.length()) labelSlide(l1, 42 - drop, th().main, millis() - start);
@@ -336,11 +345,12 @@ static int datesLead(const ShowItem &it) { return it.lead >= 0 ? it.lead : 7; }
 // The first text that fits the width.
 static String fitLabel(std::initializer_list<String> tries) {
   String last;
-  for (const String &s : tries) { last = s; if (s.length() && labelW(s) <= W - 2) return s; }
+  for (const String &s : tries) { last = s; if (s.length() && (smOn() || labelW(s) <= W - 2)) return s; }   // small walls: the longest one, it slides
   return last;
 }
 static void playDates(const ShowItem &item) {
   if (!timeValid()) return;
+  SmallView sv;
   auto hits = datesComing(datesLead(item), 6);
   pjLabels = isPJ(item.font);
   for (auto &h : hits) {
@@ -352,7 +362,7 @@ static void playDates(const ShowItem &item) {
       l1 = h.kind == 'b' ? "HAPPY BIRTHDAY" : h.kind == 'a' ? "HAPPY ANNIVERSARY" : "TODAY";
       l2 = h.years ? (h.kind == 'b' ? "TURNS " + n : h.kind == 'a' ? n + " YEARS" : "") : "";
       fitBig(it.font, big, W - 2, 0);
-      if (textWidth(big) > W - 2) { big = "TODAY!"; if (h.kind == 'o') l1 = ""; l2 = fitLabel({l2.length() ? nm + " " + l2 : "", nm}); }
+      if (smOn() || textWidth(big) > W - 2) { big = "TODAY!"; if (h.kind == 'o') l1 = ""; l2 = fitLabel({l2.length() ? nm + " " + l2 : "", nm}); }
     } else {
       big = String(h.days);
       l1 = h.days == 1 ? "DAY UNTIL" : "DAYS UNTIL";
@@ -366,10 +376,13 @@ static void playDates(const ShowItem &item) {
     while (millis() - start < total) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
-      fitBig(it.font, big, W - 2, 0);
-      drawText(big, (W - textWidth(big)) / 2, textBaseline(curFont, 0, 40), it, millis());
-      if (l1.length()) labelC(l1, W / 2, 42, th().main);
-      if (l2.length()) labelC(l2, W / 2, 53, th().acc);
+      if (smOn()) smCount(it, big, l1, l2, 0, frame, millis());   // xsmall.ino
+      else {
+        fitBig(it.font, big, W - 2, 0);
+        drawText(big, (W - textWidth(big)) / 2, textBaseline(curFont, 0, 40), it, millis());
+        if (l1.length()) labelC(l1, W / 2, 42, th().main);
+        if (l2.length()) labelC(l2, W / 2, 53, th().acc);
+      }
       pushCanvas();
       frame++;
       int32_t wait = 40 - (int32_t)(millis() - t0);
