@@ -289,10 +289,12 @@ static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
   }
 }
 // ---- One panel: 12 hours and 5 days, each on one still screen (Hog's wife: no scrolling) ----
-// Five columns of 13 LEDs. Hours: temperatures, their line, a blue bar per hour for the chance of rain or snow, the times.
+// Five columns of 13 LEDs. Hours: temperatures, their line, a bar per hour for the chance of rain or snow, the times.
 // Days: highs, a bar from each day's low to its high, lows, day names (blue = rain or snow is likely).
 static const uint32_t SM_LABEL = 0xF0E4CC, SM_NORAIN = 0x28323C;
-static const int SM_RAINDAY = 40;                  // % from which a day name turns blue
+static const int SM_RAINDAY = 50;                  // % from which rain or snow is likely: brighter bars, a blue day name
+// Same colors as wgRain (wxgraph.ino): dim while it probably stays dry (Hog: a blue 10% bar looked like rain)
+static uint32_t smRainColor(int pct) { return pct < SM_RAINDAY ? 0x34485E : pct < 70 ? 0x2878D2 : pct < 90 ? 0x46AAFF : 0x96E1FF; }
 static int smX5(int k) { return 6 + k * 13; }
 // 3x5 letters; N is 4 wide and W 5, or they read as n and H. Returns the width with 1 LED of space.
 static int smTinyChar(char ch, int x, int top, uint32_t c, bool draw) {
@@ -357,7 +359,7 @@ static void smHours12(const ShowItem &, uint32_t, uint32_t) {
     int pop = wx.hrPop[i], b = pop < 10 ? 0 : std::max(1, (int)lroundf(pop * 0.07f));
     for (int x = 2 + i * 5; x < 6 + i * 5; x++) {
       if (!b) px(x, 25, SM_NORAIN);
-      for (int r = 0; r < b; r++) px(x, 25 - r, WX_DROP);
+      for (int r = 0; r < b; r++) px(x, 25 - r, smRainColor(pop));
     }
   }
   smTemps(wx.hrT, 3, 0, false);
@@ -380,7 +382,7 @@ static void smDays5(const ShowItem &, uint32_t, uint32_t) {
       uint32_t c = tempColor(wx.fcHi[k] + (wx.fcLo[k] - wx.fcHi[k]) * (y - a) / (b - a));
       for (int x = cx - 3; x <= cx + 3; x++) px(x, y, c);
     }
-    smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, wx.fcRain[k] >= SM_RAINDAY ? WX_DROP : SM_LABEL, true);
+    smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, wx.fcRain[k] >= SM_RAINDAY ? smRainColor((int)wx.fcRain[k]) : SM_LABEL, true);
   }
 }
 // Rain or snow coming: when, and a bar for every 15 minutes of the next 2 hours.
