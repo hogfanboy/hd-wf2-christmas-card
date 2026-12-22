@@ -15,7 +15,7 @@ static void playText(const ShowItem &item) {
   uint32_t total = it.sec ? it.sec * 1000UL : scroll ? (uint32_t)(vW + tw) * 40 : 6000;
   uint32_t start = millis(), frame = 0;
   shownValid = false;
-  for (uint32_t k = 0; k * 40 < total; k++) {
+  for (uint32_t k = 0; k * 40 < total || (!scroll && wxHold(k * 40 - total)); k++) {
     paintBackground(it, frame);
     int x = scroll ? vW - (int)(k % (uint32_t)(vW + tw)) : (vW - tw) / 2;
     drawText(it.text, x, base, it, start + k * 40);
@@ -39,7 +39,7 @@ static void playClock(const ShowItem &item) {
   const bool full = fullOn() && !it.wxPages && wxHere();   // wxPages: the item asks for the big time only (show.txt "big")
   start = millis();
   shownValid = false;
-  while (millis() - start < total) {
+  while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
     char hm[8], date[24];
@@ -304,7 +304,7 @@ static void playCountdown(const ShowItem &item) {
   uint32_t total = (it.sec ? it.sec : 8) * 1000UL + (party ? PARTY_LEN : 0), start = millis(), frame = 0;
   pjLabels = isPJ(it.font);
   shownValid = false;
-  while (millis() - start < total) {
+  while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     float pt = (t0 - start) / 1000.0f;
     int drop = party ? partyTextDrop(pt) : 0;
@@ -384,7 +384,7 @@ static void playDates(const ShowItem &item) {
     effectInit(it); FxGuard fxg;
     uint32_t total = (it.sec ? it.sec : 6) * 1000UL, start = millis(), frame = 0;
     shownValid = false;
-    while (millis() - start < total) {
+    while (millis() - start < total || wxHold(millis() - start - total)) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
       if (smOn()) smCount(it, big, l1, l2, 0, frame, millis());   // xsmall.ino

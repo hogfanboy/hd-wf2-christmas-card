@@ -23,6 +23,7 @@
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
+//   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -452,7 +453,7 @@ void loop() {
   static bool wallKept = false;
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); }   // a new panel layout has run fine: keep it
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
-  healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+  if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
@@ -477,6 +478,7 @@ void loop() {
   }
   skipped = 0;
   geoService();                                      // once per start: where am I (online.ino)
+  wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;
   playItem(it);

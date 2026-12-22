@@ -109,6 +109,7 @@ bool startPanel(bool dbl, bool fast) {
 // Switches between full color and fast scan. If the panel can't restart, the card reboots.
 void panelSetFast(bool on) {
   if (!panel || on == panelFast) return;
+  wxWait(true);                                  // the new panel buffers need their memory in one piece
   bool dbl = doubleBuffered;
   uint32_t t = millis();
   panelStop();
