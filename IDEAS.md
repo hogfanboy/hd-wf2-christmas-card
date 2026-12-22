@@ -5,8 +5,7 @@ At the end of a session: promote what was built and verified to PROJECT-NOTES.md
 Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they don't come back.
 
 ## Character and moments
-- **Holiday buddy**: the weather buddy dresses up or does something special on holiday, birthday and countdown days.
-- **Celebrate moments**: a small show when a countdown hits zero or a timer ends.
+- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen, on the big panels and one P5. Each needs both sizes and the app preview.
 - **"Show what matters right now"**: Hog is still thinking about it.
 
 ## Panels and boards

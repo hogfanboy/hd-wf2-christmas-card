@@ -14,8 +14,9 @@
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
 enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_WAVE, WW_YAWN, WW_END, WW_LEAVE, WW_DONE };
-// On one picture of 128x64: small P5 walls have their own hours (xsmall.ino), 256x128 walls the graph in full detail.
-static bool wwOn() { return !wallSmall() && !(HAS_FINE && wallFine()); }
+// On one picture of 128x64 and, drawn smaller (xsmallwalk.ino), on one P5. Two stacked P5 have their own hours
+// (xsmall.ino), 256x128 walls the graph in full detail.
+static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH() == 64); }
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
@@ -450,6 +451,9 @@ static void wwBallDraw() {                         // the leaf (green when it's 
     if (ch != '.') wwPut(x + c, y + r, ch == 'w' ? 0xFFFFFF : ch == 's' ? 0x96B4F0 : ch == 'b' ? 0x96501E : ch == 'r' ? (warm ? 0x28BE3C : 0xFF6414) : warm ? 0xA0F050 : 0xFFC832, false, 1);
   }
 }
+// Each outfit's confetti.
+static const uint32_t WW_PARTY[HO_COUNT][3] = {{0xFF2828, 0x28DC46, 0xFFFFFF}, {0xFF3C64, 0xFFDC32, 0x3CC8FF}, {0xFFDC32, 0xC864FF, 0xFFFFFF}, {0xFF3C3C, 0xFFFFFF, 0x50A0FF}, {0xFF8C00, 0xB464FF, 0x64F05A},
+  {0xFF5078, 0xFF96B4, 0xFFFFFF}, {0x28DC46, 0xFFDC32, 0x96FF64}, {0xFF6EB4, 0xFFE15A, 0x6EC8FF}, {0xFF8C1E, 0xFFDC32, 0xD25014}, {0x50A0FF, 0xFFFFFF, 0xFFDC32}};
 // The little extras around the buddy: notes, Z's, confetti.
 static void wwExtras(int bx) {
   static const uint32_t C[] = {0xFFDC32, 0x3CDCFF, 0xFF6EC8};
@@ -463,10 +467,8 @@ static void wwExtras(int bx) {
     if (q >= 0) for (int c = 0; c < 4; c++) { wwDot(x + c, y, 0xB4C8FF); wwDot(x + c, y + 3, 0xB4C8FF); if (c == 1 || c == 2) wwDot(x + c, y + 3 - c, 0xB4C8FF); }
   }
   if (ww.phase == WW_END && ww.val[WC_HOL] > 0.9f) for (int i = 0; i < 16; i++) {   // the day's confetti comes down around it
-    static const uint32_t P[HO_COUNT][3] = {{0xFF2828, 0x28DC46, 0xFFFFFF}, {0xFF3C64, 0xFFDC32, 0x3CC8FF}, {0xFFDC32, 0xC864FF, 0xFFFFFF}, {0xFF3C3C, 0xFFFFFF, 0x50A0FF}, {0xFF8C00, 0xB464FF, 0x64F05A},
-      {0xFF5078, 0xFF96B4, 0xFFFFFF}, {0x28DC46, 0xFFDC32, 0x96FF64}, {0xFF6EB4, 0xFFE15A, 0x6EC8FF}, {0xFF8C1E, 0xFFDC32, 0xD25014}, {0x50A0FF, 0xFFFFFF, 0xFFDC32}};
     int q = ww.j - 3 - i % 4 * 3, x = bx - 21 + i * 17 % 43 + ((q / 4 + i) & 1), y = WW_TOP + q * (4 + i % 3) / 3;
-    if (q >= 0) { wwDot(x, y, P[ww.hat][i % 3]); if ((q / 3 + i) & 1) wwDot(x + 1, y, P[ww.hat][i % 3]); else wwDot(x, y + 1, P[ww.hat][i % 3]); }
+    if (q >= 0) { wwDot(x, y, WW_PARTY[ww.hat][i % 3]); if ((q / 3 + i) & 1) wwDot(x + 1, y, WW_PARTY[ww.hat][i % 3]); else wwDot(x, y + 1, WW_PARTY[ww.hat][i % 3]); }
   }
 }
 static void wwBuddyScene() {
@@ -546,9 +548,10 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   if (d == 2) { wwHolTest = outfit; outfit = (outfit + 1) % HO_COUNT; }
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
+  SmallView sv;                                    // one P5: LED by LED
   effectInit(it);
   wxMinMs = wwMs(1, false);
-  if (wxScreen(it, frame, drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
+  if (wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
   return true;
 }
