@@ -552,6 +552,8 @@ WALK_POSES = [
  ('TAIL_UP',   lambda: piece(([".TTT", "TTTT", "CTT.", "C..."], -3, 13, 'cylh'))),
  ('HAND',      lambda: piece((["..HHH", ".HHHH", "HHHH.", "HHH..", "H...."], 17, 2, 'inflate'))),
  ('WHISTLE',   lambda: piece(([".mm.", "m..m", ".mm."], 9, 11))),
+ ('MASK',      lambda: piece((["bb................bb", "..bb............bb.."], 0, 9), ([".WWWWWWWWWWWW.", "WWWWWWWWWWWWWW", "WWWWWWWWWWWWWW", "WWWWWWWWWWWWWW", ".WWWWWWWWWWWW.", "..WWWWWWWWWW.."], 3, 10, 'sphere', (1, 6, 19, 18)),
+                             (["bbbbbbbb", "........", "bbbbbbbb"], 6, 12))),
  ('LAMP',      lambda: piece((["....k", "...k.", "..k..", ".k...", "k....", "k....", "k....", "k....", "k...."], 18, 11), (["..R..", ".RRR.", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR"], 19, 12, 'cylh'),
                              (["ywy", "www", "wow", "yoy"], 20, 15), W_HAND)),
 ] + [('HOL_' + n, f) for n, f in WALK_HOLIDAY]
