@@ -56,6 +56,9 @@ static void setFont(uint8_t f) {
   else { cg.setTextSize(1); cg.setFont(F[f - 2]); }
 }
 static inline const PJGlyph &pjGlyph(char c) { uint8_t u = c; return pjf->g[(u >= 32 && u <= 127 ? u : '?') - 32]; }
+// Small walls: words on top of an effect get a black edge one LED wide, so they stay readable (paintBackground sets it).
+static bool textEdge = false;
+static void pjEdge(const String &s, int x, int base);
 // Draws one PJ glyph into the canvas (each pixel on or off); returns the advance.
 static int pjChar(char c, int x, int base, uint32_t col) {
   const PJGlyph &g = pjGlyph(c);
@@ -97,15 +100,20 @@ static int digitTop(int base) {
   if (pjf) return base - pjf->cap;
   int16_t x1, y1; uint16_t bw, bh; cg.getTextBounds("0", 0, base, &x1, &y1, &bw, &bh); return y1;
 }
+static void pjEdge(const String &s, int x, int base) {
+  if (!textEdge) return;
+  for (unsigned i = 0; i < s.length(); i++) { int adv = 0; for (int k = 0; k < 9; k++) adv = pjChar(s[i], x + k % 3 - 1, base + k / 3 - 1, 0); x += adv; }
+}
 // Draws s at x (left) on baseline y in color c (current font); returns the x after it.
 static int printAt(const String &s, int x, int y, uint32_t c) {
-  if (pjf) { for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, c); return x; }
+  if (pjf) { pjEdge(s, x, y); for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, c); return x; }
+  if (textEdge) { cg.rgb(0); for (int i = 0; i < 9; i++) { cg.setCursor(x + i % 3 - 1, y + i / 3 - 1); cg.print(s); } }
   cg.rgb(c); cg.setCursor(x, y); cg.print(s); return cg.getCursorX();
 }
 // Draws s at x (left) on baseline y; rainbow shifts hue per letter over time.
 static void drawText(const String &s, int x, int y, const ShowItem &it, uint32_t now) {
   if (!it.rainbow) { printAt(s, x, y, it.fg); return; }
-  if (pjf) { for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, hsv((now / 4 + i * 120) % 1536)); return; }
+  if (pjf) { pjEdge(s, x, y); for (unsigned i = 0; i < s.length(); i++) x += pjChar(s[i], x, y, hsv((now / 4 + i * 120) % 1536)); return; }
   cg.setCursor(x, y);
   for (unsigned i = 0; i < s.length(); i++) { cg.rgb(hsv((now / 4 + i * 120) % 1536)); cg.write(s[i]); }
 }

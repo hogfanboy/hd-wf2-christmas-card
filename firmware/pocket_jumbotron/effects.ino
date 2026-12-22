@@ -14,17 +14,9 @@ static int16_t sleighX; static uint8_t sleighWait, sleighBundle;  // sleigh posi
 static const char MGLYPHS[] = "0123456789ABCDEFXZ$#@%&*+=<>";
 
 static void starReset(Flake &f) { f.x = (int16_t)rnd(1024) - 512; f.y = (int16_t)rnd(512) - 256; f.bri = 200 + rnd(56); f.spd = 1 + rnd(3); }
-// Small walls (vW x vH, xsmall.ino): effects draw LED by LED. On one P5 (64x32) the ones with big pictures would not fit,
-// so those are drawn 128x64 as usual and shrunk.
-static bool fxShrinks(uint8_t e) { return vW != W && vH == 32 && (e == FX_FIREWORKS || e == FX_HEARTS || e == FX_SLEIGH || e == FX_BALLOONS || (e >= FX_TURKEY && e <= FX_BABY)); }
-static void fxShrink(bool brightest) {               // 128x64 -> 64x32 in the top left corner: the average of each 2x2 block, or its brightest (sparks)
-  for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) for (int k = 0; k < 3; k++) {
-    int a = canvas[2 * y][2 * x][k], b = canvas[2 * y][2 * x + 1][k], c = canvas[2 * y + 1][2 * x][k], d = canvas[2 * y + 1][2 * x + 1][k];
-    canvas[y][x][k] = brightest ? std::max(std::max(a, b), std::max(c, d)) : (a + b + c + d + 2) >> 2;
-  }
-}
+// Small walls (vW x vH, xsmall.ino): the same effects, laid out for that size; pictures too big for one P5 have small
+// ones of their own (xsmallfx.ino).
 static void effectInit(const ShowItem &it) {
-  if (fxShrinks(it.effect)) { int w = vW, h = vH; vW = W; vH = H; effectInit(it); vW = w; vH = h; return; }
   rs ^= millis() | 1;
   for (auto &f : flakes) { f.x = random(vW * 16); f.y = random(vH * 16); f.spd = 4 + random(10); f.bri = 90 + random(166); }
   if (it.effect == FX_STARS) for (auto &f : flakes) { starReset(f); f.bri = 30 + rnd(225); }
@@ -45,7 +37,7 @@ static void fxFireworks(uint32_t frame) {
   for (auto &r : rockets) any |= r.on;
   for (auto &r : rockets) {
     if (!r.on && (frame == 0 || (!any && rnd(12) == 0) || rnd(70) == 0)) {          // launch
-      r = {(int16_t)((14 + rnd(vW - 28)) * 16), (int16_t)(vH * 16), (int16_t)-(34 + rnd(13)), (uint16_t)rnd(1536), true};
+      r = {(int16_t)((14 + rnd(vW - 28)) * 16), (int16_t)(vH * 16), (int16_t)-(vH == 32 ? 23 + rnd(6) : 34 + rnd(13)), (uint16_t)rnd(1536), true};   // one P5: lower, smaller bursts
       any = true; break;
     }
   }
@@ -56,10 +48,10 @@ static void fxFireworks(uint32_t frame) {
     pxAdd(x, y, 0xFFF0C0, 255); pxAdd(x, y + 1, 0xFF9030, 150); pxAdd(x, y + 2, 0xFF6010, 70);
     if (r.vy >= -3 || r.y < 5 * 16) {                                            // burst
       r.on = false;
-      int n = 0, speed = 14 + rnd(10);
+      int n = 0, speed = vH == 32 ? 8 + rnd(5) : 14 + rnd(10), most = vH == 32 ? 16 : 28;
       for (auto &s : sparks) {
-        if (s.life || n >= 28) continue;
-        int a = n * 32 / 28, sp = speed + rnd(5);
+        if (s.life || n >= most) continue;
+        int a = n * 32 / most, sp = speed + rnd(5);
         s = {r.x, r.y, (int16_t)(COS[a] * sp / 64), (int16_t)(COS[(a + 24) & 31] * sp / 64), (uint8_t)(28 + rnd(18)), 0, (uint16_t)((r.hue + rnd(120)) % 1536)};
         s.max = s.life; n++;
       }
@@ -87,6 +79,7 @@ static void fxFire(bool behind) {
       uint32_t r = rnd();
       int sx = x + (int)(r % 3) - 1; if (sx < 0) sx = 0; if (sx >= vW) sx = vW - 1;
       int d = (r >> 4) & 3, decay = behind ? (d < 2 ? d : 2) : (d ? 1 : 0);
+      if (smOn() && (behind || vH == 32)) decay += behind ? 1 + (vH == 32 && d) : (d >> 1);   // small walls: lower flames
       int v = heat[(y + 1) * vW + sx] - decay;
       heat[y * vW + x] = v < 0 ? 0 : v;
     }
@@ -441,10 +434,11 @@ static void fxBaby(uint32_t frame, bool behind) {
 }
 
 static void paintBackground(const ShowItem &it, uint32_t frame) {
-  if (fxShrinks(it.effect)) { int w = vW, h = vH; vW = W; vH = H; paintBackground(it, frame); vW = w; vH = h; fxShrink(it.effect == FX_FIREWORKS); return; }
   uint8_t br = it.bg >> 16, bgg = it.bg >> 8, bb = it.bg;
   bool behind = it.type != 'f';                  // something is drawn on top: keep busy effects calmer
   for (int y = 0; y < vH; y++) for (int x = 0; x < vW; x++) { canvas[y][x][0] = br; canvas[y][x][1] = bgg; canvas[y][x][2] = bb; }
+  textEdge = smOn() && behind && (it.effect || it.bg);
+  if (smOn() && smEffect(it.effect, frame, behind)) return;
   switch (it.effect) {
     case FX_SNOW:
     case FX_SNOWGLOBE:                           // WF2 and behind text: plain snow (the globe itself is Waveshare + full screen)
@@ -502,7 +496,10 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
       }
       break;
     case FX_FIRE: fxFire(behind); break;
-    case FX_MATRIX: fxMatrix(frame); break;
+    case FX_MATRIX:
+      fxMatrix(frame);
+      if (smOn() && behind) for (int y = 0; y < vH; y++) for (int x = 0; x < vW; x++) for (int k = 0; k < 3; k++) canvas[y][x][k] /= 2;   // calmer: the words take most of the screen
+      break;
     case FX_SLEIGH: fxSleigh(frame, behind); break;
     case FX_BALLOONS: fxBalloons(frame, behind); break;
     case FX_FISH: fxFish(frame, behind); break;

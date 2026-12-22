@@ -427,7 +427,7 @@ static const char *const WX_DOW[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "
 // Every hour, one 32-px column each: hour ("NOW", then "3PM"; at midnight the new weekday in white with a dotted
 // line before it), icon, temperature in its temperature color, chance of rain/snow at 10% or more.
 static int wxHours = 12;                         // 12 or 24 (+ the "now" column)
-static int hourStripW() { return std::min(wxHours + 1, wx.hrN) * 32; }
+static int hourStripW() { int n = std::min(wxHours + 1, wx.hrN); return smOn() ? n * SM_COL + 1 : n * 32; }
 static void drawHourStrip(const ShowItem &it, uint32_t frame, uint32_t ms) {
   int n = std::min(wxHours + 1, wx.hrN), off = stripOff(ms, n * 32), today = wxToday();
   for (int c = 0; c < n; c++) {
@@ -447,7 +447,7 @@ static void drawHourStrip(const ShowItem &it, uint32_t frame, uint32_t ms) {
 // Days: 25-px columns like before (5 days fit and stand still; 10 days slide): weekday, small icon, high (item
 // color), low (blue), chance of rain/snow (a drop and the %, only on days with 10% or more).
 static int wxDays = 5;                           // 5 or 10
-static int dayStripW() { return smOn() ? std::min(wxDays, wx.fcN) * 32 : 3 + std::min(wxDays, wx.fcN) * 25; }
+static int dayStripW() { return smOn() ? std::min(wxDays, wx.fcN) * SM_COL + 1 : 3 + std::min(wxDays, wx.fcN) * 25; }
 static void drawDays5(const ShowItem &it, uint32_t frame, uint32_t ms) {
   int n = std::min(wxDays, wx.fcN), off = stripOff(ms, dayStripW()), today = wxToday();
   for (int i = 0; i < n; i++) {

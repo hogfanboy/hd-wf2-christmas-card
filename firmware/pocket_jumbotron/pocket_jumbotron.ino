@@ -19,6 +19,7 @@
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
+//   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -59,6 +60,8 @@ struct SmallView {
   ~SmallView() { if (n != wallNative) set(w, h, n); }
   static void set(int w, int h, bool native);     // xsmall.ino
 };
+static const int SM_COL = 21;                    // small walls: one hour or day of the weather strips, three in view
+struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
 static const char *FW_VERSION = "1.1.16";
