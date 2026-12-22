@@ -34,7 +34,7 @@ static void swToss(const SmArt &a, float on, int x, int y) {   // on its way ove
 static const SmArt SW_BODY = {11, "...12222..." ".111222222." ".112222222." "11222222223" "12222222223" "22222222233" "22222222233" ".222222333." ".222233333." "...33333..."};
 static const SmArt SW_EYES = {7, "wk...wk" "kk...kk" "kk...kk"}, SW_EYES_UP = {7, "wk...wk" "kk...kk"}, SW_BLINK = {7, "kk...kk"},
   SW_HAPPY = {9, ".k.....k." "k.k...k.k"}, SW_SHUT = {9, "kk.....kk" "..k...k.." "kk.....kk"};
-static const SmArt SW_SMILE = {5, "m...m" ".mmm."}, SW_GRIN = {5, "mmmmm" ".ttt."}, SW_OH = {3, "mmm" "mmm"}, SW_WAVY = {5, "m.m.m" ".m.m."}, SW_YAWN = {5, ".mmm." "mmmmm" "mtttm"}, SW_WHISTLE = {2, "mm" "mm"};
+static const SmArt SW_SMILE = {5, "m...m" ".mmm."}, SW_GRIN = {5, "mmmmm" ".ttt."}, SW_OH = {3, "mmm" "mmm"}, SW_WAVY = {5, "m.m.m" ".m.m."}, SW_WHISTLE = {2, "mm" "mm"};
 static const SmArt SW_SHADES = {11, "fffffffffff" "fuVVf.fuVVf" ".fff...fff."}, SW_BAND = {9, "RwRRRRRRR" "RRRRRRRRR"};
 static const SmArt SW_HAT = {11, "....www...." "...RRRRR..." ".RRRRRRRRR." ".RRRRRRRRR." "wwwwwwwwwww"};
 static const SmArt SW_MUFFS = {15, "....TTTTTTT...." "..TTT.....TTT.." ".TT.........TT." "wwT.........Tww" "www.........www" "www.........www" ".ss.........ss."};
@@ -55,7 +55,7 @@ static const struct { SmArt a; int8_t x, y; } SW_HOL[HO_COUNT] = {
   {{7, "BB...BB" "BBBwBBB" "BB...BB"}, 2, 8},
 };
 static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; the poses are wwBuddyDraw's
-  const float *v = ww.val; bool air = wwAir(), walk = !air && (ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE);
+  const float *v = ww.val; bool air = wwAir(), walk = !air && (ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE || wwAsleep());
   int k = ww.sky & 15, step = walk ? (int)((ww.x + 16) / 5) & 1 : 0;
   bool cold = v[WC_SCARF] > 0.5f && k != WX_SNOW, hot = v[WC_BAND] > 0.5f;
   for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {
@@ -69,10 +69,9 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   if (v[WC_MUFFS] < 0.5f) { swPut(x + 1, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); swPut(x + 9, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); }
   enum { E_OPEN, E_UP, E_BLINK, E_HAPPY, E_SHUT };
   int eyes = E_OPEN; const SmArt *mouth = &SW_SMILE;
-  bool dozy = ww.phase == WW_YAWN && ww.j > 3 && ww.j < 31;
-  if (ww.phase == WW_CHANGE) { float q = ww.j / (float)ww.len; eyes = q < 0.3f ? E_UP : q > 0.85f ? E_HAPPY : E_OPEN; mouth = q < 0.55f ? &SW_OH : q > 0.85f ? &SW_GRIN : &SW_SMILE; }
+  if (wwAsleep()) { eyes = E_BLINK; mouth = ww.nap % 50 < 25 ? &SW_SMILE : &SW_OH; }
+  else if (ww.phase == WW_CHANGE) { float q = ww.j / (float)ww.len; eyes = q < 0.3f ? E_UP : q > 0.85f ? E_HAPPY : E_OPEN; mouth = q < 0.55f ? &SW_OH : q > 0.85f ? &SW_GRIN : &SW_SMILE; }
   else if ((ww.phase == WW_PLAY && ww.j > 6) || (ww.phase == WW_END && ww.j > 7) || ww.phase == WW_LEAVE || ww.phase == WW_WAVE) { eyes = E_HAPPY; mouth = &SW_GRIN; }
-  else if (dozy) { eyes = E_BLINK; mouth = ww.j > 7 && ww.j < 28 ? &SW_YAWN : &SW_OH; }
   else if (air) { eyes = E_UP; mouth = &SW_OH; }
   else if (k == WX_STORM && ww.zap > 12 && ww.zap < 22) { eyes = E_SHUT; mouth = &SW_WAVY; }
   else {
@@ -82,7 +81,7 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   int look = walk ? 1 : 0;                         // walking, it looks ahead
   if (v[WC_SHADES] < 1.7f || eyes == E_BLINK) swArt(eyes == E_UP ? SW_EYES_UP : eyes == E_BLINK ? SW_BLINK : eyes == E_HAPPY ? SW_HAPPY : eyes == E_SHUT ? SW_SHUT : SW_EYES,
     x + (eyes >= E_HAPPY ? 1 : 2 + look), y + (eyes == E_BLINK ? 4 : 2));
-  swArt(*mouth, x + (mouth == &SW_WHISTLE ? 6 : mouth == &SW_OH ? 4 : 3) + (mouth == &SW_WHISTLE ? 0 : look && mouth != &SW_YAWN), y + 6);
+  swArt(*mouth, x + (mouth == &SW_WHISTLE ? 6 : mouth == &SW_OH ? 4 : 3) + (mouth == &SW_WHISTLE ? 0 : look), y + 6);
   if (v[WC_SCARF] > 0.05f) { swArt(SW_SCARF, x, y + 8, lroundf(v[WC_SCARF] * 11)); if (walk && (ww.n / 5) & 1) swArt(SW_TAIL_UP, x - 2, y + 7); else swArt(SW_TAIL, x - 1, y + 8); }
   swToss(SW_BAND, v[WC_BAND], x + 1, y);
   swToss(SW_MUFFS, v[WC_MUFFS], x - 2, y - 1);
@@ -211,17 +210,23 @@ static void swBallDraw() {                       // the leaf or snowball
   int x = lroundf(swPos(ww.bx)) - 2, y = SW_FLOOR - 4 - lroundf(ww.by * 0.55f);
   for (int i = 0; i < 16; i++) if (a[i] != '.') swPut(x + i % 4, y + i / 4, ww.snowball || a[i] == 'b' ? swInk(a[i]) : a[i] == 'r' ? (warm ? 0x28BE3C : 0xFF6414) : warm ? 0xA0F050 : 0xFFC832, false, 1);
 }
+static void swZs(int bx) {                       // asleep: like wwZs
+  for (int i = 0; i < 2; i++) if (ww.nap > i * 30) {
+    int q = (ww.nap - i * 30) % 60, n = 4, x = std::max(0, bx - 5 - q / 5), y = SW_FLOOR - 13 - q / 11;
+    for (int r = 0; r < n; r++) for (int c = 0; c < n; c++) if (!r || r == n - 1 || c == n - 1 - r) swPut(x + c, y + r, 0xB4C8FF, false, 1);
+  }
+}
 static void swScene() {
   int bx = lroundf(swPos(ww.x)), k = ww.sky; float light = ww.light, t = ww.n * 0.04f;
   bool cheer = ww.phase == WW_END && ww.val[WC_HOL] > 0.9f;
   auto hop = [&](float shift) { return (ww.phase == WW_PLAY || cheer) && ww.j > 6 && ww.j < 40 ? (int)lroundf(1.4f * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
   int x = bx - 5, y = SW_FLOOR - 12 - hop(0);
   if (wwAir()) y -= lroundf(3.4f * sinf(PI * ww.zap / 13));
-  if (ww.phase == WW_YAWN && ww.j > 7 && ww.j < 28) y--;
   if (k == WX_STORM && wwFlash()) ww.light = 1;
   for (int i = 0; i < W; i++) wwTopRow[i] = 99;
   if (ww.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) swDogDraw(hop(1.2f));
   for (wwPass = 0; wwPass < 2; wwPass++) swBallDraw();
+  for (wwPass = 0; wwPass < 2; wwPass++) swZs(bx);
   for (wwPass = 0; wwPass < 2; wwPass++) swBuddyDraw(x, y);
   ww.light = light;
   if (wwWhistles()) for (int i = 0; i < 2; i++) {  // notes
@@ -229,12 +234,8 @@ static void swScene() {
     int n = ww.n + i * 16, q = n % 32, X = bx + 7 + (q / 8 & 1) + i, Y = SW_FLOOR - 8 - q / 3; uint32_t c = C[n / 32 % 3];
     if (q < 28) { swDot(X + 1, Y, c); swDot(X + 2, Y, c); swDot(X + 1, Y + 1, c); swDot(X, Y + 2, c); swDot(X + 1, Y + 2, c); }
   }
-  if (ww.phase == WW_YAWN && ww.j > 9) {           // a Z floats off
-    int q = ww.j - 9, X = std::min(60, bx + 7 + q / 7), Y = SW_FLOOR - 11 - q / 5;
-    for (int c = 0; c < 4; c++) { swDot(X + c, Y, 0xB4C8FF); swDot(X + c, Y + 3, 0xB4C8FF); } swDot(X + 2, Y + 1, 0xB4C8FF); swDot(X + 1, Y + 2, 0xB4C8FF);
-  }
-  if (cheer) for (int i = 0; i < 12; i++) {        // confetti
-    int q = ww.j - 3 - i % 4 * 3, X = bx - 11 + i * 9 % 23 + ((q / 4 + i) & 1);
+  if (wwParty()) for (int i = 0; i < 12; i++) {        // confetti
+    int q = ww.j - 3 - i % 4 * 3, X = std::min(bx, 58) - 11 + i * 9 % 23 + ((q / 4 + i) & 1);
     if (q >= 0) swDot(X, SW_TOP + q * (3 + i % 3) / 5, WW_PARTY[ww.hat][i % 3]);
   }
   if (k == WX_SNOW && ww.age > 1.6f && ww.phase != WW_CHANGE && (ww.val[WC_HAT] > 0.9f || ww.val[WC_HOL] > 0.9f))   // snow on the hat
