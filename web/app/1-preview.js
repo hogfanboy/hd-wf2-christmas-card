@@ -12,20 +12,27 @@ let selected = null;
 // ---------- LED-look preview ----------
 const big = $('big'), bctx = big.getContext('2d');
 const S = big.width / W;
-const mask = (() => {
-  const m = document.createElement('canvas'); m.width = big.width; m.height = big.height;
+const ledMask = (W, H) => {
+  const S = big.width / W, m = document.createElement('canvas'); m.width = big.width; m.height = big.height;
   const c = m.getContext('2d'); c.fillStyle = '#07070b'; c.fillRect(0, 0, m.width, m.height);
   c.globalCompositeOperation = 'destination-out';
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { c.beginPath(); c.arc(x * S + S / 2, y * S + S / 2, S * 0.42, 0, 6.2832); c.fill(); }
   return m;
-})();
+};
+const mask = ledMask(W, H);
+let mask2 = null;                          // the same for pictures of 256x128 LEDs
 const small = document.createElement('canvas'); small.width = W; small.height = H;
 const sctx = small.getContext('2d');
 function drawLED(img) {
+  if (small.width !== img.width) { small.width = img.width; small.height = img.height; }
   sctx.putImageData(img, 0, 0);
   bctx.imageSmoothingEnabled = false;
   bctx.drawImage(small, 0, 0, big.width, big.height);
-  bctx.drawImage(mask, 0, 0);
+  bctx.drawImage(img.width === W ? mask : (mask2 ??= ledMask(2 * W, 2 * H)), 0, 0);
+}
+function drawThumb(c, img) {               // a picture in its show row (as big as the picture; CSS keeps the size on the page)
+  if (c.width !== img.width) { c.width = img.width; c.height = img.height; }
+  c.getContext('2d').putImageData(img, 0, 0);
 }
 function blank() { bctx.fillStyle = '#07070b'; bctx.fillRect(0, 0, big.width, big.height); }
 blank();

@@ -237,7 +237,7 @@ void alertsBetweenItems();                      // weather.ino: warnings come ba
 // Player state (player.ino), here because the panel restart (panel.ino) resets it too.
 static PixRow *shown = nullptr;                // what the panel currently shows (single-buffer mode)
 static bool shownValid = false;
-static PixRow *saved = nullptr;                // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
+static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
 
 // ---------- Health: quiet restarts and the numbers for /api/info ----------
 // Days of downloads chop free memory into smaller pieces. A quiet restart puts it back: every night at 4 am (after

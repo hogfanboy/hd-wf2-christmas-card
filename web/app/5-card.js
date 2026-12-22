@@ -32,6 +32,8 @@ async function loadInfo() {
     card = await api('/api/info');
     // What the card can play (raw video, 2x H.264, sound, shake = snow globe). Firmware before 1.1.8 names only its board.
     for (const k of ['raw', 'x2', 'sound', 'shake']) card[k] ??= card.board === 'waveshare';
+    PICX = card.wall?.fine ? 2 : 1;                 // 256x128 LEDs: pictures and videos are made that big (convert.js)
+    if (PICX > 1) card.raw = false;                 // "Best video" (raw) is 128x64 only: H.264 there
     $('diag').textContent = cardReport(card);
     setConn(true, card.name || 'your screen');
     const n = card.items ?? card.files;
