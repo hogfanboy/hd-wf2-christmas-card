@@ -211,6 +211,8 @@ void playIntro() {
     while ((int32_t)(millis() - t0) < delayMs) { if (digitalRead(BUTTON_PIN) == LOW) loops = 2; delay(2); }
   }
   gif.close();
+  free(saved); saved = nullptr;
+  picEnd();
   while (digitalRead(BUTTON_PIN) == LOW) delay(5);   // don't count the skip press as a button action
 }
 

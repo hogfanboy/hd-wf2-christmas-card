@@ -28,6 +28,7 @@
 //                      old days16 plays as days10), wind/humidity/UV/dew point, air quality, sunrise/sunset + moon
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
+//     big              clock on a wall of 256x128 LEDs: only the time, no weather beside it
 //   Items with a time rule are skipped until the clock is set. Older firmware ignores the field except as
 //   the last text of a line.
 //   Without /show.txt every file in /gifs plays in name order (the old behavior).
