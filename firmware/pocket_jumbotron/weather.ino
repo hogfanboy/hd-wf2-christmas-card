@@ -845,8 +845,13 @@ static void playWeather(const ShowItem &item) {
         stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
         break;
       }
-      case S_HOURS: wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
-      case S_DAYS: wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, drawDays5); break;
+      // 12 hours and 5 days are still graphs (wxgraph.ino); 24 hours and 10 days (or missing numbers) are strips
+      case S_HOURS:
+        if (!(pg & WXP_CHART) && wgHoursOk()) { stop = wxScreen(it, frame, drawHoursGraph); break; }
+        wxHours = pg & WXP_CHART ? 24 : 12; wxMinMs = stripMs(hourStripW()); stop = wxScreen(it, frame, drawHourStrip); break;
+      case S_DAYS:
+        if (!(pg & WXP_DAYS10) && wgDaysOk()) { stop = wxScreen(it, frame, drawDaysGraph); break; }
+        wxDays = pg & WXP_DAYS10 ? 10 : 5; wxMinMs = stripMs(dayStripW()); stop = wxScreen(it, frame, drawDays5); break;
       case S_DETAILS: stop = wxScreen(it, frame, drawDetails); break;
       case S_AIR: stop = wxScreen(it, frame, drawAir); break;
       case S_SUN: stop = wxScreen(it, frame, drawSun); break;

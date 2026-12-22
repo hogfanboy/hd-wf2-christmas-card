@@ -1,0 +1,90 @@
+// ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
+// Both read the same way: numbers on top, a shape in the temperature colors, blue bars for the chance of rain or
+// snow, and the hour or weekday at the bottom. Hours: one line. Days: a band from each day's low to its high.
+// The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
+static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
+class WgGlyph : public Adafruit_GFX {              // catches one letter of the built-in 5x7 font, a byte per column
+ public:
+  uint8_t col[6];
+  WgGlyph() : Adafruit_GFX(6, 8) {}
+  void drawPixel(int16_t x, int16_t y, uint16_t) override { if (x >= 0 && x < 6 && y >= 0 && y < 8) col[x] |= 1 << y; }
+};
+static int wgChar(char ch, int x, int top, uint32_t c, bool draw) {   // as wide as its ink; returns that + 1
+  static WgGlyph g;
+  memset(g.col, 0, sizeof(g.col));
+  g.drawChar(0, 0, ch, 1, 1, 1);
+  int a = 0, b = 5;
+  while (a < 5 && !g.col[a]) a++;
+  while (b > a && !g.col[b]) b--;
+  if (draw) for (int i = a; i <= b; i++) for (int y = 0; y < 8; y++) if (g.col[i] >> y & 1) px(x + i - a, top + y, c);
+  return b - a + 2;
+}
+static void wgSmall(const String &s, int cx, int top, uint32_t c) {   // small letters, centered
+  int w = -1;
+  for (unsigned i = 0; i < s.length(); i++) w += wgChar(s[i], 0, 0, 0, false);
+  int x = cx - w / 2;
+  for (unsigned i = 0; i < s.length(); i++) x += wgChar(s[i], x, top, c, true);
+}
+static void wgBig(float t, int cx, int top, uint32_t c) {             // an 11-LED-high temperature, kept on the panel
+  String s = String((int)lroundf(t));
+  setFont(9);
+  int w = textWidth(s);
+  printAt(s, constrain(cx - w / 2, 0, W - w), top + pjf->cap, c);
+}
+static int wgX(int k) { return 11 + k * 26 + (k == 4 ? 2 : 0); }       // the middle of column k (0-4)
+static void wgSpan(float &lo, float &hi, float least) {               // a steady day stays a nearly flat line
+  if (hi - lo < least) { float m = (hi + lo) / 2; lo = m - least / 2; hi = m + least / 2; }
+}
+static bool wgHoursOk() { return wx.hrN >= 13; }
+static bool wgDaysOk() {
+  if (wx.fcN < 5) return false;
+  for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
+  return true;
+}
+static void drawHoursGraph(const ShowItem &, uint32_t, uint32_t) {
+  float lo = 999, hi = -999;
+  for (int i = 0; i < 13; i++) { lo = std::min(lo, wx.hrT[i]); hi = std::max(hi, wx.hrT[i]); }
+  wgSpan(lo, hi, wxF() ? 8 : 4.5f);
+  for (int x = 4; x < 124; x++) {
+    float h = (x - 4) / 119.0f * 12;
+    int i = std::min(11, (int)h);
+    float f = h - i, t = wx.hrT[i] * (1 - f) + wx.hrT[i + 1] * f;
+    int top = 32 - (int)lroundf((t - lo) / (hi - lo) * 16);
+    uint32_t c = tempColor(t), fill = mix(0, c, 0.28f);
+    for (int y = top; y < 36; y++) px(x, y, y < top + 2 ? c : fill);
+    int pop = wx.hrPop[std::min(12, (int)(h + 0.5f))], b = (int)lroundf(pop * 0.14f);
+    if ((x - 4) % 10 < 9) for (int y = 52 - b; y < 53; y++) px(x, y, b ? WX_DROP : WG_BASE);
+  }
+  for (int k = 0; k < 5; k++) {
+    wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
+    String s = k ? hourName(wx.hr0 + k * 3) : String("NOW");
+    if (s.endsWith("M")) s.remove(s.length() - 1);                    // "6P": 5 of them fit
+    wgSmall(s, wgX(k), 56, WG_LABEL);
+  }
+}
+static void drawDaysGraph(const ShowItem &, uint32_t, uint32_t) {
+  float lo = 999, hi = -999;
+  for (int i = 0; i < 5; i++) { lo = std::min(lo, wx.fcLo[i]); hi = std::max(hi, wx.fcHi[i]); }
+  wgSpan(lo, hi, wxF() ? 12 : 7);
+  auto rowOf = [&](float t) { return 33 - (int)lroundf((t - lo) / (hi - lo) * 18); };
+  for (int x = 4; x < 124; x++) {
+    int i = 0;
+    while (i < 3 && x >= wgX(i + 1)) i++;
+    float f = constrain((x - wgX(i)) / (float)(wgX(i + 1) - wgX(i)), 0.f, 1.f);
+    float H1 = wx.fcHi[i] * (1 - f) + wx.fcHi[i + 1] * f, L1 = wx.fcLo[i] * (1 - f) + wx.fcLo[i + 1] * f;
+    int a = rowOf(H1), b = std::max(rowOf(L1), a + 1);
+    for (int y = a; y <= b + 1; y++) {
+      float t = hi - (y - 15) / 18.0f * (hi - lo);
+      uint32_t c = y < a + 2 ? tempColor(H1) : y >= b ? tempColor(L1) : mix(0, tempColor(t), 0.28f);
+      px(x, y, c);
+    }
+  }
+  int today = wxToday();
+  for (int k = 0; k < 5; k++) {
+    int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
+    wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
+    wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
+    for (int x = cx - 8; x <= cx + 8; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? WX_DROP : WG_BASE);
+    wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
+  }
+}

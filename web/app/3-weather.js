@@ -82,11 +82,12 @@ function drawForecast(it, w, t, ms = 0) {   // copy of the card's drawDays5: 25-
 // [show.txt option, item key, checkbox text, toggle], in the order the card plays them after "now". A toggle
 // [item key, off text, on text, show.txt option when on] is a choice next to the checkbox: hourly = 12 hours
 // ("hourly") or 24 hours ("chart"), one column per hour, sliding; daily = 5 days ("forecast") or 10 days ("days10", sliding).
+// 12 hours and 5 days are still graphs on screens that report wxgraph (older ones slide the hours).
 const WX_PAGES = [
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
-  ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours', 'chart']],
-  ['forecast', 'fc', 'Daily forecast', ['days10', '5 days', '10 days', 'days10']],
+  ['hourly', 'hourly', 'Hourly forecast', ['hours24', '12 hours', '24 hours (slides)', 'chart']],
+  ['forecast', 'fc', 'Daily forecast', ['days10', '5 days', '10 days (slides)', 'days10']],
   ['details', 'details', 'Wind, humidity, UV, dew point'],
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
@@ -161,6 +162,65 @@ function drawHourStrip(it, w, ms, f, t) {   // copy of the card's drawHourStrip:
     if (curLabels) { setF(9); tctx.textBaseline = 'top'; T(s, cx - Math.trunc(M(s) / 2), 35); } else LC(s, cx, 35, tctx.fillStyle);
     if (pop >= 10) { smallF(); tctx.textBaseline = 'top'; wxRainPct(pop, cx, 49); }
   }
+}
+// The next 12 hours and the next 5 days as still graphs (copy of the card's wxgraph.ino): numbers on top, a shape in the
+// temperature colors, bars for the chance of rain or snow, hours or weekdays below. For screens that have it.
+const wxGraph = () => card.wxgraph || card.fw === '?';   // '?' = no screen connected: show the newest look
+const hoursGraph = (it, w) => wxGraph() && !it.hours24 && w.hr?.length >= 13;
+const daysGraph = (it, w) => wxGraph() && !it.days10 && w.fc?.length >= 5 && w.fc.slice(0, 5).every(d => d[1] != null && d[2] != null);
+const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
+// The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
+const WG_CHARS = '-0123456789ADEFHIMNOPRSTUW', WG_BITS = '08080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e7c1211127c7f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f';
+function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
+  const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
+  let a = 0, b = 4;
+  while (a < 4 && !col[a]) a++;
+  while (b > a && !col[b]) b--;
+  if (c) for (let i = a; i <= b; i++) for (let y = 0; y < 8; y++) if (col[i] >> y & 1) P(x + i - a, top + y, c);
+  return b - a + 2;
+}
+function wgSmall(s, cx, top, c) {
+  let x = cx - tr(([...s].reduce((w, ch) => w + wgChar(ch), 0) - 1) / 2);
+  for (const ch of s) x += wgChar(ch, x, top, c);
+}
+function wgBig(t, cx, c) {
+  const s = String(Math.round(t)); setF(9); tctx.textBaseline = 'top'; tctx.fillStyle = c;
+  const w = M(s); T(s, Math.max(0, Math.min(W - w, cx - tr(w / 2))), 1);
+}
+const wgX = (k) => 11 + k * 26 + (k === 4 ? 2 : 0);
+const wgSpan = (lo, hi, least) => hi - lo < least ? [(hi + lo) / 2 - least / 2, (hi + lo) / 2 + least / 2] : [lo, hi];
+const dimC = (hex) => hexC(mixC(0, parseInt(hex.slice(1), 16), 0.28));
+function drawHoursGraph(w) {
+  const T13 = w.hr.slice(0, 13).map(h => h[0]), [lo, hi] = wgSpan(Math.min(...T13), Math.max(...T13), w.F ? 8 : 4.5);
+  for (let x = 4; x < 124; x++) {
+    const h = (x - 4) / 119 * 12, i = Math.min(11, tr(h)), t = T13[i] * (1 - h + i) + T13[i + 1] * (h - i);
+    const top = 32 - Math.round((t - lo) / (hi - lo) * 16), c = tempColor(t, w.F), fill = dimC(c);
+    for (let y = top; y < 36; y++) P(x, y, y < top + 2 ? c : fill);
+    const b = Math.round((w.hr[Math.min(12, tr(h + 0.5))][2] || 0) * 0.14);
+    if ((x - 4) % 10 < 9) for (let y = 52 - b; y < 53; y++) P(x, y, b ? WX_DROP : WG_BASE);
+  }
+  for (let k = 0; k < 5; k++) {
+    wgBig(T13[k * 3], wgX(k), tempColor(T13[k * 3], w.F));
+    wgSmall(k ? wxHourName(w.hr0 + k * 3, w.F).replace(/M$/, '') : 'NOW', wgX(k), 56, WG_LABEL);
+  }
+}
+function drawDaysGraph(w) {
+  const d = w.fc.slice(0, 5), [lo, hi] = wgSpan(Math.min(...d.map(v => v[2])), Math.max(...d.map(v => v[1])), w.F ? 12 : 7);
+  const rowOf = (t) => 33 - Math.round((t - lo) / (hi - lo) * 18), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
+  for (let x = 4; x < 124; x++) {
+    let i = 0;
+    while (i < 3 && x >= wgX(i + 1)) i++;
+    const f = Math.max(0, Math.min(1, (x - wgX(i)) / (wgX(i + 1) - wgX(i)))), H1 = d[i][1] * (1 - f) + d[i + 1][1] * f, L1 = d[i][2] * (1 - f) + d[i + 1][2] * f;
+    const a = rowOf(H1), b = Math.max(rowOf(L1), a + 1);
+    for (let y = a; y <= b + 1; y++) P(x, y, y < a + 2 ? tempColor(H1, w.F) : y >= b ? tempColor(L1, w.F) : dimC(tempColor(hi - (y - 15) / 18 * (hi - lo), w.F)));
+  }
+  d.forEach(([, high, low, rain], k) => {
+    const cx = wgX(k), b = Math.round(tr(rain || 0) * 0.08);
+    wgBig(high, cx, tempColor(high, w.F));
+    wgSmall(String(Math.round(low)), cx, 37, WX_LO);
+    tctx.fillStyle = b ? WX_DROP : WG_BASE; tctx.fillRect(cx - 8, 54 - b, 17, b + 1);
+    wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
+  });
 }
 function drawDetails(it, w) {
   const DIR = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'], unit = w.F ? ' MPH' : ' KM/H', num = (v) => v == null ? '-' : String(Math.round(v));
@@ -342,9 +402,10 @@ function wxSay(w, pj) {
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
-const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: drawHourStrip, fc: (it, w, ms, f, t) => drawForecast(it, w, t, ms),
+const WX_DRAW = { rainsoon: drawRainSoon, radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? drawHoursGraph(w) : drawHourStrip(it, w, ms, f, t),
+  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w) : drawForecast(it, w, t, ms),
   details: drawDetails, air: drawAir, sun: drawSun };
-const WX_MINMS = { hourly: (it, w) => stripMs(hourN(it, w) * 32), fc: (it, w) => stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+const WX_MINMS = { hourly: (it, w) => hoursGraph(it, w) ? 0 : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes and toggles use (for loading a show from the card).
