@@ -16,6 +16,7 @@
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
+//   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -416,7 +417,7 @@ void loop() {
   }
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
-  healthService();                                   // 4 am quiet restart, or at once if memory gets tight
+  if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
@@ -441,6 +442,7 @@ void loop() {
   }
   skipped = 0;
   geoService();                                      // once per start: where am I (online.ino)
+  wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;
   playItem(it);

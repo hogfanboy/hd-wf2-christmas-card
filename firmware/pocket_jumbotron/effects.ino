@@ -714,7 +714,7 @@ static void playFx(const ShowItem &it) {
   effectInit(it); FxGuard fxg;
   uint32_t total = (it.sec ? it.sec : 10) * 1000UL, start = millis(), frame = 0;
   shownValid = false;
-  while (millis() - start < total) {
+  while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     paintBackground(it, frame++);
     pushCanvas();

@@ -9,7 +9,18 @@ struct Weather {
   int sunrise = -1, sunset = -1;                       // today, minutes after midnight
   uint32_t failAt = 0;                                 // last failed fetch (back off 5 min)
 };
-static Weather wx;
+static Weather wx;                                     // what the screens show; only the drawing loop changes it
+// One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
+// fills this in; the drawing loop copies it over between show items (wxTake).
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4 };
+struct WxJob {
+  String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
+  uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
+  bool fcOk = false; Weather fc;
+  int aqi = -1;
+  int alCode = -1; uint8_t alN = 0; WxAlert al[3];
+};
+static WxJob *wj = nullptr;
 static float jsonNum(const String &s, const char *key, int from) {
   if (from < 0) return NAN;
   int i = s.indexOf(key, from);
@@ -40,17 +51,13 @@ static int jsonHM(const String &s, const char *key, int from) {
   if (t + 6 > (int)s.length() || s[t] != 'T') return -1;
   return s.substring(t + 1, t + 3).toInt() * 60 + s.substring(t + 4, t + 6).toInt();
 }
-// it.extra = "F,lat,lon". Refreshes at most every 15 minutes; keeps the last reading if a fetch fails. One request
-// gets everything the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
-static bool weatherFetch(const ShowItem &it) {
-  bool cached = wx.ok && wx.key == it.extra;
-  if (cached && millis() - wx.at < 15UL * 60 * 1000) return true;
-  if (cached && weatherQuick && millis() - wx.at < 3UL * 3600 * 1000) return true;   // front tap: show what we have at once
-  if (WiFi.status() != WL_CONNECTED) return cached;
-  if (wx.failAt && millis() - wx.failAt < 5UL * 60 * 1000) return cached;   // service down: don't stall the show
-  int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
-  bool F = it.extra.startsWith("F");
-  String url = "http://api.open-meteo.com/v1/forecast?latitude=" + it.extra.substring(c1 + 1, c2) + "&longitude=" + it.extra.substring(c2 + 1) +
+// The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
+// the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
+static bool forecastGet(const String &extra) {
+  Weather &wx = wj->fc;                                // the task's own copy, not the one on the screen
+  int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
+  bool F = extra.startsWith("F");
+  String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
@@ -60,16 +67,16 @@ static bool weatherFetch(const ShowItem &it) {
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   uint32_t t0 = millis();
-  if (!http.begin(url)) return cached;
+  if (!http.begin(url)) return false;
   int code = http.GET();
   String body = code == 200 ? http.getString() : "";
   http.end();
   int cur = body.indexOf("\"current\":{"), day = body.indexOf("\"daily\":{");
   int hr = body.indexOf("\"hourly\":{"), mn = body.indexOf("\"minutely_15\":{");
   Serial.printf("Weather: HTTP %d, %u bytes, %u ms, free heap %u\n", code, (unsigned)body.length(), (unsigned)(millis() - t0), (unsigned)ESP.getFreeHeap());
-  if (cur < 0 || day < 0) { wx.failAt = millis() | 1; return cached; }
+  if (cur < 0 || day < 0) return false;
   float t = jsonNum(body, "\"temperature_2m\":", cur);
-  if (isnan(t)) return cached;
+  if (isnan(t)) return false;
   wx.temp = t;
   wx.feels = jsonNum(body, "\"apparent_temperature\":", cur);
   if (isnan(wx.feels)) wx.feels = t;
@@ -113,30 +120,24 @@ static bool weatherFetch(const ShowItem &it) {
   jsonArr(body, "\"snowfall\":[", mn, wx.mnSnow, 9);
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
-  wx.key = it.extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
+  wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
   return true;
 }
 // Air quality (Open-Meteo's air quality API, also free over plain http): the US AQI, 0-500. Every 30 minutes.
 static struct { String key; uint32_t at = 0, failAt = 0; int aqi = -1; } aq;
-static void airFetch(const String &extra) {
+static int airGet(const String &extra) {                 // runs in the task; -1 = no answer
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
-  String key = extra.substring(c1 + 1);
-  if (aq.key != key) { aq = {}; aq.key = key; }
-  if (aq.at && millis() - aq.at < 30UL * 60 * 1000) return;
-  if (aq.failAt && millis() - aq.failAt < 10UL * 60 * 1000) return;
-  if (WiFi.status() != WL_CONNECTED) return;
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
-                  extra.substring(c2 + 1) + "&current=us_aqi")) return;
+                  extra.substring(c2 + 1) + "&current=us_aqi")) return -1;
   int code = http.GET();
   String body = code == 200 ? http.getString() : "";
   http.end();
   float v = jsonNum(body, "\"us_aqi\":", body.indexOf("\"current\":{"));
   Serial.printf("Air: HTTP %d, AQI %.0f\n", code, v);
-  if (isnan(v)) { aq.failAt = millis() | 1; return; }
-  aq.aqi = (int)v; aq.at = millis(); aq.failAt = 0;
+  return isnan(v) ? -1 : (int)v;
 }
 static int aqiNow() { return aq.at && millis() - aq.at < 2UL * 3600 * 1000 ? aq.aqi : -1; }   // -1 = not known
 static uint8_t aqiCat(int a) { return a <= 50 ? 0 : a <= 100 ? 1 : a <= 150 ? 2 : a <= 200 ? 3 : a <= 300 ? 4 : 5; }
@@ -170,12 +171,11 @@ void budTest(int k) {
 #endif
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
-// weather where the screen is (weatherFetch waits at least 15 minutes between asks, 5 after a failure).
+// weather where the screen is: asked for now, so there for the next screen (never waits).
 static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
-    ShowItem here; here.type = 'w';
-    here.extra = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
-    weatherFetch(here);
+    String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
+    wxAsk(here, wxDue(here, 0) & WJ_FC);
   }
   return wx.ok && millis() - wx.at <= 2UL * 3600 * 1000;
 }
@@ -581,24 +581,20 @@ static void alertAdd(WxAlert *list, uint8_t &n, const char *ev, time_t until) {
   strcpy(list[at].title, title); list[at].level = lvl; list[at].until = until;
   std::sort(list, list + n, [](const WxAlert &a, const WxAlert &b) { return a.level > b.level; });
 }
-static void alertsFetch(const String &extra, uint8_t mode) {
-  if (mode == 2) {                                 // alerts=demo: a made-up warning and watch, to see the screens
-    if (wa.key == "demo") return;
-    wa = {}; wa.key = "demo"; wa.at = millis();
-    alertAdd(wa.a, wa.n, "Winter Storm Warning", time(nullptr) + 5 * 3600);
-    alertAdd(wa.a, wa.n, "Wind Chill Watch", time(nullptr) + 30 * 3600);
-    return;
-  }
+static void alertsDemo() {                         // alerts=demo: a made-up warning and watch, to see the screens
+  if (wa.key == "demo") return;
+  wa = {}; wa.key = "demo"; wa.at = millis();
+  alertAdd(wa.a, wa.n, "Winter Storm Warning", time(nullptr) + 5 * 3600);
+  alertAdd(wa.a, wa.n, "Wind Chill Watch", time(nullptr) + 30 * 3600);
+}
+static String alertKey(const String &extra) {
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
-  String key = String(extra.substring(c1 + 1, c2).toFloat(), 4) + "," + String(extra.substring(c2 + 1).toFloat(), 4);
-  if (wa.key == key) {
-    if (wa.at && millis() - wa.at < (wa.covered ? 10UL : 360UL) * 60 * 1000) return;
-    if (wa.failAt && millis() - wa.failAt < 5UL * 60 * 1000) return;
-  } else { wa = {}; wa.key = key; }
-  if (WiFi.status() != WL_CONNECTED || !timeValid()) return;   // checking the certificate needs the date
-  WxAlert got[3]; uint8_t n = 0;
-  int code = -1; uint32_t bytes = 0, t0 = millis();
-  playerFree();                                    // TLS needs the player's memory for a moment (see online.ino)
+  return String(extra.substring(c1 + 1, c2).toFloat(), 4) + "," + String(extra.substring(c2 + 1).toFloat(), 4);
+}
+static void alertsGet(const String &extra) {       // runs in the task: fills wj->al, alN and alCode
+  String key = alertKey(extra);
+  WxAlert *got = wj->al; uint8_t &n = wj->alN;
+  int &code = wj->alCode; uint32_t bytes = 0, t0 = millis();
   {
     WiFiClientSecure tls;
     tls.setCACert(SITE_CA);
@@ -655,12 +651,8 @@ static void alertsFetch(const String &extra, uint8_t mode) {
       http.end();
     }
   }
-  if (!playerAlloc()) { Serial.println("Player memory lost after HTTPS: restarting"); delay(200); ESP.restart(); }
   Serial.printf("Alerts %s: HTTP %d, %u bytes, %u ms, %u alerts\n", key.c_str(), code, (unsigned)bytes, (unsigned)(millis() - t0), n);
   for (uint8_t i = 0; i < n; i++) Serial.printf("  %s %s until %ld\n", got[i].title, ALERT_WORD[got[i].level], (long)got[i].until);
-  if (code == 200) { memcpy(wa.a, got, sizeof(got)); wa.n = n; wa.at = millis(); wa.failAt = 0; wa.covered = true; }
-  else if (code == 400 || code == 404) { wa.n = 0; wa.at = millis(); wa.covered = false; }   // not a US place
-  else wa.failAt = millis() | 1;
 }
 // Alerts that are still on: not past their end, and checked in the last 40 minutes (else they may be over).
 static bool alertOn(const WxAlert &a) { return !a.until || a.until > time(nullptr); }
@@ -749,18 +741,16 @@ void alertsBetweenItems() {
 
 static void playWeather(const ShowItem &item) {
   ShowItem it = item;
-  if (it.extra.indexOf("auto") > 0) {            // "weather here": the card's own location (online.ino)
-    // No location found (no internet lookup answer): Naperville, IL, so a fresh card still shows weather.
-    it.extra = String(geoOk ? it.extra[0] : 'F') + "," + (geoOk ? String(geoLat, 3) + "," + String(geoLon, 3) : String("41.786,-88.148"));
-    if (it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
-  }
-  if (it.extra[0] == 'A') it.extra[0] = geoUsesF() ? 'F' : 'C';
-  if (it.alerts && !weatherQuick) {               // alerts first, so a warning is seen even if the forecast fails
-    alertsFetch(it.extra, it.alerts);
-    if (alertsTop() && playAlerts(1, 4500)) return;
-  }
-  if (!weatherFetch(it)) return;
-  if (!weatherQuick) airFetch(it.extra);
+  if (it.extra.indexOf("auto") > 0 && it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
+  it.extra = wxTown(item);
+  // The numbers were normally fetched while the item before this one played (wxfetch.ino). Only when there are none
+  // yet, or old ones: a moving "getting weather" screen until they are in.
+  if (!wxFresh(it.extra) && !wxGetting(it)) return;
+  if (it.alerts == 2) alertsDemo();
+  else if (wa.key != alertKey(it.extra)) wa = {};  // another town's alerts
+  if (aq.key != it.extra.substring(it.extra.indexOf(',') + 1)) aq = {};
+  if (it.alerts && !weatherQuick && alertsTop() && playAlerts(1, 4500)) return;   // first, so a warning is seen even without a forecast
+  if (!wx.ok || wx.key != it.extra) return;
   bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;

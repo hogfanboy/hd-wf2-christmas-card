@@ -106,10 +106,26 @@ bool playerAlloc() {
   if (!gifp) { gifp = new (std::nothrow) AnimatedGIF(); if (gifp) gifp->begin(GIF_PALETTE_RGB888); }   // nothrow: a failed new would abort
   if (!canvas) canvas = (PixRow *)calloc(1, CANVAS_BYTES);
   if (!doubleBuffered && !shown) shown = (PixRow *)calloc(1, CANVAS_BYTES);
+  if (!doubleBuffered && !shown && gifp) {       // no piece big enough: take it first, while the GIF player's piece is free too
+    delete gifp;
+    shown = (PixRow *)calloc(1, CANVAS_BYTES);
+    gifp = new (std::nothrow) AnimatedGIF();
+    if (!gifp) { free(shown); shown = nullptr; gifp = new (std::nothrow) AnimatedGIF(); }   // no room for both: pictures go first
+    if (gifp) gifp->begin(GIF_PALETTE_RGB888);
+    Serial.printf("Player memory: took it again, %s\n", shown ? "all there" : "without the row-skip copy");
+  }
   shownValid = false;
   return gifp && canvas;
 }
+// Lends out what drawn screens can do without (49 KB: the GIF player, and the copy that lets pushCanvas skip unchanged
+// rows) while the weather task needs room for HTTPS. The canvas stays, so effects, clocks and weather keep moving.
+void playerLend() {
+  delete gifp; gifp = nullptr;
+  free(shown); shown = nullptr;
+}
+bool playerWhole() { return gifp && canvas && (doubleBuffered || shown); }
 void playerFree() {
+  wxWait(true);                                  // the weather task may be using what was lent to it
   delete gifp; gifp = nullptr;
   free(canvas); canvas = nullptr;
   free(saved); saved = nullptr;

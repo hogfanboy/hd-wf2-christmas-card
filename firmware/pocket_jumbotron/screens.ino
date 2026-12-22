@@ -12,7 +12,7 @@ static void playText(const ShowItem &it) {
   uint32_t total = it.sec ? it.sec * 1000UL : scroll ? (uint32_t)(W + tw) * 40 : 6000;
   uint32_t start = millis(), frame = 0;
   shownValid = false;
-  for (uint32_t k = 0; k * 40 < total; k++) {
+  for (uint32_t k = 0; k * 40 < total || (!scroll && wxHold(k * 40 - total)); k++) {
     paintBackground(it, frame);
     int x = scroll ? W - (int)(k % (uint32_t)(W + tw)) : (W - tw) / 2;
     drawText(it.text, x, base, it, start + k * 40);
@@ -34,7 +34,7 @@ static void playClock(const ShowItem &item) {
   uint8_t bud = budPick(false);                  // weather buddy cameo (weather.ino)
   start = millis();
   shownValid = false;
-  while (millis() - start < total) {
+  while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
     char hm[8], date[24];
@@ -285,7 +285,7 @@ static void playCountdown(const ShowItem &item) {
   uint32_t total = (it.sec ? it.sec : 8) * 1000UL + (party ? PARTY_LEN : 0), start = millis(), frame = 0;
   pjLabels = isPJ(it.font);
   shownValid = false;
-  while (millis() - start < total) {
+  while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     float pt = (t0 - start) / 1000.0f;
     int drop = party ? partyTextDrop(pt) : 0;
@@ -363,7 +363,7 @@ static void playDates(const ShowItem &item) {
     effectInit(it); FxGuard fxg;
     uint32_t total = (it.sec ? it.sec : 6) * 1000UL, start = millis(), frame = 0;
     shownValid = false;
-    while (millis() - start < total) {
+    while (millis() - start < total || wxHold(millis() - start - total)) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
       fitBig(it.font, big, W - 2, 0);
