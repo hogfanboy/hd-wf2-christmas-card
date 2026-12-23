@@ -81,6 +81,16 @@ static void panelStop() {
   delete panel; panel = nullptr;
 }
 
+// Panel buffers in PSRAM (Waveshare): the picture is read from there all the time, and everything else that copies to or
+// from PSRAM by DMA takes turns with it. The panel's DMA has only a tiny reserve; once that runs dry, the LCD unit
+// stops for good. HTTPS decrypts by DMA in small, slow PSRAM steps, so the panel goes first (5 = highest, 0 = default).
+#define PANEL_DMA_PRIO 5
+static void panelDmaPrio(uint32_t prio) {
+#ifdef SPIRAM_DMA_BUFFER
+  if (gdma_set_priority((panel->*get(BusTag())).*get(ChanTag()), prio) != ESP_OK) Serial.println("Panel DMA priority not set");
+#endif
+}
+
 bool startPanel(bool dbl, bool fast) {
   HUB75_I2S_CFG cfg(wallPanelW(), wallPanelH(), wallChain(), PINS);
   // A long chain takes longer per row. The library counts with 8 MHz, but PSRAM boards run at 13.3 MHz, so 40 here is
@@ -101,6 +111,7 @@ bool startPanel(bool dbl, bool fast) {
   if (panel->begin()) {
     GPIO.func_out_sel_cfg[PINS.clk].inv_sel = 0;
     panelMirrorX2();
+    panelDmaPrio(PANEL_DMA_PRIO);
     doubleBuffered = dbl;
     panelFast = fast;
     return true;
@@ -128,21 +139,30 @@ void panelSetFast(bool on) {
 // The panel has no memory: the DMA sends the picture over and over (75 times a second or more) without any help. If it ever
 // stops, the panel goes dark with a few bright lines while the rest of the card runs on, so no watchdog notices (kitchen
 // Waveshare, 2026-12-12 and 2026-12-22). The DMA raises a flag at the end of every picture; panelWatch() clears it and
-// looks again at least a quarter second later. Missing twice = stopped: note the state of the hardware (/api/info
-// panelStops, panelStop) and start it again where it is; the picture is still in memory. If that doesn't help 5 times in
-// a row, a quiet restart. A card where the flag was never seen is left alone. Test: POST /api/panel-stop.
+// looks again PANEL_WATCH_MS later (longer than any picture takes). Missing twice = stopped: note the state of the hardware (/api/info
+// panelStops, panelStop) and start it again where it is; the picture is still in memory. If that doesn't help for
+// 2.5 seconds, a quiet restart. A card where the flag was never seen is left alone. Test: POST /api/panel-stop.
+#define PANEL_WATCH_MS (HAS_PSRAM ? 60 : 250)
+#define PANEL_TRIES (HAS_PSRAM ? 20 : 5)
+static volatile bool panelLoadOn = false;       // panelLoad() below is running
 static uint32_t panelStops = 0;                 // times it stopped since the start
 static char panelStopInfo[120] = "";            // the last one
 static int panelDmaCh() {                       // the DMA channel that feeds the panel (-1 = none)
   for (int i = 0; i < 5; i++) if (GDMA.channel[i].out.peri_sel.sel == 5) return i;   // 5 = LCD_CAM
   return -1;
 }
+#ifdef SPIRAM_DMA_BUFFER
+static void panelLoadEnd();
+#endif
 void panelWatch() {
   static MatrixPanel_I2S_DMA *seenOn = nullptr;  // the driver the flag was last seen on (it changes with the QR screen)
   static uint32_t at = 0; static uint8_t missed = 0, tries = 0;
   uint32_t now = millis();
-  if (now - at < 250) return;
+  if (now - at < PANEL_WATCH_MS) return;
   at = now;
+#ifdef SPIRAM_DMA_BUFFER
+  panelLoadEnd();
+#endif
   int ch = panel ? panelDmaCh() : -1;
   if (ch < 0) { seenOn = nullptr; missed = 0; return; }
   uint32_t raw = gdma_ll_tx_get_interrupt_status(&GDMA, ch, true);
@@ -154,7 +174,7 @@ void panelWatch() {
            (unsigned)raw, (unsigned)GDMA.channel[ch].out.outfifo_status.val, (unsigned)GDMA.channel[ch].out.state.val,
            (unsigned)GDMA.channel[ch].out.link.val, (unsigned)LCD_CAM.lcd_user.val, (unsigned)playIdx, wxBusy() ? 1u : 0u);
   Serial.printf("Panel refresh stopped (%u): %s\n", (unsigned)panelStops, panelStopInfo);
-  if (++tries > 5) quietRestart(BOOT_PANEL);
+  if (++tries > PANEL_TRIES && !panelLoadOn) quietRestart(BOOT_PANEL);
   Bus_Parallel16 *bus = &(panel->*get(BusTag()));
   bus->dma_transfer_stop();
   LCD_CAM.lcd_user.lcd_start = 0; LCD_CAM.lcd_user.lcd_update = 1;
@@ -166,3 +186,41 @@ void panelWatch() {
 static void panelStopTest() {                    // the same picture on the panel as a real stop
   if (panel) (panel->*get(BusTag())).dma_transfer_stop();
 }
+
+#ifdef SPIRAM_DMA_BUFFER
+// Test: keeps PSRAM busy on core 0 for some seconds, so that the panel's refresh would stop if it can (count: /api/info
+// panelStops). POST /api/panel-load?what=aes|sha|copy&sec=20&prio=5: aes and sha = the DMA work of HTTPS, copy = the
+// processor alone; prio=0 = as it was before the panel went first. Afterwards the panel goes first again.
+#include <mbedtls/aes.h>
+#include <mbedtls/sha256.h>
+static char panelLoadWhat = 'a';
+static uint32_t panelLoadSec = 0, panelLoadKB = 0;
+static void panelLoadTask(void *) {
+  const size_t N = 16384;
+  uint8_t *a = (uint8_t *)heap_caps_aligned_calloc(64, 1, N, MALLOC_CAP_SPIRAM), *b = (uint8_t *)heap_caps_aligned_calloc(64, 1, N, MALLOC_CAP_SPIRAM);
+  uint8_t key[16] = {1}, iv[16] = {2}, sum[32];
+  mbedtls_aes_context c; mbedtls_aes_init(&c); mbedtls_aes_setkey_enc(&c, key, 128);
+  for (uint32_t t0 = millis(), rest = t0; a && b && millis() - t0 < panelLoadSec * 1000;) {
+    if (panelLoadWhat == 's') mbedtls_sha256(a, N, sum, 0);
+    else if (panelLoadWhat == 'c') memcpy(b, a, N);
+    else mbedtls_aes_crypt_cbc(&c, MBEDTLS_AES_ENCRYPT, N, iv, a, b);
+    panelLoadKB += N / 1024;
+    if (millis() - rest > 50) { vTaskDelay(1); rest = millis(); }   // WiFi and the idle task
+  }
+  mbedtls_aes_free(&c); heap_caps_free(a); heap_caps_free(b);
+  Serial.printf("Panel load test: %u KB, %u stops since the start\n", (unsigned)panelLoadKB, (unsigned)panelStops);
+  panelLoadOn = false;                           // the loop puts the priority back (panelLoadEnd)
+  vTaskDelete(nullptr);
+}
+static bool panelLoadPrio = false;               // the test changed the priority
+static void panelLoadEnd() { if (panelLoadPrio && !panelLoadOn && panel) { panelDmaPrio(PANEL_DMA_PRIO); panelLoadPrio = false; } }
+static bool panelLoad(char what, uint32_t sec, uint32_t prio) {
+  if (panelLoadOn || !panel) return false;
+  panelLoadWhat = what; panelLoadSec = constrain(sec, 1, 60); panelLoadKB = 0;
+  panelDmaPrio(prio > 5 ? 5 : prio); panelLoadPrio = true;
+  panelLoadOn = true;
+  if (xTaskCreatePinnedToCore(panelLoadTask, "pload", 6144, nullptr, 1, nullptr, 0) == pdPASS) return true;
+  panelLoadOn = false;
+  return false;
+}
+#endif
