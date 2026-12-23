@@ -7,9 +7,12 @@
 //  * Boards without PSRAM: HTTPS (alerts, quotes) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
 //    (playerLend), which effects, clocks and weather screens don't need. So it never starts during a picture or video,
 //    and an item before a picture plays a little longer if the download is still going (wxHold).
+//  * There too: HTTPS takes ~74 KB for a moment (certificates), ~50 KB until it is done, and leaves ~28 KB. So it doesn't run
+//    together with the radar screen, which needs 12 KB more: each waits for the other (rdShowing, wxSecure).
 #include <atomic>
 static std::atomic<bool> wjDone{false}, wjSkip{false};   // the task is finished; leave out the parts not started yet
 static TaskHandle_t wjTask = nullptr;
+static std::atomic<bool> wjSecure{false};        // an HTTPS download is at work: the lowest free memory there is
 static bool wjHold = false;                      // the next item can't start before the download is in
 static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // older: ask again in the background / wait for it
 
@@ -20,8 +23,13 @@ static void wxTaskRun(void *) {
     if (p == WJ_GEO) geoGet();
     else if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
-    else if (p == WJ_ALERTS) alertsGet(wj->extra);
-    else if (p == WJ_FEED) marketGet();
+    else if (p == WJ_ALERTS || p == WJ_FEED) {
+      for (uint32_t t = millis(); !HAS_PSRAM && rdShowing && !wjSkip && millis() - t < 30000;) delay(50);   // the radar screen's 12 KB first
+      if (wjSkip) continue;
+      wjSecure = true;
+      if (p == WJ_ALERTS) alertsGet(wj->extra); else marketGet();
+      wjSecure = false;
+    }
     else rdLoad(wj->rd);
     wj->did |= p;
   }
@@ -31,6 +39,7 @@ static void wxTaskRun(void *) {
   for (;;) vTaskSuspend(nullptr);                // the loop deletes the task, so its stack is free right then
 }
 bool wxBusy() { return wj && !wjDone; }
+bool wxSecure() { return !HAS_PSRAM && wjSecure; }   // big pieces of memory should wait a moment (radar screen)
 static void wxTaskEnd() {                         // after wjDone: gives the task's stack back
   if (!wjTask) return;
   while (eTaskGetState(wjTask) != eSuspended) delay(1);
