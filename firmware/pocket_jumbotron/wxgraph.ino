@@ -1,7 +1,7 @@
 // ---------- Weather graphs: the next 12 hours and the next 5 days, each on one still screen ----------
-// Both read the same way: numbers on top, blue bars for the chance of rain or snow, and the hour or weekday at the
-// bottom. In between the sky: hours: one picture gliding across, over a slim line in the temperature colors; days: an
-// icon for each, over the low.
+// Both read the same way: numbers on top, the sky, the chance of rain or snow, and the hour or weekday at the bottom.
+// Hours: one sky picture gliding across, over a slim line in the temperature colors, and blue bars for the chance;
+// days: an icon for each, over the low, and the chance as a number where it matters.
 // The 24-hour and 10-day choices keep the sliding strips (weather.ino). The app draws the same in web/app/3-weather.js.
 static const uint32_t WG_LABEL = 0xF0E4CC, WG_BASE = 0x28323C;
 // A chance of rain or snow also shows in its bar's color: under 50% stays a dim gray-blue (it probably won't), then
@@ -181,29 +181,34 @@ static void wgFindHolidays() {                     // the same days as budOutfit
   }
   if (dates) for (auto &h : datesComing(4, 8)) wgHol[h.days] = h.kind == 'a' ? HO_HEART : HO_BDAY;
 }
+// The days have no bars (Hog): the chance of rain or snow is a number, and only from 30% on (his wife reads 10-20% as "it
+// will rain"); 30-49% stays gray, from 50% it is blue, like the sky picture that turns to rain there.
+static String wgChance(int pop) { return pop < 30 ? String("") : pop < 100 ? String(pop) + "%" : String("100"); }
+static uint32_t wgChanceColor(int pop) { return pop < 50 ? 0x788CAA : pop < 90 ? 0x46AAFF : 0x96E1FF; }
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   if (!ms) wgFindHolidays();
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
-    int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], b = (int)lroundf(pop * 0.08f);
+    int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
     wxMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, 22, frame + k * 7);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
-    int bx = cx - 8, bw = 17, right = 0;           // the chance bar; beside a picture it is narrower
-    if (wgHol[k] >= 0) {
-      const char *a = HOL_ART[wgHol[k]];
-      int x = std::max(0, cx - 12);
-      for (int i = 0; i < 99; i++) if (a[i] != '.') px(x + i % 9, 45 + i / 9, holColor(a[i], frame));
-      bx = cx - 1; bw = 11; right = 5;
-    }
-    bool snow; String amt = wgAmount(k, &snow);
-    if (amt.length()) {                            // a snow day or a very wet one: how much, instead of the chance bar
+    bool snow, hol = wgHol[k] >= 0; String s = wgAmount(k, &snow);
+    bool amt = s.length() > 0;                     // a snow day or a very wet one: how much, instead of the chance
+    if (amt) s += wxF() ? "\"" : snow ? "CM" : ""; else s = wgChance(pop);
+    int x = cx - 4;                                // a holiday's picture is centered when it is alone
+    if (hol && s.length()) x = std::max(0, cx - 12 - (k == 4) * 4);
+    if (hol) for (int i = 0; i < 99; i++) if (HOL_ART[wgHol[k]][i] != '.') px(x + i % 9, 45 + i / 9, holColor(HOL_ART[wgHol[k]][i], frame));
+    if (s.length()) {
       static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
-      bool icon = !right && (wxF() || !snow);                  // "20CM" needs the room; rain in mm: the drop and just the number
-      if (icon && !snow) wxDrop(cx - 10, 48);
-      if (icon && snow) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(cx - 10 + i, 48 + j, 0x96E1FF);
-      wgSmall(amt + (wxF() ? "\"" : snow ? "CM" : ""), cx + (right ? right : icon ? 4 : 0), 47, snow ? 0xFFFFFF : WX_PCT);
-    } else for (int x = bx; x < bx + bw; x++) for (int y = 54 - b; y < 55; y++) px(x, y, b ? wgRain(pop) : WG_BASE);
+      bool flake = amt ? snow : wgKind(wx.fcCode[k], wx.fcHi[k], pop) == WX_SNOW;
+      bool icon = !hol && s.length() < 4 && (wxF() || !amt || !snow);   // "20CM" needs the room; rain in mm: the drop and just the number
+      int left = std::max(0, cx - (amt ? 10 : 12));
+      if (icon && !flake) wxDrop(left, 48);
+      if (icon && flake) for (int j = 0; j < 5; j++) for (int i = 0; i < 5; i++) if (FL[j] >> i & 1) px(left + i, 48 + j, 0x96E1FF);
+      if (hol && !amt && s.endsWith("%")) s.remove(s.length() - 1);     // beside a picture there is room for the number only
+      wgSmall(s, cx + (hol ? 6 - (k == 4) * 2 : icon ? 3 + amt : 0), 47, amt ? (snow ? 0xFFFFFF : WX_PCT) : wgChanceColor(pop));
+    }
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }
 }

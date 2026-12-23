@@ -294,23 +294,23 @@ static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
   }
 }
 // ---- One panel: 12 hours and 5 days, each on one still screen (Hog's wife: no scrolling) ----
-// Five columns of 13 LEDs. Hours: temperatures, their line, a bar per hour for the chance of rain or snow, the times.
-// Days: highs, the sky, lows, a line for the chance of rain or snow (its length and color), day names.
+// Five columns of 13 LEDs. Hours: temperatures, the buddy's walk, a bar per hour for the chance of rain or snow, the times.
+// Days: highs, the sky, lows, day names; the chance of rain or snow is a number under the cloud, from 30%.
 static const uint32_t SM_LABEL = 0xF0E4CC, SM_NORAIN = 0x28323C;
 static const int SM_RAINDAY = 50;                  // % from which rain or snow is likely: brighter bars
 // Same colors as wgRain (wxgraph.ino): dim while it probably stays dry (Hog: a blue 10% bar looked like rain)
 static uint32_t smRainColor(int pct) { return pct < SM_RAINDAY ? 0x34485E : pct < 70 ? 0x2878D2 : pct < 90 ? 0x46AAFF : 0x96E1FF; }
 static int smX5(int k) { return 6 + k * 13; }
-// 3x5 letters; N is 4 wide and W 5, or they read as n and H. Returns the width with 1 LED of space.
+// 3x5 letters; N and % are 4 wide and W 5, or they can't be read. Returns the width with 1 LED of space.
 static int smTinyChar(char ch, int x, int top, uint32_t c, bool draw) {
-  static const char KEYS[] = "0123456789-ADEFHIMNOPRSTUW";
-  static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700,   // an octal digit per row
+  static const char KEYS[] = "0123456789-%\"<ADEFHIMNOPRSTUW";
+  static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700, 0, 055000, 012421,   // an octal digit per row
     025755, 065556, 074647, 074644, 055755, 072227, 057755, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0};
-  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10};
+  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10}, PCT[5] = {9, 1, 6, 8, 9};
   const char *p = strchr(KEYS, ch);
-  int w = ch == 'W' ? 5 : ch == 'N' ? 4 : 3;
+  int w = ch == 'W' ? 5 : ch == 'N' || ch == '%' ? 4 : 3;
   if (draw && ch && p) for (int r = 0; r < 5; r++) {
-    int bits = ch == 'W' ? WIDE[r] : ch == 'N' ? N[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
+    int bits = ch == 'W' ? WIDE[r] : ch == 'N' ? N[r] : ch == '%' ? PCT[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
     for (int k = 0; k < w; k++) if (bits >> (w - 1 - k) & 1) px(x + k, top + r, c);
   }
   return w + 1;
@@ -363,33 +363,34 @@ static const char *const SM_HOL[HO_COUNT] = {
   "..R.O.R..""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN.""..Y...Y..",   // turkey
   "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BWBBB..""..BBBWB..""...BBB...",   // tie
 };
-// The same as drawDaysGraph (wxgraph.ino): high, sky, low, the chance of rain or snow, day. No room beside the bar, so a
-// snow amount or a holiday's picture takes turns with that day's sky.
-static void smAmount(const String &s, int cx, int top, uint32_t c) {     // "3" and an inch mark, "<1", or cm / mm: just the number
-  int w = wxF() ? 3 : -1;
-  for (unsigned i = 0; i < s.length(); i++) w += s[i] == '<' ? 4 : smSlimChar(s[i], 0, 0, 0, false);
-  int x = cx - w / 2;
-  for (unsigned i = 0; i < s.length(); i++) {
-    if (s[i] != '<') { x += smSlimChar(s[i], x, top, c, true); continue; }
-    for (int k = -2; k <= 2; k++) px(x + abs(k), top + 3 + k, c);
-    x += 4;
-  }
-  if (wxF()) for (int k = 0; k < 4; k++) px(x + k / 2 * 2, top + k % 2, c);
+// The same as drawDaysGraph (wxgraph.ino): high, sky, low, day. When rain or snow matters the cloud gets lower and the
+// chance ("60%") or the amount (3") stands under it. A holiday's picture takes turns with that day's sky.
+static void smDaySky(int kind, const String &note, uint32_t c, int cx, uint32_t frame) {
+  if (!note.length()) { smMini(kind, true, cx, 9, frame); return; }
+  static const SmArt PARTLY = {11, "o..yyy..o..""..yyyyy....""..yy######.""###########"}, CLOUD = {11, "..gggg.....""gggg####...""ggg######g.""###########"},
+    WET = {11, "...####...."".#######.#.""###########""###########"};
+  const SmArt &a = kind == WX_SUN || kind == WX_PARTLY ? PARTLY : kind == WX_CLOUD ? CLOUD : WET;
+  uint32_t lit = kind == WX_RAIN ? 0x8C96AA : kind == WX_STORM ? 0x5F647D : 0xE6EBF5;
+  for (int i = 0; i < 44; i++) if (a.d[i] != '.') px(cx - 5 + i % 11, 8 + i / 11, a.d[i] == '#' ? lit : a.d[i] == 'g' ? 0x5F697D : a.d[i] == 'y' ? 0xFFC828 : 0xFFA000);
+  if (kind == WX_STORM) for (int k = 0; k < 4; k++) { static const int8_t B[4] = {1, 0, 1, 0}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, 8 + k, 0xFFE628); }
+  smNarrow(note, cx, 13, c, true);
 }
 static void smDays5(const ShowItem &, uint32_t frame, uint32_t ms) {
   if (!ms) wgFindHolidays();
   smTemps(wx.fcHi, 1, 0, false);
-    smTemps(wx.fcLo, 1, 17, true);
+  smTemps(wx.fcLo, 1, 19, true);
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
     int cx = smX5(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
-    bool snow; String amt = wgAmount(k, &snow);
-    int turn = ms / 2500 % (1 + (amt.length() > 0) + (wgHol[k] >= 0));
-    if (!turn) smMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), true, cx, 8, frame + k * 7);
-    else if (turn == 1 && amt.length()) smAmount(amt, cx, 8, snow ? 0xFFFFFF : 0x82C8FF);
-    else for (int i = 0; i < 72; i++) if (SM_HOL[wgHol[k]][i] != '.') px(cx - 4 + i % 9, 8 + i / 9, holColor(SM_HOL[wgHol[k]][i], frame));
-    int b = (int)lroundf(pop * 0.09f);
-    for (int x = 0; x < 9; x++) px(cx - 4 + x, 25, x < b ? smRainColor(pop) : SM_NORAIN);
+    if (wgHol[k] >= 0 && ms / 2500 % 2) {
+      const char *a = SM_HOL[wgHol[k]];
+      for (int i = 0; i < 72; i++) if (a[i] != '.') px(cx - 4 + i % 9, 9 + i / 9, holColor(a[i], frame));
+    } else {
+      bool snow; String s = wgAmount(k, &snow);
+      uint32_t c = snow ? 0xFFFFFF : wgChanceColor(pop);
+      if (s.length()) { if (wxF()) s += '"'; } else s = wgChance(pop);
+      smDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), s, c, cx, frame + k * 7);
+    }
     smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, SM_LABEL, true);
   }
 }
