@@ -1,9 +1,10 @@
-// ---------- Getting the weather without stopping the show ----------
-// The forecast, air quality, US alerts and radar pictures take 1-10 s to download. A task on core 0 (the WiFi's core) does that while
+// ---------- Getting the weather, stocks and location without stopping the show ----------
+// The forecast, air quality, US alerts, radar pictures, market quotes and the card's location (online.ino) take 1-10 s to download. A task on core 0 (the WiFi's core) does that while
 // core 1 keeps drawing, normally during the item before the weather. Rules that keep it safe:
 //  * The task only writes to its own WxJob (weather.ino). The drawing loop copies it over between show items (wxTake),
 //    so the numbers never change in the middle of a screen.
-//  * Boards without PSRAM: HTTPS (the alerts) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
+//  * The location is taken over as soon as it is in (wxTakeGeo): only the time zone changes with it.
+//  * Boards without PSRAM: HTTPS (alerts, quotes) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
 //    (playerLend), which effects, clocks and weather screens don't need. So it never starts during a picture or video,
 //    and an item before a picture plays a little longer if the download is still going (wxHold).
 #include <atomic>
@@ -14,11 +15,13 @@ static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // 
 
 static void wxTaskRun(void *) {
   uint32_t t0 = millis();
-  for (uint8_t p : {WJ_FC, WJ_AIR, WJ_ALERTS, WJ_RADAR}) {
+  for (uint8_t p : {WJ_GEO, WJ_FC, WJ_AIR, WJ_ALERTS, WJ_FEED, WJ_RADAR}) {
     if (!(wj->parts & p) || wjSkip) continue;
-    if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
+    if (p == WJ_GEO) geoGet();
+    else if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
     else if (p == WJ_ALERTS) alertsGet(wj->extra);
+    else if (p == WJ_FEED) marketGet();
     else rdLoad(wj->rd);
     wj->did |= p;
   }
@@ -40,7 +43,7 @@ void wxWait(bool now) {
   if (!wj) return;
   if (now) wjSkip = true;
   wj->rd.stop = true;                            // the radar can go on later where it stopped
-  while (!wjDone) delay(5);
+  for (int did = -1; !wjDone; delay(5)) if (wj->did != did) { did = wj->did; hangBeat(); }   // each part may take its time, a stuck one not
   wxTaskEnd();
 #endif
 }
@@ -50,11 +53,21 @@ bool wxTakeRadar() {
   rdTake(wj->rd); wj->did &= ~WJ_RADAR;
   return true;
 }
+// The location: at any time. Without other results waiting, the job is over with it.
+void wxTakeGeo() {
+  if (!wj || !wjDone || !(wj->did & WJ_GEO)) return;
+  wj->did &= ~WJ_GEO;
+  geoTake();
+  if (!wj->did) { wxTaskEnd(); delete wj; wj = nullptr; }
+}
 // The task's results become the weather on the screen. Only between show items.
 static void wxTake() {
   if (!wj || !wjDone) return;
+  wxTakeGeo();
+  if (!wj) return;
   wxTakeRadar();
   wxTaskEnd();
+  if (wj->did & WJ_FEED) marketTake();
   uint32_t now = millis();
   if (wj->did & WJ_FC) { if (wj->fcOk) wx = wj->fc; else wx.failAt = now | 1; }
   if (wj->did & WJ_AIR) {
@@ -99,7 +112,7 @@ static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoo
     return false;
   }
 #if !HAS_PSRAM
-  if (parts & (WJ_ALERTS | WJ_RADAR)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
+  if (parts & (WJ_ALERTS | WJ_RADAR | WJ_FEED)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
 #endif
   return true;
 }
@@ -125,14 +138,14 @@ static bool wxRadarDue(const ShowItem &it, const String &extra) {
 }
 // Asks for the radar alone. A finished download of this town that is still waiting to be taken over goes first.
 static bool wxAskRadar(const String &extra, uint8_t rzoom) {
-  if (wj && wjDone && wj->extra == extra) wxTake();
+  if (wj && wjDone && (wj->extra == extra || wj->extra.isEmpty())) wxTake();
   return wxAsk(extra, WJ_RADAR, rzoom);
 }
 // Good enough to show right away: up to 30 minutes old (front tap: 3 hours).
 static bool wxFresh(const String &extra) { return wx.ok && wx.key == extra && millis() - wx.at < (weatherQuick ? 3UL * 3600 * 1000 : WX_OK); }
-// Nothing to show yet: the item's effect with a short line over it until the forecast is in. False = interrupted.
-// Also ends when it can't be had (no WiFi, service down); the caller then shows the last numbers, if any.
-static bool wxGetting(const ShowItem &item) {
+// Nothing to show yet: the item's effect with a short line over it ("GETTING" + what) until ready() says so, 40 s at most.
+// False = interrupted.
+static bool wxGettingScreen(const ShowItem &item, const char *what, const std::function<bool()> &ready) {
   ShowItem it = item;
   if (it.effect == FX_AUTO) it.effect = FX_NONE;
   effectInit(it); FxGuard fxg;
@@ -140,17 +153,12 @@ static bool wxGetting(const ShowItem &item) {
   shownValid = false;
   uint32_t start = millis();
   for (uint32_t frame = 0; millis() - start < 40000; frame++) {
-    if (!wxBusy()) {
-      wxTake();
-      if (wxFresh(it.extra)) return true;
-      uint8_t due = wxDue(it.extra, it.alerts);
-      if (!(due & WJ_FC) || !wxAsk(it.extra, weatherQuick ? WJ_FC : due, 0)) return true;
-    }
+    if (!wxBusy()) { wxTake(); if (ready()) return true; }
     uint32_t t0 = millis();
     paintBackground(it, frame);
     int dots = 40;
-    if (smOn()) { dots = vH / 2 + 10; smC("GETTING", vW / 2, dots - 21, th().acc); smC("WEATHER", vW / 2, dots - 11, th().acc); }   // small walls (xsmall.ino)
-    else labelC("GETTING WEATHER", W / 2, 24, th().acc);
+    if (smOn()) { dots = vH / 2 + 10; smC("GETTING", vW / 2, dots - 21, th().acc); smC(what, vW / 2, dots - 11, th().acc); }   // small walls (xsmall.ino)
+    else labelC((String("GETTING ") + what).c_str(), W / 2, 24, th().acc);
     for (int i = 0; i < 3; i++) for (int k = 0; k < 4; k++) px(vW / 2 - 8 + i * 7 + k % 2, dots + k / 2, (int)(frame / 10 % 3) == i ? th().main : th().dim);
     pushCanvas();
     int32_t wait = 40 - (int32_t)(millis() - t0);
@@ -158,29 +166,63 @@ static bool wxGetting(const ShowItem &item) {
   }
   return true;
 }
+// These also end when it can't be had (no WiFi, service down); the caller then shows what it has, if anything.
+static bool wxGetting(const ShowItem &it) {
+  return wxGettingScreen(it, "WEATHER", [&]() {
+    if (wxFresh(it.extra)) return true;
+    const uint8_t due = wxDue(it.extra, it.alerts);
+    return !(due & WJ_FC) || !wxAsk(it.extra, weatherQuick ? WJ_FC : due, 0);
+  });
+}
+static bool wxGetMarket(const ShowItem &it) {
+  return wxGettingScreen(it, "STOCKS", []() { return marketFresh() || !marketDue() || !wxAsk("", WJ_FEED, 0); });
+}
+static bool geoAsk() { if (!geoDue()) return false; geoAsked(); return wxAsk("", WJ_GEO, 0); }
+static bool geoGoing() { return wj && (wj->parts & WJ_GEO); }
+static bool wxGetGeo(const ShowItem &it) {
+  if (!geoGoing() && !geoDue()) return true;
+  return wxGettingScreen(it, "WEATHER", []() { return geoOk || !geoAsk(); });
+}
 // Item loops ask this when their time is up: true = keep going a moment, the next item has to wait for the download.
 bool wxHold(uint32_t over) { return wjHold && wxBusy() && over < 15000; }
-static bool wxNoLend(const ShowItem &it) { return !HAS_PSRAM && (it.type == 'p' || it.type == 's'); }   // needs the memory itself
+static bool wxNoLend(const ShowItem &it) { return !HAS_PSRAM && (it.type == 'p'); }   // needs the memory itself
+static bool isGif(const ShowItem &it) { return it.type == 'p' && it.file.endsWith(".gif"); }
+// Between items, and while the address is up (next = nullptr). The location is one small plain request, so next to a GIF it
+// is fine. Boards without PSRAM: a video or full-color picture needs that memory too, so then a calmer item is waited for;
+// a show without any stops for it, for a second as a rule (wxService).
+void geoService(const ShowItem *next) {
+  wxTakeGeo();
+  if (!geoDue() || wxBusy()) return;
+  if (next && wxNoLend(*next) && !isGif(*next))
+    for (const ShowItem &c : playlist) if (!wxNoLend(c) || isGif(c)) return;
+  wxTake();
+  geoAsk();
+}
 // Called as each item starts: takes in what the task brought, then sends it out for the next weather item in the show.
 void wxService(const ShowItem &it) {
   wjHold = false;
-  if (wxNoLend(it)) wxWait(false);
+  if (wxNoLend(it) && !(isGif(it) && wj && wj->parts == WJ_GEO && playerWhole())) wxWait(false);   // (the location alone may go on next to a GIF)
   wxTake();
   // Lent memory comes back here; a piece that can't be had yet is tried again at every item. Only pictures can't do without.
   if (!wj && !playerWhole() && !playerAlloc() && it.type == 'p') quietRestart(BOOT_LOWMEM);
-  const ShowItem *next = nullptr, *town = nullptr;
+  const ShowItem *next = nullptr, *town = nullptr, *stock = nullptr;
   size_t n = playOrder.size();
-  for (size_t k = 0; k < n && !(next && town); k++) {
+  for (size_t k = 0; k < n && !(next && town && stock); k++) {
     const ShowItem &c = playlist[playOrder[(playIdx + k) % n]];   // playIdx is already past this item
     if (!itemActive(c)) continue;
     if (!next) next = &c;
     if (!town && c.type == 'w') town = &c;
+    if (!stock && c.type == 's') stock = &c;
   }
   wjHold = next && wxNoLend(*next);
-  if (!town) return;
-  String key = wxTown(*town);
-  if (next == town && !wxFresh(key)) wjHold = true;
-  if (wj || it.type == 'p' || it.type == 's') return;
+  String key;
+  if (town) key = wxTown(*town);
+  if (town && next == town && !wxFresh(key)) wjHold = true;
+  if (stock && next == stock && !marketFresh()) wjHold = true;
+  if (wj || it.type == 'p') return;
   if (it.type == 'w' && !wxFresh(wxTown(it))) return;   // nothing for this one yet: playWeather gets it first
-  wxAsk(key, wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0), town->rzoom);
+  if (it.type == 's' && !marketFresh() && marketDue()) return;   // the same for playStocks
+  uint8_t parts = stock && marketDue() ? WJ_FEED : 0;
+  if (town) parts |= wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0);
+  wxAsk(key, parts, town ? town->rzoom : 0);
 }

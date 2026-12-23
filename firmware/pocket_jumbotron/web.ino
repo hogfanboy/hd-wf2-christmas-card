@@ -131,7 +131,7 @@ static void handleClear() {
     else names.push_back(String("/gifs/") + n);
   }
   dir.close();
-  for (auto &n : names) LittleFS.remove(n);
+  for (auto &n : names) { LittleFS.remove(n); hangBeat(); }
 #if HAS_VSTORE
   if (vsReady()) {                                   // same rule for the raw video store
     for (int i = vsN - 1; i >= 0; i--) {
@@ -151,7 +151,7 @@ static void handleClear() {
       else sdNames.push_back(String("/gifs/") + n);
     }
     sd.close();
-    for (auto &n : sdNames) SD_FS.remove(n);
+    for (auto &n : sdNames) { SD_FS.remove(n); hangBeat(); }
     names.insert(names.end(), sdNames.begin(), sdNames.end());
   }
   LittleFS.remove("/show.txt");
@@ -204,6 +204,7 @@ static void upProgress(uint32_t got) {
   if (doubleBuffered) panel->flipDMABuffer();               // (not used: both boards are single buffered)
 }
 static void handleUploadData() {
+  hangBeat();
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -292,6 +293,7 @@ static void putStop() {                              // flush what is queued, st
   putActive = false;
 }
 static void handlePutData() {
+  hangBeat();
   lastActivity = millis();
   HTTPRaw &raw = web->raw();
   if (raw.status == RAW_START) {
@@ -404,25 +406,22 @@ static void handleFileGet() {
     if (maxB && total > maxB) { web->sendHeader("X-Full-Size", String(total)); total = maxB; }
     web->setContentLength(total);
     web->send(200, "application/octet-stream", "");
-    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
     free(buf);
     return;
   }
   File f = LittleFS.open("/gifs/" + n, "r");
   if (!f && sdOk) f = SD_FS.open("/gifs/" + n, "r");
   if (!f) { web->send(404, "text/plain", "not found"); return; }
-#if HAS_PSRAM
-  if (maxB && f.size() > maxB) {
-    uint8_t *buf = (uint8_t *)ps_malloc(16384);
-    if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
-    web->sendHeader("X-Full-Size", String((uint32_t)f.size()));
-    web->setContentLength(maxB);
-    web->send(200, "application/octet-stream", "");
-    for (uint32_t pos = 0; pos < maxB;) { size_t k = f.read(buf, min((uint32_t)16384, maxB - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
-    free(buf); f.close(); return;
-  }
-#endif
-  web->streamFile(f, "application/octet-stream");
+  // In pieces, not streamFile: a big video to a phone with weak WiFi can take minutes (hangBeat).
+  const uint32_t full = f.size(), piece = HAS_PSRAM ? 16384 : 1436, total = HAS_PSRAM && maxB && full > maxB ? maxB : full;
+  uint8_t *buf = (uint8_t *)(HAS_PSRAM ? ps_malloc(piece) : malloc(piece));
+  if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
+  if (total < full) web->sendHeader("X-Full-Size", String(full));
+  web->setContentLength(total);
+  web->send(200, "application/octet-stream", "");
+  for (uint32_t pos = 0; pos < total && web->client().connected();) { size_t k = f.read(buf, std::min(piece, total - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
+  free(buf);
   f.close();
 }
 // Birthdays & dates (/dates.txt, screens.ino): kept apart from the show, so Send and Clear leave it alone.
@@ -550,6 +549,7 @@ static void handleBrightness() {
 // Firmware update: written to the other app slot; the bootloader switches to it on restart.
 #define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
 static void handleUpdateData() {
+  hangBeat();
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -667,6 +667,12 @@ static void startHomeWeb() {
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/buddy", HTTP_GET, []() { if (!touch()) return; web->send_P(200, "text/html", BUDDY_PAGE); });   // buttons for the walking buddy's effects
+  web->on("/api/hang-test", HTTP_POST, []() {       // test of the freeze guard: the loop hangs, the card restarts within 2:10
+    if (!touch()) return;
+    sendJson("{\"ok\":true}"); web->client().stop();
+    Serial.println("Freeze test: the loop stops here");
+    for (;;) delay(1000);
+  });
   web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
 #ifdef SPIRAM_DMA_BUFFER
   web->on("/api/panel-load", HTTP_POST, []() {      // keeps PSRAM busy: does the refresh hold? (panel.ino)

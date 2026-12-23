@@ -438,7 +438,7 @@ void netService() {
   if (portalActive) {
     if (millis() - portalStartedAt < 5000 && buttonAction == BTN_LONG) buttonAction = BTN_NONE;   // never cancel right away
     dns.processNextRequest();
-    web->handleClient();
+    hangWeb = true; web->handleClient(); hangWeb = false;
     if (restartRequested) { delay(800); ESP.restart(); }
     smPortalTick();
     if (millis() - lastActivity > PORTAL_IDLE_MS) portalStop();
@@ -458,7 +458,7 @@ void netService() {
     showAddress(10000);
   }
   if (webStarted) {
-    web->handleClient();
+    hangWeb = true; web->handleClient(); hangWeb = false;
     if (restartRequested) { delay(800); ESP.restart(); }
     if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
       holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
