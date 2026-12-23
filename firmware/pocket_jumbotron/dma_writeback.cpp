@@ -22,7 +22,7 @@ template <typename Tag, typename Tag::type M> struct WbReach { friend typename T
 struct WbFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(WbFbTag); };
 template struct WbReach<WbFbTag, &MatrixPanel_I2S_DMA::fb>;
 extern "C" uint32_t __real_Cache_WriteBack_Addr(uint32_t addr, uint32_t size);
-extern "C" void __real_Cache_Invalidate_Addr(uint32_t addr, uint32_t size);
+extern "C" int __real_Cache_Invalidate_Addr(uint32_t addr, uint32_t size);
 static portMUX_TYPE cacheLock = portMUX_INITIALIZER_UNLOCKED;   // the drivers' own lock is always taken first, never inside
 static IRAM_ATTR uint32_t cacheWriteBack(uint32_t addr, uint32_t size) {
   portENTER_CRITICAL_SAFE(&cacheLock);
@@ -30,10 +30,11 @@ static IRAM_ATTR uint32_t cacheWriteBack(uint32_t addr, uint32_t size) {
   portEXIT_CRITICAL_SAFE(&cacheLock);
   return r;
 }
-extern "C" IRAM_ATTR void __wrap_Cache_Invalidate_Addr(uint32_t addr, uint32_t size) {
+extern "C" IRAM_ATTR int __wrap_Cache_Invalidate_Addr(uint32_t addr, uint32_t size) {
   portENTER_CRITICAL_SAFE(&cacheLock);
-  __real_Cache_Invalidate_Addr(addr, size);
+  int r = __real_Cache_Invalidate_Addr(addr, size);
   portEXIT_CRITICAL_SAFE(&cacheLock);
+  return r;
 }
 static volatile TaskHandle_t wbDefer = nullptr;      // the drawing task; other tasks' flushes (SD, drivers) are never deferred
 static uint32_t wbLo = 0xFFFFFFFF, wbHi = 0;
