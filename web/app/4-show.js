@@ -143,7 +143,7 @@ function optsField(it) {
   if (w.h1 !== '' && w.h2 !== '' && w.h1 !== w.h2) o.push(`hours=${w.h1}-${w.h2}`);
   if ((it.kind === 'countdown' || it.kind === 'dates') && it.lead !== '' && it.lead != null) o.push('lead=' + it.lead);
   if (it.kind === 'weather') for (const [opt, k] of WX_PAGES) if (it[k]) o.push(k === 'radar' && it.radarAlways ? 'radar=always' : opt);   // radar=always: testing
-  if (it.kind === 'weather' && it.radar && String(it.rzoom) !== '6') o.push('rzoom=' + it.rzoom);
+  if (it.kind === 'weather' && it.radar && (it.rzoom === 'auto' ? radarNew() : String(it.rzoom) !== '6')) o.push('rzoom=' + it.rzoom);   // none = normal; older screens don't know auto
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.rainsoon && it.nudge === false) o.push('nonudge');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
@@ -258,7 +258,7 @@ function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
     font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
     text: kind === 'text' ? 'Happy Birthday!' : kind === 'countdown' ? 'Christmas' : '', date: kind === 'countdown' ? 'next' : '12-25',
-    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: '6',
+    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
     h24: !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 }, o);
   const el = baseEl(it);
   it.metaEl.textContent = META[kind]; it.metaEl.classList.add('desc');
@@ -298,7 +298,7 @@ function addDrawn(kind, o = {}) {
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
       <div class="wpages"><div><b>Screens</b> (tick what you want; each plays for the item's seconds, longer when it slides across)</div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
-        ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}${k === 'rainsoon' && (card.nudge || card.fw === '?' || it.nudge === false) ? NUDGE_BOX : ''}`).join('')}</div>
+        ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t.replace('RZOOM', RD_SELECT)}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}${k === 'rainsoon' && (card.nudge || card.fw === '?' || it.nudge === false) ? NUDGE_BOX : ''}`).join('')}</div>
       <button class="chip walert" type="button">⚠ See a sample alert</button>` : ''}
     ${colors}
     <label>Size <select data-k="font">${sizes}</select></label>

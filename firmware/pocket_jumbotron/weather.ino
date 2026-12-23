@@ -13,13 +13,14 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4 };
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8 };
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
   bool fcOk = false; Weather fc;
   int aqi = -1; uint8_t aqN = 0, aqHr0 = 0; uint16_t aqH[AQ_HOURS];
   int alCode = -1; uint8_t alN = 0; WxAlert al[3];
+  RdJob rd;                                            // radar.ino
 };
 static WxJob *wj = nullptr;
 static float jsonNum(const String &s, const char *key, int from) {
@@ -168,7 +169,8 @@ static int wxKind(int c) {                       // WMO weather codes
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
-// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino).
+// 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
+// 70..73 = the radar now, made-up storms, light rain, snow (radar.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -179,6 +181,7 @@ void budTest(int k) {
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
+  if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
@@ -186,7 +189,7 @@ void budTest(int k) {
 static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
-    wxAsk(here, wxDue(here, 0) & WJ_FC);
+    wxAsk(here, wxDue(here, 0) & WJ_FC, 0);
   }
   return wx.ok && millis() - wx.at <= 2UL * 3600 * 1000;
 }
@@ -768,6 +771,7 @@ static void playWeather(const ShowItem &item) {
   if (aq.key != it.extra.substring(it.extra.indexOf(',') + 1)) aq = {};
   if (it.alerts && !weatherQuick && alertsTop() && playAlerts(1, 4500)) return;   // first, so a warning is seen even without a forecast
   if (!wx.ok || wx.key != it.extra) return;
+  if (!wxBusy() && wxRadarDue(it, it.extra)) wxAskRadar(it.extra, it.rzoom);   // loads while the first screens play
   bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;
@@ -882,8 +886,8 @@ static void playWeather(const ShowItem &item) {
         if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, true); stop = wxScreen(graph, frame, smOn() ? swRainWalk : drawRainWalk); break; }   // xrain.ino, one P5: xwsmall.ino
         stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
       case S_RADAR: {
-        int c1 = it.extra.indexOf(','), c2 = it.extra.indexOf(',', c1 + 1);
-        stop = playRadar(it, it.extra.substring(c1 + 1, c2).toFloat(), it.extra.substring(c2 + 1).toFloat());
+        float lat, lon; wxLatLon(it.extra, lat, lon);
+        stop = playRadar(it, lat, lon, 0);
         break;
       }
       // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)

@@ -83,7 +83,7 @@ function drawForecast(it, w, t, ms = 0) {   // screens before fw 1.2.0: 25-px da
 // they stand still on screens that report wxgraph (older ones slide the hours).
 const WX_PAGES = [
   ['rainsoon', 'rainsoon', 'Rain on the way: only when rain or snow is coming in the next 2 hours'],
-  ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way <select data-k="rzoom"><option value="7">Close (10-mile ring)</option><option value="6">Normal (25-mile ring)</option><option value="5">Wide (50-mile ring)</option><option value="4">Regional (100-mile ring)</option></select> <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>)</span>'],
+  ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way RZOOM <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>)</span>'],
   ['hourly', 'hourly', 'The next 12 hours'],
   ['forecast', 'fc', 'The next 5 days'],
   ['details', 'details', 'Wind, humidity, UV, dew point'],
@@ -333,139 +333,176 @@ function drawSun(it, w, ms, f) {
   LC(MOON_NAME[phase], W / 2, 55, TH().acc);
 }
 // ---------- Radar (the card's radar.ino screen) ----------
-// The card fetches the RainViewer radar itself. The map under it (shores, interstates, state lines, counties) is made
-// here when the show is sent, and uploaded as radar.map: "PJRM", float32 lat, lon (little endian), uint8 zoom,
-// uint8 home column, 2 spare bytes, then one class per LED row by row: 0 nothing, 1 water, 2 shore, 3 interstate,
-// 4 state line, 5 county line. Range = the LED's map zoom (rzoom): 7 close, 6 normal, 5 wide, 4 regional. Home sits at
-// column RD_HX (right of the middle: weather mostly comes from the west), so the view's middle is west of home.
-// Water and interstates come from OpenStreetMap tiles 2 zooms deeper (4x4 pixels per LED, OSM Carto colors: water
-// #aad3df, motorways pink); no interstates on regional. In the US, state lines (solid) and county lines (dots, close
-// and normal only) come from the Census outlines in us-atlas (counties-10m); elsewhere state lines from OSM (purple).
-const RD_HX = 85, RD_RANGES = { 7: ['Close', 10], 6: ['Normal', 25], 5: ['Wide', 50], 4: ['Regional', 100] };
-const rdZoom = (it) => RD_RANGES[+it.rzoom] ? +it.rzoom : 6;
-const radarMaps = {};                             // "lat,lon,zoom" -> Promise of the file (Uint8Array) or null
+// The card fetches the RainViewer radar itself. The map under it is made here when the show is sent, and uploaded as
+// radar.map, radar2.map ... (one per town and range, up to 12): "PJRM", float32 lat, lon (little endian), uint8 zoom, uint8
+// home column, 2 spare bytes, then one class per LED row by row (RD_* below). Range = the LED's map zoom (rzoom): 7 close,
+// 6 normal, 5 wide, 4 regional, or auto: the card picks the closest one that still shows where the rain starts and stops,
+// so it gets all four maps. Home sits at column RD_HX (right of the middle: weather mostly comes from the west).
+// Shores, borders and cities come from Natural Earth (public domain), cut into 10-degree squares: docs/map, tools/make-mapdata.py.
+const RD_HX = 85, RD_ZOOMS = [7, 6, 5, 4];
+const radarNew = () => !!card.radarmap || card.fw === '?';   // screens with Auto and with names on the map
+const rdAuto = (it) => it.rzoom === 'auto' && radarNew();
+const rdZoom = (it) => RD_ZOOMS.includes(+it.rzoom) ? +it.rzoom : 6;
+const RD_AUTO = '<option value="auto">Auto (as close as still shows where the rain is)</option>';
+const RD_SELECT = () => `<select data-k="rzoom">${radarNew() ? RD_AUTO : ''}<option value="7">Close (about 75 miles across)</option><option value="6">Normal (150 miles)</option><option value="5">Wide (300 miles)</option><option value="4">Regional (600 miles)</option></select>`;
+const radarMaps = {};                             // key + names -> Promise of the file (Uint8Array) or null
 const radarKey = (lat, lon, z = 6) => (+lat).toFixed(4) + ',' + (+lon).toFixed(4) + ',' + z;
 function radarMap(lat, lon, z = 6) {
-  const key = radarKey(lat, lon, z);
-  return radarMaps[key] ??= buildRadarMap(+lat, +lon, z).catch(e => { console.warn('radar map:', e); delete radarMaps[key]; return null; });
+  const w = card.wall, small = w && typeof WALL_KIND !== 'undefined' && WALL_KIND[w.kind]?.w * w.cols < W;   // one or two P5: no room for names
+  const names = radarNew() && !small, key = radarKey(lat, lon, z) + names + radarNew();
+  return radarMaps[key] ??= buildRadarMap(+lat, +lon, z, names).catch(e => { console.warn('radar map:', e); delete radarMaps[key]; return null; });
+}
+// The maps a show needs: [lat, lon, zoom] each once. Older screens: one per town, up to 3.
+function radarNeeds(list) {
+  const all = new Map();
+  for (const i of list) if (i.kind === 'weather' && i.radar && i.lat && i.lat !== 'auto' && !isNaN(+i.lat))
+    for (const z of rdAuto(i) ? RD_ZOOMS : [rdZoom(i)]) all.set(radarKey(i.lat, i.lon, z), [i.lat, i.lon, z]);
+  return [...all.values()].slice(0, radarNew() ? 12 : 3);
 }
 // Web-mercator pixel of a place at LED zoom z, and the view's top-left pixel (home at RD_HX, H / 2).
 const mercPx = (lat, lon, z) => { const n = 256 * 2 ** z; return [(lon + 180) / 360 * n, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n]; };
 const radarView = (lat, lon, z) => { const [x, y] = mercPx(lat, lon, z); return [x - RD_HX, y - H / 2]; };
-const loadTile = (url) => new Promise((ok, bad) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => bad(new Error('tile ' + url)); im.src = url; });
-let usAtlas = null;                               // Promise of us-atlas counties-10m (topojson: counties + states), loaded once
-const inUS = (lat, lon) => lat > 17 && lat < 72 && lon > -180 && lon < -64;
-// Borders from the Census outlines into the map: an arc two shapes share is a border (one shape = coast, Canada,
-// Mexico). States solid as class 4 (over roads), counties dotted as class 5 (only on empty LEDs). False = no data.
-async function atlasLines(cls, lat, lon, z) {
-  usAtlas ??= fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json').then(r => r.ok ? r.json() : null).catch(() => null);
-  const topo = await usAtlas;
-  if (!topo) { usAtlas = null; return false; }
-  const [sx, sy] = topo.transform.scale, [tx, ty] = topo.transform.translate, [vx, vy] = radarView(lat, lon, z);
-  const draw = (obj, v, dotted) => {
-    const uses = new Uint8Array(topo.arcs.length);
-    for (const g of topo.objects[obj].geometries) {
-      const polys = g.type === 'Polygon' ? [g.arcs] : g.type === 'MultiPolygon' ? g.arcs : [];
-      for (const p of polys) for (const ring of p) for (const a of ring) { const i = a < 0 ? ~a : a; if (uses[i] < 2) uses[i]++; }
+const mapSquares = {};
+const mapSquare = (name) => mapSquares[name] ??= fetch(SITE + 'map/' + name + '.json').then(r => { if (!r.ok) throw new Error('map ' + r.status); return r.json(); }).catch(e => { delete mapSquares[name]; throw e; });
+const RD_LAND = 0, RD_WATER = 1, RD_SHORE = 2, RD_STATE = 4, RD_COUNTRY = 6, RD_CITY = 7, RD_NAME = 8, RD_EDGE = 9;
+async function buildRadarMap(lat, lon, z, names) {
+  const SS = 4, [vx, vy] = radarView(lat, lon, z), n = 256 * 2 ** z;
+  const lonAt = (x) => (vx + x) / n * 360 - 180, latAt = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * (vy + y) / n))) * 180 / Math.PI;
+  const have = new Set(await mapSquare('index')), sq = [];
+  for (let gx = Math.floor(lonAt(0) / 10) * 10; gx <= lonAt(W); gx += 10)
+    for (let gy = Math.floor(latAt(H) / 10) * 10; gy <= latAt(0); gy += 10) {
+      const wx = ((gx + 180) % 360 + 360) % 360 - 180, name = wx + '_' + gy;
+      if (have.has(name)) sq.push(mapSquare(name).then(d => ({ d, gx, gy, wx })));
     }
-    const put = (x, y) => { if (x < 0 || x >= W || y < 0 || y >= H) return; const k = cls[y * W + x]; if (dotted ? !k : k !== 1 && k !== 2) cls[y * W + x] = v; };
-    topo.arcs.forEach((arc, i) => {
-      if (uses[i] < 2) return;
-      let qx = 0, qy = 0, prev = null, step = 0;
-      for (const [dx, dy] of arc) {
-        qx += dx; qy += dy;
-        const [mx, my] = mercPx(qy * sy + ty, qx * sx + tx, z), p = [Math.round(mx - vx), Math.round(my - vy)];
-        if (prev && !(Math.max(p[0], prev[0]) < 0 || Math.min(p[0], prev[0]) >= W || Math.max(p[1], prev[1]) < 0 || Math.min(p[1], prev[1]) >= H)) {
-          let [x0, y0] = prev; const [x1, y1] = p, ddx = Math.abs(x1 - x0), ddy = -Math.abs(y1 - y0), stx = x0 < x1 ? 1 : -1, sty = y0 < y1 ? 1 : -1;
-          let e = ddx + ddy;
-          for (;;) {
-            if (!dotted || step % 2 === 0) put(x0, y0);   // dots: every other LED along the border
-            step++;
-            if (x0 === x1 && y0 === y1) break;
-            const e2 = 2 * e; if (e2 >= ddy) { e += ddy; x0 += stx; } if (e2 <= ddx) { e += ddx; y0 += sty; }
-          }
-          step--;                                   // the joint is the next piece's first LED
-        }
-        prev = p;
+  const squares = await Promise.all(sq);
+  const xy = (s, x, y) => { const [mx, my] = mercPx(s.gy + y / 200, s.gx + x / 200, z); return [mx - vx, my - vy]; };
+  const path = (g, s, r) => { let x = r[0], y = r[1]; g.moveTo(...xy(s, x, y).map(v => v * SS)); for (let i = 2; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; g.lineTo(...xy(s, x, y).map(v => v * SS)); } };
+  const cv = document.createElement('canvas'); cv.width = W * SS; cv.height = H * SS;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);          // sea = black, land = white, lakes = black
+  for (const [k, c] of [['land', '#fff'], ['lakes', '#000']]) for (const s of squares) {
+    g.beginPath(); for (const r of s.d[k]) path(g, s, r); g.fillStyle = c; g.fill('evenodd');
+    if (k === 'land') { g.lineWidth = 0.6; g.strokeStyle = c; g.stroke(); }   // closes the hairline between two squares
+  }
+  const d = g.getImageData(0, 0, cv.width, cv.height).data, cls = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let wet = 0;
+    for (let j = 0; j < SS; j++) for (let i = 0; i < SS; i++) wet += d[((y * SS + j) * cv.width + x * SS + i) * 4] < 128;
+    cls[y * W + x] = wet >= SS * SS / 2 ? RD_WATER : RD_LAND;
+  }
+  const at = (x, y) => x < 0 || y < 0 || x >= W || y >= H ? -1 : cls[y * W + x];
+  // specks: ponds and islets of 1-3 LEDs only look like stray LEDs
+  const seen = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) if (!seen[i]) {
+    const v = cls[i], blob = [i]; seen[i] = 1; let edge = false;
+    for (let q = 0; q < blob.length; q++) { const x = blob[q] % W, y = (blob[q] - x) / W;
+      if (!x || !y || x === W - 1 || y === H - 1) edge = true;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (at(x + a, y + b) === v && !seen[(y + b) * W + x + a]) { seen[(y + b) * W + x + a] = 1; blob.push((y + b) * W + x + a); } }
+    if (blob.length < (v === RD_WATER ? 14 : 4) && !edge) for (const j of blob) cls[j] = 1 - v;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (at(x, y) === RD_WATER && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => at(x + a, y + b) === RD_LAND)) cls[y * W + x] = RD_SHORE;
+  // borders: thin, on land only
+  for (const [k, v] of [['state', RD_STATE], ['country', RD_COUNTRY]]) for (const s of squares) for (const r of s.d[k]) {
+    let x = r[0], y = r[1], p = xy(s, x, y).map(Math.floor);
+    for (let i = 2; i < r.length; i += 2) {
+      x += r[i]; y += r[i + 1]; const q = xy(s, x, y).map(Math.floor);
+      if (!(Math.max(p[0], q[0]) < 0 || Math.min(p[0], q[0]) >= W || Math.max(p[1], q[1]) < 0 || Math.min(p[1], q[1]) >= H)) {
+        let [x0, y0] = p; const dx = Math.abs(q[0] - x0), dy = -Math.abs(q[1] - y0), sx = x0 < q[0] ? 1 : -1, sy = y0 < q[1] ? 1 : -1; let e = dx + dy;
+        for (;;) { const c = at(x0, y0); if (c === RD_LAND || c === RD_STATE) cls[y0 * W + x0] = v; if (x0 === q[0] && y0 === q[1]) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
       }
-    });
-  };
-  draw('states', 4, false);
-  if (z >= 6) draw('counties', 5, true);
-  return true;
-}
-async function buildRadarMap(lat, lon, z = 6) {
-  const oz = z + 2, ww = W * 4, hh = H * 4;
-  const [vx, vy] = radarView(lat, lon, z), x0 = Math.round(vx * 4), y0 = Math.round(vy * 4);
-  const cv = document.createElement('canvas'); cv.width = ww; cv.height = hh;
-  const g = cv.getContext('2d', { willReadFrequently: true }), jobs = [];
-  for (let ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + hh - 1) / 256); ty++)
-    for (let tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + ww - 1) / 256); tx++) {
-      const wrap = ((tx % 2 ** oz) + 2 ** oz) % 2 ** oz;
-      jobs.push(loadTile(`https://tile.openstreetmap.org/${oz}/${wrap}/${ty}.png`).then(im => g.drawImage(im, tx * 256 - x0, ty * 256 - y0)));
+      p = q;
     }
-  await Promise.all(jobs);
-  const d = g.getImageData(0, 0, ww, hh).data, cls = new Uint8Array(W * H), roads = z >= 5;
-  const kind = (i) => {
-    const r = d[i], gg = d[i + 1], b = d[i + 2];
-    if (Math.abs(r - 170) < 14 && Math.abs(gg - 211) < 14 && Math.abs(b - 223) < 14) return 1;   // water
-    if (r > 200 && gg > 110 && gg < 175 && b > 120 && b < 185 && r - gg > 45) return 3;           // motorway
-    if (r < 215 && r - gg >= 12 && b - gg >= 6 && r >= b) return 4;                               // state line
-    return 0;
-  };
-  for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) {
-    const c = [0, 0, 0, 0, 0];
-    for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) c[kind(((Y * 4 + dy) * ww + X * 4 + dx) * 4)]++;
-    cls[Y * W + X] = roads && c[3] >= 2 ? 3 : c[4] >= 2 ? 4 : c[1] >= 8 ? 1 : 0;
   }
-  for (let i = 0; i < W * H; i++) {               // water next to land = shore
-    const Y = Math.trunc(i / W), X = i % W;
-    if (cls[i] === 1 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dy, dx]) => { const y = Y + dy, x = X + dx; return y >= 0 && y < H && x >= 0 && x < W && cls[y * W + x] !== 1 && cls[y * W + x] !== 2; })) cls[i] = 2;
-  }
-  if (inUS(lat, lon)) {                           // US: state lines from the Census (OSM's are dashed at small zooms)
-    const osm = cls.slice();
-    for (let i = 0; i < W * H; i++) if (cls[i] === 4) cls[i] = 0;
-    if (!await atlasLines(cls, lat, lon, z)) cls.set(osm);
-  }
+  if (names) placeNames(cls, squares, vx, vy, z);
+  else if (!radarNew()) for (let i = 0; i < W * H; i++) if (cls[i] === RD_COUNTRY) cls[i] = RD_STATE;   // older screens don't know country lines
   const out = new Uint8Array(16 + W * H), dv = new DataView(out.buffer);
   out.set([80, 74, 82, 77]); dv.setFloat32(4, lat, true); dv.setFloat32(8, lon, true); out[12] = z; out[13] = RD_HX;
   out.set(cls, 16);
   return out;
 }
-// 3x5 font for the radar labels (the card's rdGlyph).
+// City names: a dot and the name for the biggest cities that fit, clear of home, the clock and each other. A city
+// right at home gets its name beside the pin instead. M, N and W are wider than the clock's 3x5 letters, to be readable.
+const RD_WIDE = { M: [17, 27, 21, 17, 17], W: [17, 17, 21, 27, 17], N: [9, 13, 11, 9, 9] };
+function nameInk(s) {
+  const ink = []; let x = 0;
+  for (const ch of s) {
+    const big = RD_WIDE[ch], w = big ? (ch === 'N' ? 4 : 5) : ch === ' ' || ch === '.' ? 2 : 3, k = RD_CHARS.indexOf(ch), gl = k < 0 ? 0 : RD_BITS[k];
+    for (let j = 0; j < 5; j++) for (let i = 0; i < w; i++) if (big ? big[j] >> (w - 1 - i) & 1 : ch !== ' ' && gl & (0x4000 >> (j * 3 + (ch === '.' ? 1 : i)))) ink.push([x + i, j]);
+    x += w + 1;
+  }
+  return { ink, w: x - 1 };
+}
+function placeNames(cls, squares, vx, vy, z) {
+  const hx = RD_HX, hy = H / 2, taken = [[hx - 4, hy - 8, hx + 5, hy + 3], [W - 46, H - 9, W, H], [0, H - 9, 46, H]];
+  const hit = (a) => a[0] < 1 || a[1] < 1 || a[2] >= W - 1 || a[3] >= H - 3 || taken.some(b => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]);
+  const list = squares.flatMap(s => s.d.city.map(([name, la, lo, pop]) => { const [x, y] = mercPx(la, lo + s.gx - s.wx, z); return { name: name.toUpperCase().replace(/[^A-Z0-9 .-]/g, ''), x: Math.floor(x - vx), y: Math.floor(y - vy), pop }; }))
+    .filter(c => c.x > 1 && c.y > 1 && c.x < W - 2 && c.y < H - 4 && c.name && c.name.length <= 13).sort((a, b) => b.pop - a.pop);
+  const near = list.find(c => Math.hypot(c.x - hx, c.y - hy) < (c.pop >= 1000 ? 6 : 3));
+  if (near) { list.splice(list.indexOf(near), 1); list.unshift(near); }
+  let n = 0; const dots = [[hx, hy]];
+  const shown = new Set();
+  for (const [apart, most] of [[24, 4], [12, 2]]) for (const c of list) {   // spread out; closer together only when there would be just one
+    if (n >= most) break;
+    if (shown.has(c) || (c !== near && c.pop < 1000 && dots.some(([x, y]) => Math.hypot(c.x - x, c.y - y) < apart))) continue;   // millions-cities always
+    const { ink, w } = nameInk(c.name), home = c === near, dot = home ? [] : [[c.x, c.y], [c.x + 1, c.y], [c.x, c.y + 1], [c.x + 1, c.y + 1]];
+    const spots = home ? [[hx - 5 - w, hy - 5], [hx + 6, hy - 5], [hx - (w >> 1), hy + 4]] : [[c.x + 4, c.y - 2], [c.x - 2 - w, c.y - 2], [c.x - (w >> 1), c.y - 7], [c.x - (w >> 1), c.y + 4]];
+    if (!home && hit([c.x - 1, c.y - 1, c.x + 3, c.y + 3])) continue;
+    // over land if it can, so the shore stays in one piece
+    const wet = ([x, y]) => { let v = 0; for (let j = 0; j < 5; j++) for (let i = 0; i < w; i++) { const k = cls[(y + j) * W + x + i]; v += k === RD_SHORE ? 6 : k ? 1 : 0; } return v; };
+    const s = spots.filter(([x, y]) => !hit([x - 1, y - 1, x + w + 1, y + 6])).sort((a, b) => wet(a) - wet(b))[0]; if (!s) continue;
+    const put = (x, y, v) => { if (x >= 0 && y >= 0 && x < W && y < H && (v !== RD_EDGE || cls[y * W + x] < RD_CITY)) cls[y * W + x] = v; };
+    const abs = ink.map(([x, y]) => [x + s[0], y + s[1]]);
+    for (const [x, y] of [...abs, ...dot]) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) put(x + i, y + j, RD_EDGE);
+    for (let y = 0; y < 5; y++) for (let x = 0; x < w; x++) put(s[0] + x, s[1] + y, RD_EDGE);   // no rain inside the letters
+    for (const [x, y] of abs) put(x, y, RD_NAME);
+    for (const [x, y] of dot) put(x, y, RD_CITY);
+    taken.push([s[0] - 2, s[1] - 2, s[0] + w + 2, s[1] + 7], [c.x - 1, c.y - 1, c.x + 3, c.y + 3]); dots.push([c.x, c.y]); shown.add(c); n++;
+  }
+}
+// 3x5 letters for the radar labels (the card's rdGlyph).
 const RD_CHARS = '0123456789:- .ABCDEFGHIJKLMNOPQRSTUVWXYZ', RD_BITS = [
   0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0410, 0x01C0, 0x0000, 0x0002,
   0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B, 0x5BED, 0x7497, 0x126A, 0x5BAD, 0x4927, 0x5FED, 0x6B6D, 0x2B6A,
   0x6BA4, 0x2B73, 0x6BAD, 0x388E, 0x7492, 0x5B6F, 0x5B6A, 0x5BFD, 0x5AAD, 0x5A92, 0x72A7];
-const rdW = (s) => s.length * 4 - 1;
-function rdText(s, x, y, c) {
-  tctx.fillStyle = '#000'; tctx.fillRect(x - 1, y - 1, rdW(s) + 2, 7);
-  [...s.toUpperCase()].forEach((ch, i) => { const k = RD_CHARS.indexOf(ch), gl = k < 0 ? 0 : RD_BITS[k]; for (let b = 0; b < 15; b++) if (gl & (0x4000 >> b)) P(x + i * 4 + b % 3, y + Math.trunc(b / 3), c); });
+const RD_LED = ['', '#003c00', '#006400', '#009600', '#00dc00', '#ffdc00', '#ff8c00', '#ff1e00', '#b40000', '#ff00c8', '#ffffff'];
+const RD_MAPC = ['', '#001440', '#0050b4', '', '#3a3a3a', '', '#6a6a6a', '#ffffff', '#a8a8a8', ''], RD_PIN = ['..###..', '.#####.', '.##o##.', '.#####.', '..###..', '...#...', '...#...'];
+function rdText(s, x, y, c) { const { ink, w } = nameInk(s); if (c) for (const [i, j] of ink) P(x + i, y + j, c); return w; }
+// Preview: the town's map (made the first time the screen shows) and a made-up storm line heading for home, the same one
+// the card's /buddy page plays (radar.ino rdFake and rdCompose: change them together).
+function rdFake(i, x, y) {
+  const X = x - 8 * i, Y = y - i, n = Math.sin(X * 0.55 + Y * 0.31) + Math.sin(X * 0.23 - Y * 0.47 + 2) + Math.sin(Y * 0.8 + X * 0.12);
+  const d = X - 22 - 6 * Math.sin(Y * 0.09) - 3 * Math.sin(Y * 0.23 + 1);
+  const l = d > 0 ? 7.6 - d * 1.1 + n * 0.7 : Math.max(7.6 + d * 0.6, 3.2 + (d < -24 ? (d + 24) * 0.3 : 0)) + n * 0.5;
+  return Math.max(0, Math.min(9, Math.trunc(l)));
 }
-const RD_LED = ['', '#786030', '#5ad2ff', '#008cff', '#003cc8', '#ffdc00', '#ff8200', '#ff1e00', '#960000'];
-const RD_MAPC = ['', '#000a24', '#003c82', '#2c2c2c', '#460046', '#1e1e1e'];
-// Preview: the town's map (made the first time the screen shows), the ring, home and a made-up shower drifting
-// past, as a 7-frame loop like the card ("SAMPLE" in the corner: the real radar comes from the screen).
+const rdFakes = [];                               // the 7 pictures, made once
 function drawRadar(it, w, ms) {
   tctx.fillStyle = '#000'; tctx.fillRect(0, 0, W, H);
-  const lat = +it.lat, lon = +it.lon, real = it.lat && it.lat !== 'auto' && !isNaN(lat), z = rdZoom(it);
-  if (real && it.rmapKey !== radarKey(lat, lon, z)) { const k = radarKey(lat, lon, z); it.rmapKey = k; it.rmap = null; radarMap(lat, lon, z).then(m => { if (it.rmapKey === k) it.rmap = m; }); }
-  const map = real ? it.rmap : null;
-  if (map) for (let i = 0; i < W * H; i++) { const v = map[16 + i]; if (v) P(i % W, Math.trunc(i / W), v === 3 && z <= 5 ? '#181818' : RD_MAPC[v]); }
-  const miles = RD_RANGES[z][1], mpl = 156543.03 / 2 ** z * Math.cos((real ? lat : 40) * Math.PI / 180) / 1609.34, r = miles / mpl, cx = RD_HX, cy = H / 2;
-  for (let t = 0; t < 1440; t++) { const a = t * 2 * Math.PI / 1440, x = Math.round(cx + r * Math.cos(a)), y = Math.round(cy + r * Math.sin(a)); if (x >= 0 && x < W && ((x + y) & 1) === 0 && !(map && map[16 + y * W + x])) P(x, y, '#3c3c3c'); }
-  const loop = 6 * 750 + 3000, inL = ms % loop, fi = Math.min(6, Math.trunc(inL / 750)), last = fi === 6;
-  const bx = 30 + fi * 7, by = 26 + fi;                // the made-up shower moves east toward home
+  if (!rdFakes.length) for (let i = 0; i < 7; i++) rdFakes.push(Uint8Array.from({ length: W * H }, (_, k) => rdFake(i, k % W, Math.trunc(k / W))));
+  const lat = +it.lat, lon = +it.lon, real = it.lat && it.lat !== 'auto' && !isNaN(lat), z = rdZoom(it), key = radarKey(lat, lon, z);
+  if (real && it.rmapKey !== key) { it.rmapKey = key; it.rmap = null; radarMap(lat, lon, z).then(m => { if (it.rmapKey === key) it.rmap = m; }); }
+  const map = real ? it.rmap : null, run = 6 * 850, at = Math.min(ms % (run + 2500), run), k = Math.min(5, Math.trunc(at / 850)), t = Math.trunc((at - k * 850) * 256 / 850);
+  const near = (v) => Math.sign(v) * Math.round(Math.abs(v)), ax = near(8 * t / 256), ay = near(t / 256), bx = -near(8 * (256 - t) / 256), by = -near((256 - t) / 256);
+  const get = (f, x, y) => x >= 0 && x < W && y >= 0 && y < H ? f[y * W + x] : -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const dd = Math.hypot((x - bx) / 1.8, y - by) + Math.sin(x * 0.7 + y * 0.4) * 1.5, lv = dd < 3 ? 6 : dd < 6 ? 5 : dd < 10 ? 3 : dd < 15 ? 2 : 0;
-    if (lv) P(x, y, RD_LED[lv]);
+    let p = get(rdFakes[k], x - ax, y - ay), q = get(rdFakes[k + 1], x - bx, y - by);
+    if (p < 0) p = q; else if (q < 0) q = p;
+    const lv = (p * (256 - t) + q * t + 128) >> 8, m = map ? map[16 + y * W + x] : 0, c = !lv || m >= 7 ? RD_MAPC[m] : m === 2 ? '#3c8cff' : RD_LED[lv];
+    if (c) P(x, y, c);
   }
-  tctx.fillStyle = '#000'; tctx.fillRect(cx - 3, cy - 1, 7, 3); tctx.fillRect(cx - 1, cy - 3, 3, 7);
-  const home = !last || Math.trunc((inL - fi * 750) / 400) % 2 === 0;
-  if (home) { tctx.fillStyle = '#fff'; tctx.fillRect(cx - 2, cy, 5, 1); tctx.fillRect(cx, cy - 2, 1, 5); }
-  const sc = miles + ' MI';
-  rdText(sc, W - rdW(sc) - 1, H - 6, '#787878');
-  rdText('SAMPLE', W - rdW('SAMPLE') - 1, 1, last ? '#ffc83c' : '#787878');
+  const hx = RD_HX, hy = H / 2;
+  for (const pass of [0, 1]) RD_PIN.forEach((r, j) => [...r].forEach((c, i) => {
+    if (c === '.') return;
+    const x = hx - 3 + i, y = hy - 6 + j;
+    if (pass) P(x, y, c === 'o' ? '#ff1e00' : '#ffffff'); else { tctx.fillStyle = '#000'; tctx.fillRect(x - 1, y - 1, 3, 3); }
+  }));
+  const ago = Math.trunc((3600 - k * 600 - Math.trunc(600 * t / 256) + 150) / 300) * 5, s = ago ? ago + ' MIN AGO' : 'NOW', tw = rdText(s, 0, 0);
+  tctx.fillStyle = '#000'; tctx.fillRect(W - tw - 3, H - 9, tw + 3, 7); rdText(s, W - tw - 1, H - 8, ago ? '#a8a8a8' : '#ffc83c');
+  const mi = w.F !== false, d = mi ? (z >= 6 ? 10 : 50) : z >= 6 ? 20 : 100, len = Math.min(40, Math.round((mi ? d : d / 1.609) / (156543.03 / 2 ** z * Math.cos((real ? lat : 40) * Math.PI / 180) / 1609.34)));
+  const u = d + (mi ? ' MI' : ' KM'), uw = rdText(u, 0, 0);
+  tctx.fillStyle = '#000'; tctx.fillRect(0, H - 9, len + uw + 6, 7); tctx.fillStyle = '#a8a8a8'; tctx.fillRect(1, H - 5, len, 1); tctx.fillRect(1, H - 7, 1, 5); tctx.fillRect(len, H - 7, 1, 5);
+  rdText(u, len + 4, H - 8, '#a8a8a8');
+  tctx.fillStyle = '#000'; tctx.fillRect(0, H - 2, W, 2); tctx.fillStyle = '#282828'; tctx.fillRect(0, H - 1, W, 1); tctx.fillStyle = '#ffc83c'; tctx.fillRect(0, H - 1, Math.trunc(at * W / run), 1);
 }
 // The line under the temperature takes turns, like the card: the sky, then only what matters today (rain or snow
 // on the way, else today's chance when 10% or more; strong gusts; high UV in the daytime; unhealthy air), then feels like.

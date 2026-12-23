@@ -290,16 +290,16 @@ $('send').onclick = async () => {
       lines.push(showLine(it, name));
     }
     cacheOnly(new Set(sizes.keys()));
-    // radar maps (one per town with the radar screen ticked, up to 3), for screens with radar software
-    const radarTowns = [...new Map(list.filter(i => i.kind === 'weather' && i.radar && i.lat && i.lat !== 'auto' && !isNaN(+i.lat))
-      .map(i => [radarKey(i.lat, i.lon, rdZoom(i)), i])).values()].slice(0, 3);
-    if (radarTowns.length && !newer('1.1.0-beta1', card.fw)) {
-      st.textContent = 'Making the radar map…';
-      for (const [k, it] of radarTowns.entries()) {
-        const m = await radarMap(it.lat, it.lon, rdZoom(it));
-        if (!m) continue;                           // no map (OpenStreetMap unreachable): the radar shows on black
+    // radar maps (one per town and range), for screens with radar software
+    const maps = radarNeeds(list);
+    if (maps.length && !newer('1.1.0-beta1', card.fw)) {
+      let k = 0;
+      for (const [lat, lon, z] of maps) {
+        st.textContent = maps.length > 1 ? `Making the radar maps, ${k + 1} of ${maps.length}…` : 'Making the radar map…';
+        const m = await radarMap(lat, lon, z);
+        if (!m) continue;                           // no map (website unreachable): the radar shows on black
         const fd = new FormData();
-        fd.append('file', new Blob([m]), `radar${k ? k + 1 : ''}.map`);
+        fd.append('file', new Blob([m]), `radar${++k > 1 ? k : ''}.map`);
         await api('/api/upload', { method: 'POST', body: fd });
       }
     }

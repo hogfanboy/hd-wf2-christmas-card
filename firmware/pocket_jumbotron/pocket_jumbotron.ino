@@ -33,7 +33,7 @@
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
-#include <PNGdec.h>                           // radar tiles (radar.ino)
+#include "png_rows.h"                         // radar tiles (radar.ino)
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <vector>
 #include <algorithm>
@@ -212,12 +212,26 @@ struct ShowItem {
   int8_t hFrom = -1, hTo = -1;
   int16_t lead = -1;
   uint16_t wxPages = 0;
-  uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional (show.txt rzoom=)
+  uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
+extern volatile bool rdLoading;                 // radar.ino
+// Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
+static const uint8_t RD_NF = 7;                 // pictures in the loop: the last hour
+struct RdSet { float lat = 0, lon = 0; uint8_t z = 0, n = 0; bool whole = false; uint32_t t[RD_NF] = {}, used = 0; int8_t v[RD_NF - 1][2] = {}; };   // v = how the rain moves to the next one
+struct RdTown {
+  float lat = 0, lon = 0; uint8_t rz = 0;        // rz: the range asked for, 0 = Auto
+  uint8_t z = 0, want = 0, again = 0;            // the range that plays, the one Auto picked, looks in a row that wanted another
+  uint32_t lookT = 0, at = 0, failAt = 0, used = 0;
+};
+struct RdJob { RdTown town; RdSet out; bool ok = false; volatile bool stop = false; uint32_t ms = 0; uint8_t got = 0; };
+struct RdCut { uint8_t *to = nullptr; int x0 = 0, y0 = 0; uint8_t f = 1; };
+struct RdTile { RdCut cut[2]; NetworkClient *net = nullptr; int left = 0; volatile bool *stop = nullptr; };
+struct RdStat { uint32_t loadMs = 0, waitMs = 0, gapMs = 0; uint8_t got = 0, z = 0; };
+extern RdStat rdStat;   // the last load, the last "RADAR" screen, the longest stop of another screen
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -480,6 +494,7 @@ void loop() {
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
   if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
+  if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
