@@ -142,7 +142,7 @@ static float rdOff(const uint8_t *a, const uint8_t *b, int dx, int dy, int step)
 }
 // Which way the rain went between pictures: one shift for all pairs (r = how far to look), then the best one near it for each.
 // pair(i, a, b) reads the two pictures of pair i.
-template <class F> static bool rdMotion(RdJob &j, int pairs, int r, uint8_t *a, uint8_t *b, int8_t (*v)[2], F pair) {
+static bool rdMotion(RdJob &j, int pairs, int r, uint8_t *a, uint8_t *b, int8_t (*v)[2], const RdPair &pair) {
   const int n = r + 1;                             // steps of 2
   float *sum = (float *)calloc(n * n, sizeof(float));
   if (!sum) return false;

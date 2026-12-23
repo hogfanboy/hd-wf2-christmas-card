@@ -33,6 +33,7 @@
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
+#include <functional>
 #include "png_rows.h"                         // radar tiles (radar.ino)
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <vector>
@@ -231,7 +232,8 @@ struct RdJob { RdTown town; RdSet out; bool ok = false; volatile bool stop = fal
 struct RdCut { uint8_t *to = nullptr; int x0 = 0, y0 = 0; uint8_t f = 1; };
 struct RdTile { RdCut cut[2]; NetworkClient *net = nullptr; int left = 0; volatile bool *stop = nullptr; };
 struct RdStat { uint32_t loadMs = 0, waitMs = 0, gapMs = 0; uint8_t got = 0, z = 0; };
-extern RdStat rdStat;   // the last load, the last "RADAR" screen, the longest stop of another screen
+extern RdStat rdStat;
+typedef std::function<bool(int, uint8_t *, uint8_t *)> RdPair;   // reads the two pictures of a pair   // the last load, the last "RADAR" screen, the longest stop of another screen
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
