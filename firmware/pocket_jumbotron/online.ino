@@ -3,18 +3,16 @@
 //    the town for "weather here" items (lat "auto" in the show line). A fresh install works with no setup.
 //  * Market quotes over HTTPS from the website (docs/feeds/, rebuilt hourly by CI with
 //    tools/build-feeds.mjs, so the card only reads a small text file and never talks to quote sites).
-//    TLS needs ~40 KB more RAM than is free while a picture plays, so the player's buffers are freed for the
-//    fetch and taken back right after. A fetch takes 1-3 s and happens at most every 20 minutes per feed.
+// Both are fetched by the background task while other screens play (wxfetch.ino says when), so the picture never waits.
+// Update checks still stop the screen (3 am, or the page's button): they free the player's memory for HTTPS themselves.
 #include <WiFiClientSecure.h>
 #include "site_ca.h"
 
 static const char *SITE = "https://hogfanboy.github.io/hd-wf2-christmas-card/";
 
 // ---------- HTTPS GET from the website ----------
-bool siteGet(const String &path, String &body, size_t maxLen) {
+static bool siteFetch(const String &path, String &body, size_t maxLen) {   // the caller sees to the memory (~50 KB)
   body = "";
-  if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificate needs the date
-  playerFree();
   uint32_t t0 = millis();
   unsigned before = ESP.getFreeHeap(), block = ESP.getMaxAllocHeap();
   int code = -1;
@@ -35,26 +33,32 @@ bool siteGet(const String &path, String &body, size_t maxLen) {
   }
   Serial.printf("HTTPS %s: %d, %u bytes, %u ms, heap before %u (block %u)\n", path.c_str(), code, (unsigned)body.length(),
                 (unsigned)(millis() - t0), before, block);
-  if (!playerAlloc()) { Serial.println("Player memory lost after HTTPS: restarting"); delay(200); ESP.restart(); }
   return code == 200 && body.length();
 }
-
-// Small cache of website feeds (each ~0.5-2 KB). Keeps the last good copy if a refresh fails.
-struct Feed { String name, body; uint32_t at = 0, failAt = 0; };
-static Feed feeds[4];
-static const String *feedGet(const String &name) {
-  Feed *f = nullptr, *oldest = &feeds[0];
-  for (auto &x : feeds) { if (x.name == name) { f = &x; break; } if (x.at < oldest->at) oldest = &x; }
-  bool have = f && f->body.length();
-  if (have && millis() - f->at < 20UL * 60 * 1000) return &f->body;
-  if (f && f->failAt && millis() - f->failAt < 5UL * 60 * 1000) return have ? &f->body : nullptr;   // site down: don't stall
-  String body;
-  bool ok = siteGet("feeds/" + name, body, 8000);
-  if (!f) { f = oldest; f->name = name; f->body = ""; f->at = 0; }
-  if (!ok) { f->failAt = millis() | 1; return f->body.length() ? &f->body : nullptr; }
-  f->body = body; f->at = millis(); f->failAt = 0;
-  return &f->body;
+bool siteGet(const String &path, String &body, size_t maxLen) {   // stops the screen
+  body = "";
+  if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificate needs the date
+  playerFree();
+  const bool ok = siteFetch(path, body, maxLen);
+  if (!playerAlloc()) { Serial.println("Player memory lost after HTTPS: restarting"); delay(200); ESP.restart(); }
+  return ok;
 }
+
+// The market quotes (~2 KB). A failed refresh keeps the last good copy.
+static struct { String body; uint32_t at = 0, failAt = 0; } market;
+static String marketNew;                         // the task's answer, until the loop takes it over
+void marketGet() { siteFetch("feeds/markets.txt", marketNew, 8000); }   // runs in the task
+void marketTake() {
+  if (marketNew.length()) { market.body = marketNew; market.at = millis(); market.failAt = 0; }
+  else market.failAt = millis() | 1;
+  marketNew = String();
+}
+bool marketDue() {                               // time to ask: after 20 minutes, 5 after a failure
+  if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;
+  if (market.body.length() && millis() - market.at < 20UL * 60 * 1000) return false;
+  return !(market.failAt && millis() - market.failAt < 5UL * 60 * 1000);
+}
+bool marketFresh() { return market.body.length() && millis() - market.at < 40UL * 60 * 1000; }   // good enough to show right away
 static void splitLines(const String &s, std::vector<String> &out) {
   int a = 0;
   while (a < (int)s.length()) {
@@ -110,20 +114,26 @@ static String posixFor(const String &z, long offset) {
   snprintf(b, sizeof(b), m % 60 ? "<LOC>%c%ld:%02ld" : "<LOC>%c%ld", offset > 0 ? '-' : '+', m / 60, m % 60);   // POSIX sign is reversed
   return b;
 }
-// Called between show items. One small http request per start (retried after 1 min, from the 4th try on every 10 min, until it works).
-void geoService() {
-  if (geoOk || WiFi.status() != WL_CONNECTED) return;
-  if (geoTry && millis() - geoTry < (geoTries < 4 ? 1UL : 10UL) * 60 * 1000) return;
-  geoTry = millis() | 1;
-  if (geoTries < 4) geoTries++;
+// One small http request per start (retried after 1 min, from the 4th try on every 10 min, until it works).
+bool geoDue() {
+  return !geoOk && WiFi.status() == WL_CONNECTED && !(geoTry && millis() - geoTry < (geoTries < 4 ? 1UL : 10UL) * 60 * 1000);
+}
+void geoAsked() { geoTry = millis() | 1; if (geoTries < 4) geoTries++; }
+static String geoNew;                            // the task's answer, until the loop takes it over
+void geoGet() {                                  // runs in the task
+  geoNew = "";
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://ip-api.com/json/?fields=status,countryCode,city,lat,lon,timezone,offset")) return;
   int code = http.GET();
-  String b = code == 200 ? http.getString() : "";
+  if (code == 200) geoNew = http.getString();
   http.end();
-  if (b.indexOf("\"success\"") < 0) { Serial.printf("Location: HTTP %d, no answer\n", code); return; }
+  if (geoNew.indexOf("\"success\"") < 0) { Serial.printf("Location: HTTP %d, no answer\n", code); geoNew = ""; }
+}
+void geoTake() {                                 // drawing loop
+  const String b = geoNew;
+  geoNew = String();
   int la = b.indexOf("\"lat\":"), lo = b.indexOf("\"lon\":"), of = b.indexOf("\"offset\":");
   if (la < 0 || lo < 0) return;
   geoLat = b.substring(la + 6).toFloat(); geoLon = b.substring(lo + 6).toFloat();
@@ -153,17 +163,18 @@ static String withCommas(const String &n) {
 }
 // it.extra = symbols separated by commas (Yahoo style: ^GSPC, AAPL, BTC-USD). sec 0 = 5 s each.
 static void playStocks(const ShowItem &it) {
-  const String *b = feedGet("markets.txt");
-  if (!b) return;
+  SmallView sv;
+  // Normally fetched while an earlier item played. None yet, or old ones: a moving "getting stocks" until they are in.
+  if (!marketFresh() && marketDue() && !wxGetMarket(it)) return;
   std::vector<String> lines, pick;
-  splitLines(*b, lines);
+  splitLines(market.body, lines);
   for (int a = 0; a < (int)it.extra.length();) {
     int e = it.extra.indexOf(',', a); if (e < 0) e = it.extra.length();
     String sym = it.extra.substring(a, e); sym.trim(); a = e + 1;
     for (auto &l : lines) if (l.startsWith(sym + "\t")) { pick.push_back(l); break; }
   }
   if (pick.empty()) return;
-  SmallView sv;
+  lines = std::vector<String>();                 // (its memory back)
   pjLabels = isPJ(it.font);
   effectInit(it); FxGuard fxg;
   uint32_t per = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / pick.size()) : 5000, frame = 0;
@@ -179,7 +190,7 @@ static void playStocks(const ShowItem &it) {
     uint8_t v[40]; int n = 0;
     for (int a = 0; a < (int)sp.length() && n < 40;) { int e = sp.indexOf(',', a); if (e < 0) e = sp.length(); v[n++] = constrain((int)sp.substring(a, e).toInt(), 0, 15); a = e + 1; }
     uint32_t start = millis();
-    while (millis() - start < per) {
+    while (millis() - start < per || (&l == &pick.back() && wxHold(millis() - start - per))) {
       uint32_t t0 = millis();
       paintBackground(it, frame);
       if (smOn()) {                             // small walls (xsmall.ino)
@@ -293,7 +304,7 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
           if (n <= 0) continue;
           mbedtls_sha256_update(&c, buf, n);
           if (Update.write(buf, n) != (size_t)n) { err = Update.errorString(); break; }
-          got += n; last = millis();
+          got += n; last = millis(); hangBeat();
           int pct = (int)(got * 100LL / len);
           if (pct != shown) { shown = pct; updateScreen(ver, pct); }
         }

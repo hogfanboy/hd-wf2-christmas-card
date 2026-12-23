@@ -13,7 +13,7 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8 };
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32 };   // GEO, FEED: online.ino
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
@@ -780,6 +780,7 @@ static uint8_t &wxLastTurn(const String &key) {
 static void playWeather(const ShowItem &item) {
   SmallView sv;
   ShowItem it = item;
+  if (it.extra.indexOf("auto") > 0 && !geoOk && !wxGetGeo(it)) return;   // the card's own town, and it isn't known yet
   if (it.extra.indexOf("auto") > 0 && it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
   it.extra = wxTown(item);
   // The numbers were normally fetched while the item before this one played (wxfetch.ino). Only when there are none

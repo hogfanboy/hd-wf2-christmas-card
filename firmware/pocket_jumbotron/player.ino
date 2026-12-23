@@ -304,8 +304,15 @@ void playPjm(const ShowItem &it) {
 // A video is a file (LittleFS / SD) or an entry of the raw video store; these read either one.
 static File pjvFile; static int pjvVs = -1; static uint32_t pjvPos = 0;
 static size_t pjvRead(void *dst, size_t n) {
-  size_t got = pjvVs >= 0 ? vsRead(pjvVs, pjvPos, dst, n) : pjvFile.read((uint8_t *)dst, n);
-  pjvPos += got; return got;
+  size_t all = 0;
+  while (all < n) {                              // in pieces, so a big video on a slow SD card doesn't look like a freeze (hangBeat)
+    const size_t k = std::min<size_t>(n - all, 262144);
+    const size_t got = pjvVs >= 0 ? vsRead(pjvVs, pjvPos, (uint8_t *)dst + all, k) : pjvFile.read((uint8_t *)dst + all, k);
+    pjvPos += got; all += got;
+    hangBeat();
+    if (got != k) break;
+  }
+  return all;
 }
 static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjvFile.seek(pos); }
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
@@ -502,6 +509,7 @@ static uint32_t *h264Index(const uint8_t *s, uint32_t len, uint32_t &count) {
 // The decode task (core 0): decodes frame after frame, looping the stream, into a ring of RGB pictures in PSRAM.
 // wr counts pictures made, rd pictures taken by the player; the task waits while the ring is full.
 static const int H264_RING = 4;
+static const uint32_t VID_DRY_MS = 60000;               // no new picture for this long: the decode task hangs, end the video
 struct H264Dec {
   h264bsd_hd_t dec; uint8_t *strm; uint32_t *au; uint32_t nau; int vw, vh;
   uint8_t *ring[H264_RING]; volatile uint32_t wr, rd; volatile bool stop, done;
@@ -586,7 +594,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
       if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
       k = 0;
     }
+    const uint32_t dry = millis();
     while (D->wr == D->rd) {                             // picture not ready yet: serve the web page and the button meanwhile
+      if (millis() - dry > VID_DRY_MS) { quit = true; break; }
       if (waitMs(1)) { quit = true; break; }
     }
     if (quit) break;
@@ -770,7 +780,9 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
       if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
       k = 0;
     }
+    const uint32_t dry = millis();
     while (D->wr == D->rd) {                              // picture not ready: serve the page and the button meanwhile
+      if (millis() - dry > VID_DRY_MS) { quit = true; break; }
       if (D->done) { quit = true; break; }                // read error or end of a damaged file
       if (waitMs(1)) { quit = true; break; }
     }

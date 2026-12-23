@@ -29,7 +29,7 @@
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
-//   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
+//   wxfetch.ino   when to ask for new weather, stocks and the location, and the task on the other core that gets them
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
@@ -46,6 +46,7 @@
 #include <sys/time.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_private/system_internal.h>          // esp_restart_noos (hangCheck)
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -270,11 +271,11 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 // 20 h up), or at once if the biggest free piece gets small (normal while playing: ~32 KB). RTC_NOINIT memory
 // survives a software restart, so the card then skips the intro and the address screen and keeps the clock (night
 // mode stays right). It also counts quiet restarts and crashes since power-on, for the soak test.
-RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN;
+RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang;
 static const uint32_t RTC_MAGIC = 0x50A11E57, QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
-enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL };
-static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel"};
+enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL, BOOT_HANG };
+static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel", "hang"};
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -294,6 +295,42 @@ static void quietRestart(uint8_t why) {
   delay(100);
   ESP.restart();
 }
+// ---- Freeze guard: the drawing loop itself hangs ----
+// The chip's own watchdogs only see crashes and a busy core 0. If the loop gets stuck, the picture and the web page stand
+// still until someone pulls the plug. So the loop leaves a sign of life (hangBeat) at every turn and every wait, and a
+// timer on the other core restarts the card when there was none for HANG_MS. It comes back like after a quiet restart, but
+// counts as a crash ("hang", with what was playing: /api/info boot, bootWhy, lastCrash).
+// Work that keeps the loop busy for long must call hangBeat() as it gets on: uploads, updates, sending files, reading
+// videos, waiting for a download. It starts after setup(), so the first format of the storage doesn't count.
+// Test: POST /api/hang-test.
+static const int32_t HANG_MS = 120000;
+static volatile uint32_t hangBeatAt = 0;
+static volatile char hangItem = 0;               // the type of the item that plays (ShowItem.type), 0 = none
+static volatile bool hangWeb = false;            // the loop is answering the phone
+static TaskHandle_t hangLoop = nullptr;
+void hangBeat() { if (xTaskGetCurrentTaskHandle() == hangLoop) hangBeatAt = millis(); }   // only the loop's own signs count
+static void hangCheck(void *) {                  // timer task, core 0. Takes no locks: the stuck loop may hold any of them
+  const uint32_t at = hangBeatAt;
+  if ((int32_t)(millis() - at) < HANG_MS) return;   // (signed: a newer sign may have come in between)
+  rtcQuiet = QUIET_MAGIC; rtcWhy = BOOT_HANG; rtcTime = timeValid() ? (uint32_t)time(nullptr) : 0;
+  rtcHang = (uint8_t)hangItem | (hangWeb ? 256 : 0);
+  esp_restart_noos();                            // as after a crash: esp_restart would first ask the WiFi to stop, which can hang too
+}
+static void hangBegin() {                        // end of setup()
+  hangLoop = xTaskGetCurrentTaskHandle();
+  hangBeat();
+  esp_timer_create_args_t a = {};
+  a.callback = hangCheck; a.name = "hang";
+  esp_timer_handle_t t = nullptr;
+  if (esp_timer_create(&a, &t) != ESP_OK || esp_timer_start_periodic(t, 10000000) != ESP_OK) Serial.println("Freeze guard: no timer");
+}
+static const char *hangText() {                  // what hung, from the start before this one
+  static char b[40];
+  const char c = rtcHang & 255;
+  snprintf(b, sizeof(b), "picture hung (%s%s)", c == 'p' ? "picture" : c == 't' ? "text" : c == 'c' ? "clock" : c == 'd' ? "countdown" :
+           c == 'f' ? "effect" : c == 'w' ? "weather" : c == 's' ? "stocks" : c == 'b' ? "dates" : "no item", rtcHang & 256 ? ", web" : "");
+  return b;
+}
 static void healthBoot() {                     // setup(), after settingsLoad (needs tzString)
   esp_reset_reason_t r = esp_reset_reason();
   bool crash = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
@@ -301,8 +338,10 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
                r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ? "watchdog" : r == ESP_RST_BROWNOUT ? "brownout" :
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
   if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; }
+  const bool hang = r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && rtcWhy == BOOT_HANG;   // the freeze guard
+  if (hang) { rtcCrashN++; bootDetail = hangText(); }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
-  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL)) {
+  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL || hang)) {
     bootKind = rtcWhy; quietBoot = true;
     if (rtcTime) {                               // keep the clock until NTP answers again
       timeval tv = {(time_t)rtcTime + 2, 0}; settimeofday(&tv, nullptr);
@@ -314,7 +353,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
   if (life.begin("pjlife", false)) {
     lifeBoots = life.getUInt("boots", 0) + 1; life.putUInt("boots", lifeBoots);
     lifeCrashes = life.getUInt("crashes", 0);
-    if (crash) {
+    if (crash || hang) {
       lifeCrashes++; life.putUInt("crashes", lifeCrashes);
       snprintf(lifeLast, sizeof(lifeLast), "%s, %s", bootDetail, FW_VERSION); life.putString("last", lifeLast);
     } else life.getString("last", lifeLast, sizeof(lifeLast));
@@ -399,10 +438,12 @@ void setup() {
   if (!quietBoot) playIntro();
   if (playlist.empty()) showMessage("POCKET", "JUMBOTRON");
   netBegin();
+  hangBegin();                    // from here on the loop has to show signs of life
 }
 
 // ---- S1 button: short press = show the web address, hold 2 s = WiFi setup hotspot ----
 void pollButton() {
+  hangBeat();
   // Debounced (the level must hold 30 ms), and a press only counts after the button was let go for 300 ms, so a
   // long hold, a shaky thumb or noise while the WiFi starts can never fire a second action (Hog, 2026-12-11:
   // holding on after WiFi setup came up restarted the card).
@@ -436,6 +477,7 @@ bool waitMs(uint32_t ms) {
     pollButton();
     netService();
     checkNight();
+    wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
@@ -444,6 +486,7 @@ bool waitMs(uint32_t ms) {
 }
 
 void loop() {
+  hangItem = 0;
   pollButton();
   netService();
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
@@ -469,7 +512,7 @@ void loop() {
     else showAddress(10000);
   }
   if (addrUntil) {                                   // address screen is up
-    if ((int32_t)(millis() - addrUntil) < 0) { addressTick(); delay(5); return; }
+    if ((int32_t)(millis() - addrUntil) < 0) { geoService(nullptr); addressTick(); delay(5); return; }   // (a good moment: no picture needs the memory)
     addrUntil = 0;
     panelSetFast(false);                             // back to full color after the QR screen
     applyBrightness();                               // the QR screen sets its own brightness
@@ -502,7 +545,7 @@ void loop() {
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
-  geoService();                                      // once per start: where am I (before the schedule check, which needs the time zone)
+  geoService(&playlist[playOrder[playIdx]]);         // once per start: where am I (in the background)
   static size_t skipped = 0;                         // items in a row that are off schedule right now
   const ShowItem &it = playlist[playOrder[playIdx++]];
   if (!itemActive(it)) {
@@ -513,6 +556,7 @@ void loop() {
   wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;
+  hangItem = type;
   playItem(it);
   if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // front-tap hold: play it again
   if (type != 'w') alertsBetweenItems();
