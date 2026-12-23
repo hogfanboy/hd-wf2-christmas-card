@@ -155,7 +155,7 @@ void panelWatch() {
            (unsigned)GDMA.channel[ch].out.link.val, (unsigned)LCD_CAM.lcd_user.val, (unsigned)playIdx, wxBusy() ? 1u : 0u);
   Serial.printf("Panel refresh stopped (%u): %s\n", (unsigned)panelStops, panelStopInfo);
   if (++tries > 5) quietRestart(BOOT_PANEL);
-  Bus_Parallel16 *bus = panel->*get(BusTag());
+  Bus_Parallel16 *bus = &(panel->*get(BusTag()));
   bus->dma_transfer_stop();
   LCD_CAM.lcd_user.lcd_start = 0; LCD_CAM.lcd_user.lcd_update = 1;
   gdma_reset(bus->*get(ChanTag()));
@@ -164,5 +164,5 @@ void panelWatch() {
   bus->dma_transfer_start();
 }
 static void panelStopTest() {                    // the same picture on the panel as a real stop
-  if (panel) (panel->*get(BusTag()))->dma_transfer_stop();
+  if (panel) (panel->*get(BusTag())).dma_transfer_stop();
 }
