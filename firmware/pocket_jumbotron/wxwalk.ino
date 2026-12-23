@@ -23,7 +23,8 @@ static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH(
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
-static const float WW_STEP = 17 * 0.04f, WW_HSTEP = 0.6f, WW_QSTEP = 0.8f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
+static const float WW_STEP = 17 * 0.04f, WW_HSTEP = 0.6f, WW_QSTEP = 1.1f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
+static const float WW_QX = 22.25f;                       // where the buddy is on the first picture of a quick look (air, sun, wind)
 static struct {
   uint8_t phase, i;                                // i = the next hour to dress for
   int16_t j, n, len, cj, wv;                       // step in this phase, step since the start, steps of this change of clothes (0 = none) and the one it is at, step of a wave (0 = none)
@@ -45,7 +46,7 @@ static struct {
 } ww;
 static bool wwIsWet(int k) { return k == WX_RAIN || k == WX_SNOW || k == WX_STORM; }
 static int wwKind(int h) { return wwF.kind[h]; }
-static bool wwQuick() { return wwF.sun || wwF.air; }   // air and sun: under 7 s, it is there from the first picture
+static bool wwQuick() { return wwF.sun || wwF.air; }   // air and sun: about 4.5 s, it is there from the first picture
 static float wwPace() { return wwQuick() ? WW_QSTEP : WW_HSTEP; }
 static int wwLast() { return wwF.n - 1; }
 static void wwHours() {                            // the 12 hours from the forecast
@@ -127,18 +128,19 @@ static void wwStart() {
   ww.hat = std::max<int>(0, ww.hol[0]);
   wwPlan();
   uint8_t a[WC_COUNT], b[WC_COUNT]; int changes = 0;
-  wwDress(0, nullptr, a);
+  const int h0 = wwF.air;                          // air starts under hour 1
+  wwDress(h0, nullptr, a);
   for (int k = 0; k < WC_COUNT; k++) { ww.to[k] = a[k]; ww.val[k] = a[k]; }
-  for (int h = 1; h < wwF.n; h++) { wwDress(h, a, b); changes += memcmp(a, b, sizeof(a)) != 0; memcpy(a, b, sizeof(a)); }
+  for (int h = h0 + 1; h < wwF.n; h++) { wwDress(h, a, b); changes += memcmp(a, b, sizeof(a)) != 0; memcpy(a, b, sizeof(a)); }
   ww.pace = std::min(0.95f, 6.5f / std::max(1, changes));
   for (int h = 0; h < wwF.n; h++) {                   // snow stays lying while it is freezing
     ww.kind[h] = wwSkyId(h);
     ww.snowy[h] = ww.kind[h] == WX_SNOW || (h && ww.snowy[h - 1] && wwF.t[h] <= (wxF() ? 34 : 1));
   }
   ww.sky = ww.kind[0]; ww.age = 0; ww.light = wwLight(ww.sky);
-  ww.i = 1; ww.x = -16; ww.face = 1;
-  if (wwQuick()) { ww.phase = WW_WALK; ww.x = 11; }
-  if (wwF.soon) ww.h = std::max(0.f, 11.f * wwF.n / W - 0.5f);
+  ww.i = h0 + 1; ww.x = -16; ww.face = 1;
+  if (wwQuick()) { ww.phase = WW_WALK; ww.x = WW_QX; ww.h = wwF.sun ? WW_QX / 16.0f - 0.5f : (WW_QX - 11) * 12 / 106.0f; }
+  else if (wwF.soon) ww.h = std::max(0.f, 11.f * wwF.n / W - 0.5f);
   ww.best = wwDogOn && !wwF.soon ? wwBest() : -1; ww.side = 1;
   if (ww.best >= 0) { ww.dog = wwX(ww.best); if (ww.dog > 100) ww.side = -1; }
 }

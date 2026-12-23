@@ -120,7 +120,7 @@ static void swWind(const ShowItem &, uint32_t, uint32_t ms0) {
   const uint32_t P = WN_MS, ms = ms0 % P; const float t = ms0 / 1000.0f;
   wnBlow(t);
   const float g = wnd.g, now = wnd.now, blown = wnd.blown / 2, bend = wnd.bend; const int dir = wnd.dir;
-  wnDress(ms0, 10 + 136 * ms / (float)P + dir * g * (wnd.strong ? 7 : 2), WW_WALK);
+  wnDress(ms0, WW_QX + (146 - WW_QX) * ms / (float)P + dir * g * (wnd.strong ? 7 : 2), WW_WALK);
   const bool snow = ww.sky == WX_SNOW;
   uint32_t c; const char *w = wnWord(wnd.feel, &c);
   if (wx.windDir >= 0 && !isnan(wx.wind)) swWindArrow(57, 0xFFE15A);
@@ -180,10 +180,10 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * 64 / 100, 7.f, 57.f), t = ms0 / 1000.0f;
   const int f = whFeel();
   const float from = std::max(5.f, spot - 18);
-  float go = from + ms / 1000.0f * 11, out = 73 - (P - ms) / 1000.0f * 15, here = ms / 1000.0f - (spot - from) / 11;   // in to its spot, a while there, on
-  bool in = go < spot, away = out > spot, tired = f >= WH_STICKY;
-  wnDress(ms0, 2 * (in ? go : away ? out : spot), in ? WW_WALK : away ? WW_LEAVE : WW_START);
-  if (f == WH_COMFY && !in && !away && here < 1.4f) ww.wv = 1 + (int)(here * 25);
+  const float go = from + t * 13.75f, here = whHere(t - (spot - from) / 13.75f);   // a few steps to its spot, and there it stays
+  const bool in = go < spot, tired = f >= WH_STICKY;
+  wnDress(ms0, 2 * (in ? go : spot), in ? WW_WALK : WW_START);
+  if (f == WH_COMFY && !in && here >= 0 && here < 1.4f) ww.wv = 1 + (int)(here * 25);
   if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
   int lit = lroundf(hum * 16 / 100);
   for (int i = 0; i < 16; i++) {                   // the scale, up to today's lit
@@ -196,7 +196,7 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   }
   if (f == WH_DAMP) for (int i = 0; i < 3; i++) for (int X = 0; X < 64; X++)   // mist
     if ((X + (int)(3 * sinf(t * 0.6f + i * 1.7f)) + i * 7 + 64) % 13 < 9) budPx(X, 12 + i * 4, 0x96A5BE, 0.35f);
-  float weed = spot - (here - 1.2f) * 17, up = f == WH_DRY && !in && !away ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
+  float weed = spot - (here - 1.2f) * 17, up = f == WH_DRY && !in ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
   if (up > 0) { ww.hop = 20; ww.by = lroundf(7 * up); }   // over the tumbleweed
   swStand();
   swBig(wnNum(wx.hum), "%", WORD[f], whColor(hum / 100), 64);

@@ -3,7 +3,7 @@
 // What it walks through is wwF: the 13 hours, the same with the air of each (wwF.air, 9-air.js), the next 2 hours by
 // quarters (wwF.soon, 9-rain.js), or a day or night from end to end (soon and sun, 9-sun.js). 9-wind.js only draws the buddy.
 // Everything is drawn into one 128x64 buffer first (wwBuf), the numbers go on top with the app's own letters.
-const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 17 * 0.04, WW_HSTEP = 0.6, WW_QSTEP = 0.8;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
+const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 17 * 0.04, WW_HSTEP = 0.6, WW_QSTEP = 1.1, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
 const WW_KIND = ['sun', 'partly', 'cloud', 'fog', 'rain', 'snow', 'storm'], [K_SUN, K_PARTLY, K_CLOUD, K_FOG, K_RAIN, K_SNOW, K_STORM] = WW_KIND.keys();
 const WC = ['shades', 'umb', 'hat', 'muffs', 'band', 'scarf', 'lamp', 'hol', 'mask'], [C_SHADES, C_UMB, C_HAT, C_MUFFS, C_BAND, C_SCARF, C_LAMP, C_HOL, C_MASK] = WC.keys();
 const wwRound = (v) => Math.sign(v) * Math.round(Math.abs(v)), wwClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -56,7 +56,7 @@ function wwPlan(s) {                              // which hours have something 
   }
   if (wwF.air) xaPlan(s);
 }
-const wwQuick = () => !!(wwF.sun || wwF.air), wwPace = () => wwQuick() ? WW_QSTEP : WW_HSTEP;   // air and sun: under 7 s, there from the first picture
+const wwQuick = () => !!(wwF.sun || wwF.air), wwPace = () => wwQuick() ? WW_QSTEP : WW_HSTEP;   // air and sun: about 4.5 s, there from the first picture, at WW_QX
 function wwStart(w, dog, f = wwHours(w)) {
   wwF = f;
   const s = { w, f, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
@@ -64,9 +64,10 @@ function wwStart(w, dog, f = wwHours(w)) {
   const pics = wgHolidays();
   s.hol = f.t.map((_, h) => pics[f.soon ? 0 : tr((w.hr0 + h) / 24)]); s.hat = Math.max(0, s.hol[0]);
   wwPlan(s);
-  let a = wwDress(w, 0, null, s.hol), changes = 0;
+  const h0 = +!!wwF.air;                          // air starts under hour 1
+  let a = wwDress(w, h0, null, s.hol), changes = 0;
   s.to = a.slice(); s.from = a.map(() => 0); s.val = a.slice();
-  for (let h = 1; h < f.n; h++) { const b = wwDress(w, h, a, s.hol); if (b.some((v, i) => v !== a[i])) changes++; a = b; }
+  for (let h = h0 + 1; h < f.n; h++) { const b = wwDress(w, h, a, s.hol); if (b.some((v, i) => v !== a[i])) changes++; a = b; }
   s.pace = Math.min(0.95, 6.5 / Math.max(1, changes));
   for (let h = 0; h < f.n; h++) {
     const k = f.kind[h];
@@ -74,8 +75,8 @@ function wwStart(w, dog, f = wwHours(w)) {
     s.snowy[h] = s.kind[h] === K_SNOW || !!(h && s.snowy[h - 1] && f.t[h] <= (w.F ? 34 : 1));
   }
   s.sky = s.kind[0]; s.light = wwLight(s.sky);
-  if (wwQuick()) { s.phase = 'walk'; s.x = 11; }
-  if (f.soon) s.h = Math.max(0, 11 * f.n / W - 0.5);
+  if (wwQuick()) { s.phase = 'walk'; s.x = WW_QX; s.h = wwF.sun ? WW_QX / 16 - 0.5 : (WW_QX - 11) * 12 / 106; s.i = h0 + 1; }
+  else if (f.soon) s.h = Math.max(0, 11 * f.n / W - 0.5);
   if (s.best >= 0) { s.dog = wwX(s.best); if (s.dog > 100) s.side = -1; }
   return s;
 }
