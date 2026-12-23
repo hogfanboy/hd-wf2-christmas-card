@@ -57,7 +57,7 @@ static const struct { SmArt a; int8_t x, y; } SW_HOL[HO_COUNT] = {
   {{7, "BB...BB" "BBBwBBB" "BB...BB"}, 2, 8},
 };
 static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; the poses are wwBuddyDraw's
-  const float *v = ww.val; bool air = wwAir() || ww.hop > 10, walk = !air && (ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE);
+  const float *v = ww.val; bool air = wwAir() || ww.hop > 10, walk = !air && ww.phase != WW_START && ww.phase != WW_PLAY;
   int k = ww.sky & 15, step = walk ? (int)((ww.x + 16) / 5) & 1 : 0;
   bool cold = v[WC_SCARF] > 0.5f && k != WX_SNOW, hot = v[WC_BAND] > 0.5f;
   for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {

@@ -13,7 +13,7 @@
 // lightning makes it jump. POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
-enum { WW_ENTER, WW_START, WW_WALK, WW_CHANGE, WW_PLAY, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
+enum { WW_ENTER, WW_START, WW_WALK, WW_PLAY, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
 // What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each), or a
 // day or a night from end to end (xsun.ino: soon and sun, 8 pieces of 16 LEDs).
 static struct { bool soon, sun, air; uint8_t n; float t[13]; uint8_t kind[13], pop[13], bar[13], lvl[13]; bool day[13]; } wwF;
@@ -23,8 +23,8 @@ static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH(
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
-static const float WW_STEP = 17 * 0.04f, WW_HSTEP = 0.6f, WW_QSTEP = 1.1f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
-static const float WW_QX = 22.25f;                       // where the buddy is on the first picture of a quick look (air, sun, wind)
+static const float WW_STEP = 0.72f, WW_HSTEP = 0.6f, WW_QSTEP = 1.1f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
+static const float WW_QX = 22.25f;                       // where the buddy is on the first picture of a quick look (rain, air, sun, wind)
 static struct {
   uint8_t phase, i;                                // i = the next hour to dress for
   int16_t j, n, len, cj, wv;                       // step in this phase, step since the start, steps of this change of clothes (0 = none) and the one it is at, step of a wave (0 = none)
@@ -46,8 +46,8 @@ static struct {
 } ww;
 static bool wwIsWet(int k) { return k == WX_RAIN || k == WX_SNOW || k == WX_STORM; }
 static int wwKind(int h) { return wwF.kind[h]; }
-static bool wwQuick() { return wwF.sun || wwF.air; }   // air and sun: about 4.5 s, it is there from the first picture
-static float wwPace() { return wwQuick() ? WW_QSTEP : WW_HSTEP; }
+static bool wwQuick() { return wwF.soon || wwF.air; }   // rain on the way (7 s), air and sun (4.5 s): it is there from the first picture
+static float wwPace() { return wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP; }
 static int wwLast() { return wwF.n - 1; }
 static void wwHours() {                            // the 12 hours from the forecast
   wwF.soon = false; wwF.n = 13;
@@ -139,14 +139,14 @@ static void wwStart() {
   }
   ww.sky = ww.kind[0]; ww.age = 0; ww.light = wwLight(ww.sky);
   ww.i = h0 + 1; ww.x = -16; ww.face = 1;
-  if (wwQuick()) { ww.phase = WW_WALK; ww.x = WW_QX; ww.h = wwF.sun ? WW_QX / 16.0f - 0.5f : (WW_QX - 11) * 12 / 106.0f; }
-  else if (wwF.soon) ww.h = std::max(0.f, 11.f * wwF.n / W - 0.5f);
+  if (wwQuick()) { ww.phase = WW_WALK; ww.x = WW_QX; ww.h = wwF.soon ? WW_QX * wwF.n / W - 0.5f : (WW_QX - 11) * 12 / 106.0f; }
   ww.best = wwDogOn && !wwF.soon ? wwBest() : -1; ww.side = 1;
   if (ww.best >= 0) { ww.dog = wwX(ww.best); if (ww.dog > 100) ww.side = -1; }
 }
 static int wwHour() { return wwF.soon ? constrain((int)lroundf(ww.h), 0, wwLast()) : std::min(12, (int)ww.h); }
 static bool wwAsleep() { return ww.sleep >> std::min(12, (int)(ww.h + 0.5f)) & 1; }
-static bool wwParty() { return ww.phase == (wwStops() ? WW_END : WW_LEAVE) && ww.val[WC_HOL] > 0.9f; }   // confetti time
+static bool wwRainWalk() { return wwF.soon && !wwF.sun; }   // the next 2 hours
+static bool wwParty() { return ww.phase == (wwRainWalk() ? WW_END : WW_LEAVE) && ww.val[WC_HOL] > 0.9f; }   // confetti time
 static void wwPhase(int p) { ww.phase = p; ww.j = 0; }
 static void wwFollow() {                           // the dog, the light and the sun follow the buddy
   if (ww.best >= 0) {
@@ -192,8 +192,8 @@ static void wwInto() {                             // into the next hour: its sk
   ww.off = ww.on = false;
   for (int k = 0; k < WC_COUNT; k++) { ww.off |= ww.to[k] < ww.from[k]; ww.on |= ww.to[k] > ww.from[k]; }
   ww.cj = 0; ww.len = ww.off && ww.on ? 25 : 18;
-  if (wwF.sun) return;                             // (walks on, and has all the time)
-  if (wwF.soon) { ww.len = std::max(6, (int)(ww.pace * ww.len)); wwPhase(WW_CHANGE); return; }   // (stands still for it)
+  if (wwF.sun) return;                             // (has all the time)
+  if (wwF.soon) { ww.len = std::max(6, (int)(ww.pace * ww.len)); return; }
   for (; h + n < 13; n++) { wwDress(h + n, o, b); if (memcmp(b, o, sizeof(b))) break; }   // done before the next change
   if (h + n < 13) ww.len = std::min<int>(ww.len, n * 106 / 12 / wwPace() - 1);
 }
@@ -210,7 +210,6 @@ static void wwChange() {                           // one step of dressing: firs
   ww.len = 0;
   if (ww.sky == WX_STORM) ww.zap = -1;             // lightning right away, so a short storm has one too
 }
-static bool wwStops() { return wwF.soon && !wwF.sun; }   // the rain screen: it stops to dress; else it walks on
 static void wwNext() {                             // one step of 40 ms
   ww.n++; ww.age += 0.04f; ww.j++;
   if (ww.hop) ww.hop--;
@@ -218,8 +217,7 @@ static void wwNext() {                             // one step of 40 ms
   if (ww.wv && ++ww.wv >= 34) ww.wv = 0;
   wwChange();
   switch (ww.phase) {
-    case WW_ENTER: ww.x += wwStops() ? WW_STEP * 1.5f : WW_HSTEP; if (ww.x > 10.9f) { ww.x = 11; wwPhase(wwStops() ? WW_START : WW_WALK); } break;
-    case WW_START: if (ww.j >= 17) wwPhase(WW_WALK); break;
+    case WW_ENTER: ww.x += WW_HSTEP; if (ww.x > 10.9f) { ww.x = 11; wwPhase(WW_WALK); } break;
     case WW_WALK: {
       if (wwF.sun) { zsWalk(); break; }
       if (wwF.soon) { wsWalk(); break; }
@@ -231,12 +229,9 @@ static void wwNext() {                             // one step of 40 ms
       if (ww.i < 13 && ww.h >= ww.i - (soon ? 1.3f : 0.5f)) wwInto();
       if (ww.h >= 12) wwPhase(WW_LEAVE);
       break; }
-    case WW_CHANGE: if (!ww.len) wwPhase(WW_WALK); break;   // (xrain.ino only)
     case WW_PLAY: if (ww.j >= 47) wwPhase(WW_WALK); break;
-    case WW_DRIP: if (ww.j >= 26) wwInto(); if (ww.phase == WW_DRIP && ww.j >= 26) wwPhase(WW_WALK); break;
-    case WW_CATCH: if (ww.j >= 40) wwPhase(WW_WALK); break;
-    case WW_END: if (ww.j >= 48) wwPhase(WW_LEAVE); break;
-    case WW_LEAVE: ww.x += wwStops() ? WW_STEP * 1.5f : wwPace(); if (ww.x >= 146) wwPhase(WW_DONE); break;
+    case WW_DRIP: case WW_CATCH: case WW_END: wsWalk(); break;   // (xrain.ino only)
+    case WW_LEAVE: ww.x += wwPace(); if (ww.x >= 146) wwPhase(WW_DONE); break;
   }
   ww.nap = wwAsleep() ? ww.nap + 1 : 0;
   if (wwF.air) xaNext();
@@ -244,7 +239,7 @@ static void wwNext() {                             // one step of 40 ms
   wwFollow();
 }
 static uint32_t wwWalks(uint32_t sec, uint32_t one) { return std::max<uint32_t>(1, (sec * 1000 + one / 2) / one); }
-static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the screen lasts: whole walks, at least sec seconds (air, sun: as many as come closest, 0 = one)
+static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the screen lasts: whole walks, at least sec seconds (rain, air, sun: as many as come closest, 0 = one)
   wwDogOn = dog; wwF.soon = what == 1 || what == 2; wwF.sun = what == 2; wwF.air = what == 3;   // 0 = the 12 hours, 1 = rain on the way, 2 = sun and moon, 3 = air quality
   wgFindHolidays();
   uint32_t n = 0;
@@ -286,7 +281,7 @@ static bool wwWhistles() { return !ww.dripped && !ww.sniff && !(wwF.air && wwF.l
 static bool wwAir() { return ww.sky == WX_STORM && !ww.len && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
-  int k = ww.sky & 15; bool walk = ww.phase == WW_ENTER || ww.phase == WW_WALK || ww.phase == WW_LEAVE;
+  int k = ww.sky & 15; bool walk = ww.phase != WW_START && ww.phase != WW_PLAY;
   if (air) walk = false;
   bool cold = v[WC_SCARF] > 0.5f, hot = v[WC_BAND] > 0.5f;
   int step = walk ? (int)((ww.x + 16) / 4) & 1 : 0;
