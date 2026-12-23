@@ -587,6 +587,7 @@ def merge_colours(count, limit, keep):
 
 # What another buddy can change besides the poses (tools/buddies/*.py):
 COLORS = [(255, 150, 20), (190, 90, 0), (255, 200, 30), (220, 140, 10)]   # foot, its sole, hand, its shade (for the toys, xplay.ino)
+REACH = (0, 0)                # LEDs further out that it holds its toys (a beak in the way): walking, walking on one P5
 INKS = {}                     # one P5: letters of the small pictures with another color than swInk's (xsmallwalk.ino)
 SMALL = {}                    # one P5: small pictures by name (swKey), each (dx, dy, rows) from where the golden one goes
 SMALL_NAMES = ('BODY TOP EYES EYES_UP BLINK HAPPY SHUT SMILE GRIN OH WAVY WHISTLE SHADES BAND HAT MUFFS SCARF TAIL TAIL_UP UMB UMB_HALF UMB_SHUT '
@@ -641,7 +642,7 @@ def pack(buddy, name, own, path):
     body += b''.join(struct.pack('<HBBbbHH', k, w, h, ax, ay, n, (at if walk else end) + o) for k, w, h, ax, ay, n, walk, o in recs)
     body += b''.join(struct.pack('<HBbbBH', *s) for s in small) + core + rest
     tail = name.encode().ljust(16, b'\0') + body; assert len(name) < 16
-    data = struct.pack('<4s5B3xIII', b'PJBD', 1, len(recs), len(small), len(inks), len(cols), 24 + len(tail), end, zlib.crc32(tail)) + tail
+    data = struct.pack('<4s7BxIII', b'PJBD', 1, len(recs), len(small), len(inks), len(cols), *buddy.REACH, 24 + len(tail), end, zlib.crc32(tail)) + tail
     assert len(data) == end + len(rest)
     open(path, 'wb').write(data)
     print('wrote', path, len(data), 'bytes,', end, 'kept in memory;', len(recs), 'poses,', len(small), 'small pictures,', len(cols), 'colours')

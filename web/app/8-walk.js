@@ -447,7 +447,7 @@ function wwScene(s) {
     return;
   }
   if (s.val[C_SCARF] > 0.9 && k !== K_SNOW) {     // breath in the cold
-    const q = t * 0.8 % 1, X = bx + 11 + tr(6 * q), Y = WW_FLOOR - 9 - tr(4 * q);
+    const q = t * 0.8 % 1, X = bx + 11 + bpReach() + tr(6 * q), Y = WW_FLOOR - 9 - tr(4 * q);
     if (q < 0.6) { wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); wwDot(X, Y - 1, 0x8296BE); }
   }
   if (s.val[C_BAND] > 0.9) { const q = t * 0.9 % 1, Y = WW_FLOOR - 16 + tr(11 * q * q); wwDot(bx - 12, Y, 0x3C96FF); wwDot(bx - 12, Y - 1, 0x8CD2FF); }   // sweat

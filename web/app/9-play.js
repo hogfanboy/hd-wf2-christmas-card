@@ -73,7 +73,7 @@ function wpArt(s, art, w, x, y, from = 0) {
 }
 function wpHand(s, x, y) {                        // in its hand
   if (s.toyV < 0.03) return;
-  const q = 1 - s.toyV, dx = -wwRound(24 * q), dy = wwRound(18 * q * q - 11 * Math.sin(Math.PI * Math.min(1, q * 1.15)));
+  const q = 1 - s.toyV, dx = bpReach() - wwRound(24 * q), dy = wwRound(18 * q * q - 11 * Math.sin(Math.PI * Math.min(1, q * 1.15)));
   if (s.toyOn === WT_COFFEE) wpArt(s, WP_MUG, 8, x + 19 + dx - (wpSips(s) ? Math.min(5, s.n % 44 - 25, 44 - s.n % 44) : 0), y + 9 + dy);
   else if (s.toyOn === WT_ICE) wpArt(s, WP_ICE, 9, x + 19 + dx - (wpLicks(s) ? 3 : 0), y + 1 + dy, wwRound(wpGone(s) * 7));
   else if (s.toyOn === WT_BUBBLES) wpArt(s, WP_WAND, 6, x + 18 + dx, y + 4 + dy);
@@ -105,17 +105,17 @@ function wpBehind(s, x, y) {                      // the shooting star, the kite
 }
 function wpExtras(s, bx, y) {                     // steam, bubbles, a drip, snow from the sled, splashes
   const n = s.n;
-  if (wpHas(s, WT_COFFEE) && !wpSips(s)) for (let i = 0; i < 2; i++) for (let r = 0; r < 5; r++) if ((tr(n / 3) + r) % 7 < 5) wwDot(bx + 11 + i * 3 + (tr((r + tr(n / 6) + i) / 2) & 1), y + 7 - r, r > 2 ? 0x6E7896 : 0xC8D2E6);
+  if (wpHas(s, WT_COFFEE) && !wpSips(s)) for (let i = 0; i < 2; i++) for (let r = 0; r < 5; r++) if ((tr(n / 3) + r) % 7 < 5) wwDot(bx + 11 + bpReach() + i * 3 + (tr((r + tr(n / 6) + i) / 2) & 1), y + 7 - r, r > 2 ? 0x6E7896 : 0xC8D2E6);
   if (s.toyOn === WT_BUBBLES && s.toyV > 0.9) for (let i = 0; i < 5; i++) {
     const q = (n + i * 24) % 120, r = 1 + (i * 2 + tr(n / 120)) % 3; if (n < q || q > 70) continue;
-    const X = bx + 13 + q * 0.75 + 2 * Math.sin(q * 0.12 + i), Y = y + 6 - q * 0.17 + 2 * Math.sin(q * 0.17 + i * 2);
+    const X = bx + 13 + bpReach() + q * 0.75 + 2 * Math.sin(q * 0.12 + i), Y = y + 6 - q * 0.17 + 2 * Math.sin(q * 0.17 + i * 2);
     if (q > 66) { for (let k = 0; k < 6; k++) wwDot(wwRound(X + (r + 2) * Math.cos(k * Math.PI / 3)), wwRound(Y + (r + 2) * Math.sin(k * Math.PI / 3)), 0xBEF0FF); continue; }
     for (let b = -r - 1; b <= r + 1; b++) for (let a = -r - 1; a <= r + 1; a++) {
       const d = a * a + b * b;
       if (d <= r * r + r && d > r * r - r) wwDot(wwRound(X) + a, wwRound(Y) + b, a < 0 && b < 0 ? 0xFFFFFF : [0x5AC8FF, 0xFF8CDC, 0x8CFFC8, 0xFFE678][(a > 0) + 2 * (b > 0)]);
     }
   }
-  if (wpHas(s, WT_ICE) && wpGone(s) < 0.8) { const q = n % 40; if (q < 14) wwDot(bx + 15, y + 9 + tr(q * q / 16), 0xFF6EAA); }
+  if (wpHas(s, WT_ICE) && wpGone(s) < 0.8) { const q = n % 40; if (q < 14) wwDot(bx + 15 + bpReach(), y + 9 + tr(q * q / 16), 0xFF6EAA); }
   if (wpHas(s, WT_SLED) && s.hop < 11) for (let i = 0; i < 7; i++) { const q = (n * 2 + i * 5) % 16; wwDot(bx - 12 - q, WW_FLOOR - 1 - tr(q * (0.3 + i * 0.09) * (1 - q / 22)), i & 1 ? 0xFFFFFF : 0xB4C8F0); }
   if (s.sky === K_RAIN) wsSplash(s);
 }

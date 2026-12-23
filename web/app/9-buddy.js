@@ -1,16 +1,17 @@
 // Which weather buddy the card has. The golden one is part of its software; any other is one file on the website
 // (docs/buddies/, made by tools/make-buddy.py), which the app sends when it is picked, so a card only ever holds that one.
 // The same file draws the previews here (the card's bud_pack.h tells how it is laid out). Website copy only, like 8-walk.js.
-const BUDDIES = [['', 'Golden buddy'], ['razorback', 'Razorback']];   // a new one: tools/buddies/<id>.py, then a line here
+const BUDDIES = [['', 'Golden buddy'], ['razorback', 'Razorback'], ['beaky', 'Beaky']];   // a new one: tools/buddies/<id>.py, then a line here
 const bpFiles = {};                               // id -> promise of { bytes, art }
 let bpArt = null, bpWant = '';                    // the art in the previews now, null = golden; the buddy it should be
 const bpColor = (i, own) => bpArt ? bpArt.colors[i] : own;   // 0 = foot, its sole, hand, its shade
+const bpReach = () => bpArt ? bpArt.reach : 0;     // how much further out it holds its toys (a beak in the way)
 function bpKey(s) {                               // = bpKey in bud_pack.h
   let h = 2166136261;
   for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return (h ^ h >>> 16) & 0xFFFF;
 }
-function bpParse(b) {                             // a buddy file -> { colors, spr: walking pieces like wwPieceArt's }
+function bpParse(b) {                             // a buddy file -> { colors, reach, spr: walking pieces like wwPieceArt's }
   const v = new DataView(b.buffer, b.byteOffset, b.length), rgb = (o) => b[o] << 16 | b[o + 1] << 8 | b[o + 2];
   if (String.fromCharCode(...b.slice(0, 4)) !== 'PJBD' || b[4] !== 1 || v.getUint32(12, true) !== b.length) throw new Error('not a buddy file');
   const [sprites, , inks, colors] = b.slice(5, 9), pal = 40 + inks * 4, list = pal + colors * 3, spr = {};
@@ -24,7 +25,7 @@ function bpParse(b) {                             // a buddy file -> { colors, s
     }
     spr[n] = { w, h, ax: v.getInt8(o + 4), ay: v.getInt8(o + 5), c };
   }
-  return { colors: [0, 1, 2, 3].map(i => rgb(40 + i * 4 + 1)), spr };
+  return { colors: [0, 1, 2, 3].map(i => rgb(40 + i * 4 + 1)), reach: b[9], spr };
 }
 const bpFile = (id) => bpFiles[id] ??= (async () => {
   const r = await fetch(SITE + 'buddies/' + id + '.bud', { cache: 'no-cache' });
@@ -38,7 +39,7 @@ async function bpUse(id) {                        // the previews show this budd
   try { const f = await bpFile(id); if (bpWant === id) bpArt = f.art; } catch { if (bpWant === id) bpArt = null; }
 }
 function bpPortrait(cv, art) {                    // the buddy standing, 28 x 28 LEDs
-  const keep = bpArt, c = cv.getContext('2d'), S = 4, X = 5, Y = 7;
+  const keep = bpArt, c = cv.getContext('2d'), S = 4, X = art?.reach ? 3 : 5, Y = 7;
   cv.width = cv.height = 28 * S; c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height);
   const dot = (x, y, v) => { c.fillStyle = '#' + v.toString(16).padStart(6, '0'); c.fillRect(x * S, y * S, S - 1, S - 1); };
   bpArt = art;

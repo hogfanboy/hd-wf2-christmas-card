@@ -582,7 +582,7 @@ static void wwBuddyScene() {
   float t = ww.n * 0.04f;
   if (ww.val[WC_SCARF] > 0.9f && k != WX_SNOW) {   // breath in the cold
     float q = fmodf(t * 0.8f, 1);
-    if (q < 0.6f) { int X = bx + 11 + (int)(6 * q), Y = WW_FLOOR - 9 - (int)(4 * q); wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); wwDot(X, Y - 1, 0x8296BE); }
+    if (q < 0.6f) { int X = bx + 11 + bpReach() + (int)(6 * q), Y = WW_FLOOR - 9 - (int)(4 * q); wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); wwDot(X, Y - 1, 0x8296BE); }
   }
   if (ww.val[WC_BAND] > 0.9f) { float q = fmodf(t * 0.9f, 1); int Y = WW_FLOOR - 16 + (int)(11 * q * q); wwDot(bx - 12, Y, 0x3C96FF); wwDot(bx - 12, Y - 1, 0x8CD2FF); }   // sweat
 }

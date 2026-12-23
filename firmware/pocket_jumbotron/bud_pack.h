@@ -3,12 +3,12 @@
 // hash of its name (BUD_KEY); a piece it lacks, or one a newer firmware added, comes from the built-in art. Without the
 // file, or with a broken one, everything is the golden buddy. The walking pieces and the small art for one P5 stay in RAM
 // (~5 KB, only while another buddy is picked); the ones that pop in are read from flash when their pose changes.
-// The file, little endian: "PJBD", version, sprites, small pictures, inks, colors (1 byte each), 3 free, uint32 file size,
+// The file, little endian: "PJBD", version, sprites, small pictures, inks, colors, reach on the big and the small walk (1 byte each), 1 free, uint32 file size,
 // uint32 bytes kept in RAM, uint32 CRC-32 of all after these 24 bytes, id (16, ends with 0), then the lists of BpInk (the
 // first 4 = foot, its sole, hand, its shade), colors (3 bytes each, 0 = see-through and not listed), BpSprite, BpSmall, then the
 // pictures: run lengths like bud_sprites.h, and letters ending with 0.
 #pragma once
-struct __attribute__((packed)) BpHead { char magic[4]; uint8_t ver, sprites, smalls, inks, colors, pad[3]; uint32_t size, core, crc; char id[16]; };
+struct __attribute__((packed)) BpHead { char magic[4]; uint8_t ver, sprites, smalls, inks, colors, reach, reachSmall, pad; uint32_t size, core, crc; char id[16]; };
 struct __attribute__((packed)) BpInk { char c; uint8_t rgb[3]; };
 struct __attribute__((packed)) BpSprite { uint16_t key; uint8_t w, h; int8_t ax, ay; uint16_t len, at; };
 struct __attribute__((packed)) BpSmall { uint16_t key; uint8_t w; int8_t dx, dy; uint8_t pad; uint16_t at; };
@@ -86,6 +86,8 @@ static BudSprite bpSprite(int id, const uint8_t *&end, const uint8_t *&pal) {
   return BUD_SPR[id];
 }
 static uint32_t bpColor(int i, uint32_t own) { return bpMem ? bpInks[i].rgb[0] << 16 | bpInks[i].rgb[1] << 8 | bpInks[i].rgb[2] : own; }   // i: BP_*, own = the golden buddy's
+// How many LEDs further out it holds its toys (one with a beak that sticks out); on one P5: small.
+static int bpReach(bool small = false) { return !bpMem ? 0 : small ? bpHead->reachSmall : bpHead->reach; }
 enum { BP_FOOT, BP_SOLE, BP_HAND, BP_HAND2 };
 static bool bpInk(char c, uint32_t &rgb) {       // a letter's own color in this buddy's small pictures
   if (bpMem) for (int i = 4; i < bpHead->inks; i++) if (bpInks[i].c == c) { rgb = bpColor(i, 0); return true; }

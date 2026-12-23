@@ -90,7 +90,7 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   if (walk && (int)((ww.x + 16) / 5) & 1) y--;
   swArt(SW_BODY, x, y);
   if (wwBare()) swArt(SW_TOP_, x, y);
-  if (v[WC_MUFFS] < 0.5f) { swPut(x + 1, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); swPut(x + 9, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); }
+  if (v[WC_MUFFS] < 0.5f) { swPut(x + 1, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); if (!bpReach(true)) swPut(x + 9, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); }
   enum { E_OPEN, E_UP, E_BLINK, E_HAPPY, E_SHUT };
   int eyes = E_OPEN; const SmArt *mouth = &SW_SMILE;
   if (wwAsleep()) { eyes = E_BLINK; mouth = ww.nap % 50 < 25 ? &SW_SMILE : &SW_OH; }
@@ -282,7 +282,7 @@ static void swScene() {
   if (k == WX_SNOW && ww.age > 1.6f && !ww.len && (ww.val[WC_HAT] > 0.9f || ww.val[WC_HOL] > 0.9f))   // snow on the hat
     for (int X = bx - 4; X <= bx + 4; X++) if ((unsigned)X < 64u && wwTopRow[X] < 99) swDot(X, wwTopRow[X] - 1, 0xFFFFFF);
   if (ww.len) return;
-  if (ww.val[WC_SCARF] > 0.9f && k != WX_SNOW) { float q = fmodf(t * 0.8f, 1); if (q < 0.6f) { int X = bx + 8 + (int)(4 * q), Y = SW_FLOOR - 5 - (int)(3 * q); swDot(X, Y, 0xD2E6FF); swDot(X + 1, Y, 0x8296BE); } }
+  if (ww.val[WC_SCARF] > 0.9f && k != WX_SNOW) { float q = fmodf(t * 0.8f, 1); if (q < 0.6f) { int X = bx + 8 + bpReach(true) + (int)(4 * q), Y = SW_FLOOR - 5 - (int)(3 * q); swDot(X, Y, 0xD2E6FF); swDot(X + 1, Y, 0x8296BE); } }
   if (ww.val[WC_BAND] > 0.9f) { float q = fmodf(t * 0.9f, 1); swDot(bx - 7, SW_FLOOR - 9 + (int)(7 * q * q), 0x50AAFF); }   // sweat
 }
 static void smHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {

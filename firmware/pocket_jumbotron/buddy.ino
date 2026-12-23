@@ -131,7 +131,8 @@ static void budCameo(uint8_t k, float t) {
       for (int i = 0; i < 2; i++) {              // two breath puffs drift off to the left
         float q = (t - 1.65f - 0.22f * i) / 0.8f;
         if (q <= 0 || q >= 1) continue;
-        int px = bx - 10 - (int)(6 * q) - i, py = by - 7 - (int)(2 * q), st = q < 0.2f ? 0 : q < 0.5f ? 1 : 2;
+        bool up = bpReach();                     // (a beak on the other side: up from its tip)
+        int px = up ? bx + 8 + i : bx - 10 - (int)(6 * q) - i, py = up ? by - 10 - (int)(8 * q) : by - 7 - (int)(2 * q), st = q < 0.2f ? 0 : q < 0.5f ? 1 : 2;
         float a = q < 0.5f ? 0.95f : 0.95f * (1 - (q - 0.5f) / 0.5f);
         budPx(px, py, 0xD2E6FF, a);
         if (st >= 1) { budPx(px - 1, py, 0xD2E6FF, a); budPx(px + 1, py, 0xD2E6FF, a * 0.7f); budPx(px, py - 1, 0xD2E6FF, a); budPx(px, py + 1, 0xD2E6FF, a * 0.7f); }

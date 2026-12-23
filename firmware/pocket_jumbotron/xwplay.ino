@@ -14,7 +14,7 @@ static void spHand(int x, int y) {                 // in its hand: x, y = the bo
   static const SmArt MUG = {5, "wbbw." "RRRRw" "RRRRw" "wwww." "HH..."}, WAND = {3, "TTT" "T.T" "TTT" ".g." "HH." "HH."};
   static const char *const ICE = ".PP." "PPPP" "wwww" "wwww" ".bb." "Hbb." "HH..";
   float q = 1 - ww.toyV;
-  int dx = -lroundf(13 * q), dy = lroundf(10 * q * q - 6 * sinf(PI * std::min(1.f, q * 1.15f)));   // (like swToss)
+  int dx = bpReach(true) - lroundf(13 * q), dy = lroundf(10 * q * q - 6 * sinf(PI * std::min(1.f, q * 1.15f)));   // (like swToss)
   if (ww.toyV < 0.03f) return;
   if (ww.toyOn == WT_COFFEE) swArt(MUG, x + 10 + dx - (wpSips() ? std::min(2, std::min(ww.n % 44 - 25, 44 - ww.n % 44)) : 0), y + 4 + dy);
   else if (ww.toyOn == WT_ICE) {
@@ -48,15 +48,15 @@ static void spBehind(int x, int y) {               // the shooting star, the kit
 }
 static void spExtras(int bx, int y) {              // steam, bubbles, a drip, splashes, snow from the sled
   int n = ww.n;
-  if (wpHas(WT_COFFEE) && !wpSips()) for (int r = 0; r < 3; r++) if ((n / 4 + r) % 5 < 3) swDot(bx + 6 + ((r + n / 8) & 1), y + 2 - r, r ? 0x6E7896 : 0xC8D2E6);
+  if (wpHas(WT_COFFEE) && !wpSips()) for (int r = 0; r < 3; r++) if ((n / 4 + r) % 5 < 3) swDot(bx + 6 + bpReach(true) + ((r + n / 8) & 1), y + 2 - r, r ? 0x6E7896 : 0xC8D2E6);
   if (ww.toyOn == WT_BUBBLES && ww.toyV > 0.9f) for (int i = 0; i < 4; i++) {
     int q = (n + i * 26) % 104; if (n < q || q > 60) continue;
-    int X = lroundf(bx + 9 + q * 0.42f), Y = lroundf(y + 2 - q * 0.06f + sinf(q * 0.17f + i * 2));
+    int X = lroundf(bx + 9 + bpReach(true) + q * 0.42f), Y = lroundf(y + 2 - q * 0.06f + sinf(q * 0.17f + i * 2));
     if (q > 56) { swDot(X - 1, Y - 1, 0xBEF0FF); swDot(X + 3, Y - 1, 0xBEF0FF); swDot(X - 1, Y + 3, 0xBEF0FF); swDot(X + 3, Y + 3, 0xBEF0FF); continue; }   // pop
     if (i & 1) { swDot(X, Y, 0xFFFFFF); swDot(X + 1, Y, 0xFF8CDC); swDot(X, Y + 1, 0x5AC8FF); swDot(X + 1, Y + 1, 0x8CFFC8); continue; }
     swDot(X + 1, Y, 0xFF8CDC); swDot(X, Y + 1, 0xFFFFFF); swDot(X + 2, Y + 1, 0xFFE678); swDot(X + 1, Y + 2, 0x5AC8FF);
   }
-  if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 12) swDot(bx + 9, y + 5 + q * q / 24, 0xFF50B4); }
+  if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 12) swDot(bx + 9 + bpReach(true), y + 5 + q * q / 24, 0xFF50B4); }
   if (wpHas(WT_SLED) && ww.hop < 11) for (int i = 0; i < 4; i++) { int q = (n + i * 3) % 9; swDot(bx - 7 - q, SW_FLOOR - 1 - (int)(q * (0.2f + i * 0.12f)), i & 1 ? 0xFFFFFF : 0xB4C8F0); }
   if (ww.sky == WX_RAIN) swSplash();
 }
