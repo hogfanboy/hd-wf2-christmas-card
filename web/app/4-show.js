@@ -67,7 +67,7 @@ function baseEl(it) {
       <div class="row ends"><button class="chip mv" data-mv="-1" title="Move up in the show" aria-label="Move up">▲</button><button class="chip mv" data-mv="1" title="Move down in the show" aria-label="Move down">▼</button>
         <span class="lbl">Move</span><span style="flex:1"></span><button class="chip editBtn">✓ Done</button></div>
     </div>`;
-  it.el = el; it.thumb = el.querySelector('canvas'); it.metaEl = el.querySelector('.meta');
+  it.el = el; it.thumb = el.querySelector('canvas'); onView.observe(it.thumb); it.metaEl = el.querySelector('.meta');
   el.querySelector('.name').textContent = label(it);
   const secs = el.querySelector('.secs');
   secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); wxRoundNote(it); };
@@ -233,12 +233,13 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     }
     await build(it);
     marks(it);
-    if (!selected) select(it);
+    if (!selected && items.includes(it)) select(it);
   } catch (err) {
     console.warn(err);
     it.metaEl.innerHTML = '<span class="err">Couldn\'t read this ' + (/^video\//.test(file.type) ? 'video (try a shorter MP4)' : 'picture') + '</span>';
     it.failed = true; updateSpace();
   } }, it);
+  return it;
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
@@ -468,6 +469,8 @@ function datesFromText(txt) {               // the card's /dates.txt
   return txt.split('\n').map(l => l.replace('\r', '').split('\t')).filter(f => f.length >= 4 && /^\d\d-\d\d$/.test(f[0]))
     .map(f => ({ date: f[0], year: f[1], kind: DATE_KINDS[f[2]] ? f[2] : 'b', name: f.slice(3).join(' ') }));
 }
+// The list on the screen; throws when it can't be read. Screens before 1.1.0 have none (404).
+const readDates = () => api('/api/dates', { ms: 20000, tries: 3 }).then(datesFromText, (err) => { if (err.status === 404) return []; throw err; });
 const datesFile = (list) => '# Pocket Jumbotron birthdays & dates. One per line: name, date (month/day/year born), kind\n'
   + datesSorted(list).sort((a, b) => a.date.localeCompare(b.date)).map(e => `${e.name}, ${+e.date.slice(0, 2)}/${+e.date.slice(3)}${e.year ? '/' + e.year : ''}, ${DATE_KINDS[e.kind].toLowerCase()}`).join('\n') + '\n';
 function datesLines(e, font) {             // what the card shows for one date: [big, line 1, line 2]
@@ -518,6 +521,7 @@ function addDates(o = {}) {
     addOne({ name, date: String(f('.dmon').value).padStart(2, '0') + '-' + String(f('.dday').value).padStart(2, '0'), year: /^\d{4}$/.test(y) ? y : '', kind: f('.dkind').value });
     f('.dname').value = ''; f('.dyear').value = ''; changed(); f('.dname').focus();
   };
+  it.addDate = addOne;
   const addText = (txt, where) => {
     const lines = txt.split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')), bad = [];
     let n = 0;
@@ -549,7 +553,8 @@ function addDates(o = {}) {
 $('addDates').onclick = async () => {
   if (items.some(i => i.kind === 'dates')) { openItem(items.find(i => i.kind === 'dates')); return; }   // one list is enough
   const it = addDates();
-  try { const r = await fetch('/api/dates'); if (r.ok) { it.dates = datesFromText(await r.text()); it.drawDates(); updateSpace(); } } catch {}
+  // unread: the list on the screen couldn't be read; Send reads it again and adds these to it instead of replacing it
+  try { it.dates = await readDates(); it.drawDates(); updateSpace(); } catch { it.unread = true; }
   it.relabel();
   it.offerRestore();
 };

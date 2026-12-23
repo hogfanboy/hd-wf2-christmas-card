@@ -33,7 +33,23 @@ const toCanvas = (src, w, h) => { const c = document.createElement('canvas'); c.
 
 // Every picture goes through trimBorders: empty borders (a plain color around the art, like small text in a big
 // square) are cut off so the art fills the 128x64 screen instead of being a tiny patch in the middle.
-async function decode(file, it) { if (it) it.audio = null; return trimBorders(await decodeRaw(file, it)); }
+async function decode(file, it) {
+  if (it) it.audio = null;
+  const frames = trimBorders(await decodeRaw(file, it));
+  if (frames.length === 1) frames[0].canvas = shrinkStill(frames[0].canvas);
+  return frames;
+}
+// A still is kept for as long as its show item (Fill / Fit starts from it again). A phone photo at full size is 48 MB
+// of memory, and phones run out after a few, so the copy kept is at most 1024 dots on its longer side (4 to 8 times the screen).
+const STILL_MAX = 1024;
+function shrinkStill(c) {
+  const k = STILL_MAX / Math.max(c.width, c.height);
+  if (k >= 1) return c;
+  const s = document.createElement('canvas'); s.width = Math.max(1, Math.round(c.width * k)); s.height = Math.max(1, Math.round(c.height * k));
+  const g = s.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s.width, s.height);
+  c.width = c.height = 0;                        // gives the big copy's memory back now (Safari holds on to it otherwise)
+  return s;
+}
 async function decodeRaw(file, it) {
   if (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)) return decodeVideo(file, it);
   const buf = new Uint8Array(await file.arrayBuffer());
@@ -67,8 +83,9 @@ async function decodeRaw(file, it) {
     try { const fr = await decodeWebpAnim(buf); if (fr) return fr; }
     catch (e) { console.warn('WEBP split failed, using a still', e); }
   }
-  const bmp = await createImageBitmap(file);
-  return [{ canvas: toCanvas(bmp, bmp.width, bmp.height), delay: STILL_MS }];
+  const bmp = await createImageBitmap(file), canvas = toCanvas(bmp, bmp.width, bmp.height);
+  bmp.close();
+  return [{ canvas, delay: STILL_MS }];
 }
 // Video (MP4/MOV/WEBM, whatever this browser can play): frames grabbed by seeking a hidden <video>, from
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).

@@ -837,28 +837,39 @@ function renderItem(it, t) {      // t = ms since the item started
   return tctx.getImageData(0, 0, W, H);
 }
 
-// Animate every thumbnail and the selected item on the big preview.
+// Animate the thumbnails and the selected item on the big preview: only what is on the phone's screen right now (drawing a
+// whole show 25 times a second kept a phone's processor busy all the time).
+const onView = new IntersectionObserver((l) => l.forEach(e => { e.target.offView = !e.isIntersecting; }), { rootMargin: '100px' });
+onView.observe(big);
 function animate(now) {
+  requestAnimationFrame(animate);                 // first: an item that fails to draw must not stop the others
   for (const it of items) {
-    if (it.kind !== 'pic') {
-      if (now >= (it.next || 0)) {
-        it.t0 ??= now;
-        const img = renderItem(it, now - it.t0);
-        it.thumb.getContext('2d').putImageData(img, 0, 0);
-        if (it === selected) drawLED(img);
-        it.next = now + 40;
-      }
-      continue;
-    }
-    if (!it.frames.length) continue;
-    if (now >= (it.next || 0)) {
-      it.fi = ((it.fi ?? -1) + 1) % it.frames.length;
-      it.next = now + it.frames[it.fi].delay;
-      drawThumb(it.thumb, it.frames[it.fi].img);
-      if (it === selected) drawLED(it.frames[it.fi].img);
-    }
+    if (it.thumb.offView && (it !== selected || big.offView)) continue;
+    try { animateItem(it, now); } catch (err) { console.warn('preview:', err); it.next = now + 1000; }
   }
-  requestAnimationFrame(animate);
+}
+function animateItem(it, now) {
+  if (it.kind !== 'pic') {
+    if (now >= (it.next || 0)) {
+      it.t0 ??= now;
+      // back in view (or the page is): go on where it stopped, else an effect would rush to catch up
+      const away = now - it.drawnAt;
+      if (away > 500 && it.t0 <= it.drawnAt) { const go = it.fx?.t0 === it.t0; it.t0 += away - 40; if (go) it.fx.t0 = it.t0; }
+      it.drawnAt = now;
+      const img = renderItem(it, now - it.t0);
+      it.thumb.getContext('2d').putImageData(img, 0, 0);
+      if (it === selected) drawLED(img);
+      it.next = now + 40;
+    }
+    return;
+  }
+  if (!it.frames.length) return;
+  if (now >= (it.next || 0)) {
+    it.fi = ((it.fi ?? -1) + 1) % it.frames.length;
+    it.next = now + it.frames[it.fi].delay;
+    drawThumb(it.thumb, it.frames[it.fi].img);
+    if (it === selected) drawLED(it.frames[it.fi].img);
+  }
 }
 requestAnimationFrame(animate);
 
