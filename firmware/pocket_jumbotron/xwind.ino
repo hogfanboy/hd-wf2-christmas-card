@@ -7,7 +7,7 @@
 // today's spot, there until the screen ends. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats; damp: mist.
 // The art and clothes are those of the 12 hours (wxwalk.ino). Everything is worked out from the time, nothing is kept.
 static bool wnOn() { return wwOn(); }             // one P5: the same two screens in xwsmall.ino
-static const uint32_t WN_MS = 4520;                // one walk (WW_QX out at the right, 1.1 LEDs a step), for a quick look
+static const uint32_t WN_MS = 4000;                // one walk (WW_QX out at the right, 1.24 LEDs a step), for a quick look
 static uint32_t wnMs(const ShowItem &it) { return wwWalks(it.sec, WN_MS) * WN_MS; }   // whole walks
 static float wnMph(float v) { return isnan(v) ? 0 : wxF() ? v : v * 0.621f; }
 static String wnNum(float v) { return isnan(v) ? String("-") : String((int)lroundf(v)); }
@@ -63,14 +63,14 @@ static void wnPine(int x, int h, float bend, bool snow) {   // three layers of b
     for (int i = -w; i <= w; i++) wwDot(x + i + dx, WW_FLOOR - h + r, r > h - 4 ? 0x6E4623 : snow && r % (h / 3) < 2 ? 0xDCE6FF : i < 0 ? 0x2D965A : 0x14643C);
   }
 }
-// How it blows at this moment, for both sizes (xwsmall.ino). A gust every 4.5 s, in the middle of the walk: g = how far it is up, blown = how far
+// How it blows at this moment, for both sizes (xwsmall.ino). A gust every WN_MS, in the middle of the walk: g = how far it is up, blown = how far
 // the air has moved.
 static struct { float wind, gust, feel, g, blown, now, bend; int dir; bool rain, strong, kite; } wnd;
 static void wnBlow(float t) {
   const float wind = wnMph(wx.wind), gust = std::max(wind, wnMph(wx.gust)), feel = std::max(wind, gust * 0.7f);
   const int dir = wx.windDir > 0 && wx.windDir < 180 ? -1 : 1;   // from the east it blows to the left
-  float q = std::max(0.f, fmodf(t + 1, 4.5f) - 2.5f), g = gust > wind + 4 ? sinf(PI * q / 2) * sinf(PI * q / 2) : 0;
-  wnd.blown = wind * t + (gust - wind) * (floorf((t + 1) / 4.5f) + q / 2 - sinf(PI * q) / (2 * PI));
+  float q = std::max(0.f, fmodf(t + 1, 4) - 2), g = gust > wind + 4 ? sinf(PI * q / 2) * sinf(PI * q / 2) : 0;
+  wnd.blown = wind * t + (gust - wind) * (floorf((t + 1) / 4) + q / 2 - sinf(PI * q) / (2 * PI));
   wnd.now = wind + (gust - wind) * g;
   wnd.wind = wind; wnd.gust = gust; wnd.feel = feel; wnd.g = g; wnd.dir = dir;
   wnd.rain = wwIsWet(wnKind()); wnd.strong = feel >= 20; wnd.kite = feel >= 8 && !wnd.strong && !wnd.rain;
@@ -149,15 +149,15 @@ static int whFeel() {
   return d >= 70 ? WH_MUGGY : d >= 62 ? WH_STICKY : wx.hum >= 80 ? WH_DAMP : wx.hum < 32 ? WH_DRY : WH_COMFY;
 }
 static uint32_t whColor(float v) { return v < 0.5f ? mix(0xFF9632, 0x46D25A, std::max(0.f, v * 4 - 1)) : mix(0x46D25A, 0x2D82FF, v * 2 - 1); }   // tan, green, blue
-// Seconds on its spot; on a longer screen what happens there (a wave, the tumbleweed) comes again every WN_MS.
-static float whHere(float s) { const float P = WN_MS / 1000.0f; return s - P * floorf((s + 2.1f) / P); }
+// Seconds on its spot, which it reaches at in; on a longer screen what happens there (a wave, the tumbleweed) comes again every WN_MS.
+static float whHere(float t, float in) { return fmodf(t, WN_MS / 1000.0f) - in; }
 static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
   const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * W / 100, 14.f, 114.f), t = ms0 / 1000.0f;
   const int f = whFeel(); const uint32_t c = whColor(hum / 100);
   // a few steps to its spot, and there it stays: no time for more
   const float from = std::max(10.f, spot - 36);
-  const float go = from + t * 27.5f, here = whHere(t - (spot - from) / 27.5f);
+  const float go = from + t * 27.5f, here = whHere(t, (spot - from) / 27.5f);
   const bool in = go < spot;
   bool tired = f >= WH_STICKY;
   wnDress(ms0, in ? go : spot, in ? WW_WALK : WW_START);

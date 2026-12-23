@@ -183,7 +183,7 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * 64 / 100, 7.f, 57.f), t = ms0 / 1000.0f;
   const int f = whFeel();
   const float from = std::max(5.f, spot - 18);
-  const float go = from + t * 13.75f, here = whHere(t - (spot - from) / 13.75f);   // a few steps to its spot, and there it stays
+  const float go = from + t * 13.75f, here = whHere(t, (spot - from) / 13.75f);   // a few steps to its spot, and there it stays
   const bool in = go < spot, tired = f >= WH_STICKY;
   wnDress(ms0, 2 * (in ? go : spot), in ? WW_WALK : WW_START);
   if (f == WH_COMFY && !in && here >= 0 && here < 1.4f) ww.wv = 1 + (int)(here * 25);

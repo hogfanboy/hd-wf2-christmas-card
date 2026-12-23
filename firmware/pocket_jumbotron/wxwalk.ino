@@ -23,7 +23,7 @@ static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH(
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
-static const float WW_STEP = 0.72f, WW_HSTEP = 0.6f, WW_QSTEP = 1.1f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
+static const float WW_STEP = 0.72f, WW_HSTEP = 0.6f, WW_QSTEP = 1.24f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
 static const float WW_QX = 22.25f;                       // where the buddy is on the first picture of a quick look (rain, air, sun, wind)
 static struct {
   uint8_t phase, i;                                // i = the next hour to dress for
@@ -47,7 +47,7 @@ static struct {
 } ww;
 static bool wwIsWet(int k) { return k == WX_RAIN || k == WX_SNOW || k == WX_STORM; }
 static int wwKind(int h) { return wwF.kind[h]; }
-static bool wwQuick() { return wwF.soon || wwF.air; }   // rain on the way (7 s), air and sun (4.5 s): it is there from the first picture
+static bool wwQuick() { return wwF.soon || wwF.air; }   // rain on the way (7 s), air and sun (4 s): it is there from the first picture
 static float wwPace() { return wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP; }
 static int wwLast() { return wwF.n - 1; }
 static void wwHours() {                            // the 12 hours from the forecast
@@ -242,7 +242,7 @@ static void wwNext() {                             // one step of 40 ms
   wwBall();
   wwFollow();
 }
-static uint32_t wwWalks(uint32_t sec, uint32_t one) { return std::max<uint32_t>(1, (sec * 1000 + one / 2) / one); }
+static uint32_t wwWalks(uint32_t sec, uint32_t one) { return std::max<uint32_t>(1, (sec * 1000 + one / 2 - 1) / one); }   // as many as come closest, the shorter one if in doubt
 static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the screen lasts: whole walks, at least sec seconds (rain, air, sun: as many as come closest, 0 = one)
   wwDogOn = dog; wwF.soon = what == 1 || what == 2; wwF.sun = what == 2; wwF.air = what == 3;   // 0 = the 12 hours, 1 = rain on the way, 2 = sun and moon, 3 = air quality
   wgFindHolidays();

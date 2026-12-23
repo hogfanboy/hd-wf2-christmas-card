@@ -3,7 +3,7 @@
 // What it walks through is wwF: the 13 hours, the same with the air of each (wwF.air, 9-air.js), the next 2 hours by
 // quarters (wwF.soon, 9-rain.js), or a day or night from end to end (soon and sun, 9-sun.js). 9-wind.js only draws the buddy.
 // Everything is drawn into one 128x64 buffer first (wwBuf), the numbers go on top with the app's own letters.
-const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.6, WW_QSTEP = 1.1, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
+const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.6, WW_QSTEP = 1.24, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
 const WW_KIND = ['sun', 'partly', 'cloud', 'fog', 'rain', 'snow', 'storm'], [K_SUN, K_PARTLY, K_CLOUD, K_FOG, K_RAIN, K_SNOW, K_STORM] = WW_KIND.keys();
 const WC = ['shades', 'umb', 'hat', 'muffs', 'band', 'scarf', 'lamp', 'hol', 'mask'], [C_SHADES, C_UMB, C_HAT, C_MUFFS, C_BAND, C_SCARF, C_LAMP, C_HOL, C_MASK] = WC.keys();
 const wwRound = (v) => Math.sign(v) * Math.round(Math.abs(v)), wwClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -56,7 +56,7 @@ function wwPlan(s) {                              // which hours have something 
   }
   if (wwF.air) xaPlan(s); else wpPlan(s);
 }
-const wwQuick = () => !!(wwF.soon || wwF.air), wwPace = () => wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP;   // rain on the way (7 s), air and sun (4.5 s): there from the first picture, at WW_QX
+const wwQuick = () => !!(wwF.soon || wwF.air), wwPace = () => wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP;   // rain on the way (7 s), air and sun (4 s): there from the first picture, at WW_QX
 function wwStart(w, dog, f = wwHours(w)) {
   wwF = f;
   const s = { w, f, dogOn: !!dog, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
@@ -166,7 +166,7 @@ function wwMs(it, w) {                            // whole walks, at least the i
   return it.wwLen;
 }
 // The same for the screens with their own hours (9-air.js, 9-sun.js): slots(w) = what it walks through; kept in it.own[name].
-const wwWalks = (secs, one) => Math.max(1, tr(((secs || 0) * 1000 + one / 2) / one));   // whole walks, as many as come closest
+const wwWalks = (secs, one) => Math.max(1, tr(((secs || 0) * 1000 + one / 2 - 1) / one));   // whole walks, as many as come closest, the shorter one if in doubt
 function wwOwnMs(it, w, name, slots) {
   const f = slots(w), key = JSON.stringify([f, w.F, it.secs, wgHolidays()]), own = it.own ??= {};
   if (own[name]?.key !== key) {
