@@ -73,11 +73,12 @@ async function budPick(id, name) {
   const st = $('budStatus'); st.className = 'status'; st.textContent = `Sending ${name}…`;
   budBusy = true; budMark();
   try {
+    const fd = new FormData();                    // a form even for golden: the card reads nothing else at this address
     if (id) {
-      const f = await bpFile(id).catch(() => { throw new Error('this needs the internet, try again in a moment'); }), fd = new FormData();
+      const f = await bpFile(id).catch(() => { throw new Error('this needs the internet, try again in a moment'); });
       fd.append('file', new Blob([f.bytes]), id + '.bud');
-      await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
-    } else await api('/api/buddy-art?own=1', { method: 'POST', ms: 20000, tries: 3 });
+    } else fd.append('own', '1');
+    await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
     card.buddy = id; st.className = 'status ok'; st.textContent = `${name} is on your screen now.`;
   } catch (err) { st.className = 'status err'; st.textContent = 'Didn\'t work: ' + err.message; }
   budBusy = false; budMark(); bpUse(card.buddy || '');

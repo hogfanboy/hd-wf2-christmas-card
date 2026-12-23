@@ -47,7 +47,7 @@ http.createServer((req, res) => {
   if (/^\/buddies\/\w+\.bud$/.test(url.pathname)) { const f = path.join(root, 'docs', url.pathname); if (!fs.existsSync(f)) { res.writeHead(404); return res.end(); } res.writeHead(200); return res.end(fs.readFileSync(f)); }
   if (url.pathname === '/api/buddy-art') {
     const chunks = []; req.on('data', c => chunks.push(c));
-    req.on('end', () => { const b = Buffer.concat(chunks), i = b.indexOf('PJBD'); globalThis.buddy = i < 0 ? '' : b.toString('latin1', i + 24, b.indexOf(0, i + 24)); log(globalThis.buddy || 'golden'); json(res, { ok: true, buddy: globalThis.buddy }); });
+    req.on('end', () => { const b = Buffer.concat(chunks), i = b.indexOf('PJBD'); if (i < 0 && !b.includes('name="own"')) { res.writeHead(500); return res.end('no file'); } globalThis.buddy = i < 0 ? '' : b.toString('latin1', i + 24, b.indexOf(0, i + 24)); log(globalThis.buddy || 'golden'); json(res, { ok: true, buddy: globalThis.buddy }); });
     return;
   }
   if (url.pathname === '/api/wall') {           // Panels (the card's wall.cpp)

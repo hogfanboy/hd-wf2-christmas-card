@@ -458,8 +458,8 @@ static void handleShowPost() {
   saveText("/show.txt", 16000);
 }
 
-// Another buddy (bud_pack.h): the app sends its file, about 20 KB, as a form post; ?own=1 without a file = back to the
-// golden one. Kept apart from the show, so Send and Clear leave it alone. The show goes on while it comes in: it goes to
+// Another buddy (bud_pack.h): the app sends its file, about 20 KB, as a form post; a form field own=1 without a file =
+// back to the golden one (as ?own=1 it never arrives: a post with no form is taken as raw data here). Kept apart from the show, so Send and Clear leave it alone. The show goes on while it comes in: it goes to
 // a second file first, and only a whole, unharmed one takes the old one's place.
 static const char *const BP_NEW = "/buddy.new";
 static File budFile;
