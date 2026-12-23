@@ -91,7 +91,7 @@ void gifDraw(GIFDRAW *d) {
 }
 
 // Single-buffered: only rows that changed since the last push are redrawn, which keeps each update
-// short (less chance of a visible half-drawn frame). "shown" mirrors what the panel displays.
+// short (less chance of a visible half-drawn frame). rowsChanged (panel_rows.cpp) knows them by a checksum per row.
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
   ditherCheck();
@@ -101,32 +101,22 @@ void pushCanvas() {
 #if HAS_FINE
   if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
 #endif
-  bool full = doubleBuffered || !shown || !shownValid;
+  uint64_t changed = rowsChanged((const uint8_t *)canvas);
+  if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
+  shownValid = true;
+  if (!changed) return;
   auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
-  if (push((const uint8_t *)canvas, full ? nullptr : (const uint8_t *)shown, gammaLutR, gammaLutG, gammaLutB,
-           pushDither ? linR : nullptr, linG, linB)) {
+  if (push((const uint8_t *)canvas, changed, gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB)) {
     if (doubleBuffered) panel->flipDMABuffer();
-    if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
     return;
   }
   dmaWriteBackBegin();   // PSRAM panel: one cache flush for the whole fallback draw (dma_writeback.cpp)
-  if (full) {
-    for (int y = 0; y < H; y++)
+  for (int y = 0; y < H; y++)
+    if (changed >> y & 1)
       for (int x = 0; x < W; x++)
         panel->drawPixelRGB888(x, y, gammaLutR[canvas[y][x][0]], gammaLutG[canvas[y][x][1]], gammaLutB[canvas[y][x][2]]);
-    dmaWriteBackEnd();
-    if (doubleBuffered) panel->flipDMABuffer();
-    if (shown) { memcpy(shown, canvas, CANVAS_BYTES); shownValid = true; }
-    return;
-  }
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      uint8_t *c = canvas[y][x], *o = shown[y][x];
-      if (c[0] == o[0] && c[1] == o[1] && c[2] == o[2]) continue;
-      panel->drawPixelRGB888(x, y, gammaLutR[c[0]], gammaLutG[c[1]], gammaLutB[c[2]]);
-      o[0] = c[0]; o[1] = c[1]; o[2] = c[2];
-    }
   dmaWriteBackEnd();
+  if (doubleBuffered) panel->flipDMABuffer();
 }
 
 void showMessage(const char *line1, const char *line2) {
@@ -142,31 +132,18 @@ void showMessage(const char *line1, const char *line2) {
 bool playerAlloc() {
   if (!gifp) { gifp = new (std::nothrow) AnimatedGIF(); if (gifp) gifp->begin(GIF_PALETTE_RGB888); }   // nothrow: a failed new would abort
   if (!canvas) canvas = (PixRow *)calloc(1, CANVAS_BYTES);
-  if (!doubleBuffered && !shown) shown = (PixRow *)calloc(1, CANVAS_BYTES);
-  if (!doubleBuffered && !shown && gifp) {       // no piece big enough: take it first, while the GIF player's piece is free too
-    delete gifp;
-    shown = (PixRow *)calloc(1, CANVAS_BYTES);
-    gifp = new (std::nothrow) AnimatedGIF();
-    if (!gifp) { free(shown); shown = nullptr; gifp = new (std::nothrow) AnimatedGIF(); }   // no room for both: pictures go first
-    if (gifp) gifp->begin(GIF_PALETTE_RGB888);
-    Serial.printf("Player memory: took it again, %s\n", shown ? "all there" : "without the row-skip copy");
-  }
   shownValid = false;
   return gifp && canvas;
 }
-// Lends out what drawn screens can do without (49 KB: the GIF player, and the copy that lets pushCanvas skip unchanged
-// rows) while the weather task needs room for HTTPS. The canvas stays, so effects, clocks and weather keep moving.
-void playerLend() {
-  delete gifp; gifp = nullptr;
-  free(shown); shown = nullptr;
-}
-bool playerWhole() { return gifp && canvas && (doubleBuffered || shown); }
+// Lends out what drawn screens can do without (the GIF player) while the weather task needs room for HTTPS. The canvas
+// stays, so effects, clocks and weather keep moving.
+void playerLend() { delete gifp; gifp = nullptr; }
+bool playerWhole() { return gifp && canvas; }
 void playerFree() {
   wxWait(true);                                  // the weather task may be using what was lent to it
   delete gifp; gifp = nullptr;
   free(canvas); canvas = nullptr;
   free(saved); saved = nullptr;
-  free(shown); shown = nullptr;
 }
 // Plays one GIF. sec 0: loops short ones to 8 s, cuts long ones at ~20 s. sec > 0: exactly that long.
 void playOne(const String &name, uint16_t sec) {
@@ -848,7 +825,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
 // optional AUD1 sound, which the WF2 skips). The decoder (Espressif's tinyH264) runs from flash: the WF2 has no RAM for
 // it in IRAM. Measured on card 2 (2026-12-11): decode 4-11 ms a frame, colour 1.9 ms, panel push 9.3 ms, so 24 fps
 // fits on one core. The stream is read from LittleFS one frame at a time (no PSRAM to preload it). While a video plays,
-// the GIF player and the "shown" copy (~48 KB) are lent to the decoder (~43 KB with 1 reference picture, ~68 KB with
+// the GIF player's memory is lent to the decoder (~43 KB with 1 reference picture, ~68 KB with
 // 3) and allocated again after; if that fails the card restarts quietly, as after radar.
 #if !HAS_PSRAM
 // Frame ends: offsets in the file where each frame's NALs end (one slice per frame, as the app and make-h264 write it).
@@ -884,9 +861,9 @@ uint32_t *h264IndexFile(File &f, uint32_t start, uint32_t len, uint32_t &count, 
   if ((prevType == 1 || prevType == 5) && !endFrame(start + len)) { free(au); return nullptr; }
   return au;
 }
-static void h264LendPlayer() { delete gifp; gifp = nullptr; free(saved); saved = nullptr; free(shown); shown = nullptr; shownValid = false; }
+static void h264LendPlayer() { delete gifp; gifp = nullptr; free(saved); saved = nullptr; shownValid = false; }
 static void h264TakeBackPlayer() {
-  if (!playerAlloc() || (!doubleBuffered && !shown)) { Serial.println("Player memory lost after a video: restarting"); quietRestart(BOOT_LOWMEM); }
+  if (!playerAlloc()) { Serial.println("Player memory lost after a video: restarting"); quietRestart(BOOT_LOWMEM); }
 }
 static void playPjvH264(const ShowItem &it, const uint8_t *h) {   // the caller opened the file and read 16 bytes
   int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8, delayMs = h[8] | h[9] << 8;

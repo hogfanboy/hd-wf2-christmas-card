@@ -132,6 +132,10 @@ void loadPlaylist() {
   File sf = LittleFS.open("/show.txt", "r");
   if (sf) {
     while (sf.available()) {
+      if (!HAS_PSRAM && ESP.getFreeHeap() < (webStarted ? 20000u : 70000u)) {   // (before WiFi starts: it still needs its part)
+        Serial.printf("Show: too long for the memory, %u items\n", (unsigned)playlist.size());
+        break;                                     // running out would restart the card, again and again
+      }
       String line = sf.readStringUntil('\n');
       line.replace("\r", "");
       std::vector<String> f;

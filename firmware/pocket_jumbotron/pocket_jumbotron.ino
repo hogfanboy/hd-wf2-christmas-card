@@ -37,6 +37,7 @@
 #include "png_rows.h"                         // radar tiles (radar.ino)
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <vector>
+#include <deque>
 #include <algorithm>
 #include "soc/gpio_struct.h"
 #include "driver/gpio.h"
@@ -183,7 +184,7 @@ uint8_t gammaLut[256];
 uint8_t gammaLutR[256], gammaLutG[256], gammaLutB[256];   // per color, from the color balance: applyBrightness
 uint16_t linR[256], linG[256], linB[256];      // same, as exact panel levels (8.8 fixed, after the CIE curve): dark-shade smoothing
 bool pushDither = false;                       // pictures and video: smooth dark shades (panel_rows.cpp)
-bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+bool panelPushFast(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
                    const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // panel_rows.cpp
 // Color balance per brightness, tuned by eye on the Color tune screens: red, green, blue percent at 5 panel levels
 // out of 255, blended in between. NVS "cal". Levels: night 10% and 25% of 50%, normal 25%, 50%, 100%.
@@ -238,7 +239,7 @@ typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draw
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
 struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
-std::vector<ShowItem> playlist;
+std::deque<ShowItem> playlist;                 // (a vector would need one big piece of memory for a long show)
 std::vector<uint16_t> playOrder;               // play order: playlist indexes, shuffled each round in shuffle mode
 bool shuffleShow = false;                      // show.txt "order shuffle" line (show.ino)
 struct Flake { int16_t x, y; uint8_t spd, bri; };   // effect particles (show.ino)
@@ -261,8 +262,7 @@ bool nightNow = false;
 bool startPanel(bool dbl, bool fast = false);   // panel.ino
 void alertsBetweenItems();                      // weather.ino: warnings come back every few items
 // Player state (player.ino), here because the panel restart (panel.ino) resets it too.
-static PixRow *shown = nullptr;                // what the panel currently shows (single-buffer mode)
-static bool shownValid = false;
+static bool shownValid = false;                // the panel shows the last pushed picture: only changed rows are drawn (pushCanvas)
 static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
 
 // ---------- Health: quiet restarts and the numbers for /api/info ----------

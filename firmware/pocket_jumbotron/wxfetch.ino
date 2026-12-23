@@ -3,7 +3,7 @@
 // core 1 keeps drawing, normally during the item before the weather. Rules that keep it safe:
 //  * The task only writes to its own WxJob (weather.ino). The drawing loop copies it over between show items (wxTake),
 //    so the numbers never change in the middle of a screen.
-//  * Boards without PSRAM: HTTPS (the alerts) needs ~50 KB, the radar almost as much. The GIF player and the row-skip copy are lent out for it
+//  * Boards without PSRAM: HTTPS (the alerts) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
 //    (playerLend), which effects, clocks and weather screens don't need. So it never starts during a picture or video,
 //    and an item before a picture plays a little longer if the download is still going (wxHold).
 #include <atomic>

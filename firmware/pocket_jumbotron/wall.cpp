@@ -160,17 +160,12 @@ template struct WallReach<WallFbTag, &MatrixPanel_I2S_DMA::fb>;
 extern const uint8_t BAYER[4][4];                 // panel_rows.cpp
 const uint64_t *panelSpread(bool raw);
 
-bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
               const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
   const uint64_t *spread = panelSpread(false), *spreadRaw = panelSpread(true);
   frameStruct *f = panel ? panel->*get(WallFbTag()) : nullptr;
   if (!f || !segs || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
-  uint64_t changed = ~0ULL;
-  if (prev) {
-    changed = 0;
-    for (int y = 0; y < PIC_H; y++) if (memcmp(rgb + y * PIC_W * 3, prev + y * PIC_W * 3, PIC_W * 3)) changed |= 1ULL << y;
-    if (!changed) return true;
-  }
+  if (!changed) return true;
   const uint8_t *src = rgb;
   const bool native = wallNative && wallSmall();     // rows and columns 1:1
   const int stride = native ? PIC_W : srcW;
@@ -188,7 +183,7 @@ bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const 
   const uint16_t *lin[3] = {linR, linG, linB};
   const int n = wallChain();
   for (int r = 0; r < half; r++) {
-    if (prev) {
+    if (changed != ~0ULL) {                        // (all rows: the empty borders too)
       uint64_t need = rowNeeds[r];
       if (native) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
       if (!(need & changed)) continue;

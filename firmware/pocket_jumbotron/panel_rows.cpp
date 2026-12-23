@@ -2,7 +2,7 @@
 // drawPixelRGB888 does 8 read-modify-writes and a table lookup per pixel through a function call: ~9 ms for a full
 // picture on the WF2, so a scrolling strip was often caught half drawn. Here each panel row pair (top + bottom
 // half, 8 bit planes x 128) is rebuilt in one go with the library's own math (lumConvTab, bit d of the level in
-// plane d, RGB1 = bits 0-2, RGB2 = bits 3-5), and row pairs whose pixels did not change are skipped. Control bits
+// plane d, RGB1 = bits 0-2, RGB2 = bits 3-5), and row pairs whose pixels did not change (rowsChanged) are skipped. Control bits
 // (address, latch, OE/brightness) are kept as they are.
 // Dark shades (pictures and video only): the library's 8-bit table jumps 0, 1, 2, 3 at the dark end, so soft dark
 // areas came out as flat grey patches with tinted edges. With lin != nullptr the exact level (8.8 fixed point, from
@@ -40,7 +40,26 @@ const uint64_t *panelSpread(bool raw) {
   return raw ? spreadRaw : spread;
 }
 
-bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+// Which of the picture's 64 rows differ from the last call (bit y = row y). Remembers two 32-bit checksums per row
+// instead of a copy of the picture: 512 bytes, was 24 KB.
+uint64_t rowsChanged(const uint8_t *rgb) {
+  static uint32_t sums[PIC_H][2];
+  uint64_t changed = 0;
+  const uint32_t *p = (const uint32_t *)rgb;       // the canvas is 4-byte aligned, a row is 96 words
+  for (int y = 0; y < PIC_H; y++) {
+    uint32_t a = 0x9E3779B9, b = 0x85EBCA6B;
+    for (int i = 0; i < PIC_W * 3 / 4; i++) {
+      const uint32_t v = *p++;
+      a = (a ^ v) * 0xCC9E2D51; a = a << 15 | a >> 17;
+      b = (b + v) * 0x1B873593; b = b << 13 | b >> 19;
+    }
+    if (a != sums[y][0] || b != sums[y][1]) { sums[y][0] = a; sums[y][1] = b; changed |= 1ULL << y; }
+  }
+  return changed;
+}
+
+// changed = the rows to draw (bit y = row y).
+bool panelPushFast(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
                    const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
   const uint64_t *spread = panelSpread(false), *spreadRaw = panelSpread(true);
   static const int w = 128, h = 64, half = 32;
@@ -54,7 +73,7 @@ bool panelPushFast(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, c
   bool dither = linR && linG && linB;
   for (int r = 0; r < half; r++) {
     const uint8_t *top = rgb + r * rowBytes, *bot = rgb + (r + half) * rowBytes;
-    if (prev && !memcmp(top, prev + r * rowBytes, rowBytes) && !memcmp(bot, prev + (r + half) * rowBytes, rowBytes)) continue;
+    if (!(changed >> r & 1) && !(changed >> (r + half) & 1)) continue;
 #ifdef SPIRAM_DMA_BUFFER
     static uint16_t tmp[8 * 128];
     uint16_t *dma = f->rowBits[r]->getDataPtr(0), *row = tmp;

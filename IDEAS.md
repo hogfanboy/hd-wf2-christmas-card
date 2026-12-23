@@ -24,6 +24,9 @@ A family kitchen display that feels alive and proactive, not a voice assistant: 
 - **Family notes**: a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it.
 
 ## Housekeeping
+- **Freeze guard**: nothing notices when the drawing loop itself hangs (the chip's watchdog only covers crashes and core 0). A timer that restarts the card quietly after ~2 minutes without a loop turn; uploads, updates and the first storage format must keep it fed.
+- **Location lookup in the background**: when ip-api.com doesn't answer, `geoService` stops the picture for up to 7 s, once a minute at first, then every 10. Same for stocks (HTTPS, every 20 minutes). Could move into the weather task (wxfetch.ino).
+- **Waveshare: stop the panel's refresh before a restart**: it reads PSRAM while the chip shuts down, which may be the watchdog crash seen at restarts after a WiFi update. A guess; try after PR 79.
 
 ## Dropped (decided with Hog, don't re-propose)
 Voice listening, remote control, sports, flights, news/sports tickers, living-window weather, card fetching packs by itself + "new pack" hint, bigger sleigh scene, soft font edges, more weather icon frames, Bluetooth setup, "on this day" photo memories, per-clip crop/zoom, YouTube to the board, fingernail swipe gesture, picture sharing between owners, GitHub/HDPlayer research scan, public-history cleanup, VBUS check, dark-gray/color-depth tests, Huidu WiFi-update (LedArt) long shot (mail a pre-flashed spare instead).
