@@ -4,7 +4,8 @@
 // it is dry again, each under its own spot. Between them the scene of the 12 hours (wxwalk.ino, wwF.soon) with up to 8
 // quarters of 16 LEDs: the clouds hang where the rain will be, the bars show how hard. The buddy strolls along whistling,
 // the first drop lands on its head and it opens the umbrella, it jumps into the puddles, and when it is dry again by day
-// there is a rainbow. In snow it puts on its hat, catches a flake with its tongue and kicks a snowball.
+// there is a rainbow. In snow it puts on its hat, catches a flake with its tongue and kicks a snowball. It never stops
+// walking for any of it: about 7 seconds.
 static const uint32_t WS_RAIN = 0x5AB4FF, WS_SNOW = 0xE6F0FF, WS_GOLD = 0xFFDC46;
 static int8_t wsFrom, wsTo;                        // the first wet quarter, the first dry one after it (-1 = none)
 static int16_t wsT0;                               // when the first quarter starts, minutes after midnight
@@ -59,22 +60,25 @@ static void wsClouds(int a, int b) {
   for (int i = 0; i < n; i++) one(ID[(i + a) % 6], a + step * (i + 0.5f), 15 + i % 2, 1.6f * sinf(t * 0.6f + i * 1.7f), 1);
 }
 static bool wsDryEnd() { return wsTo >= 0 && !wwIsWet(wwKind(wwLast())); }
-static float wsEndX() { return wsDryEnd() ? constrain((wwEdge(wsTo) + W) / 2.0f + 4, 40.f, 115.f) : 110; }   // where it stops to cheer
-static void wsWalk() {                             // one step of WW_WALK
+static float wsEndX() { return wsDryEnd() ? constrain((wwEdge(wsTo) + W) / 2.0f + 4, 40.f, 115.f) : 110; }   // the middle of the rainbow
+static void wsWalk() {                             // one step
   float per = W / (float)wwF.n; int h = wwHour();
   ww.h += WW_STEP / per; ww.x = wwX(ww.h);
+  if (ww.x >= 146) { wwPhase(WW_DONE); return; }
+  if (ww.hop == 11) ww.hx = ww.x;
+  if (ww.phase == WW_DRIP) { if (ww.j >= 17) { wwPhase(WW_WALK); wwInto(); } return; }
+  if (ww.phase == WW_CATCH && ww.j >= 40) wwPhase(WW_WALK);
   if (ww.i < wwF.n) {
     bool was = wwIsWet(ww.kind[ww.i - 1]), wet = wwIsWet(ww.kind[ww.i]);
-    // stops as its nose reaches the rain, and folds the umbrella when all of it is out
+    // the first drop as its nose reaches the rain; it folds the umbrella when all of it is out
     if (ww.h >= ww.i - 0.5f + (wet && !was ? -10 / per : was && !wet ? std::min(12, 111 - wwEdge(ww.i)) / per : 0)) {
       if (wet && !was && !ww.dripped) { ww.dripped = true; wwPhase(WW_DRIP); } else wwInto();
       return;
     }
   }
   if (ww.wave >> h & 1 && ww.h > h - 0.25f && ww.sky == WX_RAIN && !ww.hop) { ww.wave &= ~(1 << h); ww.hop = 24; }
-  if (ww.hop == 11) ww.hx = ww.x;
-  if (ww.sky == WX_SNOW && !ww.caught && ww.h > ww.i - 1 + 0.2f) { ww.caught = true; wwPhase(WW_CATCH); return; }
-  if (ww.x >= wsEndX()) { ww.rainbow = wsDryEnd() && wwKind(wsFrom) != WX_SNOW && wwF.day[wwLast()]; ww.hop = 0; wwPhase(WW_END); }
+  if (ww.phase == WW_WALK && ww.sky == WX_SNOW && !ww.caught && ww.h > ww.i - 1 + 0.2f) { ww.caught = true; wwPhase(WW_CATCH); return; }
+  if (ww.phase != WW_END && !ww.hop && ww.x >= wsEndX() - 10) { ww.rainbow = wsDryEnd() && wwKind(wsFrom) != WX_SNOW && wwF.day[wwLast()]; wwPhase(WW_END); }
 }
 static void wsRainbow() {                          // grows from the left foot to the right one, over the buddy
   static const uint32_t C[] = {0xFF1E28, 0xFF8200, 0xFFE100, 0x1EDC3C, 0x1E8CFF, 0xA03CFF};
@@ -197,7 +201,7 @@ static void wsShow(bool nudge) {
     soundNudge();
     if (!wallSmall() && !(HAS_FINE && wallFine()) && wsWash(snow)) return;
   }
-  ShowItem it; it.type = 'w'; it.sec = 10; it.font = 12; it.effect = FX_NONE; it.fg = th().main;
+  ShowItem it; it.type = 'w'; it.sec = wwOn() ? 1 : 10; it.font = 12; it.effect = FX_NONE; it.fg = th().main;
   uint32_t frame = 0;
   SmallView sv;                                    // small walls: LED by LED
   effectInit(it); pjLabels = true;

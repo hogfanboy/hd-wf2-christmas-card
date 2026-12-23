@@ -26,7 +26,7 @@ static void xaNext() {                             // one step: coughs, breaths 
   if (ww.sniff && ++ww.sniff > 34) ww.sniff = 0;
   bool free = !ww.wv && !wwAsleep() && ww.phase == WW_WALK;
   if (free && l > 1 && !ww.to[WC_MASK] && !ww.cough && ww.n % 28 < 14 && ww.n % 14 == 0) { ww.cough = 1; ww.sniff = 0; }
-  if (free && l < 2 && (was || (ww.x > 14 && ww.x <= 14 + WW_QSTEP))) ww.sniff = 1;
+  if (free && l < 2 && (was || (ww.x > WW_QX + 3 && ww.x <= WW_QX + 3 + WW_QSTEP))) ww.sniff = 1;
   int b = xaAt(ww.x + 19); bool near = !wwF.lvl[b] && wwF.day[b] && xaWarm(b, 55) && ww.x < 108;
   ww.fly = constrain(ww.fly + (near ? 0.05f : -0.05f), 0.f, 1.f);
 }

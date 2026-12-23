@@ -27,7 +27,7 @@ function xaNext(s) {                              // one step: coughs, breaths a
   if (s.sniff && ++s.sniff > 34) s.sniff = 0;
   const free = !s.wv && !wwAsleep(s) && s.phase === 'walk';
   if (free && l > 1 && !s.to[C_MASK] && !s.cough && s.n % 28 === 0) { s.cough = 1; s.sniff = 0; }
-  if (free && l < 2 && (was || (s.x > 14 && s.x <= 14 + WW_QSTEP))) s.sniff = 1;
+  if (free && l < 2 && (was || (s.x > WW_QX + 3 && s.x <= WW_QX + 3 + WW_QSTEP))) s.sniff = 1;
   const b = xaAt(s.x + 19), near = !wwF.lvl[b] && wwF.day[b] && xaWarm(b, 55) && s.x < 108;
   s.fly = wwClamp(s.fly + (near ? 0.05 : -0.05));
 }

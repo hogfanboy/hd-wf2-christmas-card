@@ -48,10 +48,14 @@ function wsClouds(s, a, b) {                      // the clouds stay over their 
   for (let i = 0; i < n; i++) one([1, 2, 0, 2, 1, 3][(i + a) % 6], a + step * (i + 0.5), 15 + i % 2, 1.6 * Math.sin(t * 0.6 + i * 1.7), 1);
 }
 const wsDryEnd = () => wwF.to >= 0 && !wwIsWet(wwF.kind[wwLast()]);
-const wsEndX = () => wsDryEnd() ? wwClamp((wwEdge(wwF.to) + W) / 2 + 4, 40, 115) : 110;   // where it stops to cheer
-function wsWalk(s) {                              // one step of walking
+const wsEndX = () => wsDryEnd() ? wwClamp((wwEdge(wwF.to) + W) / 2 + 4, 40, 115) : 110;   // the middle of the rainbow
+function wsWalk(s) {                              // one step
   const per = W / wwF.n, h = wwHour(s);
   s.h += WW_STEP / per; s.x = wwX(s.h);
+  if (s.x >= 146) { wwGo(s, 'done'); return; }
+  if (s.hop === 11) s.hx = s.x;
+  if (s.phase === 'drip') { if (s.j >= 17) { wwGo(s, 'walk'); wwInto(s); } return; }
+  if (s.phase === 'catch' && s.j >= 40) wwGo(s, 'walk');
   if (s.i < wwF.n) {
     const was = wwIsWet(s.kind[s.i - 1]), wet = wwIsWet(s.kind[s.i]);
     if (s.h >= s.i - 0.5 + (wet && !was ? -10 / per : was && !wet ? Math.min(12, 111 - wwEdge(s.i)) / per : 0)) {
@@ -60,9 +64,8 @@ function wsWalk(s) {                              // one step of walking
     }
   }
   if (s.wave.has(h) && s.h > h - 0.25 && s.sky === K_RAIN && !s.hop) { s.wave.delete(h); s.hop = 24; }
-  if (s.hop === 11) s.hx = s.x;
-  if (s.sky === K_SNOW && !s.caught && s.h > s.i - 1 + 0.2) { s.caught = true; wwGo(s, 'catch'); return; }
-  if (s.x >= wsEndX()) { s.rainbow = wsDryEnd() && wwF.kind[wwF.from] !== K_SNOW && !!wwF.day[wwLast()]; s.hop = 0; wwGo(s, 'end'); }
+  if (s.phase === 'walk' && s.sky === K_SNOW && !s.caught && s.h > s.i - 1 + 0.2) { s.caught = true; wwGo(s, 'catch'); return; }
+  if (s.phase !== 'end' && !s.hop && s.x >= wsEndX() - 10) { s.rainbow = wsDryEnd() && wwF.kind[wwF.from] !== K_SNOW && !!wwF.day[wwLast()]; wwGo(s, 'end'); }
 }
 function wsRainbow(s) {
   if (!s.rainbow) return;
@@ -121,13 +124,13 @@ function wsTimes(w) {
   wgSmall(a, ca, 56, snow ? WS_SNOW : WS_RAIN);
   if (from && ca - ha > 22) wgSmall('NOW', 8, 56, WG_LABEL);
 }
-function wsMs(it, w) {                            // whole walks, at least the item's seconds (kept until the forecast changes)
+function wsMs(it, w) {                            // whole walks (kept until the forecast changes)
   w = wsForecast(w);
   const f = wsSlots(w), key = JSON.stringify([f, w.F, it.secs, wgHolidays()[0]]);
   if (it.wsKey !== key) {
     const s = wwStart(w, false, f); let n = 0;
     while (s.phase !== 'done' && n < 2000) { wwNext(s); n++; }
-    it.wsKey = key; it.wsLen = Math.ceil((it.secs || 10) * 1000 / (n * 40)) * n * 40; it.ws = null;
+    it.wsKey = key; it.wsLen = wwWalks(it.secs, n * 40) * n * 40; it.ws = null;
   }
   return it.wsLen;
 }

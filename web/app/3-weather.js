@@ -554,6 +554,7 @@ function wxLen(it, w, s) {                         // how long a screen lasts (m
   if (s === 'radar' && radarNew()) return Math.max(1, Math.floor((per + RD_LOOP / 2) / RD_LOOP)) * RD_LOOP;
   if (bud && (s === 'wind' || s === 'humidity')) return wnMs(it);
   if (bud && s === 'details') return 2 * wnMs(it);
+  if (bud && s === 'rainsoon') return wsMs(it, w);
   if (bud && s === 'air' && xaOn(w)) return xaMs(it, w);
   if (bud && s === 'sun' && zsOk(w)) return zsMs(it, w);
   return Math.max(per, WX_MINMS[s]?.(it, w) || 0);

@@ -904,7 +904,7 @@ static void playWeather(const ShowItem &item) {
   inWeather = true;
   ShowItem graph = it;                             // the graphs have their own rain and snow, only where it's expected
   if (matchFx) graph.effect = FX_NONE;
-  ShowItem quick = graph; quick.sec = 1;           // wind, humidity, air and sun: as long as their walk (wxMinMs), under 7 s
+  ShowItem quick = graph; quick.sec = 1;           // rain, wind, humidity, air and sun: as long as their walk (wxMinMs)
   ShowItem look = graph;                           // the 5 days are read at a glance
   if (!look.sec) look.sec = WX_LOOK_S;
   bool tapped = false;                             // a tap brought this one up
@@ -918,7 +918,7 @@ static void playWeather(const ShowItem &item) {
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
       case S_RAINSOON:
-        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, true); stop = wxScreen(graph, frame, smOn() ? swRainWalk : drawRainWalk); break; }   // xrain.ino, one P5: xwsmall.ino
+        if (wwOn()) { wxMinMs = wwMs(it.sec, false, true); stop = wxScreen(quick, frame, smOn() ? swRainWalk : drawRainWalk); break; }   // xrain.ino, one P5: xwsmall.ino
         stop = wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon); break;
       case S_RADAR: {
         float lat, lon; wxLatLon(it.extra, lat, lon);
