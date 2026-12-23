@@ -44,12 +44,13 @@ void timeBegin() { configTzTime(tzString.c_str(), "pool.ntp.org", "time.google.c
 
 static uint32_t nightLast = 0;
 void forceNightCheck() { nightLast = 0; checkNight(); }
+// With an automatic time zone that was never found yet the clock runs on UTC: no night mode until it is known.
 void checkNight() {
   uint32_t &last = nightLast;
   if (last && millis() - last < 20000) return;
   last = millis();
   bool n = false;
-  if (nightFrom >= 0 && nightTo >= 0 && nightFrom != nightTo && timeValid()) {
+  if (nightFrom >= 0 && nightTo >= 0 && nightFrom != nightTo && timeValid() && (!tzAuto || geoTz.length())) {
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
     int h = lt.tm_hour;
     n = nightFrom < nightTo ? (h >= nightFrom && h < nightTo) : (h >= nightFrom || h < nightTo);

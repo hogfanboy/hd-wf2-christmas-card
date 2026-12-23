@@ -76,6 +76,7 @@ String geoCity, geoCountry;
 float geoLat = 0, geoLon = 0;
 bool geoOk = false;
 static uint32_t geoTry = 0;
+static uint8_t geoTries = 0;
 static String jsonText(const String &s, const char *key) {   // "key":"value" -> value
   int i = s.indexOf(key);
   if (i < 0) return "";
@@ -109,11 +110,12 @@ static String posixFor(const String &z, long offset) {
   snprintf(b, sizeof(b), m % 60 ? "<LOC>%c%ld:%02ld" : "<LOC>%c%ld", offset > 0 ? '-' : '+', m / 60, m % 60);   // POSIX sign is reversed
   return b;
 }
-// Called between show items. One small http request per start (retried every 10 min until it works).
+// Called between show items. One small http request per start (retried after 1 min, from the 4th try on every 10 min, until it works).
 void geoService() {
   if (geoOk || WiFi.status() != WL_CONNECTED) return;
-  if (geoTry && millis() - geoTry < 10UL * 60 * 1000) return;
+  if (geoTry && millis() - geoTry < (geoTries < 4 ? 1UL : 10UL) * 60 * 1000) return;
   geoTry = millis() | 1;
+  if (geoTries < 4) geoTries++;
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
@@ -129,11 +131,14 @@ void geoService() {
   geoOk = true;
   String zone = jsonText(b, "\"timezone\":\"");
   Serial.printf("Location: %s, %s (%.2f, %.2f) %s\n", geoCity.c_str(), geoCountry.c_str(), geoLat, geoLon, zone.c_str());
-  geoTz = posixFor(zone, of < 0 ? 0 : b.substring(of + 9).toInt());
-  if (tzAuto) {                                  // the page never set a time zone: use this one (not saved)
+  if (zone.isEmpty()) return;
+  String tz = posixFor(zone, of < 0 ? 0 : b.substring(of + 9).toInt());
+  if (tz != geoTz) { geoTz = tz; prefs.putString("tzgeo", geoTz); }   // the next start has the right time at once
+  if (tzAuto) {                                  // the page never set a time zone: use this one
     tzString = geoTz;
     setenv("TZ", tzString.c_str(), 1); tzset();
     Serial.printf("Time zone (automatic): %s\n", tzString.c_str());
+    forceNightCheck();
   }
 }
 bool geoUsesF() { return !geoOk || geoCountry == "US" || geoCountry == "LR" || geoCountry == "MM" || geoCountry == "PR"; }
