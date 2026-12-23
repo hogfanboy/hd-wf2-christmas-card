@@ -6,13 +6,14 @@ static const int SW_TOP = 8, SW_FLOOR = 26;       // the scene's first row, the 
 static float swPos(float x) { return wwF.soon ? x / 2 : 6 + (x - wgX(0)) * 52 / (wgX(4) - wgX(0)); }
 static int swEdge(int h) { return h <= 0 ? 0 : h >= wwF.n ? 64 : wwF.soon ? h * 64 / wwF.n : (int)lroundf(swPos((wwX(h - 1) + wwX(std::min(h, 12))) / 2)); }
 static uint32_t swInk(char c) {
+  uint32_t own; if (bpInk(c, own)) return own;     // another buddy (bud_pack.h)
   switch (c) {
     case '1': return 0xFFE678; case '2': return 0xFFC828; case '3': return 0xE1910F;                                   // body: lit, plain, shaded
     case 'H': return 0xFFB41E; case 'k': return 0x000000; case 'w': return 0xFFFFFF; case 's': return 0x96A0C8;
     case 'm': return 0x82001E; case 't': return 0xFF6E8C; case 'p': return 0xFF7850; case 'c': return 0x82BEF0;       // mouth, tongue, cheeks
     case 'R': return 0xFF1E28; case 'T': return 0x14C8B4; case 'G': return 0x1EBE3C; case 'V': return 0xA03CFF; case 'B': return 0x3278FF;
     case 'P': return 0xFF50B4; case 'K': return 0x78788C; case 'y': return 0xFFDC32; case 'o': return 0xFF6E14; case 'b': return 0x96501E;
-    case 'f': return 0x280F5A; case 'u': return 0xC846DC; case 'g': return 0xA0A0B4;
+    case 'f': return 0x280F5A; case 'u': return 0xC846DC; case 'g': return 0xA0A0B4; case 'D': return 0xFF9614; case 'd': return 0xD26400;   // (its feet)
   }
   return 0;
 }
@@ -24,7 +25,13 @@ static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) swDot(x + i, y + j, 0);
   if (buddy && y < wwTopRow[x]) wwTopRow[x] = y;
 }
+static uint16_t swKey(const SmArt &a);
 static void swArt(const SmArt &a, int x, int y, int cols = 99) {
+  if (const BpSmall *o = bpMem ? bpSmall(swKey(a)) : nullptr) {   // another buddy's picture, placed from the same spot
+    const char *d = (const char *)bpMem + o->at;
+    for (int i = 0; d[i]; i++) if (d[i] != '.' && i % o->w < cols) swPut(x + o->dx + i % o->w, y + o->dy + i / o->w, swInk(d[i]), true, ww.light);
+    return;
+  }
   for (int i = 0; a.d[i]; i++) if (a.d[i] != '.' && i % a.w < cols) swPut(x + i % a.w, y + i / a.w, swInk(a.d[i]), true, ww.light);
 }
 static void swToss(const SmArt &a, float on, int x, int y) {   // on its way over the shoulder, like wwToss
@@ -33,6 +40,7 @@ static void swToss(const SmArt &a, float on, int x, int y) {   // on its way ove
   swArt(a, x - lroundf(13 * q), y + lroundf(10 * q * q - 6 * sinf(PI * std::min(1.f, q * 1.15f))));
 }
 static const SmArt SW_BODY = {11, "...12222..." ".111222222." ".112222222." "11222222223" "12222222223" "22222222233" "22222222233" ".222222333." ".222233333." "...33333..."};
+static const SmArt SW_TOP_ = {1, ""};             // what a hat would hide: nothing on the golden buddy
 static const SmArt SW_EYES = {7, "wk...wk" "kk...kk" "kk...kk"}, SW_EYES_UP = {7, "wk...wk" "kk...kk"}, SW_BLINK = {7, "kk...kk"},
   SW_HAPPY = {9, ".k.....k." "k.k...k.k"}, SW_SHUT = {9, "kk.....kk" "..k...k.." "kk.....kk"};
 static const SmArt SW_SMILE = {5, "m...m" ".mmm."}, SW_GRIN = {5, "mmmmm" ".ttt."}, SW_OH = {3, "mmm" "mmm"}, SW_WAVY = {5, "m.m.m" ".m.m."}, SW_WHISTLE = {2, "mm" "mm"};
@@ -56,6 +64,18 @@ static const struct { SmArt a; int8_t x, y; } SW_HOL[HO_COUNT] = {
   {{11, "..KKKKKKK.." "..KKKKKKK.." "..wwyyyww.." "KKKKKKKKKKK"}, 0, -2},
   {{7, "BB...BB" "BBBwBBB" "BB...BB"}, 2, 8},
 };
+// The pictures another buddy can bring, by name (tools/make-buddy.py SMALL).
+static uint16_t swKey(const SmArt &a) {
+  static const struct { const SmArt *a; const char *name; } ALL[] = {
+    {&SW_BODY, "BODY"}, {&SW_TOP_, "TOP"}, {&SW_EYES, "EYES"}, {&SW_EYES_UP, "EYES_UP"}, {&SW_BLINK, "BLINK"}, {&SW_HAPPY, "HAPPY"}, {&SW_SHUT, "SHUT"},
+    {&SW_SMILE, "SMILE"}, {&SW_GRIN, "GRIN"}, {&SW_OH, "OH"}, {&SW_WAVY, "WAVY"}, {&SW_WHISTLE, "WHISTLE"}, {&SW_SHADES, "SHADES"}, {&SW_BAND, "BAND"},
+    {&SW_HAT, "HAT"}, {&SW_MUFFS, "MUFFS"}, {&SW_SCARF, "SCARF"}, {&SW_TAIL, "TAIL"}, {&SW_TAIL_UP, "TAIL_UP"}, {&SW_UMB, "UMB"}, {&SW_UMB_HALF, "UMB_HALF"},
+    {&SW_UMB_SHUT, "UMB_SHUT"}, {&SW_MASK, "MASK"}, {&SW_LAMP, "LAMP"}, {&SW_HAND, "HAND"}};
+  static const char *const HOL[HO_COUNT] = {"XMAS", "BDAY", "NEWYEAR", "FLAG", "HALLOWEEN", "HEART", "STPAT", "EASTER", "THANKS", "FATHERS"};
+  for (auto &k : ALL) if (k.a == &a) return bpKey(k.name);
+  for (int i = 0; i < HO_COUNT; i++) if (&SW_HOL[i].a == &a) return bpKey(HOL[i]);
+  return 0;                                        // (a toy: the same for every buddy)
+}
 static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; the poses are wwBuddyDraw's
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10, ride = wpRides() && ww.toyV > 0.5f, walk = !air && !ride && ww.phase != WW_START && ww.phase != WW_PLAY;
   int k = ww.sky & 15, step = walk ? (int)((ww.x + 16) / 5) & 1 : 0;
@@ -65,10 +85,11 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
     int fx = walk ? (f ? (step ? 7 : 5) : (step ? 1 : 3)) : (f ? 6 : 2);
     bool up = walk && (f == 0) == (step == 1);
     if (f && ww.kicked && !air) { fx = 8; up = true; }
-    for (int r = 0; r < (up ? 1 : 2); r++) swPut(x + fx + i, y + 10 + r, r == (up ? 0 : 1) ? 0xD26400 : 0xFF9614, true, ww.light);
+    for (int r = 0; r < (up ? 1 : 2); r++) swPut(x + fx + i, y + 10 + r, swInk(r == (up ? 0 : 1) ? 'd' : 'D'), true, ww.light);
   }
   if (walk && (int)((ww.x + 16) / 5) & 1) y--;
   swArt(SW_BODY, x, y);
+  if (wwBare()) swArt(SW_TOP_, x, y);
   if (v[WC_MUFFS] < 0.5f) { swPut(x + 1, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); swPut(x + 9, y + 6, swInk(cold ? 'c' : 'p'), true, ww.light); }
   enum { E_OPEN, E_UP, E_BLINK, E_HAPPY, E_SHUT };
   int eyes = E_OPEN; const SmArt *mouth = &SW_SMILE;

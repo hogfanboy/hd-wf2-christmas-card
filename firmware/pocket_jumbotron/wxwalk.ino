@@ -269,9 +269,9 @@ static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
   else for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) wwDot(x + i, y + j, 0);
   if (buddy && y < wwTopRow[x]) wwTopRow[x] = y;
 }
-static uint32_t wwPal(uint8_t ix) { return pgm_read_byte(&BUD_PAL[ix][0]) << 16 | pgm_read_byte(&BUD_PAL[ix][1]) << 8 | pgm_read_byte(&BUD_PAL[ix][2]); }
+static uint32_t wwPal(uint8_t ix) { const uint8_t *c = budPal + ix * 3; return c[0] << 16 | c[1] << 8 | c[2]; }
 static void wwPiece(int id, int x, int y, int cols = 99) {   // piece id with the body's top left at x, y; its first cols columns
-  budUnpack(id); const BudSprite &s = BUD_SPR[id];
+  budUnpack(id); const BudSprite &s = budSpr;
   for (int r = 0; r < s.h; r++) for (int c = 0; c < s.w && c < cols; c++) {
     uint8_t ix = budPix[r * s.w + c];
     if (ix) wwPut(x - s.ax + c, y - s.ay + r, wwPal(ix), true, ww.light);
@@ -285,6 +285,7 @@ static void wwToss(int id, float on, int x, int y) {
 }
 static bool wwWhistles() { return !ww.dripped && !ww.sniff && !(wwF.air && wwF.lvl[wwHour()]) && ww.phase == WW_WALK && !ww.len && !ww.wv && !ww.toyOn && ww.whistle >> wwHour() & 1 && ww.val[WC_BAND] < 0.5f; }   // (too hot: it pants)
 static bool wwAir() { return ww.sky == WX_STORM && !ww.len && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
+static bool wwBare() { return ww.val[WC_HAT] < 0.4f && (ww.val[WC_HOL] < 0.4f || ww.hat == HO_FATHERS); }   // no hat on its head (a bow tie is none)
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
   int k = ww.sky & 15; bool walk = ww.phase != WW_START && ww.phase != WW_PLAY;
@@ -298,10 +299,11 @@ static void wwBuddyDraw(int x, int y) {
     int fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4);
     bool up = walk && (f == 0) == (step == 1);
     if (f && ww.kicked && !air) { fx = 15; up = true; }   // the foot swings at the leaf
-    for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? 0xBE5A00 : 0xFF9614, true, ww.light);
+    for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? bpColor(BP_SOLE, 0xBE5A00) : bpColor(BP_FOOT, 0xFF9614), true, ww.light);
   }
   if (walk && (int)((ww.x + 16) / 2) & 1) y--;     // bobs up and down
   wwPiece(BS_WALK_BODY, x, y);
+  if (wwBare()) wwPiece(BS_WALK_TOP, x, y);        // what a hat would hide
   wwPiece(cold && k != WX_SNOW ? BS_WALK_CHEEKS_COLD : hot ? BS_WALK_CHEEKS_HOT : BS_WALK_CHEEKS, x, y);
   int eyes = ahead ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, mouth = BS_WALK_SMILE;
   if (wwAsleep()) { eyes = BS_WALK_EYES_BLINK; mouth = ww.nap % 50 < 25 ? BS_WALK_SMILE : BS_WALK_OH; }   // breathes

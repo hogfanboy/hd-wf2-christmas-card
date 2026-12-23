@@ -69,7 +69,7 @@ static uint32_t wpColor(char c) {
   switch (c) {
     case 'r': return 0xFF2828; case 'R': return 0xAA0F14; case 'y': return 0xFFDC32; case 'o': return 0xFF9614;
     case 'w': return 0xFFFFFF; case 'g': return 0xAAB4C8; case 'b': return 0x28A0FF; case 'B': return 0x1450C8;
-    case 'h': return 0xFFC81E; case 'H': return 0xDC8C0A; case 'n': return 0xC87832; case 'N': return 0x7D411E;
+    case 'h': return bpColor(BP_HAND, 0xFFC81E); case 'H': return bpColor(BP_HAND2, 0xDC8C0A); case 'n': return 0xC87832; case 'N': return 0x7D411E;
     case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E;
   }
   return 0;

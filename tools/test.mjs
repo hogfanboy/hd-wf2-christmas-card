@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +64,15 @@ try {
   if (newer(version, version)) orderErr += ' a version is newer than itself;';
 } catch (e) { orderErr = e.message; }
 check('version order (release > its betas, beta10 > beta9)', !orderErr, orderErr);
+
+// Weather buddies: every one the app offers has a whole file on the website (make-buddy.py; the card checks the same: bud_pack.h).
+const buds = [...(/const BUDDIES = \[(.*)\];/.exec(appJs)?.[1] ?? '').matchAll(/\['(\w+)'/g)].map(m => m[1]);
+const budBad = buds.filter(id => {
+  const f = path.join(root, 'docs/buddies', id + '.bud'); if (!fs.existsSync(f)) return true;
+  const b = fs.readFileSync(f);
+  return b.toString('latin1', 0, 4) !== 'PJBD' || b.readUInt32LE(12) !== b.length || b.readUInt32LE(20) !== zlib.crc32(b.subarray(24)) || b.toString('latin1', 24, 24 + id.length + 1) !== id + '\0';
+});
+check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, budBad.join(', '));
 
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
 const h = path.join(root, 'firmware/pocket_jumbotron/web_index.h');

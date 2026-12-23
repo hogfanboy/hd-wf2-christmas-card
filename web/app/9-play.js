@@ -69,7 +69,7 @@ const WP_ICE = '...ppp.....pwppp....ppppP....ppppP...wwwwwwg..wwwwwwg..wwwwwgg..
 const WP_SLED = '....................rr..rrrrrrrrrrrrrrrrrrrr..r.nnnnnnnnnnnnnnnnnnnnn.r...g....g.....g....g..g..ggggggggggggggggggggg...';
 const WP_BOARD = ['t..................tbttttttttttttttttttb.BBBBBBBBBBBBBBBBBB....ywy........ywy......yyy........yyy...', 't..................tbttttttttttttttttttb.BBBBBBBBBBBBBBBBBB....yyy........yyy......yyw........yyw...'];
 function wpArt(s, art, w, x, y, from = 0) {
-  for (let i = from * w; i < art.length; i++) if (art[i] !== '.') wwPut(x + i % w, y + tr(i / w), WP_C[art[i]], true, s.light);
+  for (let i = from * w; i < art.length; i++) if (art[i] !== '.') wwPut(x + i % w, y + tr(i / w), art[i] === 'h' ? bpColor(2, WP_C.h) : art[i] === 'H' ? bpColor(3, WP_C.H) : WP_C[art[i]], true, s.light);
 }
 function wpHand(s, x, y) {                        // in its hand
   if (s.toyV < 0.03) return;
