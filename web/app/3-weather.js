@@ -39,8 +39,8 @@ const SAMPLE_WX = (() => {
     [61, 61, 50, 70], [80, 63, 52, 50], [2, 66, 51, 10], [0, 71, 54, 0], [0, 74, 57, 0], [2, 72, 58, 20], [95, 69, 57, 60], [3, 65, 53, 30]];
   const hr = Array.from({ length: 25 }, (_, i) => { const h = (h0 + i) % 24, day = h >= 7 && h < 18;
     return [Math.round(66 + 8 * Math.sin((h - 9) / 24 * 6.2832)), i >= 2 && i <= 6 ? 61 : day ? 2 : 0, i >= 1 && i <= 7 ? [20, 60, 80, 70, 50, 30, 15][i - 1] : 5, day]; });
-  return { temp: 72, feels: 70, hi: 75, lo: 58, code: 2, day: true, F: true, off, hum: 64, wind: 9, gust: 18, windDir: 225, uv: 4, dew: 58, aqi: 42,
-    sunrise: 409, sunset: 1013, fc: days, hr, hr0: h0, mn0: Math.trunc(now / 15) * 15, mn: [0, 0, 0, 0.1, 0.4, 1.2, 2.5, 0.8, 0.2].map(r => [r, 0]) };
+  return { temp: 72, feels: 70, hi: 75, lo: 58, code: 2, day: true, F: true, off, hum: 64, wind: 9, gust: 18, windDir: 225, uv: 4, dew: 58, aqi: 42, aqHr0: h0, aqH: [42, 40, 38, 41, 47, 54, 63, 71, 66, 58, 49, 44, 41, 39, 38],
+    sunrise: 409, sunset: 1013, sunrise2: 410, fc: days, hr, hr0: h0, mn0: Math.trunc(now / 15) * 15, mn: [0, 0, 0, 0.1, 0.4, 1.2, 2.5, 0.8, 0.2].map(r => [r, 0]) };
 })();
 const WX_DROP = '#46aaff', WX_PCT = '#c8e6ff';
 // The PJ label font leaves 2 px between letters; the chance is drawn with 1 px so the drop and "40%" fit 25 px (like the card).
@@ -173,7 +173,7 @@ const daysGraph = (it, w) => wxGraph() && w.fc?.length >= 5 && w.fc.slice(0, 5).
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
-const WG_CHARS = '"%-0123456789<ACDEFHIMNOPRSTUWY:', WG_BITS = '0007000700231308646208080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f03047804030000140000';
+const WG_CHARS = '"%-0123456789<ACDEFHIMNOPRSTUWY:BGJKLQVXZ', WG_BITS = '0007000700231308646208080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f030478040300001400007f494949363e414151732040413f017f081422417f404040403e4151215e1f2040201f63140814636159494d43';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
   const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
   let a = 0, b = 4;
@@ -486,11 +486,17 @@ const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).
   details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
 const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms) : drawRainSoon(it, w, ms), radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
   fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
-  details: drawDetails, air: drawAir, sun: drawSun };
+  details: (it, w, ms) => buddyOn() ? drawWindHumidity(it, w, ms) : drawDetails(it, w), air: (it, w, ms) => airWalkOn(w) ? drawAirWalk(it, w, ms) : drawAir(it, w),
+  sun: (it, w, ms, f) => sunWalkOn(w) ? drawSunWalk(it, w, ms) : drawSun(it, w, ms, f) };
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
 const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
 const rainWalkOn = () => typeof drawRainWalk === 'function' && (card.rainwalk || card.fw === '?');   // the next 2 hours too (9-rain.js)
-const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25) };   // strips last at least this long
+// The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-air.js, 9-sun.js).
+const buddyOn = () => rainWalkOn() && typeof drawWindHumidity === 'function', airWalkOn = (w) => buddyOn() && xaOn(w), sunWalkOn = (w) => buddyOn() && zsOk(w);
+// Screens with their own rain and snow: "match the weather" stays off there, like on the card.
+const WX_OWN = { rainsoon: () => rainWalkOn(), hourly: (it, w) => hoursGraph(it, w), fc: (it, w) => daysGraph(it, w), details: () => buddyOn(), air: (it, w) => airWalkOn(w), sun: (it, w) => sunWalkOn(w) };
+const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25),
+  details: (it) => buddyOn() ? 2 * wnMs(it) : 0, air: (it, w) => airWalkOn(w) ? xaMs(it, w) : 0, sun: (it, w) => sunWalkOn(w) ? zsMs(it, w) : 0 };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // Every item key the checkboxes use (for loading a show from the card).
@@ -541,12 +547,15 @@ async function wxFetch(it) {
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
     it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
-      hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]),
+      hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]), sunrise2: hm(d.sunrise?.[1]),
       fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i]]),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
-    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi`).then(r => r.json())
-      .then(a => { if (it.wx && a.current?.us_aqi != null) it.wx.aqi = Math.round(a.current.us_aqi); }).catch(() => {});
+    fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
+      .then(a => { if (it.wx && a.current?.us_aqi != null) {
+        const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
+        Object.assign(it.wx, { aqi: tr(a.current.us_aqi), aqH: h.slice(0, end < 0 ? h.length : end).map(v => Math.max(0, Math.min(500, tr(v)))), aqHr0: +(a.hourly?.time?.[0] || '').slice(11, 13) || 0 });
+      } }).catch(() => {});
   } catch { it.wx = null; }
   alertsFetch(it);
 }
@@ -691,7 +700,7 @@ function renderItem(it, t) {      // t = ms since the item started
     if (tc < al.length * 4500) { drawAlert(al[Math.floor(tc / 4500)], tc); return tctx.getImageData(0, 0, W, H); }
     let si = 0; while (si + 1 < screens.length && tc >= at0(si + 1)) si++;
     const tw0 = tc - at0(si);
-    if (si && it.effect === 'auto' && (screens[si] === 'rainsoon' ? rainWalkOn() : screens[si] === 'hourly' ? hoursGraph(it, w) : screens[si] === 'fc' && daysGraph(it, w))) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
+    if (si && it.effect === 'auto' && WX_OWN[screens[si]]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (si) { WX_DRAW[screens[si]](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code), phase = moonPhase();
     wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);

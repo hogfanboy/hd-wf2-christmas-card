@@ -108,7 +108,7 @@ function wsTop(w) {
   for (const [s, col] of [[a, c], [b, WS_GOLD], [e, c]]) if (s) { tctx.fillStyle = col; T(s, x, capOf()); x += M(s + 'I') - M('I'); }   // (M leaves out the last gap)
 }
 function wsTimes(w) {
-  const wide = (s) => [...s].reduce((n, ch) => n + wgChar(ch), 0) - 1, from = Math.max(0, wwF.from), snow = wwF.from >= 0 && wwF.kind[wwF.from] === K_SNOW;
+  const wide = wsW, from = Math.max(0, wwF.from), snow = wwF.from >= 0 && wwF.kind[wwF.from] === K_SNOW;
   const a = from ? wsClock(w, from) : 'NOW', b = wwF.to > 0 ? (snow ? (from ? 'ENDS ' : '') : 'DRY ') + wsClock(w, wwF.to) : '';
   const wa = wide(a), ha = tr(wa / 2);
   let ca = wwClamp(wwEdge(from), ha, W - 1 - ha);
@@ -139,6 +139,6 @@ function drawRainWalk(it, w, ms) {
   const s = it.ws;
   wwF = s.f;
   wwClear(); wsRainbow(s); wwSky(s); wwBars(s); wwScene(s); wwWeather(s); wsExtras(s, wwRound(s.x));
-  wwCan.getContext('2d').putImageData(wwImg, 0, 0); tctx.drawImage(wwCan, 0, 0);
+  wwShow();
   wsTop(w); wsTimes(w);
 }
