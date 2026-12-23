@@ -6,7 +6,7 @@
 // Humidity: the number and how it feels, over a scale from dry to humid. The buddy walks along the scale and stops at
 // today's spot. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats; damp: mist.
 // The art and clothes are those of the 12 hours (wxwalk.ino). Everything is worked out from the time, nothing is kept.
-static bool wnOn() { return !smOn() && !(HAS_FINE && wallFine()); }
+static bool wnOn() { return wwOn(); }             // one P5: the same two screens in xwsmall.ino
 static uint32_t wnMs(const ShowItem &it) { return std::max<int>(9, it.sec ? it.sec : 10) * 1000UL; }
 static uint32_t wnWalk(uint32_t ms, uint32_t all) {   // one walk takes 9-14 s; long screens have more. Returns its length
   uint32_t n = std::max<uint32_t>(1, all / 9000);
@@ -66,16 +66,25 @@ static void wnPine(int x, int h, float bend, bool snow) {   // three layers of b
     for (int i = -w; i <= w; i++) wwDot(x + i + dx, WW_FLOOR - h + r, r > h - 4 ? 0x6E4623 : snow && r % (h / 3) < 2 ? 0xDCE6FF : i < 0 ? 0x2D965A : 0x14643C);
   }
 }
+// How it blows at this moment, for both sizes (xwsmall.ino). A gust every 4.5 s: g = how far it is up, blown = how far
+// the air has moved.
+static struct { float wind, gust, feel, g, blown, now, bend; int dir; bool rain, strong, kite; } wnd;
+static void wnBlow(float t) {
+  const float wind = wnMph(wx.wind), gust = std::max(wind, wnMph(wx.gust)), feel = std::max(wind, gust * 0.7f);
+  const int dir = wx.windDir > 0 && wx.windDir < 180 ? -1 : 1;   // from the east it blows to the left
+  float q = std::max(0.f, fmodf(t + 3, 4.5f) - 2.5f), g = gust > wind + 4 ? sinf(PI * q / 2) * sinf(PI * q / 2) : 0;
+  wnd.blown = wind * t + (gust - wind) * (floorf((t + 3) / 4.5f) + q / 2 - sinf(PI * q) / (2 * PI));
+  wnd.now = wind + (gust - wind) * g;
+  wnd.wind = wind; wnd.gust = gust; wnd.feel = feel; wnd.g = g; wnd.dir = dir;
+  wnd.rain = wwIsWet(wnKind()); wnd.strong = feel >= 20; wnd.kite = feel >= 8 && !wnd.strong && !wnd.rain;
+  wnd.bend = dir * (std::min(wnd.now, 45.f) * 0.2f + std::min(1.5f, wnd.now * 0.08f) * sinf(t * 5));
+}
 static void drawWind(const ShowItem &it, uint32_t, uint32_t ms0) {
   const uint32_t all = wnMs(it), P = wnWalk(ms0, all), ms = ms0 % P;
-  const float wind = wnMph(wx.wind), gust = std::max(wind, wnMph(wx.gust)), feel = std::max(wind, gust * 0.7f), t = ms0 / 1000.0f;
-  const int dir = wx.windDir > 0 && wx.windDir < 180 ? -1 : 1;   // from the east it blows to the left
-  // a gust every 4.5 s: g = how far it is up, blown = how far the air has moved
-  float q = std::max(0.f, fmodf(t + 3, 4.5f) - 2.5f), g = gust > wind + 4 ? sinf(PI * q / 2) * sinf(PI * q / 2) : 0;
-  float blown = wind * t + (gust - wind) * (floorf((t + 3) / 4.5f) + q / 2 - sinf(PI * q) / (2 * PI));
-  float now = wind + (gust - wind) * g;
-  const bool rain = wwIsWet(wnKind()), strong = feel >= 20, kite = feel >= 8 && !strong && !rain;
-  float bend = dir * (std::min(now, 45.f) * 0.2f + std::min(1.5f, now * 0.08f) * sinf(t * 5));
+  const float t = ms0 / 1000.0f;
+  wnBlow(t);
+  const float feel = wnd.feel, g = wnd.g, blown = wnd.blown, now = wnd.now, bend = wnd.bend;
+  const int dir = wnd.dir; const bool rain = wnd.rain, strong = wnd.strong, kite = wnd.kite;
   // the walk: a gust from ahead pushes it back for a moment, one from behind along
   float u = ms / (float)P;
   wnDress(ms0, -16 + 160 * u + dir * g * (strong ? 7 : 2), WW_WALK);
@@ -209,9 +218,10 @@ bool wnDemoPlay() {                                // loop(): true = it played o
   wx.wind = D[d].wind * mph; wx.gust = D[d].gust * mph; wx.windDir = D[d].dir; wx.hum = D[d].hum; wx.uv = D[d].uv;
   ShowItem it; it.type = 'w'; it.sec = 10; it.effect = FX_NONE; it.font = 12;
   uint32_t frame = 0;
+  SmallView sv;                                    // one P5: LED by LED
   effectInit(it); pjLabels = true;
   wxMinMs = wnMs(it);
-  if (wxScreen(it, frame, d < 3 ? drawWind : drawHumidity) && buttonAction != BTN_NEXT) wnDemo = 0;   // the button or the phone: enough
+  if (wxScreen(it, frame, d < 3 ? (smOn() ? swWind : drawWind) : smOn() ? swHumidity : drawHumidity) && buttonAction != BTN_NEXT) wnDemo = 0;   // the button or the phone: enough
   wx = *real; delete real;
   return true;
 }

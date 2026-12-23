@@ -27,6 +27,7 @@
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
 //   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
+//   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
 //   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>

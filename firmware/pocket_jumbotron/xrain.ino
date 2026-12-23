@@ -201,7 +201,7 @@ static void wsShow(bool nudge) {
   uint32_t frame = 0;
   SmallView sv;                                    // small walls: LED by LED
   effectInit(it); pjLabels = true;
-  if (wwOn() && !smOn()) { wxMinMs = wwMs(it.sec, false, true); wxScreen(it, frame, drawRainWalk); }
+  if (wwOn()) { wxMinMs = wwMs(it.sec, false, true); wxScreen(it, frame, smOn() ? swRainWalk : drawRainWalk); }
   else wxScreen(it, frame, smOn() ? smRainSoon : drawRainSoon);
 }
 bool wsNudge() {                                   // true = it played

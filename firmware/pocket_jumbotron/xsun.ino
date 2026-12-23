@@ -93,7 +93,7 @@ static void drawSunWalk(const ShowItem &, uint32_t, uint32_t ms) {
 // POST /api/buddy?k=50 the day, 51 the night, whatever the time is (buttons on the card's page /buddy): the sun comes up
 // and goes down around the clock's real time. Only in memory, like wwDemo (wxwalk.ino).
 static uint8_t zsDemo = 0;
-static void zsDemoAsk(int k) { if (wwOn() && !smOn()) { zsDemo = k - 49; buttonAction = BTN_NEXT; } }   // ends what is on now
+static void zsDemoAsk(int k) { if (wwOn()) { zsDemo = k - 49; buttonAction = BTN_NEXT; } }   // ends what is on now
 bool zsDemoPlay() {                                // loop(): true = it played one
   if (!zsDemo) return false;
   bool night = zsDemo == 2; zsDemo = 0;
@@ -109,8 +109,9 @@ bool zsDemoPlay() {                                // loop(): true = it played o
   wx.sunrise2 = wx.sunrise;
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
+  SmallView sv;                                    // one P5: LED by LED
   effectInit(it); pjLabels = true;
-  if (zsOk()) { wxMinMs = wwMs(1, false, 2); wxScreen(it, frame, drawSunWalk); }
+  if (zsOk()) { wxMinMs = wwMs(1, false, 2); wxScreen(it, frame, smOn() ? swSunWalk : drawSunWalk); }
   wx = *real; delete real;
   return true;
 }

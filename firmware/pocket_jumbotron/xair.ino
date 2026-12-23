@@ -10,7 +10,7 @@ static int xaAqi(int h) {                          // hour h from now
   if (off > 2) off = 0;                            // or an hour newer
   return !h ? aqiNow() : aq.h[std::min(h + off, aq.n - 1)];
 }
-static bool xaOn() { return wwOn() && !smOn() && wgHoursOk() && aqiNow() >= 0 && aq.n >= 13; }
+static bool xaOn() { return wwOn() && wgHoursOk() && aqiNow() >= 0 && aq.n >= 13; }
 static void xaSlots() {                            // no weather here, only the air
   for (int h = 0; h < 13; h++) {
     int a = xaAqi(h);
@@ -123,7 +123,7 @@ static void drawAirWalk(const ShowItem &, uint32_t, uint32_t ms) {
 // POST /api/buddy?k=60 clean air on a warm day, 61 bad air that clears up, 62 a clean winter day (buttons on the card's
 // page /buddy). Only in memory, like wwDemo (wxwalk.ino): the real numbers are back right after it.
 static uint8_t xaDemo = 0;
-static void xaDemoAsk(int k) { if (wwOn() && !smOn()) { xaDemo = k - 59; buttonAction = BTN_NEXT; } }   // ends what is on now
+static void xaDemoAsk(int k) { if (wwOn()) { xaDemo = k - 59; buttonAction = BTN_NEXT; } }   // ends what is on now
 bool xaDemoPlay() {                                // loop(): true = it played one
   if (!xaDemo) return false;
   static const struct { uint8_t hr0; int8_t temp; uint8_t a[13]; } D[] = {
@@ -144,8 +144,9 @@ bool xaDemoPlay() {                                // loop(): true = it played o
   for (int i = 0; i < AQ_HOURS; i++) aq.h[i] = d.a[std::min(i, 12)];
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
+  SmallView sv;                                    // one P5: LED by LED
   effectInit(it); pjLabels = true;
-  if (xaOn()) { wxMinMs = wwMs(1, false, 3); wxScreen(it, frame, drawAirWalk); }
+  if (xaOn()) { wxMinMs = wwMs(1, false, 3); wxScreen(it, frame, smOn() ? swAirWalk : drawAirWalk); }
   aq = was; wx = *real; delete real;
   return true;
 }

@@ -303,14 +303,16 @@ static uint32_t smRainColor(int pct) { return pct < SM_RAINDAY ? 0x34485E : pct 
 static int smX5(int k) { return 6 + k * 13; }
 // 3x5 letters; N and % are 4 wide and W 5, or they can't be read. Returns the width with 1 LED of space.
 static int smTinyChar(char ch, int x, int top, uint32_t c, bool draw) {
-  static const char KEYS[] = "0123456789-%\"<ADEFHIMNOPRSTUW";
+  static const char KEYS[] = "0123456789-%\"<ADEFHIMNOPRSTUWBCGKLQVXY";
   static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700, 0, 055000, 012421,   // an octal digit per row
-    025755, 065556, 074647, 074644, 055755, 072227, 057755, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0};
-  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10}, PCT[5] = {9, 1, 6, 8, 9};
+    025755, 065556, 074647, 074644, 055755, 072227, 0, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0, 065656, 034443, 034553, 055655, 044447, 025563, 055522, 055255, 055222};
+  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10}, MM[5] = {17, 27, 21, 17, 17}, PCT[5] = {9, 1, 6, 8, 9};
+  if (ch == ' ') return 2;
+  if (ch == ':') { if (draw) { px(x, top + 1, c); px(x, top + 3, c); } return 2; }
   const char *p = strchr(KEYS, ch);
-  int w = ch == 'W' ? 5 : ch == 'N' || ch == '%' ? 4 : 3;
+  int w = ch == 'W' || ch == 'M' ? 5 : ch == 'N' || ch == '%' ? 4 : 3;
   if (draw && ch && p) for (int r = 0; r < 5; r++) {
-    int bits = ch == 'W' ? WIDE[r] : ch == 'N' ? N[r] : ch == '%' ? PCT[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
+    int bits = ch == 'W' ? WIDE[r] : ch == 'M' ? MM[r] : ch == 'N' ? N[r] : ch == '%' ? PCT[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
     for (int k = 0; k < w; k++) if (bits >> (w - 1 - k) & 1) px(x + k, top + r, c);
   }
   return w + 1;
