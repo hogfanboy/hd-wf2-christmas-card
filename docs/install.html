@@ -401,14 +401,14 @@ async function loadImage() {
     image = new Uint8Array(got);
     let o = 0; for (const c of chunks) { image.set(c, o); o += c.length; }
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', image))).map(b => b.toString(16).padStart(2, '0')).join('');
-    if (digest !== info.install.sha256) throw new Error('download was damaged, please reload the page');
+    if (digest !== info.install.sha256) throw new Error('the download was damaged');
     progress(0);
     status(`Software version ${info.version} ready.`);
     $('go').disabled = false;
     $('go').textContent = 'Open the device window';
     if (location.hash === '#demo-step2') demoStep2();
   } catch (e) {
-    status('Couldn\'t download the software: ' + e.message, 'bad');
+    status('Couldn\'t download the software (' + e.message + '). Check the internet, then reload this page.', 'bad');
   }
 }
 
@@ -461,7 +461,7 @@ async function install(port) {
   busy = true;
   $('go').disabled = true; $('retry').hidden = true;
   keepAwake(true);
-  let transport;
+  let transport, writing = false;                        // writing: the old software is being replaced
   try {
     status('Connecting to the screen…'); $('copylog').hidden = true;
     $('status').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -504,6 +504,7 @@ async function install(port) {
       for (let attempt = 1; ; attempt++) {
         const t0 = Date.now(), again = attempt > 1 ? ` (writing it again, try ${attempt} of ${WRITE_TRIES})` : '';
         try {
+          writing = true;
           await loader.writeFlash({
             fileArray: [{ data: image, address: 0 }],
             flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep', eraseAll: false, compress: true,
@@ -533,6 +534,7 @@ async function install(port) {
       const summary = `Test: ${SOAK} of ${SOAK} writes verified; ${extra} needed a second write (worst ${worst} tries); ${Math.round((Date.now() - t0) / 1000 / (SOAK - 1))} s each.`;
       log('\n' + summary + '\n'); alert(summary);
     }
+    writing = false;
     status('Restarting the screen…');
     // esptool-js 0.7.1's hard_reset only releases RTS (never pulls it first), so the screen stayed in install mode
     // until the tab closed. Pull reset (RTS) with the boot line (DTR) released, then let go: a normal start.
@@ -548,6 +550,8 @@ async function install(port) {
     try { await transport?.disconnect(); } catch {}
     if (/md5/i.test(e && e.message || '')) {            // damaged WRITE_TRIES times in a row: the screen is still in install mode
       status(`The install didn't check out after ${WRITE_TRIES} tries, so it wasn't finished. Try another USB cable or another USB port on the computer, then click Try again.`, 'bad');
+    } else if (writing) {
+      status('The connection dropped partway, so the software isn\'t complete and the screen stays dark for now. That\'s easy to fix: unplug the cable from the computer, hold the screen\'s button, and plug the cable back in. The install starts again by itself. (Still stuck? Try another USB cable or port, then tap the copy button below and send us the text.)', 'bad');
     } else status('Couldn\'t stay connected to the screen. Nothing was changed and the screen is fine. Unplug the cable from the computer, hold the screen\'s button, and plug the cable back in: the install starts by itself. (Still stuck? Try another USB port, then tap the copy button below and send us the text.)', 'bad');
     $('retry').hidden = false;
     $('go').disabled = false;
@@ -710,7 +714,8 @@ async function improvSetup(given) {
     $('wgo').disabled = true;
     wstat(`Joining ${ssid}… (up to 20 seconds)`);
     imp.backlog = [];
-    await imp.send(1, [a.length, ...a, b.length, ...b]);
+    try { await imp.send(1, [a.length, ...a, b.length, ...b]); }
+    catch { $('wgo').disabled = false; wstat('The screen isn\'t connected any more. Check the USB cable and reload this page, or skip and use the button.', 'bad'); return; }
     const r = await imp.wait(m => (m.kind === 'result' && m.cmd === 1) || (m.kind === 'error' && m.v === 3), 30000);
     $('wgo').disabled = false;
     if (r?.kind === 'result') { wstat('Connected!', 'ok'); improvDone(r.strs[0]); }

@@ -45,7 +45,10 @@ process.argv = process.argv.filter(a => a !== '--first-show-only');
 // 1. Web pages -> web_index.h, then compile.
 if (!firstOnly) {
 run(process.execPath, [path.join(root, 'tools/build-web.mjs')]);
-run(arduinoCli, ['compile', '-b', FQBN, '--build-property', 'upload.maximum_size=1835008', '--libraries', path.join(root, 'firmware/libraries'), '--output-dir', appOut, sketch]);   // our app slot is 1.75 MB (partitions.csv)
+// PJ_REUSE_BUILD (CI's hourly run): the same source was compiled before and its result is in appOut already.
+const reuse = process.env.PJ_REUSE_BUILD === '1' && ['', '.bootloader', '.partitions'].every(x => fs.existsSync(path.join(appOut, `pocket_jumbotron.ino${x}.bin`)));
+if (reuse) console.log('firmware: unchanged, using the last build');
+else run(arduinoCli, ['compile', '-b', FQBN, '--build-property', 'upload.maximum_size=1835008', '--libraries', path.join(root, 'firmware/libraries'), '--output-dir', appOut, sketch]);   // our app slot is 1.75 MB (partitions.csv)
 }
 const version = /FW_VERSION = "([^"]+)"/.exec(fs.readFileSync(path.join(sketch, 'pocket_jumbotron.ino'), 'utf8'))[1];
 
