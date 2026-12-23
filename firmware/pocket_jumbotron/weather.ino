@@ -758,6 +758,26 @@ void alertsBetweenItems() {
   playAlerts(3, 5000);
 }
 
+// A round = the weather item once through its screens, about half a minute on a dry day (Hog: a glance). "Now" and the
+// 5 days take WX_LOOK_S unless the item has its own seconds. Wind, humidity, air quality and sun/moon take turns, one a
+// round; while it matters (wxStrongWind, wxBadAir) wind or air plays every round, before the one whose turn it is.
+// The app's wxRound (3-weather.js) works out the same: change them together.
+static const uint32_t WX_LOOK_S = 6;
+static bool wxStrongWind() { return !isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50); }   // mph, km/h
+static bool wxBadAir() { return aqiNow() > 100; }
+enum { S_NOW, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_WIND, S_HUMIDITY, S_DETAILS, S_AIR, S_SUN };   // in the order they play
+// Which screen had the last turn, kept per town and choice of screens, so two weather items don't take each other's turns.
+static uint8_t &wxLastTurn(const String &key) {
+  static struct { uint32_t key; uint8_t last; } kept[6];
+  static uint8_t next = 0;
+  uint32_t h = 2166136261u;
+  for (unsigned i = 0; i < key.length(); i++) h = (h ^ (uint8_t)key[i]) * 16777619u;
+  for (auto &k : kept) if (k.key == h) return k.last;
+  auto &k = kept[next++ % 6];
+  k.key = h; k.last = 0;
+  return k.last;
+}
+
 static void playWeather(const ShowItem &item) {
   SmallView sv;
   ShowItem it = item;
@@ -797,10 +817,10 @@ static void playWeather(const ShowItem &item) {
     say.push_back({String(wxKind(wx.fcCode[0]) == WX_SNOW ? "SNOW " : "RAIN ") + String((int)lroundf(wx.fcRain[0])) + "%", th().acc});
   bool amtSnow; String amt = wgAmount(0, &amtSnow);
   if (amt.length()) say.push_back({(amtSnow ? "SNOW TODAY " : "RAIN TODAY ") + amt + (wxF() ? " IN" : amtSnow ? " CM" : " MM"), amtSnow ? 0xFFFFFF : WX_PCT});
-  if (!isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50)) say.push_back({"GUSTS " + String((int)lroundf(wx.gust)) + (wxF() ? " MPH" : " KM/H"), th().acc});
+  if (wxStrongWind()) say.push_back({"GUSTS " + String((int)lroundf(wx.gust)) + (wxF() ? " MPH" : " KM/H"), th().acc});
   if (wx.day && !isnan(wx.uv) && wx.uv >= 6) say.push_back({"UV " + String((int)lroundf(wx.uv)) + " " + uvWord(wx.uv), uvColor(wx.uv)});
   int aqi = aqiNow();
-  if (aqi > 100) say.push_back({"AIR " + String(aqi) + " " + (aqiCat(aqi) == 2 ? "POOR" : AQI_WORD[aqiCat(aqi)]), AQI_COLOR[aqiCat(aqi)]});
+  if (wxBadAir()) say.push_back({"AIR " + String(aqi) + " " + (aqiCat(aqi) == 2 ? "POOR" : AQI_WORD[aqiCat(aqi)]), AQI_COLOR[aqiCat(aqi)]});
   say.push_back({"FEELS " + String((int)lroundf(wx.feels)) + (pjLabels ? "\x7f" : ""), th().acc});
   if (smOn() || fullOn()) {                        // small walls (xsmall.ino): short words; one line for everything, so high and low take a turn
     if (smOn()) for (auto &w : say) w.s = smShort(w.s);
@@ -810,7 +830,7 @@ static void playWeather(const ShowItem &item) {
     if (towns > 1 && it.text.length()) say.insert(say.begin(), {upcase(it.text), th().main});   // more than one town: say which
   }
   int moon = moonIcon(moonPhase(), wxLatNow);
-  uint32_t total = std::max<uint32_t>((it.sec ? it.sec : 10) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
+  uint32_t total = std::max<uint32_t>((it.sec ? it.sec : WX_LOOK_S) * 1000UL, say.size() * 2500), start = millis(), frame = 0;
   uint32_t per = total / say.size();
   bool warn = alertsTop() >= 3;
   uint8_t bud = budPick(true);
@@ -861,24 +881,39 @@ static void playWeather(const ShowItem &item) {
   return false;
   };
   // The screens: "now", then the extra ones the item asks for, in this order, each only when there is something to
-  // show. Right / left taps step through them (sensors.ino sets wxNav); past the last or before the first goes on to
-  // the next or previous show item.
+  // show. Right / left taps step through all of them (sensors.ino sets wxNav), also those whose turn it isn't; past the
+  // last or before the first goes on to the next or previous show item.
   uint16_t pg = it.wxPages;
-  enum { S_NOW, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_DETAILS, S_AIR, S_SUN };
   std::vector<uint8_t> steps = {S_NOW};
   if ((pg & WXP_RAINSOON) && rainSoon(&snow, &ends) >= 0) steps.push_back(S_RAINSOON);
   if ((pg & WXP_RADAR) && ((pg & WXP_RADAR_ALWAYS) || rainSoon(&snow, &ends) >= 0)) steps.push_back(S_RADAR);   // only when rain/snow is on the way
   if ((pg & WXP_HOURLY) && (smOn() ? wx.hrN > 0 : wgHoursOk())) steps.push_back(S_HOURS);
   if ((pg & WXP_DAYS5) && (smOn() ? wx.fcN > 0 : wgDaysOk())) steps.push_back(S_DAYS);
-  if (pg & WXP_DETAILS) steps.push_back(S_DETAILS);
-  if ((pg & WXP_AIR) && aqiNow() >= 0) steps.push_back(S_AIR);
-  if (pg & WXP_SUN) steps.push_back(S_SUN);
+  std::vector<uint8_t> turns;
+  if (pg & WXP_DETAILS) {
+    if (!wnOn()) (wxStrongWind() ? steps : turns).push_back(S_DETAILS);   // both on one old screen
+    else { (wxStrongWind() ? steps : turns).push_back(S_WIND); turns.push_back(S_HUMIDITY); }
+  }
+  if ((pg & WXP_AIR) && aqiNow() >= 0) (wxBadAir() ? steps : turns).push_back(S_AIR);
+  if (pg & WXP_SUN) turns.push_back(S_SUN);
+  const size_t always = steps.size();              // these play every round, then one of the turns
+  uint8_t &lastTurn = wxLastTurn(it.extra + "/" + String((int)pg)), turn = turns.empty() ? 0 : turns[0];
+  for (uint8_t s : turns) if (s > lastTurn) { turn = s; break; }
+  steps.insert(steps.end(), turns.begin(), turns.end());
   wxNav = 0;
   inWeather = true;
   ShowItem graph = it;                             // the graphs have their own rain and snow, only where it's expected
   if (matchFx) graph.effect = FX_NONE;
   ShowItem quick = graph; quick.sec = 1;           // wind, humidity, air and sun: as long as their walk (wxMinMs), under 7 s
+  ShowItem look = graph;                           // the 5 days are read at a glance
+  if (!look.sec) look.sec = WX_LOOK_S;
+  bool tapped = false;                             // a tap brought this one up
   for (int i = 0; i < (int)steps.size();) {
+    if (i >= (int)always) {
+      if (steps[i] == turn) lastTurn = turn;
+      else if (!tapped) { i++; continue; }         // not its turn
+    }
+    tapped = false;
     bool stop = false;
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
@@ -898,12 +933,13 @@ static void playWeather(const ShowItem &item) {
         wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smHours); break;
       case S_DAYS:
-        if (smStillDays()) { stop = wxScreen(it, frame, smDays5); break; }
-        if (!smOn()) { stop = wxScreen(graph, frame, drawDaysGraph); break; }
+        if (smStillDays()) { look.effect = it.effect; stop = wxScreen(look, frame, smDays5); break; }
+        if (!smOn()) { stop = wxScreen(look, frame, drawDaysGraph); break; }
         wxMinMs = SM_FLIP_DAYS ? smFlipMs(std::min(WX_DAYS, wx.fcN)) : stripMs(dayStripW()); wxTick = SM_FLIP_DAYS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smDays); break;
+      case S_WIND: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swWind : drawWind); break;   // xwind.ino
+      case S_HUMIDITY: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawHumidity); break;
       case S_DETAILS:
-        if (wnOn()) { wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swWind : drawWind); if (!stop) { wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawHumidity); } break; }   // xwind.ino
         stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR:
         if (xaOn()) { wxMinMs = wwMs(it.sec, false, 3); stop = wxScreen(quick, frame, smOn() ? swAirWalk : drawAirWalk); break; }   // xair.ino
@@ -918,7 +954,7 @@ static void playWeather(const ShowItem &item) {
     int to = i + nav;
     if (to < 0) { goBack = true; break; }           // before the first screen: the previous show item
     if (to >= (int)steps.size()) break;             // past the last: the next show item
-    buttonAction = BTN_NONE; i = to;                // another screen of this weather item
+    buttonAction = BTN_NONE; i = to; tapped = true;                // another screen of this weather item
   }
   inWeather = false;
   wxNav = 0;

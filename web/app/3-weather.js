@@ -520,22 +520,66 @@ function wxSay(w, pj) {
 }
 // Which screens have something to show (the card skips the others), and how to draw each.
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
-  details: () => true, air: (w) => w.aqi >= 0, sun: () => true };
+  details: () => true, wind: () => true, humidity: () => true, air: (w) => w.aqi >= 0, sun: () => true };
 const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms) : drawRainSoon(it, w, ms), radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
   fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
-  details: (it, w, ms) => buddyOn() ? drawWindHumidity(it, w, ms) : drawDetails(it, w), air: (it, w, ms) => airWalkOn(w) ? drawAirWalk(it, w, ms) : drawAir(it, w),
+  details: (it, w, ms) => buddyOn() ? drawWindHumidity(it, w, ms) : drawDetails(it, w), wind: (it, w, ms) => wnShow(it, w, ms, 0), humidity: (it, w, ms) => wnShow(it, w, ms, 1), air: (it, w, ms) => airWalkOn(w) ? drawAirWalk(it, w, ms) : drawAir(it, w),
   sun: (it, w, ms, f) => sunWalkOn(w) ? drawSunWalk(it, w, ms) : drawSun(it, w, ms, f) };
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
 const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
 const rainWalkOn = () => typeof drawRainWalk === 'function' && (card.rainwalk || card.fw === '?');   // the next 2 hours too (9-rain.js)
 // The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-air.js, 9-sun.js).
 const buddyOn = () => rainWalkOn() && typeof drawWindHumidity === 'function', airWalkOn = (w) => buddyOn() && xaOn(w), sunWalkOn = (w) => buddyOn() && zsOk(w);
+const wnShow = (it, w, ms, hum) => { if (!buddyOn()) return drawDetails(it, w); wwClear(); (hum ? drawHumidity : drawWind)(it, w, ms); };
 // Screens with their own rain and snow: "match the weather" stays off there, like on the card.
-const WX_OWN = { rainsoon: () => rainWalkOn(), hourly: (it, w) => hoursGraph(it, w), fc: (it, w) => daysGraph(it, w), details: () => buddyOn(), air: (it, w) => airWalkOn(w), sun: (it, w) => sunWalkOn(w) };
+const WX_OWN = { rainsoon: () => rainWalkOn(), hourly: (it, w) => hoursGraph(it, w), fc: (it, w) => daysGraph(it, w), details: () => buddyOn(), wind: () => buddyOn(), humidity: () => buddyOn(), air: (it, w) => airWalkOn(w), sun: (it, w) => sunWalkOn(w) };
 const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25),
   details: (it) => buddyOn() ? 2 * wnMs(it) : 0, air: (it, w) => airWalkOn(w) ? xaMs(it, w) : 0, sun: (it, w) => sunWalkOn(w) ? zsMs(it, w) : 0 };   // strips last at least this long
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
-const wxScreens = (it, w) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || it.focusPage === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
+const wxScreens = (it, w, focus = it.focusPage) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || focus === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
+// ---------- One round: the item once through its screens (the card's playWeather: change them together) ----------
+// Screens that report wxturns play "now" and the 5 days for 6 s (WX_LOOK) and one of wind, humidity, air and sun a round;
+// strong wind and bad air play every round, before the one whose turn it is. Older screens play everything, 10 s each.
+const WX_LOOK = 6, wxTurns = () => !!card.wxturns || card.fw === '?';
+const wxBuddyTimes = () => typeof drawWindHumidity === 'function' && (wxTurns() ? !!card.budwalk || card.fw === '?' : buddyOn());   // one P5 has the walks too, but no preview of them
+const RD_LOOP = 6 * 850 + 2500;
+function wxLen(it, w, s) {                         // how long a screen lasts (ms)
+  const per = (it.secs || 10) * 1000, short = wxTurns() ? (it.secs || WX_LOOK) * 1000 : per, bud = wxBuddyTimes();
+  const w5 = card.wall, small = w5 && typeof WALL_KIND !== 'undefined' && WALL_KIND[w5.kind]?.w * w5.cols < W, tall = small && WALL_KIND[w5.kind].h * w5.rows === H;
+  if (tall && (s === 'hourly' || s === 'fc')) return Math.max(per, s === 'hourly' ? 16000 : 0);   // two P5: a few hours or days at a time
+  if (s === 'now') {                               // long enough for every line; small walls have more of them
+    return Math.max(short, (wxSay(w, curLabels).length + (small && !tall ? 1 : 0) + ((small || w5?.fine) && items.filter(i => i.kind === 'weather').length > 1 ? 1 : 0)) * 2500);
+  }
+  if (s === 'fc' && daysGraph(it, w)) return short;
+  if (s === 'radar' && radarNew()) return Math.max(1, Math.floor((per + RD_LOOP / 2) / RD_LOOP)) * RD_LOOP;
+  if (bud && (s === 'wind' || s === 'humidity')) return wnMs(it);
+  if (bud && s === 'details') return 2 * wnMs(it);
+  if (bud && s === 'air' && xaOn(w)) return xaMs(it, w);
+  if (bud && s === 'sun' && zsOk(w)) return zsMs(it, w);
+  return Math.max(per, WX_MINMS[s]?.(it, w) || 0);
+}
+// { every: the screens of every round, turns: those that take turns, one a round }
+function wxRound(it, w, focus = it.focusPage) {
+  const all = ['now', ...wxScreens(it, w, focus)];
+  if (!wxTurns()) return { every: all, turns: [] };
+  const windy = w.gust >= (w.F ? 30 : 50), every = [], turns = [];
+  for (const s of all) {
+    if (s === 'details' && wxBuddyTimes()) { (windy ? every : turns).push('wind'); turns.push('humidity'); }
+    else if (s === 'details') (windy ? every : turns).push(s);
+    else if (s === 'air') (w.aqi > 100 ? every : turns).push(s);
+    else (s === 'sun' ? turns : every).push(s);
+  }
+  return { every, turns };
+}
+// "About 31 seconds a round", on a dry day (rain and radar come on top when something is on the way).
+function wxRoundNote(it) {
+  const p = it.el?.querySelector('.wround'); if (!p) return;
+  const w = it.wx || { ...SAMPLE_WX, fc: SAMPLE_WX.fc.map((d, i) => i ? d : [2, 75, 58, 0]) };
+  const wet = ['rainsoon', 'radar'], keep = (s) => !wet.includes(s) || (s === 'radar' && it.radarAlways);
+  const { every, turns } = wxRound(it, w, null), len = (l) => l.reduce((a, s) => a + wxLen(it, w, s), 0);
+  const s = Math.round((len(every.filter(keep)) + (turns.length ? len(turns) / turns.length : 0)) / 1000);
+  p.textContent = `About ${s} seconds a round${it.rainsoon || it.radar ? ', longer when rain or snow is on the way' : ''}.`;
+}
 // Every item key the checkboxes use (for loading a show from the card).
 const WX_KEYS = WX_PAGES.map(p => p[1]);
 // ---------- Stocks: the screen reads the same small files from the website (made hourly, tools/build-feeds.mjs) ----------
@@ -592,8 +636,10 @@ async function wxFetch(it) {
       .then(a => { if (it.wx && a.current?.us_aqi != null) {
         const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
         Object.assign(it.wx, { aqi: tr(a.current.us_aqi), aqH: h.slice(0, end < 0 ? h.length : end).map(v => Math.max(0, Math.min(500, tr(v)))), aqHr0: +(a.hourly?.time?.[0] || '').slice(11, 13) || 0 });
+        wxRoundNote(it);
       } }).catch(() => {});
   } catch { it.wx = null; }
+  wxRoundNote(it);
   alertsFetch(it);
 }
 // ---------- Weather alerts (US, weather.gov), like the card's alertsFetch / playAlert ----------
@@ -725,20 +771,23 @@ function renderItem(it, t) {      // t = ms since the item started
     return tctx.getImageData(0, 0, W, H);
   }
   if (it.kind === 'weather') {
-    const w = it.wx || SAMPLE_WX, f = Math.floor(t / 40), per = (it.secs || 10) * 1000;
-    // same order as the card: alerts (4.5 s each), the weather, then the forecast
+    const w = it.wx || SAMPLE_WX, f = Math.floor(t / 40);
+    // same order as the card: alerts (4.5 s each), the weather, then the other screens; as many rounds as there are turns
     const al = it.alerts ? (it.alertSample > performance.now() ? SAMPLE_ALERTS() : it.alertList || []) : [];
-    const say = wxSay(w, curLabels), nowLen = Math.max(per, say.length * 2500);   // "now" stays long enough for every line
-    const screens = ['now', ...wxScreens(it, w)];
-    const len = screens.map((s, i) => { const own = WX_MINMS[s]?.(it, w) || 0; return !i ? nowLen : own && ['details', 'air', 'sun'].includes(s) ? own : Math.max(per, own); });
-    const at0 = (i) => al.length * 4500 + len.slice(0, i).reduce((a, b) => a + b, 0);   // when screen i starts
-    const jump = it.focusPage && screens.includes(it.focusPage) ? at0(screens.indexOf(it.focusPage)) : 0;
-    const cyc = at0(screens.length), tc = ((t + jump) % cyc + cyc) % cyc;   // t can be a little below 0 right after a change
-    if (tc < al.length * 4500) { drawAlert(al[Math.floor(tc / 4500)], tc); return tctx.getImageData(0, 0, W, H); }
-    let si = 0; while (si + 1 < screens.length && tc >= at0(si + 1)) si++;
-    const tw0 = tc - at0(si);
-    if (si && it.effect === 'auto' && WX_OWN[screens[si]]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
-    if (si) { WX_DRAW[screens[si]](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
+    const say = wxSay(w, curLabels), nowLen = wxLen(it, w, 'now');   // stays long enough for every line
+    const { every, turns } = wxRound(it, w), lens = {}, seq = [];   // seq = [screen, starts at]
+    let cyc = 0;
+    for (let r = 0; r < Math.max(1, turns.length); r++) {
+      for (const a of al) { seq.push([a, cyc]); cyc += 4500; }
+      for (const s of turns.length ? [...every, turns[r]] : every) { seq.push([s, cyc]); cyc += lens[s] ??= wxLen(it, w, s); }
+    }
+    const focus = it.focusPage === 'details' && !lens.details ? 'wind' : it.focusPage, jump = (focus && seq.find(e => e[0] === focus)?.[1]) || 0;
+    const tc = ((t + jump) % cyc + cyc) % cyc;     // t can be a little below 0 right after a change
+    let q = 0; while (q + 1 < seq.length && tc >= seq[q + 1][1]) q++;
+    const [scr, from] = seq[q], tw0 = tc - from;
+    if (typeof scr !== 'string') { drawAlert(scr, tw0); return tctx.getImageData(0, 0, W, H); }
+    if (scr !== 'now' && it.effect === 'auto' && WX_OWN[scr]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
+    if (scr !== 'now') { WX_DRAW[scr](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code), phase = moonPhase();
     wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);
     if (al.some(a => a.level === 3) && Math.floor(t / 400) % 2 === 0) alertTriangle(5, 0, ALERT_COLOR[3], '#000');

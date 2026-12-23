@@ -70,7 +70,7 @@ function baseEl(it) {
   it.el = el; it.thumb = el.querySelector('canvas'); it.metaEl = el.querySelector('.meta');
   el.querySelector('.name').textContent = label(it);
   const secs = el.querySelector('.secs');
-  secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); };
+  secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); wxRoundNote(it); };
   it.thumb.onclick = () => select(it);
   el.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => move(it, +b.dataset.mv));
   el.querySelector('.del').onclick = () => remove(it);
@@ -296,7 +296,8 @@ function addDrawn(kind, o = {}) {
       <button class="chip wauto">📍 Where the screen is</button>
       <div class="row wres"></div>
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
-      <div class="wpages"><div><b>Screens</b> (tick what you want; each plays for the item's seconds, longer when it slides across)</div>
+      <div class="wpages"><div><b>Screens</b> (tick what you want${wxTurns() ? '; wind, humidity, air and sun take turns, one a round' : ''})</div>
+        <div class="wround"></div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
         ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t.replace('RZOOM', RD_SELECT)}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}${k === 'rainsoon' && (card.nudge || card.fw === '?' || it.nudge === false) ? NUDGE_BOX : ''}`).join('')}</div>
       <button class="chip walert" type="button">⚠ See a sample alert</button>` : ''}
@@ -330,9 +331,11 @@ function addDrawn(kind, o = {}) {
         if (k === 'rzoom' && !it[pg[1]]) { it[pg[1]] = true; const c = ed.querySelector(`[data-k=${pg[1]}]`); if (c) c.checked = true; }   // picking a range ticks the radar
         it.focusPage = it[pg[1]] ? pg[1] : null;
       }
+      wxRoundNote(it);
       it.t0 = performance.now(); updateSpace();
     };
   });
+  wxRoundNote(it);
   const hs = ed.querySelector('.hol');
   if (hs) {                                        // holiday picker: moving dates (Thanksgiving, Easter...) are worked out by the screen
     const show = () => {
