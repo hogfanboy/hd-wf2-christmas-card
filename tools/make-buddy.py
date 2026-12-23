@@ -483,6 +483,44 @@ def earmuff_band():           # an arc over the head, 24 columns from x = -2, y 
     return [''.join('T' if ((x + .5 - 12) / 11.4) ** 2 + ((y + .5 - 11) / 11.2) ** 2 <= 1 < ((x + .5 - 12) / 10) ** 2 + ((y + .5 - 11) / 9.7) ** 2 else '.' for x in range(24)) for y in range(8)]
 SHADES = ["ffffffffffffffffff", "fvvvvvvffffvvvvvvf", "fvvuuuvf..fvvuuuvf", ".fuuuuf....fuuuuf.", "..ffff......ffff.."]
 W_HAND = (["HHH", "HHHH", "HHH"], 18, 10, 'sphere')
+# Holiday headgear for the walking buddy, one per outfit in the order of HOLIDAY_POSES. The top rows stay inside the
+# umbrella's outline (row -6: columns 7-12, row -5: 3-16), so nothing pokes through it in the rain.
+def stripes(widths, a, b):    # rows of the shapes above, two colors taking turns
+    return [r.replace('1', a if i % 2 else b) for i, r in enumerate(rows(widths, '1'))]
+WALK_SANTA = [
+ ".......RRRRRR.......",
+ ".....RRRRRRRRRR.....",
+ "....RRRRRRRRRRRRR...",
+ "...RRRRRRRRRRRRRRRR.",
+ "..RRRRRRRRRRRRRRRRRR",
+ "..RRRRRRRRRRRRRRRRRR",
+ ".RRRRRRRRRRRRRRRRRRR",
+ ".RRRRRRRRRRRRRRRRRR.",
+ "RRRRRRRRRRRRRRRRRRR.",
+]
+WALK_WITCH = [
+ ".........VVV........",
+ ".........VVVVV......",
+ "........VVVVV.......",
+ ".......VVVVVV.......",
+ "......VVVVVVVV......",
+ ".....VVVVVVVVVV.....",
+ "....VVVVVVVVVVVV....",
+]
+WALK_HEART = ["RR.RR", "RRRRR", "RRRRR", ".RRR.", "..R.."]
+def party(a, b, top): return piece((stripes([4, 4, 6, 6, 8, 8, 10, 12], a, b), 0, -4, 'cylh'), ([top * 2] * 2, 9, -6))
+WALK_HOLIDAY = [
+ ('XMAS',      lambda: piece((WALK_SANTA, 0, -6, 'dome', (0, 0, 20, 12)), (rows([20, 20], 'C'), 0, 3, 'cylh'), ([".CC.", "CCCC", "CCCC", ".CC."], 18, 0, 'sphere'))),
+ ('BDAY',      lambda: party('P', 'B', 'y')),
+ ('NEWYEAR',   lambda: party('V', 'L', 'w')),
+ ('FLAG',      lambda: piece((["CCRRCCRRCCRRCC"] * 5, 3, -5, 'cylh'), (["BBBBBBBBBBBBBB"] * 3, 3, 0, 'cylh'), (["w..w..w..w", ".w..w..w.."], 5, 0), (rows([20, 20], 'C'), 0, 3, 'cylh'))),
+ ('HALLOWEEN', lambda: piece((WALK_WITCH, 0, -6, 'inflate'), (["NNNNNNNNNNNN"] * 2, 4, 1, 'cylh'), (["yyy", "y.y"], 9, 1), (["..VVVVVVVVVVVVVVVVVVVV..", "VVVVVVVVVVVVVVVVVVVVVVVV"], -2, 3, 'cylh'))),
+ ('HEART',     lambda: piece((WALK_HEART, 3, -5, 'inflate'), (WALK_HEART, 12, -5, 'inflate'), (["l........l", "l........l"], 5, 0), (rows([12, 14, 16], 'R')[1:], 0, 1, 'cylh'))),
+ ('STPAT',     lambda: piece((["NNNNNNNNNNNNNN"] * 6, 3, -5, 'cylh'), (["nnnnnnnnnnnnnn"] * 2, 3, 1), (["yyyy", "y..y", "yyyy"], 8, 0), (rows([20, 20], 'N'), 0, 3, 'cylh'))),
+ ('EASTER',    lambda: piece(*[a for x in (3, 13) for a in (([".CC.", "CCCC", "CCCC", "CCCC", "CCCC", "CCCC", "CCCC", ".CC."], x, -5, 'sphere'), (["s", "s", "s", "s", "s"], x + 1, -3), (["s", "s", "s", "s", "s"], x + 2, -3))])),
+ ('THANKS',    lambda: piece((rows([10, 10, 12, 12, 12, 12, 12], 'K'), 0, -4, 'cylh'), (["wwwwwwwwwwww"], 4, 2), (["yyyy", "y..y", "yyyy"], 8, 0), (rows([20, 20], 'K'), 0, 3, 'cylh'))),
+ ('FATHERS',   lambda: piece((["BB......BB", "BBBB..BBBB", "BBBBBBBBBB", "BBBB..BBBB", "BB......BB"], 5, 14, 'cylh'), (["zz", "zz", "zz"], 9, 15))),
+]
 WALK_POSES = [
  ('BODY',      lambda: piece((WALK_BODY, 0, 0, 'sphere'))),
  ('CHEEKS',    lambda: cheeks((255, 90, 120), .55)),
@@ -512,7 +550,13 @@ WALK_POSES = [
  ('SCARF',     lambda: piece((rows([18, 18, 16], 'T'), 0, 14, 'cylh'))),
  ('TAIL',      lambda: piece((["TTT", "TTT", "TTT", "C.C"], -2, 15, 'cylh'))),
  ('TAIL_UP',   lambda: piece(([".TTT", "TTTT", "CTT.", "C..."], -3, 13, 'cylh'))),
-]
+ ('HAND',      lambda: piece((["..HHH", ".HHHH", "HHHH.", "HHH..", "H...."], 17, 2, 'inflate'))),
+ ('WHISTLE',   lambda: piece(([".mm.", "m..m", ".mm."], 9, 11))),
+ ('MASK',      lambda: piece((["bb................bb", "..bb............bb.."], 0, 9), ([".WWWWWWWWWWWW.", "WWWWWWWWWWWWWW", "WWWWWWWWWWWWWW", "WWWWWWWWWWWWWW", ".WWWWWWWWWWWW.", "..WWWWWWWWWW.."], 3, 10, 'sphere', (1, 6, 19, 18)),
+                             (["bbbbbbbb", "........", "bbbbbbbb"], 6, 12))),
+ ('LAMP',      lambda: piece((["....k", "...k.", "..k..", ".k...", "k....", "k....", "k....", "k....", "k...."], 18, 11), (["..R..", ".RRR.", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR"], 19, 12, 'cylh'),
+                             (["ywy", "www", "wow", "yoy"], 20, 15), W_HAND)),
+] + [('HOL_' + n, f) for n, f in WALK_HOLIDAY]
 for _n, _f in WALK_POSES:
     _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
 

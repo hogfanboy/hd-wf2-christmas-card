@@ -246,26 +246,31 @@ static void smHours(const ShowItem &it, uint32_t frame, uint32_t ms) {
   }
 }
 static void smRainPct(int pct, int cx, int top) { smC(pct < 100 ? String(pct) + "%" : String("100"), cx, top, pct < 10 ? 0x46586E : WX_PCT); }
-// The icon in the columns of one panel, 13 x 8 LEDs, so that two numbers fit under it.
+// The sky in the columns of one panel, 11 x 8 LEDs (13 would touch the next one). Clouds: lit, with a dim underside.
 static void smMini(int kind, bool day, int cx, int top, uint32_t frame) {
-  static const SmArt SUN = {11, "o....o....o" "..o.yyy.o.." "...yyyyy..." "oo.yyyyy.oo" "...yyyyy..." "..o.yyy.o.." "o....o....o"};
-  static const SmArt PARTLY = {13, "..o.....o...." "....yyy......" "...yyyyy....." "o..yywwww...." "...ywwwwwwww." "..wwwwwwwwwww" "..wwwwwwwwwww" "...wwwwwwwww."};
-  static const SmArt CLOUD = {13, "....####....." "..#######.##." ".###########." "#############" ".###########."};
-  static const SmArt MOON = {8, "..www..." ".www...." "www....." "www....." "www....w" "wwww..ww" ".wwwwww." "..wwww.."};
-  if (kind == WX_SUN && !day) { smArt(MOON, cx - 4, top, 0, false); pxAdd(cx + 2, top + 2, 0xFFFFFF, sin8(frame * 3)); return; }
-  if (kind == WX_SUN) { smArt(SUN, cx - 5, top, 0, false); return; }
-  if (kind == WX_PARTLY && day) { smArt(PARTLY, cx - 6, top, 0, false); return; }
-  const uint32_t WHITE = 0xE6EBF5, GREY = 0x8C96AA;
-  if (kind == WX_PARTLY) { smDisc(cx - 2, top + 3, 3, 0xFFF0B4); smArt(CLOUD, cx - 5, top + 3, GREY, false); return; }
-  if (kind == WX_CLOUD) { smArt(CLOUD, cx - 7, top, 0x5F697D, false); smArt(CLOUD, cx - 5, top + 3, WHITE, false); return; }
-  smArt(CLOUD, cx - 6, top, kind == WX_SNOW ? WHITE : GREY, false);
-  if (kind == WX_FOG) { for (int i = 0; i < 11; i++) { px(cx - 5 + i, top + 5, 0); px(cx - 6 + i + (frame / 16) % 3, top + 6, WHITE); } return; }
-  for (int i = 0; i < 4; i++) {
-    int x = cx - 5 + i * 3, y = top + 5 + (frame / (kind == WX_SNOW ? 12 : 5) + i * 2) % 3;
+  static const SmArt SUN = {9, "....o...." ".O.yyy.O." "..yyyyy.." "o.yyyyy.o" "..yyyyy.." ".O.yyy.O." "....o...."};
+  static const SmArt MOON = {9, "...mmm..." "..mm....." ".mm......" ".mm......" ".mm....m." "..mmmmm.." "...mmm..."};
+  static const SmArt PARTLY = {11, "O..yyy..O.." "..yyyyy...." "o.yyy###..." "..yy######." ".##########" "###########" ".---------."};
+  static const SmArt CLOUD = {11, "..gggg....." ".ggggggg..." "gggg###gg.." "ggg######g." ".g#########" "..#########" "...-------."};
+  static const SmArt WET = {11, "...####...." ".#######.#." "###########" "###########" ".---------."};
+  bool wet = kind != WX_SUN && kind != WX_PARTLY && kind != WX_CLOUD, flash = kind == WX_STORM && (frame / 4) % 14 < 4;
+  const SmArt &a = kind == WX_SUN ? (day ? SUN : MOON) : kind == WX_PARTLY ? PARTLY : kind == WX_CLOUD ? CLOUD : WET;
+  uint32_t lit = kind == WX_SNOW || flash ? 0xF0F4FF : kind == WX_STORM ? 0x5F647D : wet ? 0x8C96AA : 0xE6EBF5;
+  if (kind == WX_PARTLY && !day) lit = 0x8C96AA;
+  int left = cx - a.w / 2, turn = frame / 16 & 1;   // the sun's rays take turns
+  for (int i = 0; a.d[i]; i++) {
+    char c = a.d[i];
+    if (c == '.' || (!day && (c == 'o' || c == 'O'))) continue;
+    px(left + i % a.w, top + i / a.w, c == '#' ? lit : c == '-' ? mix(0, lit, 0.45f) : c == 'g' ? 0x5F697D : c == 'm' || !day ? 0xFFF0B4 :
+       c == 'y' ? 0xFFC828 : (c == 'O') == turn ? 0xFFA000 : 0x8C5000);
+  }
+  if (kind == WX_FOG) { for (int i = 0; i < 9; i++) { px(cx - 5 + i + (frame / 16) % 3, top + 5, 0); px(cx - 5 + i + (frame / 16) % 3, top + 6, 0xE6EBF5); } return; }
+  if (wet) for (int i = 0; i < 4; i++) {
+    int x = cx - 4 + i * 3 - (i > 1), y = top + 5 + (frame / (kind == WX_SNOW ? 12 : 5) + i * 2) % 3;
     px(x, y, kind == WX_SNOW ? 0xFFFFFF : 0x3C96FF);
     if (kind != WX_SNOW && y < top + 7) px(x, y + 1, 0x3C96FF);
   }
-  if (kind == WX_STORM) for (int k = 0; k < 5; k++) { static const int8_t B[5] = {1, 0, 1, 0, -1}; px(cx + B[k], top + 3 + k, 0xFFE628); px(cx + 1 + B[k], top + 3 + k, 0xFFE628); }
+  if (kind == WX_STORM) for (int k = 0; k < 5; k++) { static const int8_t B[5] = {1, 0, 1, 0, -1}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, top + 3 + k, 0xFFE628); }
 }
 // Days: high (item color) and low (blue).
 static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
@@ -289,23 +294,25 @@ static void smDays(const ShowItem &it, uint32_t frame, uint32_t ms) {
   }
 }
 // ---- One panel: 12 hours and 5 days, each on one still screen (Hog's wife: no scrolling) ----
-// Five columns of 13 LEDs. Hours: temperatures, their line, a bar per hour for the chance of rain or snow, the times.
-// Days: highs, a bar from each day's low to its high, lows, day names (blue = rain or snow is likely).
+// Five columns of 13 LEDs. Hours: temperatures, the buddy's walk, a bar per hour for the chance of rain or snow, the times.
+// Days: highs, the sky, lows, day names; the chance of rain or snow is a number under the cloud, from 30%.
 static const uint32_t SM_LABEL = 0xF0E4CC, SM_NORAIN = 0x28323C;
-static const int SM_RAINDAY = 50;                  // % from which rain or snow is likely: brighter bars, a blue day name
+static const int SM_RAINDAY = 50;                  // % from which rain or snow is likely: brighter bars
 // Same colors as wgRain (wxgraph.ino): dim while it probably stays dry (Hog: a blue 10% bar looked like rain)
 static uint32_t smRainColor(int pct) { return pct < SM_RAINDAY ? 0x34485E : pct < 70 ? 0x2878D2 : pct < 90 ? 0x46AAFF : 0x96E1FF; }
 static int smX5(int k) { return 6 + k * 13; }
-// 3x5 letters; N is 4 wide and W 5, or they read as n and H. Returns the width with 1 LED of space.
+// 3x5 letters; N and % are 4 wide and W 5, or they can't be read. Returns the width with 1 LED of space.
 static int smTinyChar(char ch, int x, int top, uint32_t c, bool draw) {
-  static const char KEYS[] = "0123456789-ADEFHIMNOPRSTUW";
-  static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700,   // an octal digit per row
-    025755, 065556, 074647, 074644, 055755, 072227, 057755, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0};
-  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10};
+  static const char KEYS[] = "0123456789-%\"<ADEFHIMNOPRSTUWBCGKLQVXY";
+  static const uint16_t ROWS[] = {075557, 026227, 071747, 071317, 055711, 074717, 074757, 071111, 075757, 075717, 000700, 0, 055000, 012421,   // an octal digit per row
+    025755, 065556, 074647, 074644, 055755, 072227, 0, 0, 075557, 075744, 065655, 034216, 072222, 055557, 0, 065656, 034443, 034553, 055655, 044447, 025563, 055522, 055255, 055222};
+  static const uint8_t N[5] = {9, 13, 11, 9, 9}, WIDE[5] = {17, 17, 21, 21, 10}, MM[5] = {17, 27, 21, 17, 17}, PCT[5] = {9, 1, 6, 8, 9};
+  if (ch == ' ') return 2;
+  if (ch == ':') { if (draw) { px(x, top + 1, c); px(x, top + 3, c); } return 2; }
   const char *p = strchr(KEYS, ch);
-  int w = ch == 'W' ? 5 : ch == 'N' ? 4 : 3;
+  int w = ch == 'W' || ch == 'M' ? 5 : ch == 'N' || ch == '%' ? 4 : 3;
   if (draw && ch && p) for (int r = 0; r < 5; r++) {
-    int bits = ch == 'W' ? WIDE[r] : ch == 'N' ? N[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
+    int bits = ch == 'W' ? WIDE[r] : ch == 'M' ? MM[r] : ch == 'N' ? N[r] : ch == '%' ? PCT[r] : ROWS[p - KEYS] >> (12 - r * 3) & 7;
     for (int k = 0; k < w; k++) if (bits >> (w - 1 - k) & 1) px(x + k, top + r, c);
   }
   return w + 1;
@@ -332,57 +339,61 @@ static void smTemps(const float *v, int step, int top, bool low) {
   for (int k = 0; k < 5; k++) { long t = lroundf(v[k * step]); tiny |= t > 99 || t < -9; }
   for (int k = 0; k < 5; k++) smNarrow(String((int)lroundf(v[k * step])), smX5(k), top + tiny, low ? WX_LO : tempColor(v[k * step]), tiny);
 }
-static void smSpan(const float *lows, const float *highs, int n, float least, float &lo, float &hi) {   // a steady day stays a nearly flat line
-  lo = 999; hi = -999;
-  for (int i = 0; i < n; i++) { lo = std::min(lo, lows[i]); hi = std::max(hi, highs[i]); }
-  if (hi - lo < least) { float m = (hi + lo) / 2; lo = m - least / 2; hi = m + least / 2; }
-}
 static bool smStillHours() { return smOn() && !smTall() && wx.hrN >= 13; }
 static bool smStillDays() {
   if (!smOn() || smTall() || wx.fcN < 5) return false;
   for (int i = 0; i < 5; i++) if (isnan(wx.fcHi[i]) || isnan(wx.fcLo[i])) return false;
   return true;
 }
-static void smHours12(const ShowItem &, uint32_t, uint32_t) {
-  float lo, hi;
-  smSpan(wx.hrT, wx.hrT, 13, wxF() ? 8 : 4.5f, lo, hi);
-  for (int x = 2; x < 62; x++) {
-    float h = (x - 2) * 12 / 59.f;
-    int i = std::min(11, (int)h);
-    float t = wx.hrT[i] + (wx.hrT[i + 1] - wx.hrT[i]) * (h - i);
-    int y = 14 - (int)lroundf((t - lo) / (hi - lo) * 6);
-    uint32_t c = tempColor(t);
-    px(x, y, c);
-    while (++y <= 17) px(x, y, mix(0, c, 0.28f));
-  }
-  for (int i = 0; i < 12; i++) {
-    int pop = wx.hrPop[i], b = pop < 10 ? 0 : std::max(1, (int)lroundf(pop * 0.07f));
-    for (int x = 2 + i * 5; x < 6 + i * 5; x++) {
-      if (!b) px(x, 25, SM_NORAIN);
-      for (int r = 0; r < b; r++) px(x, 25 - r, smRainColor(pop));
-    }
-  }
-  smTemps(wx.hrT, 3, 0, false);
+static void smHourNames() {
   for (int k = 0; k < 5; k++) {
     String s = k ? hourName(wx.hr0 + k * 3) : String("NOW");
     if (s.endsWith("M")) s.remove(s.length() - 1);                    // "6P"
-    smNarrow(s, smX5(k) + (k == 1), 27, SM_LABEL, true);               // NOW is wide: its neighbour moves over
+    smNarrow(s, smX5(k) + (k == 1) * (s.length() - 1), 27, SM_LABEL, true);   // NOW is wide: its neighbour moves over
   }
 }
-static void smDays5(const ShowItem &, uint32_t, uint32_t) {
-  float lo, hi;
-  smSpan(wx.fcLo, wx.fcHi, 5, wxF() ? 12 : 7, lo, hi);
-  auto rowOf = [&](float t) { return 16 - (int)lroundf((t - lo) / (hi - lo) * 8); };
+// The pictures of holidays, birthdays and countdown days (HOL_ART in wxgraph.ino, same colors), 9 x 8 LEDs.
+static const char *const SM_HOL[HO_COUNT] = {
+  "....Y....""...GGG...""..G1GGG..""...GGG...""..GG2GG.."".G3GGG1G.""GGGGG2GGG""....N....",   // Christmas tree
+  "....Y....""....B....""..WWWWW.."".WPWPWPW."".PPPPPPP."".YPYPYPY."".PPPPPPP.""WWWWWWWWW",   // birthday cake
+  "....Y...."".R..Y..B.""..R...B..""YY..W..YY""..B...R.."".B..Y..R.""....Y...."".........",   // fireworks
+  "SBWBRRRRR""SWBWWWWWW""SBWBRRRRR""SWWWWWWWW""SRRRRRRRR""SWWWWWWWW""SRRRRRRRR""S........",   // flag
+  "....GG...""..OOOOO.."".OOOOOOO.""OOYOOOYOO""OOOOOOOOO""OYOYOYOYO"".OYYYYYO.""..OOOOO..",   // pumpkin
+  ".RR...RR.""RWWR.RRRR""RWRRRRRRR""RRRRRRRRR"".RRRRRRR.""..RRRRR..""...RRR...""....R....",   // heart
+  "...GGG...""...GGG..."".GG.G.GG.""GGGGGGGGG""GGGGGGGGG"".GG.G.GG.""....G....""....GG...",   // shamrock
+  "...PPP...""..YYYYY.."".PYPYPYP."".BBBBBBB.""BWBBWBBWB""PYPYPYPYP"".PPPPPPP.""..PPPPP..",   // egg
+  "..R.O.R..""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN.""..Y...Y..",   // turkey
+  "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BWBBB..""..BBBWB..""...BBB...",   // tie
+};
+// The same as drawDaysGraph (wxgraph.ino): high, sky, low, day. When rain or snow matters the cloud gets lower and the
+// chance ("60%") or the amount (3") stands under it. A holiday's picture takes turns with that day's sky.
+static void smDaySky(int kind, const String &note, uint32_t c, int cx, uint32_t frame) {
+  if (!note.length()) { smMini(kind, true, cx, 9, frame); return; }
+  static const SmArt PARTLY = {11, "o..yyy..o..""..yyyyy....""..yy######.""###########"}, CLOUD = {11, "..gggg.....""gggg####...""ggg######g.""###########"},
+    WET = {11, "...####...."".#######.#.""###########""###########"};
+  const SmArt &a = kind == WX_SUN || kind == WX_PARTLY ? PARTLY : kind == WX_CLOUD ? CLOUD : WET;
+  uint32_t lit = kind == WX_RAIN ? 0x8C96AA : kind == WX_STORM ? 0x5F647D : 0xE6EBF5;
+  for (int i = 0; i < 44; i++) if (a.d[i] != '.') px(cx - 5 + i % 11, 8 + i / 11, a.d[i] == '#' ? lit : a.d[i] == 'g' ? 0x5F697D : a.d[i] == 'y' ? 0xFFC828 : 0xFFA000);
+  if (kind == WX_STORM) for (int k = 0; k < 4; k++) { static const int8_t B[4] = {1, 0, 1, 0}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, 8 + k, 0xFFE628); }
+  smNarrow(note, cx, 13, c, true);
+}
+static void smDays5(const ShowItem &, uint32_t frame, uint32_t ms) {
+  if (!ms) wgFindHolidays();
   smTemps(wx.fcHi, 1, 0, false);
-  smTemps(wx.fcLo, 1, 18, true);
+  smTemps(wx.fcLo, 1, 19, true);
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
-    int cx = smX5(k), a = rowOf(wx.fcHi[k]), b = std::max(rowOf(wx.fcLo[k]), a + 1);
-    for (int y = a; y <= b; y++) {
-      uint32_t c = tempColor(wx.fcHi[k] + (wx.fcLo[k] - wx.fcHi[k]) * (y - a) / (b - a));
-      for (int x = cx - 3; x <= cx + 3; x++) px(x, y, c);
+    int cx = smX5(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
+    if (wgHol[k] >= 0 && ms / 2500 % 2) {
+      const char *a = SM_HOL[wgHol[k]];
+      for (int i = 0; i < 72; i++) if (a[i] != '.') px(cx - 4 + i % 9, 9 + i / 9, holColor(a[i], frame));
+    } else {
+      bool snow; String s = wgAmount(k, &snow);
+      uint32_t c = snow ? 0xFFFFFF : wgChanceColor(pop);
+      if (s.length()) { if (wxF()) s += '"'; } else s = wgChance(pop);
+      smDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), s, c, cx, frame + k * 7);
     }
-    smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, wx.fcRain[k] >= SM_RAINDAY ? smRainColor((int)wx.fcRain[k]) : SM_LABEL, true);
+    smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, SM_LABEL, true);
   }
 }
 // Rain or snow coming: when, and a bar for every 15 minutes of the next 2 hours.

@@ -183,7 +183,7 @@ static void soundTask(void *) {
     if (!r) { if (ampWarm) { ampWarm = false; digitalWrite(PIN_AMP, LOW); } vTaskDelay(20); continue; }
     sndReq = 0;
     // Tap feedback (ticks, mute blips, spoken prompts) and the timer alarm ignore mute (Hog): mute is for content sound.
-    bool always = r >= 6;
+    bool always = r >= 6 && r != 12;               // (12 = the rain nudge, content sound: mute silences it)
     if (soundMuted && r != 3 && r != 5 && !always) continue;   // muted: chimes are skipped, video sound plays silently
     bool ampOn = always || !soundMuted || mixN || mixReq >= 0;   // a prompt carries on over muted video
     if (ampOn && !ampWarm) {                       // amp waking up: 120 ms of silence first so the first word isn't lost
@@ -202,6 +202,7 @@ static void soundTask(void *) {
     }
     else if (r == 6) { sndNote(1318.5f, 90, 0.4f); sndNote(880.0f, 160, 0.4f); }     // muted: falling blip
     else if (r == 7) { sndNote(880.0f, 90, 0.4f); sndNote(1318.5f, 160, 0.4f); }     // unmuted: rising blip
+    else if (r == 12) { sndNote(1568.0f, 150, 0.2f); sndNote(1318.5f, 150, 0.2f); sndNote(1046.5f, 420, 0.2f); }   // rain or snow is close
     else if (r == 9) sndNote(2637.0f, 40, 0.35f);                                   // tap ack: forward / more
     else if (r == 10) sndNote(1760.0f, 40, 0.35f);                                  // tap ack: back / less
     else if (r == 8) {                                                              // timer alarm (even when muted)
@@ -276,6 +277,7 @@ uint32_t soundStreamClose() { soundStopPcm(); uint32_t u = pcmUnder; free(pcmRin
 // Show sounds never replace a prompt that is waiting to be said.
 void soundChime() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 1; }
 void soundBeep() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 2; }
+void soundNudge() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 12; }
 void soundTinkle() { if (soundOk && sndReq < 0x80 && !pcmBusy) sndReq = 4; }       // the snow globe's shake sound
 // Kitchen timer: rings every 2 s even when muted; says "Time's up!" on the first two rings and then every 5th.
 void soundAlarm() {
@@ -529,6 +531,7 @@ void soundPlayPcm(const int16_t *, uint32_t) {}
 void soundStopPcm() {}
 void soundChime() {}
 void soundTinkle() {}
+void soundNudge() {}
 void soundAlarm() {}
 bool soundStreamOpen(uint32_t) { return false; }
 uint32_t soundStreamRoom() { return 0; }

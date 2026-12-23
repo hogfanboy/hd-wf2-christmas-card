@@ -27,6 +27,7 @@
 //                      wind/humidity/UV/dew point, air quality, sunrise/sunset + moon
 //     chart days10 days16   old longer versions (24 hours, 10 and 14 days): play as hourly and forecast since fw 1.2.0
 //     dog              weather: a dog waits at the best of the next 12 hours for a walk (screens with the walking buddy)
+//     nonudge          weather with rainsoon: don't break into the show when rain or snow is close (xrain.ino)
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
 //     big              clock on a wall of 256x128 LEDs: only the time, no weather beside it
@@ -43,12 +44,13 @@ void timeBegin() { configTzTime(tzString.c_str(), "pool.ntp.org", "time.google.c
 
 static uint32_t nightLast = 0;
 void forceNightCheck() { nightLast = 0; checkNight(); }
+// With an automatic time zone that was never found yet the clock runs on UTC: no night mode until it is known.
 void checkNight() {
   uint32_t &last = nightLast;
   if (last && millis() - last < 20000) return;
   last = millis();
   bool n = false;
-  if (nightFrom >= 0 && nightTo >= 0 && nightFrom != nightTo && timeValid()) {
+  if (nightFrom >= 0 && nightTo >= 0 && nightFrom != nightTo && timeValid() && (!tzAuto || geoTz.length())) {
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
     int h = lt.tm_hour;
     n = nightFrom < nightTo ? (h >= nightFrom && h < nightTo) : (h >= nightFrom || h < nightTo);
@@ -82,7 +84,8 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "sun") it.wxPages |= WXP_SUN;
     else if (k == "radar") it.wxPages |= v == "always" ? WXP_RADAR | WXP_RADAR_ALWAYS : WXP_RADAR;
     else if (k == "dog") it.wxPages |= WXP_DOG;
-    else if (k == "rzoom") it.rzoom = constrain((int)v.toInt(), 4, 7);
+    else if (k == "nonudge") it.wxPages |= WXP_NONUDGE;
+    else if (k == "rzoom") it.rzoom = v == "auto" ? 0 : constrain((int)v.toInt(), 4, 7);
     else if (k == "big") it.wxPages |= 1;          // a clock on a 256x128 wall: only the time, no weather
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }

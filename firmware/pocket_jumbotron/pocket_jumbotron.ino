@@ -19,15 +19,22 @@
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
+//   xwind.ino     wind, and humidity: a still screen each with the buddy
+//   xair.ino      air quality: the buddy walks the air of the next 12 hours
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
+//   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
+//   xsmallwalk.ino the walking buddy's 12 hours on one P5
+//   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
 //   wxfetch.ino   when to ask for new weather, and the task on the other core that does it
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
-#include <PNGdec.h>                           // radar tiles (radar.ino)
+#include <functional>
+#include "png_rows.h"                         // radar tiles (radar.ino)
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <vector>
 #include <algorithm>
@@ -137,6 +144,7 @@ extern volatile float imuAgit;                         // read by the snow globe
 void soundPlayPcm(const int16_t *d, uint32_t n);       // video sound: 24 kHz mono, played by the sound task
 void soundStopPcm();
 void soundTinkle();
+void soundNudge();                                     // rain or snow is close (xrain.ino): three soft falling notes
 void soundAlarm();                                     // kitchen timer alarm (rings even when muted)
 // Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
 // until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
@@ -205,12 +213,27 @@ struct ShowItem {
   int8_t hFrom = -1, hTo = -1;
   int16_t lead = -1;
   uint16_t wxPages = 0;
-  uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional (show.txt rzoom=)
+  uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
-enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024 };   // radar=always: testing
+enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
+extern volatile bool rdLoading;                 // radar.ino
+// Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
+static const uint8_t RD_NF = 7;                 // pictures in the loop: the last hour
+struct RdSet { float lat = 0, lon = 0; uint8_t z = 0, n = 0; bool whole = false; uint32_t t[RD_NF] = {}, used = 0; int8_t v[RD_NF - 1][2] = {}; };   // v = how the rain moves to the next one
+struct RdTown {
+  float lat = 0, lon = 0; uint8_t rz = 0;        // rz: the range asked for, 0 = Auto
+  uint8_t z = 0, want = 0, again = 0;            // the range that plays, the one Auto picked, looks in a row that wanted another
+  uint32_t lookT = 0, at = 0, failAt = 0, used = 0;
+};
+struct RdJob { RdTown town; RdSet out; bool ok = false; volatile bool stop = false; uint32_t ms = 0; uint8_t got = 0; };
+struct RdCut { uint8_t *to = nullptr; int x0 = 0, y0 = 0; uint8_t f = 1; };
+struct RdTile { RdCut cut[2]; NetworkClient *net = nullptr; int left = 0; volatile bool *stop = nullptr; };
+struct RdStat { uint32_t loadMs = 0, waitMs = 0, gapMs = 0; uint8_t got = 0, z = 0; };
+extern RdStat rdStat;
+typedef std::function<bool(int, uint8_t *, uint8_t *)> RdPair;   // reads the two pictures of a pair   // the last load, the last "RADAR" screen, the longest stop of another screen
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -250,8 +273,8 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN;
 static const uint32_t RTC_MAGIC = 0x50A11E57, QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
-enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM };
-static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem"};
+enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL };
+static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel"};
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -279,7 +302,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
   if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
-  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM)) {
+  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL)) {
     bootKind = rtcWhy; quietBoot = true;
     if (rtcTime) {                               // keep the clock until NTP answers again
       timeval tv = {(time_t)rtcTime + 2, 0}; settimeofday(&tv, nullptr);
@@ -387,6 +410,7 @@ void pollButton() {
   static uint32_t downAt = 0, upAt = 0, changeAt = 0;
   static bool raw = false;
   gestureService();
+  panelWatch();                                      // the panel's refresh stopped? start it again (panel.ino)
   bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
   if (r != raw) { raw = r; changeAt = now; }
@@ -467,9 +491,17 @@ void loop() {
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
+  if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
+  if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
+  if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
+  if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
+  if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
+  if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
+  if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
+  geoService();                                      // once per start: where am I (before the schedule check, which needs the time zone)
   static size_t skipped = 0;                         // items in a row that are off schedule right now
   const ShowItem &it = playlist[playOrder[playIdx++]];
   if (!itemActive(it)) {
@@ -477,7 +509,6 @@ void loop() {
     return;
   }
   skipped = 0;
-  geoService();                                      // once per start: where am I (online.ino)
   wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;

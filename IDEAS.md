@@ -5,8 +5,7 @@ At the end of a session: promote what was built and verified to PROJECT-NOTES.md
 Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they don't come back.
 
 ## Character and moments
-- **Holiday buddy**: the weather buddy dresses up or does something special on holiday, birthday and countdown days.
-- **Celebrate moments**: a small show when a countdown hits zero or a timer ends.
+- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen, on the big panels and one P5. Each needs both sizes and the app preview.
 - **"Show what matters right now"**: Hog is still thinking about it.
 
 ## Panels and boards
@@ -20,7 +19,7 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 
 ## Kitchen companion (Waveshare)
 A family kitchen display that feels alive and proactive, not a voice assistant: it notices the day and brings content to you.
-- **Gentle nudges**: rain in 20 minutes -> umbrella animation + soft chime; trash day; countdowns to holidays/trips.
+- **Gentle nudges**: trash day; countdowns to holidays/trips.
 - **Morning greeting and routines**: first sound in the morning (sound level only, nothing recorded) = greeting with today's weather and reminders; breakfast, after school, dinner, bedtime screens built from the show schedule.
 - **Family notes**: a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it.
 

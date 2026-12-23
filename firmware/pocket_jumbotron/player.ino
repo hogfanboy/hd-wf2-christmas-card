@@ -95,6 +95,9 @@ void gifDraw(GIFDRAW *d) {
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
   ditherCheck();
+  { static uint32_t last = 0; const uint32_t now = millis();   // does a radar load hold up the screen? (/api/info radar gapMs)
+    if (rdLoading && last && now - last > rdStat.gapMs) rdStat.gapMs = now - last;
+    last = rdLoading ? now : 0; }
 #if HAS_FINE
   if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
 #endif

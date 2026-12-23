@@ -66,6 +66,8 @@ void panelRegInit() {
 // The library never frees its GDMA channel on delete, so we free it ourselves (members reached through the
 // standard explicit-instantiation access trick; no library edits, CI uses the stock library).
 #include "esp_private/gdma.h"
+#include "hal/gdma_ll.h"
+#include "soc/lcd_cam_struct.h"
 template <typename Tag, typename Tag::type M> struct Reach { friend typename Tag::type get(Tag) { return M; } };
 struct BusTag  { typedef Bus_Parallel16 MatrixPanel_I2S_DMA::*type; friend type get(BusTag); };
 struct ChanTag { typedef gdma_channel_handle_t Bus_Parallel16::*type; friend type get(ChanTag); };
@@ -120,4 +122,47 @@ void panelSetFast(bool on) {
   shownValid = false;
   Serial.printf("Panel %s: %d Hz (%u ms), free heap %u\n", on ? "fast scan" : "full color",
                 panel->calculated_refresh_rate, (unsigned)(millis() - t), (unsigned)ESP.getFreeHeap());
+}
+
+// ---------- Panel watch: is the refresh still running? ----------
+// The panel has no memory: the DMA sends the picture over and over (75 times a second or more) without any help. If it ever
+// stops, the panel goes dark with a few bright lines while the rest of the card runs on, so no watchdog notices (kitchen
+// Waveshare, 2026-12-12 and 2026-12-22). The DMA raises a flag at the end of every picture; panelWatch() clears it and
+// looks again at least a quarter second later. Missing twice = stopped: note the state of the hardware (/api/info
+// panelStops, panelStop) and start it again where it is; the picture is still in memory. If that doesn't help 5 times in
+// a row, a quiet restart. A card where the flag was never seen is left alone. Test: POST /api/panel-stop.
+static uint32_t panelStops = 0;                 // times it stopped since the start
+static char panelStopInfo[120] = "";            // the last one
+static int panelDmaCh() {                       // the DMA channel that feeds the panel (-1 = none)
+  for (int i = 0; i < 5; i++) if (GDMA.channel[i].out.peri_sel.sel == 5) return i;   // 5 = LCD_CAM
+  return -1;
+}
+void panelWatch() {
+  static MatrixPanel_I2S_DMA *seenOn = nullptr;  // the driver the flag was last seen on (it changes with the QR screen)
+  static uint32_t at = 0; static uint8_t missed = 0, tries = 0;
+  uint32_t now = millis();
+  if (now - at < 250) return;
+  at = now;
+  int ch = panel ? panelDmaCh() : -1;
+  if (ch < 0) { seenOn = nullptr; missed = 0; return; }
+  uint32_t raw = gdma_ll_tx_get_interrupt_status(&GDMA, ch, true);
+  gdma_ll_tx_clear_interrupt_status(&GDMA, ch, raw);
+  if (raw & GDMA_LL_EVENT_TX_EOF) { seenOn = panel; missed = tries = 0; return; }
+  if (seenOn != panel || ++missed < 2) return;
+  missed = 0; panelStops++;
+  snprintf(panelStopInfo, sizeof(panelStopInfo), "up %u s, int %x, fifo %x, state %x, link %x, lcd %x, item %u, weather %u", (unsigned)upSec(),
+           (unsigned)raw, (unsigned)GDMA.channel[ch].out.outfifo_status.val, (unsigned)GDMA.channel[ch].out.state.val,
+           (unsigned)GDMA.channel[ch].out.link.val, (unsigned)LCD_CAM.lcd_user.val, (unsigned)playIdx, wxBusy() ? 1u : 0u);
+  Serial.printf("Panel refresh stopped (%u): %s\n", (unsigned)panelStops, panelStopInfo);
+  if (++tries > 5) quietRestart(BOOT_PANEL);
+  Bus_Parallel16 *bus = &(panel->*get(BusTag()));
+  bus->dma_transfer_stop();
+  LCD_CAM.lcd_user.lcd_start = 0; LCD_CAM.lcd_user.lcd_update = 1;
+  gdma_reset(bus->*get(ChanTag()));
+  LCD_CAM.lcd_misc.lcd_afifo_reset = 1;
+  delay(1);
+  bus->dma_transfer_start();
+}
+static void panelStopTest() {                    // the same picture on the panel as a real stop
+  if (panel) (panel->*get(BusTag())).dma_transfer_stop();
 }

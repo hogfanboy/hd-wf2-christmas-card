@@ -40,7 +40,8 @@ void settingsLoad() {
   apPass = prefs.getString("appass", "");
   tzString = prefs.getString("tz", "");
   tzAuto = tzString.isEmpty();
-  if (tzAuto) tzString = "UTC0";
+  geoTz = prefs.getString("tzgeo", "");            // the zone the last location lookup found (online.ino)
+  if (tzAuto) tzString = geoTz.length() ? geoTz : String("UTC0");
   if (prefs.isKey("fc")) prefs.remove("fc");   // old family code (0.9.5 and older), no longer used
   nightFrom = prefs.getChar("nfrom", -1);
   nightTo = prefs.getChar("nto", -1);

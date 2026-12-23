@@ -197,7 +197,7 @@ async function loadShow(auto) {
         const file = await fetched.get(ln);
         if (file) await addFile(file, secs, true);
       } else {
-        const o = { lead: op.lead, alerts: op.alerts, dog: !!op.dog, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
+        const o = { lead: op.lead, alerts: op.alerts, dog: !!op.dog, nudge: op.nudge !== false, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') addDrawn('text', { ...o, text: f[6] });
         if (f[0] === 'clock') addDrawn('clock', { ...o, h24: f[6] === '24', big: !!op.big });
         if (f[0] === 'countdown') addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
@@ -290,16 +290,16 @@ $('send').onclick = async () => {
       lines.push(showLine(it, name));
     }
     cacheOnly(new Set(sizes.keys()));
-    // radar maps (one per town with the radar screen ticked, up to 3), for screens with radar software
-    const radarTowns = [...new Map(list.filter(i => i.kind === 'weather' && i.radar && i.lat && i.lat !== 'auto' && !isNaN(+i.lat))
-      .map(i => [radarKey(i.lat, i.lon, rdZoom(i)), i])).values()].slice(0, 3);
-    if (radarTowns.length && !newer('1.1.0-beta1', card.fw)) {
-      st.textContent = 'Making the radar map…';
-      for (const [k, it] of radarTowns.entries()) {
-        const m = await radarMap(it.lat, it.lon, rdZoom(it));
-        if (!m) continue;                           // no map (OpenStreetMap unreachable): the radar shows on black
+    // radar maps (one per town and range), for screens with radar software
+    const maps = radarNeeds(list);
+    if (maps.length && !newer('1.1.0-beta1', card.fw)) {
+      let k = 0;
+      for (const [lat, lon, z] of maps) {
+        st.textContent = maps.length > 1 ? `Making the radar maps, ${k + 1} of ${maps.length}…` : 'Making the radar map…';
+        const m = await radarMap(lat, lon, z);
+        if (!m) continue;                           // no map (website unreachable): the radar shows on black
         const fd = new FormData();
-        fd.append('file', new Blob([m]), `radar${k ? k + 1 : ''}.map`);
+        fd.append('file', new Blob([m]), `radar${++k > 1 ? k : ''}.map`);
         await api('/api/upload', { method: 'POST', body: fd });
       }
     }

@@ -1,9 +1,9 @@
 // ---------- Getting the weather without stopping the show ----------
-// The forecast, air quality and US alerts take 1-10 s to download. A task on core 0 (the WiFi's core) does that while
+// The forecast, air quality, US alerts and radar pictures take 1-10 s to download. A task on core 0 (the WiFi's core) does that while
 // core 1 keeps drawing, normally during the item before the weather. Rules that keep it safe:
 //  * The task only writes to its own WxJob (weather.ino). The drawing loop copies it over between show items (wxTake),
 //    so the numbers never change in the middle of a screen.
-//  * Boards without PSRAM: HTTPS (the alerts) needs ~50 KB. The GIF player and the row-skip copy are lent out for it
+//  * Boards without PSRAM: HTTPS (the alerts) needs ~50 KB, the radar almost as much. The GIF player and the row-skip copy are lent out for it
 //    (playerLend), which effects, clocks and weather screens don't need. So it never starts during a picture or video,
 //    and an item before a picture plays a little longer if the download is still going (wxHold).
 #include <atomic>
@@ -14,11 +14,12 @@ static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // 
 
 static void wxTaskRun(void *) {
   uint32_t t0 = millis();
-  for (uint8_t p : {WJ_FC, WJ_AIR, WJ_ALERTS}) {
+  for (uint8_t p : {WJ_FC, WJ_AIR, WJ_ALERTS, WJ_RADAR}) {
     if (!(wj->parts & p) || wjSkip) continue;
     if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
-    else alertsGet(wj->extra);
+    else if (p == WJ_ALERTS) alertsGet(wj->extra);
+    else rdLoad(wj->rd);
     wj->did |= p;
   }
   Serial.printf("Weather task: %u ms, parts %u of %u, stack left %u, free heap %u\n", (unsigned)(millis() - t0), wj->did, wj->parts,
@@ -38,20 +39,28 @@ void wxWait(bool now) {
 #if !HAS_PSRAM
   if (!wj) return;
   if (now) wjSkip = true;
+  wj->rd.stop = true;                            // the radar can go on later where it stopped
   while (!wjDone) delay(5);
   wxTaskEnd();
 #endif
 }
+// The radar pictures only: also in the middle of a weather item. True = there were some to take.
+bool wxTakeRadar() {
+  if (!wj || !wjDone || !(wj->did & WJ_RADAR)) return false;
+  rdTake(wj->rd); wj->did &= ~WJ_RADAR;
+  return true;
+}
 // The task's results become the weather on the screen. Only between show items.
 static void wxTake() {
   if (!wj || !wjDone) return;
+  wxTakeRadar();
   wxTaskEnd();
   uint32_t now = millis();
   if (wj->did & WJ_FC) { if (wj->fcOk) wx = wj->fc; else wx.failAt = now | 1; }
   if (wj->did & WJ_AIR) {
     String key = wj->extra.substring(wj->extra.indexOf(',') + 1);
     if (aq.key != key) { aq = {}; aq.key = key; }
-    if (wj->aqi >= 0) { aq.aqi = wj->aqi; aq.at = now; aq.failAt = 0; } else aq.failAt = now | 1;
+    if (wj->aqi >= 0) { aq.aqi = wj->aqi; aq.n = wj->aqN; aq.hr0 = wj->aqHr0; memcpy(aq.h, wj->aqH, sizeof(aq.h)); aq.at = now; aq.failAt = 0; } else aq.failAt = now | 1;
   }
   if (wj->did & WJ_ALERTS) {
     String key = alertKey(wj->extra);
@@ -77,11 +86,12 @@ static uint8_t wxDue(const String &extra, uint8_t alerts) {
   return due;
 }
 // Starts the task. False: nothing to get, no WiFi, one is still going, or no memory for it.
-static bool wxAsk(const String &extra, uint8_t parts) {
+static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoom: the radar range
   if (!parts || wj || WiFi.status() != WL_CONNECTED) return false;
   wj = new (std::nothrow) WxJob();
   if (!wj) return false;
   wj->extra = extra; wj->parts = parts;
+  if (parts & WJ_RADAR) { float lat, lon; wxLatLon(extra, lat, lon); rdStart(wj->rd, lat, lon, rzoom); }
   wjDone = false; wjSkip = false;
   if (xTaskCreatePinnedToCore(wxTaskRun, "wx", 8192, nullptr, 1, &wjTask, 0) != pdPASS) {
     Serial.println("Weather task: no memory");
@@ -89,7 +99,7 @@ static bool wxAsk(const String &extra, uint8_t parts) {
     return false;
   }
 #if !HAS_PSRAM
-  if (parts & WJ_ALERTS) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
+  if (parts & (WJ_ALERTS | WJ_RADAR)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
 #endif
   return true;
 }
@@ -100,6 +110,23 @@ static String wxTown(const ShowItem &it) {
   if (e.indexOf("auto") > 0) e = String(geoOk ? e[0] : 'F') + "," + (geoOk ? String(geoLat, 3) + "," + String(geoLon, 3) : String("41.786,-88.148"));
   if (e[0] == 'A') e.setCharAt(0, geoUsesF() ? 'F' : 'C');
   return e;
+}
+static void wxLatLon(const String &extra, float &lat, float &lon) {
+  const int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
+  lat = extra.substring(c1 + 1, c2).toFloat(); lon = extra.substring(c2 + 1).toFloat();
+}
+// The item has a radar screen, it will play (rain or snow on the way), and it is time for new pictures.
+static bool wxRadarDue(const ShowItem &it, const String &extra) {
+  if (!(it.wxPages & WXP_RADAR)) return false;
+  bool snow; int ends;
+  if (!(it.wxPages & WXP_RADAR_ALWAYS) && !(wx.ok && wx.key == extra && rainSoon(&snow, &ends) >= 0)) return false;
+  float lat, lon; wxLatLon(extra, lat, lon);
+  return rdDue(lat, lon, it.rzoom);
+}
+// Asks for the radar alone. A finished download of this town that is still waiting to be taken over goes first.
+static bool wxAskRadar(const String &extra, uint8_t rzoom) {
+  if (wj && wjDone && wj->extra == extra) wxTake();
+  return wxAsk(extra, WJ_RADAR, rzoom);
 }
 // Good enough to show right away: up to 30 minutes old (front tap: 3 hours).
 static bool wxFresh(const String &extra) { return wx.ok && wx.key == extra && millis() - wx.at < (weatherQuick ? 3UL * 3600 * 1000 : WX_OK); }
@@ -117,7 +144,7 @@ static bool wxGetting(const ShowItem &item) {
       wxTake();
       if (wxFresh(it.extra)) return true;
       uint8_t due = wxDue(it.extra, it.alerts);
-      if (!(due & WJ_FC) || !wxAsk(it.extra, weatherQuick ? WJ_FC : due)) return true;
+      if (!(due & WJ_FC) || !wxAsk(it.extra, weatherQuick ? WJ_FC : due, 0)) return true;
     }
     uint32_t t0 = millis();
     paintBackground(it, frame);
@@ -155,5 +182,5 @@ void wxService(const ShowItem &it) {
   if (next == town && !wxFresh(key)) wjHold = true;
   if (wj || it.type == 'p' || it.type == 's') return;
   if (it.type == 'w' && !wxFresh(wxTown(it))) return;   // nothing for this one yet: playWeather gets it first
-  wxAsk(key, wxDue(key, town->alerts));
+  wxAsk(key, wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0), town->rzoom);
 }
