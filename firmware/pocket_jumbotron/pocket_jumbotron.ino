@@ -470,6 +470,7 @@ void loop() {
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
+  geoService();                                      // once per start: where am I (before the schedule check, which needs the time zone)
   static size_t skipped = 0;                         // items in a row that are off schedule right now
   const ShowItem &it = playlist[playOrder[playIdx++]];
   if (!itemActive(it)) {
@@ -477,7 +478,6 @@ void loop() {
     return;
   }
   skipped = 0;
-  geoService();                                      // once per start: where am I (online.ino)
   wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;

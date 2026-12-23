@@ -25,6 +25,8 @@
 
 - **Weather downloads in the background (1.2.0, both boards; Hog saw no more freezes on card 1):** `wxfetch.ino`. Forecast, air quality and alerts used to download on the drawing core as the weather item started, so the item before it froze for 1-10 s. Now a task on core 0 gets them while an effect, text, clock or weather item plays; the loop copies the results over between items (`wxTake`). Asked again after 10 minutes; up to 30 minutes old is shown at once; with nothing to show yet: a moving "GETTING WEATHER". WF2: the alerts' HTTPS borrows the GIF player + row-skip copy (`playerLend`, 49 KB) but not the canvas, so it never starts during pictures, and an item before a picture runs on until it is done (max 15 s, `wxHold`). `playerAlloc` also gets a lost row-skip copy back at the next item. Serial log: "Weather task: ... stack left, free heap". Stocks, radar and update checks still stop the screen.
 
+- **Time zone kept over restarts (after 1.2.0, not on a card yet):** with an automatic time zone every start ran on UTC until the location lookup answered (a failed try waited 10 minutes), so night mode dimmed card 1 at 7:53 PM Central. The zone found is saved (NVS `tzgeo`) and used from the start; night mode waits while no zone was ever found; retries after 1 minute (three times), then every 10.
+
 ## Verified pins
 - HD-WF2 HUB75: R1 2, G1 6, B1 10, R2 3, G2 7, B2 11, A 39, B 38, C 37, D 36, E 21, LAT 33, OE 35, CLK 34. S1: GPIO17. 75EX2 mirror: R1/G1/B1 4/8/12, R2/G2/B2 5/9/13.
 - Waveshare HUB75: R1 4 G1 5 B1 6 R2 7 G2 15 B2 16 A 18 B 8 C 3 D 42 E 9 LAT 40 OE 2 CLK 41; BOOT GPIO0; SD 17/44/1; I2C 47/48; I2S 43/38/21/12, amp enable 11.
