@@ -57,9 +57,11 @@ static void xaGround() {
 static void xaSmoke() {
   static const uint32_t TONE[][2] = {{0, 0}, {0, 0}, {0x5A4628, 0xD2AA78}, {0x5A322D, 0xC88C7D}, {0x463055, 0xAA82BE}, {0x46202D, 0xAA6478}};
   float t = ww.n * 0.04f; bool any = false;
+  uint8_t lvl[W];                                  // the level in every column
+  for (int h = 0; h < 13; h++) for (int x = wwEdge(h); x < wwEdge(h + 1); x++) lvl[x] = wwF.lvl[h];
   for (int x = 0; x < W; x++) {
-    int l = wwF.lvl[xaAt(x)], n = 0;
-    for (int i = -4; i <= 4; i++) n += wwF.lvl[xaAt(constrain(x + i, 0, W - 1))] > 1;
+    int l = lvl[x], n = 0;
+    for (int i = -4; i <= 4; i++) n += lvl[constrain(x + i, 0, W - 1)] > 1;
     any |= l > 1; wwFade[x] = l > 1 ? 255 * std::max(0, 2 * n - 9) / 9 : 0;   // thins out towards better air
     for (int q = 0; q < 2; q++) for (int j = 0; j < 3; j++) wwTone[x][q][j] = TONE[l][q] >> (16 - 8 * j) & 255;
   }

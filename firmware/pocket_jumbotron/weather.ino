@@ -736,8 +736,7 @@ static bool playAlert(const WxAlert &a, uint32_t ms) {
     printAt(until, (W - textWidth(until)) / 2, 54 + pjf->cap, col);
     }
     pushCanvas();
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return true;
+    if (waitFrame(t0, 40)) return true;
   }
   return false;
 }
@@ -875,8 +874,7 @@ static void playWeather(const ShowItem &item) {
     budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return true;
+    if (waitFrame(t0, 40)) return true;
   }
   return false;
   };

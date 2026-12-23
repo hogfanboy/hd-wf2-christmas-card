@@ -405,14 +405,17 @@ static void fxFlag(uint32_t frame, bool behind) {
     int dy = ((int)sin8(a) - 128) * 3 * fx / (127 * (vW - x0));
     int k = 200 + ((int)sin8(a + 64) - 128) * 55 / 127;          // crests lighter, troughs darker
     if (behind) k /= 4;
+    static const uint32_t CLOTH[4] = {0xE8E8E8, 0xD01020, 0x1838A0, 0xFFFFFF};   // white, red, blue, a star
+    uint32_t shade[4];                                           // the same in the light of this column
+    for (int i = 0; i < 4; i++) shade[i] = mixC(CLOTH[i], 0, 255 - k, 255);
     for (int y = 0; y < 52; y++) {
-      uint32_t c = (y / 4) & 1 ? 0xE8E8E8 : 0xD01020;            // 13 stripes of 4 px
+      int c = (y / 4) & 1 ? 0 : 1;                               // 13 stripes of 4 px
       if (fx < 52 && y < 28) {                                   // blue field: 9 rows of 6 and 5 stars
-        c = 0x1838A0;
+        c = 2;
         int r = y - 2, odd = (r / 3) & 1, sx = fx - (odd ? 8 : 4);
-        if (r >= 0 && r <= 24 && r % 3 == 0 && sx >= 0 && sx % 8 == 0 && sx <= 40 - odd * 8) c = 0xFFFFFF;
+        if (r >= 0 && r <= 24 && r % 3 == 0 && sx >= 0 && sx % 8 == 0 && sx <= 40 - odd * 8) c = 3;
       }
-      px(x, top + y + dy, mixC(c, 0, 255 - k, 255));
+      px(x, top + y + dy, shade[c]);
     }
   }
 }
@@ -438,7 +441,8 @@ static void fxBaby(uint32_t frame, bool behind) {
 static void paintBackground(const ShowItem &it, uint32_t frame) {
   uint8_t br = it.bg >> 16, bgg = it.bg >> 8, bb = it.bg;
   bool behind = it.type != 'f';                  // something is drawn on top: keep busy effects calmer
-  for (int y = 0; y < vH; y++) for (int x = 0; x < vW; x++) { canvas[y][x][0] = br; canvas[y][x][1] = bgg; canvas[y][x][2] = bb; }
+  for (int x = 0; x < vW; x++) { canvas[0][x][0] = br; canvas[0][x][1] = bgg; canvas[0][x][2] = bb; }
+  for (int y = 1; y < vH; y++) memcpy(canvas[y], canvas[0], vW * 3);
   textEdge = smOn() && behind && (it.effect || it.bg);
   if (smOn() && smEffect(it.effect, frame, behind)) return;
   switch (it.effect) {
@@ -710,8 +714,7 @@ static void playSnowGlobe(const ShowItem &it) {
     gStep(f0, a);
     gDraw(f0++);
     pushCanvas();
-    int32_t wait = 30 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) break;
+    if (waitFrame(t0, 30)) break;
   }
   free(gbg); gbg = nullptr;
 }
@@ -730,7 +733,6 @@ static void playFx(const ShowItem &it) {
     uint32_t t0 = millis();
     paintBackground(it, frame++);
     pushCanvas();
-    int32_t wait = 30 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitFrame(t0, 30)) return;
   }
 }

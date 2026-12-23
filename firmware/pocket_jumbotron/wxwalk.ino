@@ -260,7 +260,8 @@ static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
   if (buddy && wwLean) x += (WW_FLOOR - y) * wwLean / 16;
   if (!wwFree(x, y)) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) wwDot(x + i, y + j, 0);
+  if (!maskOn && x > 0 && x < W - 1 && wwFree(x, y - 1) && wwFree(x, y + 1)) for (int j = -1; j <= 1; j++) memset(canvas[y + j][x - 1], 0, 9);   // the usual case, quicker
+  else for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) wwDot(x + i, y + j, 0);
   if (buddy && y < wwTopRow[x]) wwTopRow[x] = y;
 }
 static uint32_t wwPal(uint8_t ix) { return pgm_read_byte(&BUD_PAL[ix][0]) << 16 | pgm_read_byte(&BUD_PAL[ix][1]) << 8 | pgm_read_byte(&BUD_PAL[ix][2]); }
@@ -385,10 +386,10 @@ static void wwCloud(int id, int x0, int y0, float dim) {
     if (f > 0.05f) for (int y = 0; y < c.h; y++) {
       float X = x + 0.5f, Y = y + 0.5f, best = -1, nx = 0, ny = 0, r = c.rb;
       float ax = X - constrain(X, r, c.w - r), ay = Y - (c.h - r), z = r * r - ax * ax - ay * ay;
-      if (z > 0) { best = sqrtf(z); nx = ax / r; ny = ay / r; }
+      if (z > 0) { best = z; nx = ax / r; ny = ay / r; }   // best: how far the highest shape sticks out, squared
       for (const float *p : c.puff) {
         float px_ = X - p[0], py = Y - p[1], q = p[2] * p[2] - px_ * px_ - py * py;
-        if (q > 0 && sqrtf(q) > best) { best = sqrtf(q); nx = px_ / p[2]; ny = py / p[2]; }
+        if (q > 0 && q > best) { best = q; nx = px_ / p[2]; ny = py / p[2]; }
       }
       if (best < 0) continue;
       float v = budClamp(0.55f - 0.3f * nx - 0.5f * ny - 0.35f * (Y / c.h - 0.4f));
@@ -412,7 +413,12 @@ static void wwSky() {                              // the sky of all 13 hours
   uint8_t hour[W]; float t = ww.n * 0.04f;
   for (int h = 0; h < wwF.n; h++) for (int x = wwEdge(h); x < wwEdge(h + 1); x++) hour[x] = h;
   bool lit = wwFlash();
+  auto look = [&](int x) { return ww.kind[hour[x]] | wwF.day[hour[x]] << 7; };
+  int even = 0;                                    // columns with the same sky, up to x + 5
+  for (int x = 0; x < 5; x++) even = x && look(x) == look(x - 1) ? even + 1 : 1;
   for (int x = 0; x < W; x++) {                    // cloud colors melt into each other over 10 columns
+    if (x + 5 < W) even = look(x + 5) == look(x + 4) ? even + 1 : 1; else even = 0;
+    if (x > 5 && even >= 12) { memcpy(wwTone[x], wwTone[x - 1], sizeof(wwTone[x])); continue; }   // nothing new in reach
     float s[2][3] = {{0}}; int n = 0;
     for (int i = x - 5; i <= x + 5; i++) if ((unsigned)i < (unsigned)W) {
       int k = ww.kind[hour[i]] & 15; float b = wwF.day[hour[i]] ? 1 : 0.72f;

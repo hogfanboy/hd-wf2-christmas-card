@@ -437,7 +437,8 @@ bool waitMs(uint32_t ms) {
     netService();
     checkNight();
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
-    if ((int32_t)(end - millis()) > 0) delay(3);
+    const int32_t left = (int32_t)(end - millis());
+    if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
   return false;
 }
