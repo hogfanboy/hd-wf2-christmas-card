@@ -88,6 +88,8 @@ static void handleInfo() {
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs); }
+  { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
@@ -644,6 +646,7 @@ static void startHomeWeb() {
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/buddy", HTTP_GET, []() { if (!touch()) return; web->send_P(200, "text/html", BUDDY_PAGE); });   // buttons for the walking buddy's effects
+  web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
   web->on("/api/buddy", HTTP_POST, []() { if (!touch()) return; budTest(web->arg("k").toInt()); sendJson("{\"ok\":true}"); });   // weather buddy test
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
 #if HAS_WEB_UPDATES

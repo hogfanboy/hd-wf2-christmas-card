@@ -253,8 +253,8 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN;
 static const uint32_t RTC_MAGIC = 0x50A11E57, QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
-enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM };
-static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem"};
+enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL };
+static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel"};
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -282,7 +282,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
   if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
-  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM)) {
+  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL)) {
     bootKind = rtcWhy; quietBoot = true;
     if (rtcTime) {                               // keep the clock until NTP answers again
       timeval tv = {(time_t)rtcTime + 2, 0}; settimeofday(&tv, nullptr);
@@ -390,6 +390,7 @@ void pollButton() {
   static uint32_t downAt = 0, upAt = 0, changeAt = 0;
   static bool raw = false;
   gestureService();
+  panelWatch();                                      // the panel's refresh stopped? start it again (panel.ino)
   bool r = digitalRead(BUTTON_PIN) == LOW;
   uint32_t now = millis();
   if (r != raw) { raw = r; changeAt = now; }
