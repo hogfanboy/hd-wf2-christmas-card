@@ -431,7 +431,7 @@ void setup() {
   }
   vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
-  if (bpLoad(BP_FILE, true)) Serial.printf("Buddy: %s\n", bpHead->id);   // buddy.ino, bud_pack.h
+  budBegin();                      // another weather buddy, if one was picked (buddy.ino)
   playerAlloc();
   loadPlaylist();
   Serial.printf("%u GIFs in playlist\n", (unsigned)playlist.size());

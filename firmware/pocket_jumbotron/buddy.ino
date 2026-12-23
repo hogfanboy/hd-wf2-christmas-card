@@ -29,6 +29,7 @@ static void budPx(int x, int y, uint32_t c, float a = 1) {
   p[1] = (uint8_t)(p[1] * (1 - a) + ((c >> 8) & 255) * a);
   p[2] = (uint8_t)(p[2] * (1 - a) + (c & 255) * a);
 }
+void budBegin() { if (bpLoad(BP_FILE, true)) Serial.printf("Buddy: %s\n", bpHead->id); }
 // Unpacks pose id into budPix (one palette index per LED, row by row; 0 = see-through).
 static uint8_t budPix[40 * 40];
 static BudSprite budSpr;                         // the pose in budPix, and its colors
