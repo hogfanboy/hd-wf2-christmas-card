@@ -69,11 +69,13 @@ uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByU
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
-  char buf[2048], cardId[8];
+  static const size_t N = 3072;                  // not on the stack: this runs on top of whatever screen is playing
+  char *buf = (char *)malloc(N), cardId[8];
+  if (!buf) { web->send(503, "text/plain", "out of memory, try again"); return; }
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
-  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
+  snprintf(buf, N, "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
@@ -87,24 +89,25 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
                                              sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
-    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
+    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
       "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
       (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
       (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
 #endif
-  sendJson(buf);
+  web->send_P(200, "application/json", buf);       // (send would copy it once more)
+  free(buf);
 }
 
 // "Replace everything": stop playing, then wipe all pictures. While a GIF is still open the phone is
@@ -317,9 +320,16 @@ static void handlePutData() {
     putFree = xQueueCreate(PUT_BUFS, sizeof(uint8_t));
     putFull = xQueueCreate(PUT_BUFS + 1, sizeof(PutChunk));
     putDone = xSemaphoreCreateBinary();
-    for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
-    putWriterFailed = false; putWriteMs = 0; putActive = true;
-    xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
+    putWriterFailed = false; putWriteMs = 0;
+    if (putFree && putFull && putDone) for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
+    putActive = putFree && putFull && putDone && xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0) == pdPASS;
+    if (!putActive) {                                // without the writer the upload would wait for it forever
+      for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; }
+      if (putFree) vQueueDelete(putFree); if (putFull) vQueueDelete(putFull); if (putDone) vSemaphoreDelete(putDone);
+      putFree = putFull = nullptr; putDone = nullptr;
+      upError = "out of memory"; if (putOnVs) vsClose(false); else upFile.close();
+      return;
+    }
     if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
     upTitleScreen();
@@ -419,23 +429,28 @@ static void handleDatesGet() {
   web->streamFile(f, "text/plain");
   f.close();
 }
+// Saves the text the page sent, whole or not at all: it goes to a second file first, which then takes the old one's place.
+// A full card, a power cut or too little memory to hold the text (the web server then hands over an empty one) keeps the
+// old list.
+static void saveText(const char *path, size_t most) {
+  const String &body = web->arg("plain");
+  if (body.length() > most) { web->send(400, "text/plain", "list too long"); return; }
+  if (web->clientContentLength() > 0 && body.length() != (size_t)web->clientContentLength()) { web->send(500, "text/plain", "not all of it arrived"); return; }
+  const String part = String(path) + ".new";
+  File f = LittleFS.open(part, "w");
+  bool ok = f && f.print(body) == body.length();
+  if (f) f.close();
+  if (ok) { f = LittleFS.open(part, "r"); ok = f && f.size() == body.length(); if (f) f.close(); }   // a full card only shows once it is closed
+  if (!ok || !LittleFS.rename(part, path)) { LittleFS.remove(part); web->send(500, "text/plain", "write failed"); return; }
+  sendJson("{\"ok\":true}");
+}
 static void handleDatesPost() {
   if (!touch()) return;
-  String body = web->arg("plain");
-  if (body.length() > 24000) { web->send(400, "text/plain", "list too long"); return; }
-  File f = LittleFS.open("/dates.txt", "w");
-  if (!f || f.print(body) != body.length()) { web->send(500, "text/plain", "write failed"); return; }
-  f.close();
-  sendJson("{\"ok\":true}");
+  saveText("/dates.txt", 24000);
 }
 static void handleShowPost() {
   if (!touch()) return;
-  String body = web->arg("plain");
-  if (body.length() > 16000) { web->send(400, "text/plain", "show too long"); return; }
-  File f = LittleFS.open("/show.txt", "w");
-  if (!f || f.print(body) != body.length()) { web->send(500, "text/plain", "write failed"); return; }
-  f.close();
-  sendJson("{\"ok\":true}");
+  saveText("/show.txt", 16000);
 }
 
 // Time zone (POSIX TZ string from the page) and night mode hours.
