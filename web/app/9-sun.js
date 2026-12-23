@@ -17,10 +17,10 @@ const zsNow = (w) => { const m = townMin(w); return wwF.night && m < wwF.from ? 
 const zsAt = (w) => wwClamp((zsNow(w) - wwF.from) / (wwF.to - wwF.from));   // how much of it is over
 const zsX = (w) => ZS_A + wwRound(zsAt(w) * (ZS_B - ZS_A)), zsHigh = (u) => 3 + wwRound(16 * Math.sin(Math.PI * wwClamp(u)));
 function zsWalk(s) {                              // one step of 'walk'
-  s.h += WW_HSTEP / 16; s.x = wwX(s.h);
+  s.h += WW_QSTEP / 16; s.x = wwX(s.h);
   if (s.i < 8 && s.h >= s.i - 0.5 - (s.i === 7 ? 0.9 : 0)) { wwInto(s); return; }
   if (!wwF.night && !s.waved && s.x >= zsX(s.w) - 14 && s.h > 1) { s.waved = true; s.wv = 1; }
-  if (s.x >= (wwF.night ? 100 : 116)) wwGo(s, wwF.night ? 'end' : 'leave');
+  if (s.x >= (wwF.night ? 100 : 116)) wwGo(s, 'leave');
 }
 function zsMoon(it, cx, cy, r) {                  // as it looks tonight: the lit part's edge is half an ellipse
   const p = moonPhase(), a = (+it.lat < 0 ? (8 - p) % 8 : p) / 8, k = Math.cos(2 * Math.PI * a);
@@ -43,7 +43,8 @@ function zsScene(it, s) {
   const y = WW_FLOOR - zsHigh(zsAt(s.w)) - 7;
   for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) if (i * i + j * j < 66) wwDot(now + i, y + j, 0);
   if (night) zsMoon(it, now, y, 6.4); else { wwSun(now, y); zsMoon(it, 120, 26, 5.4); }
-  if (night && (s.phase === 'end' || s.phase === 'leave')) wwSun(119, 46 - (s.phase === 'leave' ? 18 : Math.min(18, tr(s.j * 2 / 3))));   // the sun comes up for the buddy
+  const rise = wwClamp((s.x - 82) / 30);
+  if (night && rise > 0) wwSun(119, 46 - tr(18 * rise));   // the sun comes up for the buddy
 }
 function zsArrow(x, up) {                         // 7 LEDs wide, in the big numbers' height
   tctx.fillStyle = hexC(up ? ZS_UP : ZS_DOWN);

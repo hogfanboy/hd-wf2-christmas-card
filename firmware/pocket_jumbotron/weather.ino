@@ -873,6 +873,7 @@ static void playWeather(const ShowItem &item) {
   inWeather = true;
   ShowItem graph = it;                             // the graphs have their own rain and snow, only where it's expected
   if (matchFx) graph.effect = FX_NONE;
+  ShowItem quick = graph; quick.sec = 1;           // wind, humidity, air and sun: as long as their walk (wxMinMs), under 7 s
   for (int i = 0; i < (int)steps.size();) {
     bool stop = false;
     switch (steps[i]) {
@@ -898,13 +899,13 @@ static void playWeather(const ShowItem &item) {
         wxMinMs = SM_FLIP_DAYS ? smFlipMs(std::min(WX_DAYS, wx.fcN)) : stripMs(dayStripW()); wxTick = SM_FLIP_DAYS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smDays); break;
       case S_DETAILS:
-        if (wnOn()) { wxMinMs = wnMs(it); stop = wxScreen(graph, frame, smOn() ? swWind : drawWind); if (!stop) { wxMinMs = wnMs(it); stop = wxScreen(graph, frame, smOn() ? swHumidity : drawHumidity); } break; }   // xwind.ino
+        if (wnOn()) { wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swWind : drawWind); if (!stop) { wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawHumidity); } break; }   // xwind.ino
         stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR:
-        if (xaOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 3); stop = wxScreen(graph, frame, smOn() ? swAirWalk : drawAirWalk); break; }   // xair.ino
+        if (xaOn()) { wxMinMs = wwMs(it.sec, false, 3); stop = wxScreen(quick, frame, smOn() ? swAirWalk : drawAirWalk); break; }   // xair.ino
         stop = wxScreen(it, frame, smOn() ? smAir : drawAir); break;
       case S_SUN:
-        if (wwOn() && zsOk()) { wxMinMs = wwMs(it.sec ? it.sec : 10, false, 2); stop = wxScreen(graph, frame, smOn() ? swSunWalk : drawSunWalk); break; }   // xsun.ino
+        if (wwOn() && zsOk()) { wxMinMs = wwMs(it.sec, false, 2); stop = wxScreen(quick, frame, smOn() ? swSunWalk : drawSunWalk); break; }   // xsun.ino
         stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
     if (!stop) { i++; continue; }

@@ -4,7 +4,8 @@
 // is the night from sunset to sunrise in the same way, violet, with the moon as it looks tonight. On top the two times,
 // each over its own end, at the bottom how long it still takes. The buddy walks past in front (wxwalk.ino, wwF.sun):
 // out of the dark with its lantern, sunglasses on, a wave at the sun, and the lantern again after sunset. At night it
-// is the other way round (asleep from 9 pm to 6 am), and the sun comes up for it at the end.
+// is the other way round (asleep from 9 pm to 6 am), and the sun comes up in front of it at the end. One walk, no stops:
+// under 7 seconds.
 static const uint32_t ZS_UP = 0xFFDC46, ZS_DOWN = 0xFF8232;
 static const int ZS_A = 16, ZS_B = 112;            // the columns of sunrise and sunset
 static struct { bool night, waved; int16_t from, to; } zs;   // what is on: minutes after midnight, to may be tomorrow
@@ -33,12 +34,13 @@ static float zsAt() { return constrain((zsNow() - zs.from) / (float)(zs.to - zs.
 static int zsX() { return ZS_A + lroundf(zsAt() * (ZS_B - ZS_A)); }
 static int zsHigh(float u) { return 3 + lroundf(16 * sinf(PI * constrain(u, 0.f, 1.f))); }   // a bar's height
 static void zsWalk() {                             // one step of WW_WALK
-  ww.h += WW_HSTEP / 16; ww.x = wwX(ww.h);
+  ww.h += WW_QSTEP / 16; ww.x = wwX(ww.h);
   if (ww.i < 8 && ww.h >= ww.i - 0.5f - (ww.i == 7 ? 0.9f : 0))   // (dressed for it as its nose gets there)
     { wwInto(); return; }
   if (!zs.night && !zs.waved && ww.x >= zsX() - 14 && ww.h > 1) { zs.waved = true; ww.wv = 1; }
-  if (ww.x >= (zs.night ? 100 : 116)) wwPhase(zs.night ? WW_END : WW_LEAVE);
+  if (ww.x >= (zs.night ? 100 : 116)) wwPhase(WW_LEAVE);
 }
+static float zsRise() { return constrain((ww.x - 82) / 30, 0.f, 1.f); }   // at the end of the night: how far the sun is up
 // The moon as it looks tonight: the lit part's edge is half an ellipse.
 static void zsMoon(int cx, int cy, float r) {
   float a = moonIcon(moonPhase(), wxLatNow) / 8.0f, k = cosf(2 * PI * a);
@@ -64,8 +66,7 @@ static void zsScene() {
   int y = WW_FLOOR - zsHigh(zsAt()) - 7;
   for (int j = -8; j <= 8; j++) for (int i = -8; i <= 8; i++) if (i * i + j * j < 66) wwDot(now + i, y + j, 0);
   if (zs.night) zsMoon(now, y, 6.4f); else { wxMini(WX_SUN, now, y, ww.n); zsMoon(120, 26, 5.4f); }
-  if (zs.night && (ww.phase == WW_END || ww.phase == WW_LEAVE))   // the sun comes up for the buddy
-    wxMini(WX_SUN, 119, 46 - (ww.phase == WW_LEAVE ? 18 : std::min<int>(18, ww.j * 2 / 3)), ww.n);
+  if (zs.night && zsRise() > 0) wxMini(WX_SUN, 119, 46 - (int)(18 * zsRise()), ww.n);   // the sun comes up for the buddy
 }
 static String zsClock(int m) { String s = hhmm(m % 1440); int sp = s.indexOf(' '); return sp > 0 ? s.substring(0, sp) : s; }   // the arrow says which half of the day
 static int zsArrow(int x, bool up) {               // 7 LEDs wide, in the big numbers' height

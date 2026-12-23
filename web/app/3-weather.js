@@ -693,7 +693,7 @@ function renderItem(it, t) {      // t = ms since the item started
     const al = it.alerts ? (it.alertSample > performance.now() ? SAMPLE_ALERTS() : it.alertList || []) : [];
     const say = wxSay(w, curLabels), nowLen = Math.max(per, say.length * 2500);   // "now" stays long enough for every line
     const screens = ['now', ...wxScreens(it, w)];
-    const len = screens.map((s, i) => i ? Math.max(per, WX_MINMS[s]?.(it, w) || 0) : nowLen);
+    const len = screens.map((s, i) => { const own = WX_MINMS[s]?.(it, w) || 0; return !i ? nowLen : own && ['details', 'air', 'sun'].includes(s) ? own : Math.max(per, own); });
     const at0 = (i) => al.length * 4500 + len.slice(0, i).reduce((a, b) => a + b, 0);   // when screen i starts
     const jump = it.focusPage && screens.includes(it.focusPage) ? at0(screens.indexOf(it.focusPage)) : 0;
     const cyc = at0(screens.length), tc = ((t + jump) % cyc + cyc) % cyc;   // t can be a little below 0 right after a change

@@ -116,14 +116,13 @@ static void swPine(int x, int h, float bend, bool snow) {
   }
 }
 static void swStand() { for (wwPass = 0; wwPass < 2; wwPass++) swBuddyDraw(lroundf(ww.x / 2) - 5, SW_FLOOR - 12 - (int)ww.by); }   // by: how high it is
-static void swWind(const ShowItem &it, uint32_t, uint32_t ms0) {
-  const uint32_t P = wnWalk(ms0, wnMs(it)), ms = ms0 % P; const float t = ms0 / 1000.0f;
+static void swWind(const ShowItem &, uint32_t, uint32_t ms0) {
+  const uint32_t P = WN_MS, ms = ms0 % P; const float t = ms0 / 1000.0f;
   wnBlow(t);
   const float g = wnd.g, now = wnd.now, blown = wnd.blown / 2, bend = wnd.bend; const int dir = wnd.dir;
-  wnDress(ms0, -16 + 160 * ms / (float)P + dir * g * (wnd.strong ? 7 : 2), WW_WALK);
+  wnDress(ms0, 10 + 136 * ms / (float)P + dir * g * (wnd.strong ? 7 : 2), WW_WALK);
   const bool snow = ww.sky == WX_SNOW;
   uint32_t c; const char *w = wnWord(wnd.feel, &c);
-  swBig(wnNum(wx.wind), "", w, c, 57);
   if (wx.windDir >= 0 && !isnan(wx.wind)) swWindArrow(57, 0xFFE15A);
   for (int x = 0; x < 64; x++) {                   // grass
     swDot(x, SW_FLOOR - 1, snow ? 0xDCE6FF : 0x286E32);
@@ -156,6 +155,7 @@ static void swWind(const ShowItem &it, uint32_t, uint32_t ms0) {
   }
   if (fly >= 0) swTwice(umb ? SW_UMB : SW_HAT, bx - (umb ? 7 : 5) + lroundf(dir * fly * 23), SW_FLOOR - (umb ? 16 : 15) - lroundf(3 * sinf(std::min(3.f, fly * 2.2f))));
   wwLean = wwBlown = 0;
+  swBig(wnNum(wx.wind), "", w, c, 57);             // over the buddy, so a hat never hides the number
   if (wnd.kite) {                                  // the string from its hand, the kite downwind, tugging
     static const SmArt KITE[2] = {{7, "..RRyyy" ".RRRyyy" "RRRRyyy" "RRRyRRR" "yyyRRRR" ".yyRRR." "..yRR.."}, {7, "yyyRR.." "yyyRRR." "yyyRRRR" "RRRyRRR" "RRRRyyy" ".RRRyy." "..RRy.."}};
     float kx = bx + dir * (15 + 1.5f * sinf(t * 1.9f) + 2 * g), ky = 12.4f - g + 1.2f * sinf(t * 2.7f), hx = bx + dir * 5;
@@ -169,22 +169,22 @@ static void swWind(const ShowItem &it, uint32_t, uint32_t ms0) {
     uint32_t l = i % 3 == 0 ? 0xFF6414 : i % 3 == 1 ? 0xFFB428 : 0x96C83C;
     swDot(X, y, l); swDot(X + 1, y - ((ww.n / 3 + i) & 1), l);
   }
-  if (wx.windDir >= 0 && ms0 / 3000 % 2) { String s = String("WIND FROM ") + WIND_DIR[((wx.windDir + 22) / 45) % 8]; swTiny(s, (64 - swTinyW(s)) / 2, SM_LABEL); }
+  if (wx.windDir >= 0 && ms > P / 2) { String s = String("WIND FROM ") + WIND_DIR[((wx.windDir + 22) / 45) % 8]; swTiny(s, (64 - swTinyW(s)) / 2, SM_LABEL); }
   else { swTiny(wxF() ? "WIND MPH" : "WIND KMH", 0, SM_LABEL); swTinyR("GUST " + wnNum(wx.gust), mix(0xFFB428, 0xFFFFFF, g)); }
 }
 
 // ---------- Humidity ----------
-static void swHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
+static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
-  const uint32_t P = wnWalk(ms0, wnMs(it)), ms = ms0 % P;
+  const uint32_t P = WN_MS, ms = ms0 % P;
   const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * 64 / 100, 7.f, 57.f), t = ms0 / 1000.0f;
   const int f = whFeel();
-  float go = ms / 1000.0f * 11 - 8, out = 73 - (P - ms) / 1000.0f * 15, here = ms / 1000.0f - (spot + 8) / 11;   // in to its spot, a while there, on
+  const float from = std::max(5.f, spot - 18);
+  float go = from + ms / 1000.0f * 11, out = 73 - (P - ms) / 1000.0f * 15, here = ms / 1000.0f - (spot - from) / 11;   // in to its spot, a while there, on
   bool in = go < spot, away = out > spot, tired = f >= WH_STICKY;
   wnDress(ms0, 2 * (in ? go : away ? out : spot), in ? WW_WALK : away ? WW_LEAVE : WW_START);
   if (f == WH_COMFY && !in && !away && here < 1.4f) ww.wv = 1 + (int)(here * 25);
   if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
-  swBig(wnNum(wx.hum), "%", WORD[f], whColor(hum / 100), 64);
   int lit = lroundf(hum * 16 / 100);
   for (int i = 0; i < 16; i++) {                   // the scale, up to today's lit
     uint32_t b = whColor(i / 15.0f);
@@ -196,10 +196,11 @@ static void swHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
   }
   if (f == WH_DAMP) for (int i = 0; i < 3; i++) for (int X = 0; X < 64; X++)   // mist
     if ((X + (int)(3 * sinf(t * 0.6f + i * 1.7f)) + i * 7 + 64) % 13 < 9) budPx(X, 12 + i * 4, 0x96A5BE, 0.35f);
-  float weed = spot - (here - 1.6f) * 17, up = f == WH_DRY && !in && !away ? 1 - (here - 1.6f) * (here - 1.6f) / 0.17f : 0;
+  float weed = spot - (here - 1.2f) * 17, up = f == WH_DRY && !in && !away ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
   if (up > 0) { ww.hop = 20; ww.by = lroundf(7 * up); }   // over the tumbleweed
   swStand();
-  if (f == WH_DRY && !in) for (int y = -3; y <= 3; y++) for (int X = -3; X <= 3; X++) {
+  swBig(wnNum(wx.hum), "%", WORD[f], whColor(hum / 100), 64);
+  if (f == WH_DRY) for (int y = -3; y <= 3; y++) for (int X = -3; X <= 3; X++) {
     int r = X * X + y * y; if (r > 11) continue;
     float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
     if (r > 7 || fabsf(p) < 0.6f || fabsf(q) < 0.6f) swDot(lroundf(weed) + X, SW_FLOOR - 4 + y - abs((int)(2 * sinf(t * 6))), r > 7 ? 0xC88C46 : 0x8C5A28);
@@ -208,7 +209,7 @@ static void swHumidity(const ShowItem &it, uint32_t, uint32_t ms0) {
     float q = fmodf(t * 0.9f + i * 0.5f, 1); swDot(lroundf(ww.x / 2) + (i ? 7 : -7), SW_FLOOR - 9 + (int)(7 * q * q), 0x50AAFF);
   }
   swTiny("HUMIDITY", 0, SM_LABEL);
-  if (wx.day && !isnan(wx.uv) && wx.uv >= 0.5f && ms0 / 3000 % 2) swTinyR("UV " + wnNum(wx.uv), uvColor(wx.uv));
+  if (wx.day && !isnan(wx.uv) && wx.uv >= 0.5f && ms > P / 2) swTinyR("UV " + wnNum(wx.uv), uvColor(wx.uv));
   else swTinyR("DEW " + wnNum(wx.dew), SM_LABEL);
 }
 
@@ -297,8 +298,7 @@ static void swSunScene() {
   int y = SW_FLOOR - swSunHigh(zsAt()) - 4;
   for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++) if (i * i + j * j < 18) swDot(now + i, y + j, 0);
   if (zs.night) swMoon(now, y, 3.3f); else { swSun(now, y, true, true); swMoon(60, 12, 2.6f); }
-  if (zs.night && (ww.phase == WW_END || ww.phase == WW_LEAVE))   // the sun comes up for the buddy
-    swSun(59, 22 - (ww.phase == WW_LEAVE ? 9 : std::min<int>(9, ww.j / 3)), true, true);
+  if (zs.night && zsRise() > 0) swSun(59, 22 - (int)(9 * zsRise()), true, true);   // the sun comes up for the buddy
 }
 static int swSunArrow(int x, bool up) {            // 5 LEDs wide
   for (int r = 0; r < 7; r++) for (int d = -2; d <= 2; d++) if (abs(d) <= (r < 3 ? r : 0)) px(x + 2 + d, up ? r : 6 - r, up ? ZS_UP : ZS_DOWN);
@@ -311,7 +311,7 @@ static void swSunWalk(const ShowItem &, uint32_t, uint32_t ms) {
   String a = zsClock(zs.from), b = zsClock(zs.to);
   smText(a, swSunArrow(0, !zs.night), 0, zs.night ? ZS_DOWN : ZS_UP);
   int x = 64 - smW(b); smText(b, x, 0, zs.night ? ZS_UP : ZS_DOWN); swSunArrow(x - 6, zs.night);
-  if (ms / 3000 % 3 == 2) {                        // now and then the length of the day, or the moon's name
+  if (ms / 2300 % 3 == 1) {                        // in the middle the length of the day, or the moon's name
     int d = wx.sunset - wx.sunrise; String s = zs.night ? String(MOON_NAME[moonPhase()]) : "DAY " + String(d / 60) + "H " + String(d % 60) + "M";
     swTiny(s, (64 - swTinyW(s)) / 2, zs.night ? 0xFFF8DC : 0x9AA4B4);
     return;

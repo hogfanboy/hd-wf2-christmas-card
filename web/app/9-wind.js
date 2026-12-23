@@ -1,6 +1,6 @@
 // Wind, then humidity, with the weather buddy: the previews of the card's xwind.ino, step for step (see the notes there).
 // Everything is worked out from the time. Only in the website copy of the app.
-const wnMs = (it) => Math.max(9, it.secs || 10) * 1000;
+const WN_MS = 6800, wnMs = (it) => wwWalks(it.secs, WN_MS) * WN_MS;   // whole walks
 const wnMph = (w, v) => v == null ? 0 : w.F ? v : v * 0.621;
 const wnNum = (v) => v == null ? '-' : String(wwRound(v));
 function wnSmall(s, x, c, right) { const w = wsW(s); wgSmall(s, right ? x - w + tr(w / 2) + 1 : x + tr(w / 2), 56, c); }   // from x, or ending there
@@ -40,13 +40,13 @@ function wnPine(x, h, bend, snow) {
   }
 }
 function drawWind(it, w, ms0) {
-  const P = wnMs(it) / Math.max(1, tr(wnMs(it) / 9000)), PI = Math.PI, ms = ms0 % tr(P), t = ms0 / 1000;
+  const P = WN_MS, PI = Math.PI, ms = ms0 % P, t = ms0 / 1000;
   const wind = wnMph(w, w.wind), gust = Math.max(wind, wnMph(w, w.gust)), feel = Math.max(wind, gust * 0.7), dir = w.windDir > 0 && w.windDir < 180 ? -1 : 1;
   const q = Math.max(0, (t + 3) % 4.5 - 2.5), g = gust > wind + 4 ? Math.sin(PI * q / 2) ** 2 : 0;   // a gust every 4.5 s
   const blown = wind * t + (gust - wind) * (Math.floor((t + 3) / 4.5) + q / 2 - Math.sin(PI * q) / (2 * PI)), now = wind + (gust - wind) * g;
   const bend = dir * (Math.min(now, 45) * 0.2 + Math.min(1.5, now * 0.08) * Math.sin(t * 5));
   const s = wnDress(w, ms0, 0, 'walk'), rain = wwIsWet(s.sky), strong = feel >= 20, kite = feel >= 8 && !strong && !rain, snow = s.sky === K_SNOW;
-  s.x = -16 + 160 * ms / tr(P) + dir * g * (strong ? 7 : 2);
+  s.x = 10 + 136 * ms / P + dir * g * (strong ? 7 : 2);
   for (let x = 0; x < W; x++) {                   // grass
     wwDot(x, WW_FLOOR - 1, snow ? 0xDCE6FF : 0x286E32);
     if (x % 4 === 1) for (let i = 1; i < 4 + x % 3; i++) wwDot(x + wwRound(bend * i * i * 0.05), WW_FLOOR - 1 - i, snow ? 0x8296BE : 0x3CA046);
@@ -105,8 +105,8 @@ function whFeel(w) {                              // sticky and muggy go by the 
 }
 const whColor = (v) => v < 0.5 ? mixC(0xFF9632, 0x46D25A, Math.max(0, v * 4 - 1)) : mixC(0x46D25A, 0x2D82FF, v * 2 - 1);
 function drawHumidity(it, w, ms0) {
-  const P = tr(wnMs(it) / Math.max(1, tr(wnMs(it) / 9000))), ms = ms0 % P, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
-  const go = ms / 1000 * 22 - 16, out = (P - ms) / 1000 * 30, going = go < spot, away = 146 - out > spot, here = ms / 1000 - (spot + 16) / 22, tired = f >= WH_STICKY;
+  const P = WN_MS, ms = ms0 % P, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
+  const from = Math.max(10, spot - 36), go = from + ms / 1000 * 22, out = (P - ms) / 1000 * 30, going = go < spot, away = 146 - out > spot, here = ms / 1000 - (spot - from) / 22, tired = f >= WH_STICKY;
   const s = wnDress(w, ms0, going ? go : away ? 146 - out : spot, going ? 'walk' : away ? 'leave' : 'start');
   if (f === WH_COMFY && !going && !away && here < 1.4) s.wv = 1 + tr(here * 25);
   if (tired) { s.val[C_BAND] = +!s.val[C_UMB]; s.val[C_SHADES] = 0; }
@@ -121,10 +121,10 @@ function drawHumidity(it, w, ms0) {
   }
   if (f === WH_DAMP) for (let i = 0; i < 5; i++) for (let X = 0; X < W; X++)
     if ((X + tr(5 * Math.sin(t * 0.6 + i * 1.7)) + i * 13 + 64) % 23 < 16) { wwPx(X, 30 + i * 5, 0x96A5BE, 0.3); wwPx(X + 3, 31 + i * 5, 0x96A5BE, 0.18); }
-  const weed = spot - (here - 1.6) * 34, up = f === WH_DRY && !going && !away ? 1 - (here - 1.6) ** 2 / 0.17 : 0;   // the tumbleweed it hops over
+  const weed = spot - (here - 1.2) * 34, up = f === WH_DRY && !going && !away ? 1 - (here - 1.2) ** 2 / 0.17 : 0;   // the tumbleweed it hops over
   if (up > 0) s.hop = 20;
   wnBuddy(s, up > 0 ? wwRound(12 * up) : 0);
-  if (f === WH_DRY && !going) for (let y = -5; y <= 5; y++) for (let X = -5; X <= 5; X++) {
+  if (f === WH_DRY) for (let y = -5; y <= 5; y++) for (let X = -5; X <= 5; X++) {
     const r = X * X + y * y; if (r > 29) continue;
     const a = -t * 7, p = X * Math.cos(a) - y * Math.sin(a), q = X * Math.sin(a) + y * Math.cos(a);
     if (r > 19 || Math.abs(p) < 0.6 || Math.abs(q - 2) < 0.6 || Math.abs(p + q + 2) < 0.8) wwDot(wwRound(weed) + X, WW_FLOOR - 6 + y - Math.abs(tr(3 * Math.sin(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);

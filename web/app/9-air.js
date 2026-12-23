@@ -22,12 +22,12 @@ function xaPlan(s) {                              // no fun in poor air; in good
   }
 }
 function xaNext(s) {                              // one step: coughs, breaths and the butterfly, all while it walks
-  const h = xaAt(s.x + 6), l = wwF.lvl[h], was = xaAt(s.x + 5.4) !== h && l < 2 && wwF.lvl[h - 1] > 1;
+  const h = xaAt(s.x + 6), l = wwF.lvl[h], was = xaAt(s.x + 6 - WW_QSTEP) !== h && l < 2 && wwF.lvl[h - 1] > 1;
   if (s.cough && ++s.cough > 11) s.cough = 0;
   if (s.sniff && ++s.sniff > 34) s.sniff = 0;
   const free = !s.wv && !wwAsleep(s) && s.phase === 'walk';
   if (free && l > 1 && !s.to[C_MASK] && !s.cough && s.n % 28 === 0) { s.cough = 1; s.sniff = 0; }
-  if (free && l < 2 && (was || (s.x > 14 && s.x < 14.7))) s.sniff = 1;
+  if (free && l < 2 && (was || (s.x > 14 && s.x <= 14 + WW_QSTEP))) s.sniff = 1;
   const b = xaAt(s.x + 19), near = !wwF.lvl[b] && wwF.day[b] && xaWarm(b, 55) && s.x < 108;
   s.fly = wwClamp(s.fly + (near ? 0.05 : -0.05));
 }

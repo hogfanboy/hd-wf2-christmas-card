@@ -21,12 +21,12 @@ static void xaSlots() {                            // no weather here, only the 
 static bool xaWarm(int h, int f) { return wwF.t[h] >= (wxF() ? f : (f - 32) / 1.8f); }
 static int xaAt(float x) { int h = 0; while (h < 12 && x >= wwEdge(h + 1)) h++; return h; }
 static void xaNext() {                             // one step: coughs, breaths and the butterfly, all while it walks
-  int h = xaAt(ww.x + 6), l = wwF.lvl[h]; bool was = xaAt(ww.x + 5.4f) != h && l < 2 && wwF.lvl[h - 1] > 1;
+  int h = xaAt(ww.x + 6), l = wwF.lvl[h]; bool was = xaAt(ww.x + 6 - WW_QSTEP) != h && l < 2 && wwF.lvl[h - 1] > 1;
   if (ww.cough && ++ww.cough > 11) ww.cough = 0;
   if (ww.sniff && ++ww.sniff > 34) ww.sniff = 0;
   bool free = !ww.wv && !wwAsleep() && ww.phase == WW_WALK;
   if (free && l > 1 && !ww.to[WC_MASK] && !ww.cough && ww.n % 28 < 14 && ww.n % 14 == 0) { ww.cough = 1; ww.sniff = 0; }
-  if (free && l < 2 && (was || (ww.x > 14 && ww.x < 14.7f))) ww.sniff = 1;
+  if (free && l < 2 && (was || (ww.x > 14 && ww.x <= 14 + WW_QSTEP))) ww.sniff = 1;
   int b = xaAt(ww.x + 19); bool near = !wwF.lvl[b] && wwF.day[b] && xaWarm(b, 55) && ww.x < 108;
   ww.fly = constrain(ww.fly + (near ? 0.05f : -0.05f), 0.f, 1.f);
 }
