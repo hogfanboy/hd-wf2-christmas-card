@@ -26,6 +26,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The hourly run is there for pictures and stocks: with the same source the last compiled firmware is used again.
+      # Must come before anything is generated, so the key only depends on what is in the repo.
+      - name: Compiled firmware (reused while its source is the same)
+        id: fw
+        uses: actions/cache@v4
+        with:
+          path: firmware/build/pocket_jumbotron/*.bin
+          key: fw-esp32-3.3.13-${{ hashFiles('firmware/pocket_jumbotron/**', 'firmware/libraries/**', 'web/**', 'tools/*.mjs', 'tools/package-lock.json', '.github/workflows/build-and-publish.yml') }}
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -59,6 +68,11 @@ jobs:
       - name: Checks
         run: node tools/test.mjs
 
+      # The app in a real browser against a made-up card, with WiFi drops (not hourly: nothing in the app changed then).
+      - name: App tests
+        if: github.event_name != 'schedule'
+        run: node tools/test-app.mjs
+
       # The pictures live in a private repo, so they aren't browsable on GitHub; the packs on the website and the
       # install image's first show are built from it (the website itself is public).
       - name: Picture source (private repo, read-only deploy key)
@@ -70,6 +84,8 @@ jobs:
           path: private-content
 
       - name: Build install image
+        env:
+          PJ_REUSE_BUILD: ${{ steps.fw.outputs.cache-hit == 'true' && '1' || '' }}
         run: node tools/build-install.mjs private-content
 
       - name: Market feeds (the cards read these over HTTPS)

@@ -612,14 +612,15 @@ function decodeGif(buf) {
     if (info.disposal === 3) saved = rgba.slice();
     r.decodeAndBlitFrameRGBA(i, rgba);
     prevInfo = info;
-    full.push({ delay: Math.max(20, (info.delay || 10) * 10), px: i % step === 0 ? rgba.slice() : null });
+    let canvas = null;
+    if (i % step === 0) {
+      canvas = document.createElement('canvas'); canvas.width = r.width; canvas.height = r.height;
+      canvas.getContext('2d').putImageData(new ImageData(rgba, r.width, r.height), 0, 0);
+    }
+    full.push({ delay: Math.max(20, (info.delay || 10) * 10), canvas });
   }
   if (n === 1) full[0].delay = STILL_MS;
-  return keepFrames(n, k => full[k].delay, (i, d) => {
-    const c = document.createElement('canvas'); c.width = r.width; c.height = r.height;
-    c.getContext('2d').putImageData(new ImageData(full[i].px, r.width, r.height), 0, 0);
-    return { canvas: c, delay: d };
-  });
+  return keepFrames(n, k => full[k].delay, (i, d) => ({ canvas: full[i].canvas, delay: d }));
 }
 async function decodePjv(buf) {           // raw video (Waveshare, RGB888 "PJV1" or RGB565 "PJV2"): frames for the preview, no re-encoding
   if (buf[3] === 0x33) return decodePjv3(buf);

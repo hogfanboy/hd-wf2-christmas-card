@@ -30,6 +30,8 @@ jobs:
           arduino-cli lib install "ESP32 HUB75 LED MATRIX PANEL DMA Display@3.1.0" "Adafruit GFX Library@1.13.0" "Adafruit BusIO@1.17.4" "AnimatedGIF@2.2.0" "JPEGDEC@1.8.5"
       - name: Web app
         run: node tools/build-web.mjs
+      - name: App tests
+        run: node tools/test.mjs && node tools/test-app.mjs
       - name: Compile
         working-directory: firmware
         run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --libraries libraries --output-dir build/pocket_jumbotron pocket_jumbotron

@@ -23,9 +23,19 @@ const convert = fs.readFileSync(path.join(root, 'web/convert.js'), 'utf8');   //
 const pjfont = fs.readFileSync(path.join(root, 'web/pjfont.js'), 'utf8');   // our font: same pixels as the card
 const wxicons = fs.readFileSync(path.join(root, 'web/wxicons.js'), 'utf8');   // weather icon sprites (tools/make-wxicons.mjs)
 const fxsprites = fs.readFileSync(path.join(root, 'web/fxsprites.js'), 'utf8');   // effect sprites (tools/make-fxsprites.mjs)
-const vendor = `<script>/* omggif (MIT) */${omggif}</script>\n<script>/* gifenc (MIT, Matt DesLauriers) */(function(){${gifenc}})();</script>\n<script>/* jpeg-js encoder (BSD, Adobe / Andreas Ritter) */(function(){var module;${jpegjs}})();</script>
-<script>${convert}</script>
-<script>${pjfont}</script>\n<script>${wxicons}</script>\n<script>${fxsprites}</script>`;
+// The website copy goes out without comments and spare spaces (about a quarter less to download). Names stay as they are:
+// the scripts share one scope. The libraries keep their license notes. The PJV4 markers in
+// convert.js stay too: the page cuts its worker's code out between them (pjv4Source).
+let esbuild = null; try { esbuild = await import('esbuild'); } catch { console.warn('esbuild is missing (run npm ci in tools/): the website copy keeps its comments'); }
+const squeeze = (js) => esbuild ? esbuild.transformSync(js, { minifyWhitespace: true, charset: 'utf8', target: 'esnext' }).code : js;
+const squeezeLib = (js) => (js.match(/\/\*[\s\S]*?\*\/|(?:^[ \t]*\/\/[^\n]*\n)+/gm) || []).filter(c => /copyright|\(c\)|permission|license/i.test(c)).join('\n') + '\n' + squeeze(js);
+const squeezeConvert = (js) => {
+  const [, a, begin, mid, end, z] = /^([\s\S]*?)(\/\/ ==== PJV4 begin[^\n]*\n)([\s\S]*?)(\/\/ ==== PJV4 end[^\n]*\n)([\s\S]*)$/.exec(js);
+  return squeeze(a) + '\n' + begin + squeeze(mid) + '\n' + end + squeeze(z);
+};
+const vendor = (small) => `<script>/* omggif (MIT) */${small ? squeezeLib(omggif) : omggif}</script>\n<script>/* gifenc (MIT, Matt DesLauriers) */(function(){${gifenc}})();</script>\n<script>/* jpeg-js encoder (BSD, Adobe / Andreas Ritter) */(function(){var module;${small ? squeezeLib(jpegjs) : jpegjs}})();</script>
+<script>${small ? squeezeConvert(convert) : convert}</script>
+<script>${small ? squeeze(pjfont) : pjfont}</script>\n<script>${wxicons}</script>\n<script>${fxsprites}</script>`;
 
 // Build stamp shown on the page ("app 2026-11-20 abc1234"); the website copy is what cards normally run.
 let rev = ''; try { rev = (await import('node:child_process')).execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim(); } catch (e) {}
@@ -37,8 +47,8 @@ const appDir = path.join(root, 'web/app');
 const WEBSITE_ONLY = ['8-walk.js', '9-air.js', '9-rain.js', '9-sun.js', '9-wind.js'];
 const appCode = (all) => fs.readdirSync(appDir).filter(f => f.endsWith('.js') && (all || !WEBSITE_ONLY.includes(f))).sort().map(f => fs.readFileSync(path.join(appDir, f), 'utf8')).join('\n');
 const budwalk = fs.readFileSync(path.join(root, 'web/budwalk.js'), 'utf8');   // its sprites (tools/make-buddy.py)
-const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replace('<!--VENDOR-->', () => vendor + (all ? `\n<script>${budwalk}</script>` : ''))
-  .replace('<!--APP-->', () => `<script>\n${appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp);
+const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replace('<!--VENDOR-->', () => vendor(all) + (all ? `\n<script>${budwalk}</script>` : ''))
+  .replace('<!--APP-->', () => `<script>\n${all ? squeeze(appCode(all)) : appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp);
 const html = page(true);
 const outDir = path.join(root, 'firmware/build/web');
 fs.mkdirSync(outDir, { recursive: true });
