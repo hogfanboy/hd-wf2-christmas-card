@@ -57,9 +57,10 @@ static const struct { SmArt a; int8_t x, y; } SW_HOL[HO_COUNT] = {
   {{7, "BB...BB" "BBBwBBB" "BB...BB"}, 2, 8},
 };
 static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; the poses are wwBuddyDraw's
-  const float *v = ww.val; bool air = wwAir() || ww.hop > 10, walk = !air && ww.phase != WW_START && ww.phase != WW_PLAY;
+  const float *v = ww.val; bool air = wwAir() || ww.hop > 10, ride = wpRides() && ww.toyV > 0.5f, walk = !air && !ride && ww.phase != WW_START && ww.phase != WW_PLAY;
   int k = ww.sky & 15, step = walk ? (int)((ww.x + 16) / 5) & 1 : 0;
   bool cold = v[WC_SCARF] > 0.5f && k != WX_SNOW, hot = v[WC_BAND] > 0.5f;
+  spRide(x, SW_FLOOR - 12 - spLift() - y);
   for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {
     int fx = walk ? (f ? (step ? 7 : 5) : (step ? 1 : 3)) : (f ? 6 : 2);
     bool up = walk && (f == 0) == (step == 1);
@@ -83,8 +84,9 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   else {
     if (ww.n % 70 < 4) eyes = E_BLINK;
     mouth = wwWhistles() ? &SW_WHISTLE : hot ? &SW_GRIN : cold ? (ww.n % 50 < 25 ? &SW_WAVY : &SW_SMILE) : ww.sky == WX_SUN || k == WX_SNOW ? &SW_GRIN : &SW_SMILE;
+    spFace(eyes, mouth);
   }
-  int look = walk ? 1 : 0;                         // walking, it looks ahead
+  int look = walk || ride ? 1 : 0;                         // walking, it looks ahead
   if (v[WC_SHADES] < 1.7f || eyes == E_BLINK) swArt(eyes == E_UP ? SW_EYES_UP : eyes == E_BLINK ? SW_BLINK : eyes == E_HAPPY ? SW_HAPPY : eyes == E_SHUT ? SW_SHUT : SW_EYES,
     x + (eyes >= E_HAPPY ? 1 : 2 + look), y + (eyes == E_BLINK ? 4 : 2));
   swArt(*mouth, x + (mouth == &SW_WHISTLE ? 6 : mouth == &SW_OH ? 4 : 3) + (mouth == &SW_WHISTLE ? 0 : look), y + 6);
@@ -97,6 +99,7 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   float s = v[WC_SHADES];
   if (s >= 1) swArt(SW_SHADES, x, y + 2 - lroundf(2 * (2 - s))); else swToss(SW_SHADES, s, x, y);
   swToss(SW_LAMP, v[WC_LAMP], x + 10, y + 5);
+  spHand(x, y);
   if (ww.wv) swArt(SW_HAND, x + 10 + (ww.wv / 5 & 1), y + (ww.wv < 3 || ww.wv > 31 ? 4 : 1));
   float u = v[WC_UMB];
   if (u > 0.12f) { if (u < 0.4f) swArt(SW_UMB_SHUT, x + 10, y - 1); else if (u < 0.8f) swArt(SW_UMB_HALF, x + 8, y - 2); else swArt(SW_UMB, x - 2, y - 4); }
@@ -238,15 +241,17 @@ static void swScene() {
   int bx = lroundf(swPos(ww.x)), k = ww.sky; float light = ww.light, t = ww.n * 0.04f;
   bool cheer = wwParty() && !wwAsleep();
   auto hop = [&](float shift) { return (ww.phase == WW_PLAY || cheer) && ww.j > 6 && ww.j < 40 ? (int)lroundf(1.4f * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
-  int x = bx - 5, y = SW_FLOOR - 12 - hop(0);
+  int x = bx - 5, y = SW_FLOOR - 12 - hop(0) - spLift();
   if (wwAir()) y -= lroundf(3.4f * sinf(PI * ww.zap / 13));
-  if (ww.hop > 10) y -= lroundf(4 * sinf(PI * (ww.hop - 10) / 14));
+  if (ww.hop > 10) y -= lroundf((wpRides() ? 2 : 4) * sinf(PI * (ww.hop - 10) / 14));   // (room for its hat)
   if (k == WX_STORM && wwFlash()) ww.light = 1;
   for (int i = 0; i < W; i++) wwTopRow[i] = 99;
   if (ww.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) swDogDraw(hop(1.2f));
   for (wwPass = 0; wwPass < 2; wwPass++) swBallDraw();
   for (wwPass = 0; wwPass < 2; wwPass++) swZs(bx);
+  for (wwPass = 0; wwPass < 2; wwPass++) spBehind(x, y);
   for (wwPass = 0; wwPass < 2; wwPass++) swBuddyDraw(x, y);
+  if (!wwQuick()) spExtras(bx, y);
   ww.light = light;
   if (wwWhistles()) swNotes(bx);
   if (wwParty()) for (int i = 0; i < 12; i++) {        // confetti

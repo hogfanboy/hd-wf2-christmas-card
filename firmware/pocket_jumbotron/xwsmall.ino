@@ -32,6 +32,13 @@ static void swRainbow() {                          // like wsRainbow
     if (k >= 0 && k < 6 && atan2f(dy, -dx) / PI <= to) swDot(x, y, C[k]);
   }
 }
+static void swSplash() {
+  if (ww.hop && ww.hop <= 11) for (int i = 0; i < 8; i++) {   // out of the puddle to both sides
+    float q = 11.5f - ww.hop, d = 5 + i / 2 * 0.6f + q * (0.3f + i / 2 * 0.12f), up = q * (1.9f - i / 2 * 0.2f) - q * q * 0.17f;
+    int x = lroundf(swPos(ww.hx) + (i & 1 ? d : -d)), y = SW_FLOOR - 1 - lroundf(up);
+    if (up >= 0) { swDot(x, y, 0xFFFFFF); swDot(x, y + 1, 0xBEE6FF); }
+  }
+}
 static void swDrops() {                            // like wsExtras: the first drop or flake, the one it catches, splashes
   bool snow = wsFrom >= 0 && wwKind(wsFrom) == WX_SNOW; int j = ww.j, bx = lroundf(ww.x / 2), top = SW_FLOOR - 12;
   auto flake = [](int x, int y) { for (int i = 0; i < 9; i++) if (i % 2 == 0) swDot(x + i % 3 - 1, y + i / 3 - 1, 0xFFFFFF); };
@@ -46,11 +53,7 @@ static void swDrops() {                            // like wsExtras: the first d
     if (j > 9) for (int r = 0; r < 6; r++) if (r != 4) swDot(bx + 8, top + r, WS_GOLD);   // !
   }
   if (ww.phase == WW_CATCH && j < 25) flake(bx + lroundf(2 * sinf(j * 0.35f) * (1 - j / 25.0f)), top - 4 + j * 11 / 25);
-  if (ww.hop && ww.hop <= 11) for (int i = 0; i < 8; i++) {   // out of the puddle to both sides
-    float q = 11.5f - ww.hop, d = 5 + i / 2 * 0.6f + q * (0.3f + i / 2 * 0.12f), up = q * (1.9f - i / 2 * 0.2f) - q * q * 0.17f;
-    int x = lroundf(ww.hx / 2 + (i & 1 ? d : -d)), y = SW_FLOOR - 1 - lroundf(up);
-    if (up >= 0) { swDot(x, y, 0xFFFFFF); swDot(x, y + 1, 0xBEE6FF); }
-  }
+  swSplash();
 }
 static void swRainTop() {                          // "RAIN IN 20 MIN", the little words small
   bool snow; int ends, m = rainSoon(&snow, &ends);

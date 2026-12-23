@@ -10,7 +10,7 @@
 // from circles (wwCloud). Between the weather it has little things to do (wwPlan): on a dry cloudy day it whistles, waves
 // and kicks a leaf (or a snowball where snow lies) along; at night it carries a lantern and from 9 pm to 6 am it sleepwalks; on a holiday, birthday
 // or countdown day it wears that day's hat (wgFindHolidays, by each hour's own date) with confetti at the end; every
-// lightning makes it jump. POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
+// lightning makes it jump. It also has toys for the weather (xplay.ino). POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
 enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
 enum { WW_ENTER, WW_START, WW_WALK, WW_PLAY, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
@@ -597,12 +597,13 @@ static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
 }
 // ---------- Trying the effects: one walk with a made-up forecast ----------
 // POST /api/buddy?k=30 cloudy day, 31 night, 32 holiday (each time the next outfit), 33 thunderstorm, 34 snow, then a
-// cloudy day (the snowball), 35 the first four in a row; the page /buddy has a button for each. Only in memory: the real
+// cloudy day (the snowball), 35 the first four in a row; the toys (xplay.ino): 80 a sunny morning (coffee, then the next
+// sunny toy each time), 81 hot, 82 rain, 83 snow, 84 a clear evening, 85 all five in a row; the page /buddy has a button for each. Only in memory: the real
 // forecast is back right after it, and the show and its settings aren't touched.
-static uint8_t wwDemo = 0;                         // waiting to play, one bit each
+static uint16_t wwDemo = 0;                        // waiting to play, one bit each
 static void wwDemoAsk(int k) {
-  if (!wwOn() || k < 30 || k > 35) return;
-  wwDemo = k == 35 ? 15 : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
+  if (!wwOn() || !((k >= 30 && k <= 35) || (k >= 80 && k <= 85))) return;
+  wwDemo = k == 35 ? 15 : k == 85 ? 31 << 5 : k >= 80 ? 1 << (k - 75) : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
 }
 bool wwDemoPlay() {                                // loop(): true = it played one
   if (!wwDemo) return false;
@@ -610,7 +611,10 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   static const struct { uint8_t hr0, code[13]; int8_t t0, t12; } DAY[] = {
     {8, {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 48, 58}, {19, {0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0}, 58, 47},
     {9, {0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0}, 50, 60}, {12, {3, 3, 95, 95, 95, 95, 95, 95, 95, 95, 95, 3, 3}, 80, 68},
-    {8, {73, 73, 73, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 28, 32}};
+    {8, {73, 73, 73, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 28, 32},
+    {6, {2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 48, 68}, {10, {0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2}, 86, 96},
+    {8, {3, 61, 63, 63, 63, 63, 61, 61, 61, 61, 3, 3, 3}, 52, 60}, {8, {3, 3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 3, 3}, 30, 24},
+    {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40}};
   int d = 0; while (!(wwDemo >> d & 1)) d++;
   wwDemo &= ~(1 << d);
   Weather *real = new (std::nothrow) Weather(wx);
@@ -621,7 +625,8 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   for (int h = 0; h < 13; h++) {
     float t = DAY[d].t0 + (DAY[d].t12 - DAY[d].t0) * h / 12.0f; int c = DAY[d].code[h];
     wx.hrT[h] = lroundf(f ? t : (t - 32) / 1.8f); wx.hrCode[h] = c; wx.hrPop[h] = c >= 95 ? 90 : c > 50 ? 80 : 5;
-    wx.hrDay[h] = d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
+    int clock = (DAY[d].hr0 + h) % 24;
+    wx.hrDay[h] = d > 4 ? clock >= 6 && clock < (d == 9 ? 17 : 21) : d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
   }
   if (d == 2) { wwHolTest = outfit; outfit = (outfit + 1) % HO_COUNT; }
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
