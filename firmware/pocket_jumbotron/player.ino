@@ -909,13 +909,13 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {   // the caller 
   memset(canvas, 0, CANVAS_BYTES);
   uint32_t start = millis(), frames = 0, loops = 0, late = 0, errs = 0, decMax = 0, minFree = ESP.getFreeHeap();
   uint64_t decSum = 0;
-  uint32_t limit = it.sec ? it.sec * 1000UL : 0, tNext = start;
+  uint32_t limit = it.sec ? it.sec * 1000UL : 0, tNext = start;   // tNext: when the next picture goes on the panel
   u32 picW = 0, picH = 0;                                // the decoder reports the size only with key frames: remembered
   for (uint32_t k = 0;; k++) {
     if (k >= nau) {                                      // end of one loop: the stream starts with SPS + PPS + IDR, so it simply restarts
       loops++;
       uint32_t el = millis() - start;
-      if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) break;
+      if (!frames || (limit ? el >= limit : el >= MIN_SHOW_MS)) { const int32_t rest = (int32_t)(tNext - millis()); if (rest > 0) waitMs(rest); break; }   // the last picture stays its time
       k = 0;
     }
     uint32_t one[2] = {0, au[k + 1] - au[k]};            // this frame's bytes, read into buf
@@ -926,17 +926,18 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {   // the caller 
     if (pw && ph) { picW = pw; picH = ph; }
     uint32_t du = micros() - d0; decSum += du; if (du > decMax) decMax = du;
     if (h264Oom) { Serial.printf("  %s: not enough memory for this video's pictures (free %u)\n", it.file.c_str(), (unsigned)ESP.getFreeHeap()); break; }
+    // Decoding takes 4-11 ms, more for some pictures: wait for the tick after it, so the pictures come evenly.
+    if (!frames) tNext = millis();
+    int32_t wait = (int32_t)(tNext - millis());
+    if (wait < -delayMs) { late++; tNext = millis(); wait = 0; }   // behind by a frame: start again from now
+    if (waitMs(wait > 0 ? wait : 0)) break;              // serves the web page and the button meanwhile
     if (pic && (int)picW == W && (int)picH == H) { yuvToRgb(pic, W, H, (uint8_t *)canvas); pushCanvas(); frames++; }
+    tNext += delayMs;                                    // keep to the clip's own clock
     minFree = std::min(minFree, (uint32_t)ESP.getFreeHeap());
     uint32_t el = millis() - start;
     if (limit && el >= limit) break;
     if (!limit && el > MAX_SHOW_MS && loops > 0) break;
     if (!limit && el > MAX_SHOW_MS * 2) break;
-    tNext += delayMs;                                    // keep to the clip's own clock; when behind by a frame, start again from now
-    int32_t wait = (int32_t)(tNext - millis());
-    if (wait < -delayMs) { late++; tNext = millis(); wait = 0; }
-    if (waitMs(wait > 0 ? wait : 0)) break;              // serves the web page and the button meanwhile
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
   }
   uint32_t ms = millis() - start;
   Serial.printf("  %-36s h264 %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, index %u ms, lowest free %u\n",
