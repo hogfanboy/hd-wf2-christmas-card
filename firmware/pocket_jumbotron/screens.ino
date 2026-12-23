@@ -1,4 +1,9 @@
 // ---------- Text / clock / countdown items ----------
+// The end of an animation's frame that began at t0: waits until ms have passed. True = something interrupts (waitMs).
+static bool waitFrame(uint32_t t0, int32_t ms) {
+  const int32_t left = ms - (int32_t)(millis() - t0);
+  return waitMs(left > 0 ? left : 1);
+}
 
 static void playText(const ShowItem &item) {
   SmallView sv;
@@ -61,8 +66,7 @@ static void playClock(const ShowItem &item) {
     budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitFrame(t0, 40)) return;
   }
 }
 
@@ -121,8 +125,7 @@ static void playTimer() {
     }
     pushCanvas();
     frame++;
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) {
+    if (waitFrame(t0, 40)) {
       if (buttonAction == BTN_NEXT) buttonAction = BTN_NONE;   // our own gestures (added time, cancel): keep going
       else return;                                             // button, phone, address screen: loop() decides
     }
@@ -165,8 +168,7 @@ static void playTallClock() {
     if (timeValid()) labelC(pm ? "PM" : "AM", H + H / 2, 52, th().main);
     tallTurn(-motionSideways);                     // sign checked on Hog's board
     pushCanvas();
-    int32_t wait = 200 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitFrame(t0, 200)) return;
   }
 }
 
@@ -194,8 +196,7 @@ static void playHello() {
     fitBig(12, "HI!", W - 64, 0);
     printAt("HI!", 64 + (W - 64 - textWidth("HI!")) / 2, textBaseline(curFont, 0, H), th().main);
     pushCanvas();
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitFrame(t0, 40)) return;
   }
   helloUntil = 0;
 }
@@ -319,8 +320,7 @@ static void playCountdown(const ShowItem &item) {
     if (party) partyDraw(outfit, outfit + 1, pt);
     pushCanvas();
     frame++;
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return;
+    if (waitFrame(t0, 40)) return;
   }
 }
 
@@ -396,8 +396,7 @@ static void playDates(const ShowItem &item) {
       }
       pushCanvas();
       frame++;
-      int32_t wait = 40 - (int32_t)(millis() - t0);
-      if (waitMs(wait > 0 ? wait : 1)) return;
+      if (waitFrame(t0, 40)) return;
     }
   }
 }
