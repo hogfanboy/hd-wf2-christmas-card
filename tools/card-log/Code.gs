@@ -2,7 +2,7 @@
 // (firmware/pocket_jumbotron/checkin.ino). This is the sheet's script: Extensions > Apps Script. Setup: README.md here.
 // The sheet stays private to its owner. The script's web address only takes check-ins; it never shows anyone the list.
 const SHEET = 'Cards';
-const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes', 'First seen', 'Check-ins', 'Full id'];
+const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes, last 7 days', 'First seen', 'Check-ins', 'Full id', 'Total', 'By day'];   // the last three are hidden
 const FIRST = 4;                 // first row with a card: summary, note and headings come before it
 const MAX_CARDS = 500;           // the address can be found by strangers: made-up cards can't fill the sheet without end
 
@@ -11,16 +11,22 @@ function setup() {
   const ss = SpreadsheetApp.getActive();
   const sh = ss.getSheetByName(SHEET) || ss.insertSheet(SHEET, 0);
   sh.getRange('A1').setFormula(`="Cards running: "&COUNTIF(C${FIRST}:C,"On")&" of "&COUNTA(K${FIRST}:K)`).setFontSize(16).setFontWeight('bold');
-  sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Type the names in the first column.').setFontColor('#777777');
+  sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Crashes: 0 is healthy. Type the names in the first column.').setFontColor('#777777');
   sh.getRange(FIRST - 1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1f2a44').setFontColor('#ffffff');
   sh.setFrozenRows(FIRST - 1);
   const rows = sh.getMaxRows() - FIRST + 1;
   for (const c of [2, 5, 6, 7, 11]) sh.getRange(FIRST, c, rows).setNumberFormat('@');   // plain text: 1e12 is an id, not a number
   for (const c of [4, 9]) sh.getRange(FIRST, c, rows).setNumberFormat('mmm d, h:mm am/pm');
-  [170, 60, 130, 140, 80, 90, 80, 70, 140, 80, 80].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  [170, 60, 130, 140, 80, 90, 80, 150, 140, 80, 80, 80, 80].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.hideColumns(11, 3);
+  // Rows from before the 7-day count held the total: that becomes the starting point.
+  for (let r = FIRST; r <= sh.getLastRow(); r++) {
+    if (sh.getRange(r, 11).getValue() !== '' && sh.getRange(r, 12).getValue() === '') { sh.getRange(r, 12).setValue(sh.getRange(r, 8).getValue()); sh.getRange(r, 8).setValue(0); }
+  }
   const status = sh.getRange(FIRST, 3, rows);
   const color = (text, back) => SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith(text).setBackground(back).setRanges([status]).build();
-  sh.setConditionalFormatRules([color('On', '#c6efce'), color('Quiet', '#ffeb9c'), color('Gone', '#f4c7c3')]);
+  sh.setConditionalFormatRules([color('On', '#c6efce'), color('Quiet', '#ffeb9c'), color('Gone', '#f4c7c3'),
+    SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setBackground('#f4c7c3').setRanges([sh.getRange(FIRST, 8, rows)]).build()]);
 }
 
 // A card's check-in: id=feeed0&board=wf2&fw=1.6.0&panels=p2.5+1x1&crashes=0
@@ -47,10 +53,23 @@ function doPost(e) {
       sh.getRange(r, 3).setFormulaR1C1('=IF(NOW()-RC[1]<1.5,"On",IF(NOW()-RC[1]<14,"Quiet "&INT(NOW()-RC[1])&" days","Gone quiet"))');
     }
     const r = FIRST + i, count = Number(sh.getRange(r, 10).getValue()) || 0;
-    sh.getRange(r, 4, 1, 5).setValues([[now, p.fw, p.board === 'wf2' ? 'Huidu WF2' : p.board === 'waveshare' ? 'Waveshare' : p.board, p.panels, Number(p.crashes)]]);
+    sh.getRange(r, 4, 1, 5).setValues([[now, p.fw, p.board === 'wf2' ? 'Huidu WF2' : p.board === 'waveshare' ? 'Waveshare' : p.board, p.panels, recentCrashes(sh, r, Number(p.crashes), now)]]);
     sh.getRange(r, 10).setValue(count + 1);
     return say('ok');
   } finally { lock.releaseLock(); }
+}
+
+// Cards send their crashes since they were new, which says little. The sheet remembers the last total and what was added
+// on which day, and shows the last 7 days. A card seen for the first time starts at 0; a lower total = freshly installed.
+function recentCrashes(sh, r, total, now) {
+  const before = sh.getRange(r, 12).getValue(), today = Math.floor(now / 864e5);
+  let days = {};
+  try { days = JSON.parse(sh.getRange(r, 13).getValue() || '{}'); } catch (e) { /* edited by hand: start again */ }
+  const added = before === '' ? 0 : total >= Number(before) ? total - Number(before) : total;
+  if (added) days[today] = (days[today] || 0) + added;
+  for (const d in days) if (today - d >= 7) delete days[d];
+  sh.getRange(r, 12, 1, 2).setValues([[total, JSON.stringify(days)]]);
+  return Object.values(days).reduce((a, b) => a + b, 0);
 }
 
 // Opening the address in a browser: shows only that it works.
