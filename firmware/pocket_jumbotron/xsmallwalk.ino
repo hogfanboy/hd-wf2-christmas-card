@@ -51,6 +51,8 @@ static const SmArt SW_MUFFS = {15, "....TTTTTTT...." "..TTT.....TTT.." ".TT.....
 static const SmArt SW_SCARF = {11, ".TTTTTTTTT." "..TTTTTTT.."}, SW_TAIL = {2, "TT" "TT" "w."}, SW_TAIL_UP = {3, ".TT" "TT." "w.."};
 static const SmArt SW_UMB = {15, ".....TwwwT....." "...TTwwwwwTT..." ".wTTTwwwwwTTTw." "wwTTTwwwwwTTTww" ".............g." ".............g." ".............g." ".............g." "............HH." "............HH."};
 static const SmArt SW_UMB_HALF = {7, "...T..." ".TTwTT." "TTTwTTT" "...g..." "...g..." "...g..." "..HH..." "..HH..."}, SW_UMB_SHUT = {2, "TT" "Tw" "Tw" "TT" ".g" "HH" "HH"};
+static const SmArt SW_CAP = {14, ".....BBBBBB..." "...wwwwwwwwww." "..BBBBBBBBBBB." ".ww.BBBBBBBBB." ".w.wwwwwwwwwww" "yy............"};
+static const SmArt SW_PHONES = {15, "....KKKKKKK...." "..KKK.....KKK.." ".KK.........KK." "RRK.........KRR" "RRR.........RRR" "RRR.........RRR" ".RR.........RR."};
 static const SmArt SW_MASK = {9, "wwwwwwwww" "swwwwwwws" ".swwwwws." "..sssss.."};
 static const SmArt SW_LAMP = {4, "HH.." ".RRR" ".ywy" ".yoy" ".RRR"}, SW_HAND = {3, ".HH" "HHH" "H.."};
 // The day's hat, in the order of HO_*, with the place of its top left LED from the body's. All fit under the umbrella.
@@ -71,7 +73,7 @@ static uint16_t swKey(const SmArt &a) {
     {&SW_BODY, "BODY"}, {&SW_TOP_, "TOP"}, {&SW_EYES, "EYES"}, {&SW_EYES_UP, "EYES_UP"}, {&SW_BLINK, "BLINK"}, {&SW_HAPPY, "HAPPY"}, {&SW_SHUT, "SHUT"},
     {&SW_SMILE, "SMILE"}, {&SW_GRIN, "GRIN"}, {&SW_OH, "OH"}, {&SW_WAVY, "WAVY"}, {&SW_WHISTLE, "WHISTLE"}, {&SW_SHADES, "SHADES"}, {&SW_BAND, "BAND"},
     {&SW_HAT, "HAT"}, {&SW_MUFFS, "MUFFS"}, {&SW_SCARF, "SCARF"}, {&SW_TAIL, "TAIL"}, {&SW_TAIL_UP, "TAIL_UP"}, {&SW_UMB, "UMB"}, {&SW_UMB_HALF, "UMB_HALF"},
-    {&SW_UMB_SHUT, "UMB_SHUT"}, {&SW_MASK, "MASK"}, {&SW_LAMP, "LAMP"}, {&SW_HAND, "HAND"}};
+    {&SW_UMB_SHUT, "UMB_SHUT"}, {&SW_MASK, "MASK"}, {&SW_LAMP, "LAMP"}, {&SW_HAND, "HAND"}, {&SW_CAP, "CAP"}, {&SW_PHONES, "PHONES"}};
   static const char *const HOL[HO_COUNT] = {"XMAS", "BDAY", "NEWYEAR", "FLAG", "HALLOWEEN", "HEART", "STPAT", "EASTER", "THANKS", "FATHERS"};
   for (auto &k : ALL) if (k.a == &a) return bpKey(k.name);
   for (int i = 0; i < HO_COUNT; i++) if (&SW_HOL[i].a == &a) return bpKey(HOL[i]);
@@ -86,6 +88,7 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
     int fx = walk ? (f ? (step ? 7 : 5) : (step ? 1 : 3)) : (f ? 6 : 2);
     bool up = walk && (f == 0) == (step == 1);
     if (f && ww.kicked && !air) { fx = 8; up = true; }
+    if (v[WC_UMB] > 0.5f) { if (!i) smBoot(x + fx, y + 9, up); continue; }
     for (int r = 0; r < (up ? 1 : 2); r++) swPut(x + fx + i, y + 10 + r, swInk(r == (up ? 0 : 1) ? 'd' : 'D'), true, ww.light);
   }
   if (walk && (int)((ww.x + 16) / 5) & 1) y--;
@@ -105,7 +108,8 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   else if (k == WX_STORM && ww.zap > 12 && ww.zap < 22) { eyes = E_SHUT; mouth = &SW_WAVY; }
   else {
     if (ww.n % 70 < 4) eyes = E_BLINK;
-    mouth = wwWhistles() ? &SW_WHISTLE : hot ? &SW_GRIN : cold ? (ww.n % 50 < 25 ? &SW_WAVY : &SW_SMILE) : ww.sky == WX_SUN || k == WX_SNOW ? &SW_GRIN : &SW_SMILE;
+    mouth = wwWhistles() && v[WC_PHONES] < 0.5f ? &SW_WHISTLE : hot ? &SW_GRIN : cold ? (ww.n % 50 < 25 ? &SW_WAVY : &SW_SMILE) : ww.sky == WX_SUN || k == WX_SNOW ? &SW_GRIN : &SW_SMILE;
+    if (v[WC_PHONES] > 0.9f) { mouth = &SW_GRIN; if (ww.n % 40 < 20) eyes = E_HAPPY; }
     spFace(eyes, mouth);
   }
   int look = walk || ride ? 1 : 0;                         // walking, it looks ahead
@@ -117,6 +121,8 @@ static void swBuddyDraw(int x, int y) {          // x, y = the body's top left; 
   swToss(SW_BAND, v[WC_BAND], x + 1, y);
   swToss(SW_MUFFS, v[WC_MUFFS], x - 2, y - 1);
   swToss(SW_HAT, v[WC_HAT], x, y - 3);
+  swToss(SW_CAP, v[WC_CAP], x - 3, y - 3);
+  swToss(SW_PHONES, v[WC_PHONES], x - 2, y - 1);
   if (ww.hat != HO_FATHERS || !v[WC_SCARF]) swToss(SW_HOL[ww.hat].a, v[WC_HOL], x + SW_HOL[ww.hat].x, y + SW_HOL[ww.hat].y);
   float s = v[WC_SHADES];
   if (s >= 1) swArt(SW_SHADES, x, y + 2 - lroundf(2 * (2 - s))); else swToss(SW_SHADES, s, x, y);
@@ -276,7 +282,7 @@ static void swScene() {
   for (wwPass = 0; wwPass < 2; wwPass++) swBuddyDraw(x, y);
   if (!wwQuick()) spExtras(bx, y);
   ww.light = light;
-  if (wwWhistles()) swNotes(bx);
+  if (wwWhistles() && ww.val[WC_PHONES] < 0.5f) swNotes(bx);
   if (wwParty()) for (int i = 0; i < 12; i++) {        // confetti
     int q = ww.j - 3 - i % 4 * 3, X = std::min(bx, 58) - 11 + i * 9 % 23 + ((q / 4 + i) & 1);
     if (q >= 0) swDot(X, SW_TOP + q * (3 + i % 3) / 5, WW_PARTY[ww.hat][i % 3]);

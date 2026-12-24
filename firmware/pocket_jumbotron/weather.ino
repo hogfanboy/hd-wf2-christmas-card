@@ -168,7 +168,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // grooves, glint, grin; cloudy or fog = peeks up from behind a cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
-// timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
+// timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
 // 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
@@ -181,7 +181,7 @@ void budTest(int k) {
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
-  if (k >= 90 && k <= 92) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
+  if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }

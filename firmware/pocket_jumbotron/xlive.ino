@@ -9,7 +9,7 @@
 // All three have the temperature and one line of what matters next (hlLines): rain that is close goes first, then a
 // birthday or holiday, snow, rain later, tomorrow. Without a weather forecast they are still a clock with the date.
 // Only on one picture of 128x64 LEDs (hlOn): one P5, two P5 and 256x128 walls keep the plain clock. The digits take the
-// item's color; its background and effect are not used. POST /api/buddy?k=90 buddy, 91 sky, 92 clean plays one with the
+// item's color; its background and effect are not used. POST /api/buddy?k=100 buddy, 101 sky, 102 clean plays one with the
 // minutes changing every few seconds. Digits: tools/make-livefont.mjs. The app draws the same in web/app/9-clock.js.
 #include "live_font.h"
 
@@ -47,17 +47,19 @@ static void hlBuddy(const HlIn &s, int x, int y, int eyes, int mouth, bool walk,
   for (wwPass = 0; wwPass < 2; wwPass++) {
     if (!s.sleep) for (int f = 0; f < 2; f++) for (int i = 0; i < 4; i++) {   // the feet, as in wwBuddyDraw
       const int fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4); const bool up = walk && (f == 0) == (step == 1);
+      if (c & HC_UMB) { if (!i) wmBoot(x + fx, y + 17, up); continue; }   // rubber boots
       for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? bpColor(BP_SOLE, 0xBE5A00) : bpColor(BP_FOOT, 0xFF9614), true, ww.light);
     }
     auto wear = [&](uint8_t what, int id) { if (c & what) wwPiece(id, x, by); };
     wwPiece(BS_WALK_BODY, x, by);
-    if (!hat) wwPiece(BS_WALK_TOP, x, by);
+    if (!hat && !s.sleep) wwPiece(BS_WALK_TOP, x, by);
     wwPiece(c & HC_SCARF ? BS_WALK_CHEEKS_COLD : c & HC_BAND ? BS_WALK_CHEEKS_HOT : BS_WALK_CHEEKS, x, by);
     if (!(c & HC_SHADES) || eyes == BS_WALK_EYES_BLINK) wwPiece(eyes, x, by);
     wwPiece(mouth, x, by);
     wear(HC_SCARF, BS_WALK_SCARF); wear(HC_SCARF, air || (walk && (hl.n / 5) & 1) ? BS_WALK_TAIL_UP : BS_WALK_TAIL);
     wear(HC_BAND, BS_WALK_BAND); wear(HC_MUFFS, BS_WALK_MUFFS); wear(HC_HAT, BS_WALK_HAT);
     if (s.outfit >= 0) wwPiece(BS_WALK_HOL_XMAS + s.outfit, x, by);
+    if (s.sleep && !hat) wwPiece(BS_WALK_CAP, x, by);   // its nightcap
     wear(HC_SHADES, hl.n % 70 < 7 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES);
     wear(HC_UMB, BS_WALK_UMB);
     if (s.sleep) for (int i = 0; i < 3; i++) { const int q = (hl.n + i * 20) % 60; wwZ(x - 6 - q * 3 / 10, 14 - q / 5, 4 + q / 24); }
@@ -386,7 +388,7 @@ static bool playBig(const ShowItem &it, bool demo) {
 }
 // ---------- Trying them out ----------
 static uint8_t hlDemo = 0;
-static void hlDemoAsk(int k) { if (hlOn()) { hlDemo = LK_BUDDY + k - 90; buttonAction = BTN_NEXT; } }   // ends what is on now
+static void hlDemoAsk(int k) { if (hlOn()) { hlDemo = LK_BUDDY + k - 100; buttonAction = BTN_NEXT; } }   // ends what is on now
 bool hlDemoPlay() {                                // loop(): true = it played one
   if (!hlDemo) return false;
   ShowItem it; it.type = 'c'; it.look = hlDemo; it.fg = th().main; hlDemo = 0;

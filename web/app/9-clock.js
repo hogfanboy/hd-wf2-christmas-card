@@ -110,10 +110,12 @@ function hlBuddy(o, s, x, y, eyes, mouth, walk, air) {
   for (wwPass = 0; wwPass < 2; wwPass++) {
     if (!s.sleep) for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
       const fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4), up = walk && (f === 0) === (step === 1);
+      if (on.umb && wmOn()) { if (!i) wmBoot(b, x + fx, y + 17, up); continue; }   // rubber boots
       for (let r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r === (up ? 1 : 2) ? bpColor(1, 0xBE5A00) : bpColor(0, 0xFF9614), true, b.light);
     }
     P('BODY');
-    if (!on.hat && (s.outfit < 0 || bow)) P('TOP');
+    const bare = !on.hat && (s.outfit < 0 || bow);
+    if (bare) P(s.sleep ? 'CAP' : 'TOP');
     P(on.scarf ? 'CHEEKS_COLD' : on.band ? 'CHEEKS_HOT' : 'CHEEKS');
     if (!on.shades || eyes === 'EYES_BLINK') P(eyes);
     P(mouth);
