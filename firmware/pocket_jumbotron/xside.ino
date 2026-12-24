@@ -100,7 +100,7 @@ static void sideDraw() {
 void sideService(int32_t left) {
   if (!sideOn() || !canvas || tuneUntil) return;
   if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
-  roamClock = sideCanvas;
+  roamClock = sideCanvas; roamLeft = std::max<int>(roamLeft, std::min<int32_t>(left, 60));
   const uint32_t t0 = millis(), age = t0 - sideAt;
   const int half = wallHalf();
   if ((!sideAt || age >= (sideHl.mv ? 40 : 120)) && !(sideRows && age < 1000) && (left > (int32_t)sideCost + 1 || age >= 1000)) {

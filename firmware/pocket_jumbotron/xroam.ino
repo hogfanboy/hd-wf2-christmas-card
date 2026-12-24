@@ -9,7 +9,7 @@
 // What it never does: cover the time or the temperature (it passes behind them, roamBlit), or change the show: the
 // show's picture stays as it is and the buddy is laid over a copy of it on the way to the panel (roamShow). It moves by
 // the clock and only in the time that is left before the show's next frame (roamStep). It doesn't come from 10 pm to
-// 6 am (like the big clock's, HlIn.sleep), with "No buddy", or while the show has a buddy itself (weather, stocks,
+// 6 am (like the big clock's, HlIn.sleep), with "No buddy", during an effect that leaves too little time, or while the show has a buddy itself (weather, stocks,
 // clocks, a holiday's countdown); when one of those begins it leaves at once. POST /api/buddy?k=110..113 plays a visit now.
 #if HAS_SIDE
 enum { RV_NONE, RV_VISIT, RV_RIDE, RV_BALL, RV_WATCH };
@@ -23,6 +23,7 @@ static PixRow *roamOut[2] = {}, *roamPic = nullptr, *roamArt = nullptr;   // wha
 static PixRow *roamClock = nullptr;                // the clock without the buddy (xside.ino sets it)
 static uint64_t roamAt[2] = {}, roamDue = 0;       // rows with the buddy in them; rows of the show's panel still to send
 static uint32_t roamShown = 0, roamMoved = 0, roamCost = 3;   // when the show sent a picture, when the buddy moved, ms a move takes
+static int roamLeft = 0, roamRoom = 0;             // ms the show left over in this picture, and in the last ones on average
 static HlIn roamIn;
 static bool roamVideo = false;                     // the show's item is a video (playItem)
 static const int ROAM_BEHIND = 43;                 // above this row of the clock it is behind what is lit
@@ -55,7 +56,7 @@ static void roamBegin(uint8_t kind) {
   // stacked, it comes from either side; but on the way up it is always where the clock has the most room
   rv.mirror = roamStacked() ? !roamUp() && (rv.start >> 7 & 1) : roamClockPart() == 1;
   memcpy(roamOut[roamClockPart()], roamClock, CANVAS_BYTES); memcpy(roamOut[!roamClockPart()], roamPic, CANVAS_BYTES);
-  roamAt[0] = roamAt[1] = 0;
+  roamAt[0] = roamAt[1] = 0; rp.on = false; roamMoved = rv.start;
 }
 // ---------- What it does: rp for s seconds after the start; false = the visit is over ----------
 static bool roamWalk(float &s, float from, float to, float speed) {   // true = on its way; else s = the time since it got there
@@ -271,7 +272,7 @@ const uint8_t *roamShow(uint64_t &changed) {
   if (!roamArt) { if (!roamAlloc()) return (const uint8_t *)canvas; changed = ~0ULL; }
   const int part = !roamClockPart(); const bool here = rv.kind || roamDue;
   for (int y = 0; y < H; y++) if (changed >> y & 1) { memcpy(roamPic[y], canvas[y], sizeof(PixRow)); if (here) memcpy(roamOut[part][y], canvas[y], sizeof(PixRow)); }
-  roamShown = millis();
+  roamShown = millis(); roamRoom = (roamRoom * 7 + roamLeft * 8) / 8; roamLeft = 0;   // (in 1/8 ms)
   if (!here) return (const uint8_t *)canvas;
   if (rv.kind) roamBlend(part);                    // (over the new rows; the others are as they were)
   changed |= roamDue; roamDue = 0;
@@ -291,14 +292,17 @@ static uint64_t roamStep(int32_t left) {
   if (!roamArt || !roamClock || !shownValid) return 0;
   if (!rv.next) rv.next = now + 30000;
   if (!rv.kind) {
-    if ((!rv.wish && (int32_t)(now - rv.next) < 0) || noBuddy || left < (int32_t)roamCost + 8) return 0;
+    if ((!rv.wish && ((int32_t)(now - rv.next) < 0 || (left < 100 && roamRoom < 80))) || noBuddy || left <= (int32_t)roamCost + 1) return 0;
     roamDress();
     const bool night = roamIn.sleep || nightNow;
+    if (rv.wish && !roamWelcome()) return 0;       // a test waits for the next picture
     if (!rv.wish && (night || !roamWelcome())) { rv.next = now + 5000; return 0; }
     if (rv.wish) roamIn.sleep = false;
     roamBegin(rv.wish == 9 ? 0 : rv.wish); rv.wish = 0;
   } else if (now - roamMoved < 40 || (left <= (int32_t)roamCost + 1 && now - roamMoved < 1000)) return 0;
-  if (!roamWelcome()) roamLeave(now);
+  static uint8_t slow = 0;                         // steps in a row that had to wait long: a show with little time left
+  slow = now - roamMoved > 140 ? slow + 1 : 0;
+  if (!roamWelcome() || slow > 4) { roamLeave(now); slow = 0; }
   roamMoved = now;
   const bool on = !noBuddy && roamPose(now);
   if (on) roamPaint(now); else rp.on = false;
