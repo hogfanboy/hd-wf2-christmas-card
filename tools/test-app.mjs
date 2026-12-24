@@ -21,6 +21,7 @@ function makeGif(k, w = 128, h = 64, n = 3) {
 }
 const gif = [0, 1, 2].map(k => makeGif(k)), bigGif = makeGif(1, 900, 600, 12);
 const NEW = { fw: '1.3.0', wxgraph: true, budwalk: true, rainwalk: true, nudge: true, radarmap: true, wxturns: true, h264: true, hwMin: 12, theme: 2, time: 1, id: 'aa', name: 'x', total: 4587520, used: 9, files: 3, items: 3, brightness: 50 };
+const WAVE = { ...NEW, board: 'waveshare', raw: true, x2: true, sound: true, pjv4: true, rawUp: true, putAppend: true, putResume: true, sd: 'ok', vtotal: 11534336, total: 2 ** 31 - 1 };
 const OLD = { fw: '1.0.0', name: 'old', total: 4587520, used: 9, files: 3, brightness: 50 };
 const phone = { viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true };
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
@@ -38,8 +39,12 @@ async function mk(b,info,o={}){const c=await b.newContext({...phone});const p=aw
   if(k==='/api/dates'&&info===OLD)return r.fulfill({status:404,body:'not found'});
   if(k==='/api/dates'&&m==='GET')return r.fulfill({contentType:'text/plain',body:S.dates});
   if(k==='/api/dates'){S.dates=r.request().postData();return r.fulfill({json:{ok:true}})}
-  if(k==='/api/file'){const b=S.files[u.searchParams.get('name')];return b?r.fulfill({body:b}):r.fulfill({status:404,body:'x'})}
+  if(k==='/api/file'){const b=S.files[u.searchParams.get('name')],max=+u.searchParams.get('max')||0;return b?r.fulfill(max&&b.length>max?{body:b.subarray(0,max),headers:{'X-Full-Size':String(b.length)}}:{body:b}):r.fulfill({status:404,body:'x'})}
   if(k==='/api/cal')return r.fulfill({json:{levels:[],gain:[[1,1,1],[1,1,1],[1,1,1],[1,1,1],[1,1,1]],level:-1,saved:true}});
+  if(k==='/api/put'){const h=r.request().headers(),name=h['x-name'],b=r.request().postDataBuffer()||Buffer.alloc(0),add=h['x-append']==='1',cut=S.cuts?.shift();   // cut: only this many bytes arrive (-1: all, but the answer is lost)
+    S.puts=(S.puts||[]).concat({n:b.length,add,resume:h['x-resume']==='1'});const got=cut>=0?b.subarray(0,cut):b;
+    S.files[name]=add?Buffer.concat([S.files[name]||Buffer.alloc(0),got]):got;
+    if(cut!==undefined){if(!info.putResume)delete S.files[name];return r.abort('connectionreset')}}
   return r.fulfill({json:{ok:true,kept:[]}})});
  await p.goto('http://card.test/');return [p,S]}
 const ok=(n,c,x='')=>{if(!c)failed++;console.log(c?'ok  ':'FAIL',n,c?'':JSON.stringify(x))};
@@ -67,6 +72,41 @@ const T={
  async 'pick a buddy'(b){let n=0,own=0;const info={...NEW,buddies:1,buddy:''};const [p,S]=await mk(b,info,{fault:(m,k)=>{if(k==='/api/buddy-art'&&!n++)return 'drop'}});p.on('request',r=>{if(r.url().includes('/api/buddy-art')&&(r.postData()||'').includes('name="own"'))own++});await p.route('**/buddies/*.bud',r=>r.fulfill({body:fs.readFileSync(path.join(root,'docs/buddies',path.basename(new URL(r.request().url()).pathname))),headers:{'Access-Control-Allow-Origin':'*'}}));await loaded(p);const tap=async id=>{await p.click(`#budList [data-id="${id}"]`);await p.waitForFunction(()=>/ok|err/.test($('budStatus').className)&&!budBusy,null,{timeout:15000});return p.evaluate(async()=>{await wait(100);return [$('budStatus').textContent,card.buddy,!!bpArt,$('budList').querySelector('[aria-pressed=true]').dataset.id]})};const a=await tap('razorback'),c=await tap('');ok('picks a buddy (one drop) and goes back',/Razorback is on/.test(a[0])&&a[1]==='razorback'&&a[2]&&a[3]==='razorback'&&/Golden/.test(c[0])&&!c[2]&&c[3]===''&&n===3&&own===1&&!S.err.length,[a,c,n,own,S.err])},
  async 'buddy pictures come late'(b){let off=true;const [p,S]=await mk(b,{...NEW,buddies:1,buddy:'razorback',total:1000000});await p.route('**/buddies/*.bud',r=>off?r.abort():r.fulfill({body:fs.readFileSync(path.join(root,'docs/buddies',path.basename(new URL(r.request().url()).pathname))),headers:{'Access-Control-Allow-Origin':'*'}}));await loaded(p);await wait(300);const lit=()=>p.evaluate(()=>[...document.querySelectorAll('#budList canvas')].map(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4<3&&v>30)));const a=await lit();off=false;await p.evaluate(()=>loadInfo());await wait(1000);const c=await lit(),space=await p.evaluate(()=>{const s=()=>{updateSpace();return $('space').textContent.split(' of ')[1]};const mine=s();card.buddy='';return [mine,s()]});ok('buddy pictures drawn once the website answers; its file counts as used space',a.join()==='true,false,false'&&c.join()==='true,true,true'&&space[0]!==space[1],[a,c,space])},
  async 'card without buddies'(b){const [p,S]=await mk(b,NEW);await loaded(p);ok('no buddy choice on older software',await p.evaluate(()=>$('budBox').hidden))},
+ async 'video goes on after a drop'(b){const [p,S]=await mk(b,WAVE);await loaded(p);S.cuts=[300000,-1];S.puts=[];
+  const r=await p.evaluate(async()=>{const d=new Uint8Array(900000).map((_,i)=>i*7+(i>>8));const it={stream:{parts:[],done:false,failed:null,wait:()=>wait(50)}};let top=0;
+    await sendFile(new Blob([d]),'aa.pjv',(a,t)=>{top=Math.max(top,a/t)});
+    it.stream.parts.push(d.slice(0,400000));setTimeout(()=>{it.stream.parts.push(d.slice(400000));it.stream.done=true},300);
+    const n=await uploadStream(it,'bb.pjv',()=>{});return [n,top<=1]});
+  const want=Buffer.from(new Uint8Array(900000).map((_,i)=>i*7+(i>>8)));
+  ok('cut-off video: only the rest is sent',r[1]&&S.files['aa.pjv'].equals(want)&&S.puts[1].add&&S.puts[1].n===600000&&S.puts.length===4,[r,S.puts]);
+  ok('film sent in pieces: whole',r[0]===900000&&S.files['bb.pjv'].equals(want),r);
+  S.cuts=[100000];S.puts=[];const q=await p.evaluate(async()=>{const d=new Uint8Array(900000).map((_,i)=>i*7+(i>>8)),it={stream:{parts:[d.slice(0,400000),d.slice(400000)],done:true}};return uploadStream(it,'cc.pjv',()=>{})});
+  ok('film cut off in a piece: whole',q===900000&&S.files['cc.pjv'].equals(want)&&S.puts.length===2,S.puts)},
+ async 'older card, drop'(b){const [p,S]=await mk(b,{...WAVE,putResume:undefined});await loaded(p);S.cuts=[300000];S.puts=[];await p.evaluate(()=>sendFile(new Blob([new Uint8Array(900000)]),'aa.pjv',()=>{}));
+  ok('older software: sent again from the start',S.puts.length===2&&!S.puts[1].add&&!S.puts[1].resume&&S.files['aa.pjv'].length===900000,S.puts)},
+ async 'video parts'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async()=>{
+   let on=0,most=0;const reads=[];window.decode=async(f,it)=>{const run=it.readRun;on++;most=Math.max(most,on);reads.push([it.vStart||0,it.vLen||10]);it.vDur=60;it.fit=it.fit==='auto'?'fill':it.fit;   // a made-up reader: 0.4 s, can be stopped
+     try{await new Promise((ok,bad)=>{it.stop=()=>bad(stopped());setTimeout(ok,400)});}finally{on--}
+     const c=document.createElement('canvas');c.width=128;c.height=64;c.getContext('2d').fillRect(0,0,9,9);return [{canvas:c,delay:42},{canvas:c,delay:42}]};
+   const n0=items.length,f=new File([new Uint8Array(9)],'x.mp4',{type:'video/mp4'}),it=await addFile(f);
+   const ln=it.vr.querySelector('[data-v="vLen"]'),st=it.vr.querySelector('[data-v="vStart"]'),max=ln.max;
+   st.value=5;st.onchange();ln.value=60;const last=ln.onchange();const during=[it.busy,$('send').disabled];await last;await wait(50);
+   const one=[most,reads.at(-1),it.busy,working,$('send').disabled,it.failed];
+   const q=addFile(f);await wait(50);const it2=items.at(-1);remove(it2);const t0=performance.now();await q;const quick=performance.now()-t0;
+   const q3=addFile(f);await wait(50);const it3=items.at(-1);it3.el.querySelector('[data-fit="fit"]').onclick();await q3;while(it3.busy)await wait(50);
+   return {max,shown:ln.value,during,one,quick,left:items.length-n0,working,fit:it3.fit,vr:!!it3.vr,blob:!!it3.blob}});
+  ok('Start then Length: one read at a time, the last one counts',r.max==='20'&&r.shown==='20'&&r.during[1]&&r.one[0]===1&&r.one[1][0]===5&&r.one[1][1]===20&&!r.one[2]&&!r.one[3]&&!r.one[4]&&!r.one[5],r);
+  ok('removing a video stops its read',r.quick<250&&r.left===2&&!r.working,r);ok('Fit while the first read is going',r.fit==='fit'&&r.vr&&r.blob,r)},
+ async 'pick by eye'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async()=>{   // the made-up video is a recorded canvas: top red, bottom blue
+   const c=document.createElement('canvas');c.width=90;c.height=160;const g=c.getContext('2d'),draw=()=>{g.fillStyle='#f00';g.fillRect(0,0,90,80);g.fillStyle='#00f';g.fillRect(0,80,90,80)};
+   const rec=new MediaRecorder(c.captureStream(20)),parts=[];rec.ondataavailable=e=>parts.push(e.data);const end=new Promise(r=>rec.onstop=r);rec.start();for(let i=0;i<20;i++){draw();await wait(50)}rec.stop();await end;
+   const at=[];window.decode=async(f,it)=>{at.push([it.vStart||0,keepAt(it)]);it.vDur=9;it.fit=it.fit==='auto'?'fit':it.fit;const k=document.createElement('canvas');k.width=128;k.height=64;k.getContext('2d').fillRect(0,0,9,9);return [{canvas:k,delay:42},{canvas:k,delay:42}]};
+   const it=await addFile(new File(parts,'x.webm',{type:'video/webm'}));openItem(it);const box=it.vr.querySelector('.pick'),keep=box.querySelector('[data-p="keep"]'),go=box.querySelector('[data-p="start"]'),cv=box.querySelector('canvas');
+   for(let i=0;i<60&&!box.classList.contains('on');i++)await wait(50);
+   const px=(x,y)=>[...cv.getContext('2d').getImageData(x,y,1,1).data],hid=keep.closest('label').hidden;it.el.querySelector('[data-fit="fill"]').onclick();await wait(100);const shown=!keep.closest('label').hidden;
+   keep.value=0;keep.oninput();const top=[px(45,20),px(45,120)];keep.value=100;keep.oninput();const bot=[px(45,20),px(45,140)];keep.onchange();await wait(100);
+   go.value=3;go.oninput();go.onchange();await wait(100);const last=at.at(-1),num=it.vr.querySelector('[data-v="vStart"]').value;remove(it);return {on:cv.width,hid,shown,top,bot,last,num,closed:pickVid===null}});
+  ok('pick by eye: frame follows the slider, the read gets both',r.on===90&&r.hid&&r.shown&&r.top[0][0]>200&&r.top[1][2]<130&&r.bot[0][0]<130&&r.bot[1][2]>200&&r.last[0]===3&&r.last[1]===1&&r.num==='3'&&r.closed,r);ok('pick by eye: no page errors',!S.err.length,S.err)},
  async 'worker code'(b){const [p]=await mk(b,NEW);const r=await p.evaluate(()=>{const s=pjv4Source();return !!s&&new Function(s+';return typeof Pjv4Writer+typeof hq2x+typeof toI420')()});ok('video worker finds its code',r==='functionfunctionfunction',r)},
 };
 const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });

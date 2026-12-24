@@ -42,6 +42,12 @@
   .item .row { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center; }
   .item .edit { grid-column:1 / -1; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
   .item .edit label { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; }
+  .item .edit .pick { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; justify-items:center; }
+  .item .edit .pick canvas { display:none; width:auto; height:auto; image-rendering:auto; cursor:default; max-width:100%; max-height:220px; border-radius:8px; }   /* the whole video picture, once this browser shows one */
+  .item .edit .pick.on canvas { display:block; }
+  .item .edit .pick label { width:100%; flex-wrap:nowrap; }
+  .item .edit .pick label[hidden] { display:none; }
+  .item .edit .pick label span { flex:0 0 34px; } .item .edit .pick label b { flex:0 0 46px; font-weight:400; text-align:right; } .item .edit .pick input[type=range] { min-width:0; }
   .item .edit .lrow { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .item .edit label.nw { display:inline-flex; gap:5px; flex-wrap:nowrap; }
   .item .seg { display:inline-flex; gap:4px; }
