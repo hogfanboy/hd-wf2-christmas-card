@@ -9,10 +9,12 @@
 // a 10 A supply), new ones start with 2400. App: Settings > Brightness; POST /api/settings?plug=. /api/info "power":
 // draw = the estimate for this picture in mA (compare it with a USB meter), dim = the level in percent of the wanted one.
 //
-// STARTING VALUES, on the careful side, NOT MEASURED YET on a P2.5: replace them with the readings. From Hog's readings on one P5
-// (2026-12-23: 0.6 A weather, 0.7 A video at 90%) and the usual rating of 320x160 mm panels (~30 W).
+// Measured by Hog with a USB meter, 2026-12-24, Waveshare with P2.5 panels at level 28: one panel dark 0.30 A, one all white
+// 0.74 A, two all white 1.27 A. So the board takes 0.21 A, a dark panel 0.09 A, and the white of one panel 0.44 A, which
+// is 4.1 A at level 255 if the current follows the level. Rounded up here; not measured yet: a higher level, a WF2.
+// P5: still a guess on the careful side (one P5: 0.6 A weather, 0.7 A video at level 126).
 static const float PW_CARD = 250, PW_PANEL = 100;   // mA: the card with WiFi, a panel showing black
-static const float PW_WHITE[WALL_KINDS] = {6000, 6000};   // mA of one panel, all white at level 255 (100% in the app = 140)
+static const float PW_WHITE[WALL_KINDS] = {4500, 6000};   // mA of one panel, all white at level 255 (100% in the app = 140)
 static const float PW_USE = 0.88f;               // part of the plug's rating that is used
 // A panel lights its rows one after the other, 1/16 or 1/32 at a time, so a white band at the top draws its current in one
 // burst per picture. A meter shows the average, the plug feels the burst: it may be this much over the average.
