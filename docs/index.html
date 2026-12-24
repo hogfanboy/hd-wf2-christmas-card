@@ -31,6 +31,12 @@
   h1 em { font-style: normal; color: var(--gold); }
   .lede { color: var(--muted); font-size: clamp(17px, 2.2vw, 20px); max-width: 640px; margin: 0 auto; }
 
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 24px; }
+  .btn { display: inline-block; background: var(--gold); color: #1a1300; border: 2px solid var(--gold); border-radius: 12px; padding: 12px 24px; font-weight: 800; font-size: 18px; line-height: 1.35; text-decoration: none; }
+  .btn small { display: block; font-size: 14px; font-weight: 600; }
+  .btn.ghost { background: none; color: var(--text); border-color: var(--line); } .btn.ghost small { color: var(--cyan); }
+  .tile .btn { margin-top: 16px; font-size: 16px; padding: 10px 18px; }
+
   .card-frame { position: relative; margin: 0 auto; width: 100%; max-width: 860px; padding: 14px; border-radius: 18px;
     background: linear-gradient(160deg, #b31d2c, #7d1220); box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.15); }
   .card-frame canvas { display: block; width: 100%; aspect-ratio: 2 / 1; border-radius: 6px; background: #07070b; }
@@ -78,13 +84,17 @@
 <div class="wrap">
   <header>
     <a class="logo" href="./">Pocket <span>Jumbotron</span></a>
-    <nav><a href="go.html">Open my screen</a><a href="install.html">Install</a><a href="#faq">FAQ</a></nav>
+    <nav><a href="go.html">Open my screen</a><a href="install.html">Setup</a><a href="#faq">FAQ</a></nav>
   </header>
 
   <div class="hero">
     <div>
       <h1>A tiny light-up screen that <em>keeps getting new pictures.</em></h1>
       <p class="lede">Your Pocket Jumbotron plays bright, colorful animations, your own pictures, messages, a clock, countdowns, the weather and fireworks. You change it from your phone over your home WiFi.</p>
+      <div class="cta">
+        <a class="btn" href="install.html">Got one of our Christmas cards?<small>Give it the new software. It's free.</small></a>
+        <a class="btn ghost" href="go.html">Already switched?<small>Open my screen</small></a>
+      </div>
     </div>
     <div>
       <div class="card-frame">
@@ -108,7 +118,7 @@
       <div class="tile"><div class="icon">🎞️</div><h3>Your own pictures</h3><p>Photos, GIFs and animated pictures from your phone. They're resized to fit on the phone, you see a preview, then they're sent to the screen.</p></div>
       <div class="tile"><div class="icon">🌈</div><h3>Much richer color</h3><p>Smooth colors and gradients, and a full-color mode for photos. The original software could only show 7 colors.</p></div>
       <div class="tile"><div class="icon">💬</div><h3>Messages, clock &amp; countdowns</h3><p>“Happy Birthday!” in big letters, the time, or “12 days until Christmas”, with snow, hearts, confetti or fireworks behind them.</p></div>
-      <div class="tile"><div class="icon">⛅</div><h3>Weather &amp; effects</h3><p>Today's weather for your town, and fireworks, fire, starfield and more, drawn live by the screen.</p></div>
+      <div class="tile"><div class="icon">⛅</div><h3>Weather for your town</h3><p>The next 12 hours and 5 days at a glance, with a little buddy who walks through it dressed for the day. It tells you when rain is on the way.</p></div>
       <div class="tile"><div class="icon">🎁</div><h3>New picture packs</h3><p>One tap on the screen's page gets the latest Pocket Jumbotron pictures.</p></div>
       <div class="tile"><div class="icon">🌙</div><h3>Night mode</h3><p>Dims or switches off the screen at night, at the hours you pick.</p></div>
     </div>
@@ -118,23 +128,23 @@
 <section id="updates">
   <div class="wrap">
     <h2>Getting started</h2>
-    <p class="sub">After the one-time install, everything happens on your phone over your home WiFi.</p>
+    <p class="sub">One visit to a computer, then everything happens on your phone.</p>
     <div class="grid">
       <div class="tile path">
-        <span class="tag">Once</span>
-        <h3>Put it on your WiFi</h3>
+        <span class="tag">Once, on a computer</span>
+        <h3>1. Put the new software on it</h3>
         <ol>
-          <li><b>Hold</b> the button on the back for 2 seconds.</li>
-          <li>The screen shows a QR code, a WiFi name (<b>Pocket Jumbo</b> and 4 letters) and a password of two short words. Scan the code with your phone camera, or join the WiFi and type the password.</li>
-          <li>A page opens by itself. Pick your home WiFi and type its password.</li>
-          <li>The screen restarts and joins your WiFi.</li>
+          <li>Get a computer with Chrome or Edge and a <b>USB cable with the same flat plug on both ends</b> (USB-A to USB-A).</li>
+          <li>Open this website on that computer and click the button below.</li>
+          <li>Follow the moving pictures. They also put the screen on your home WiFi.</li>
         </ol>
+        <a class="btn" href="install.html">Start the install</a>
       </div>
       <div class="tile path alt">
-        <span class="tag">Any time</span>
-        <h3>Change what it shows</h3>
+        <span class="tag">Any time, on your phone</span>
+        <h3>2. Change what it shows</h3>
         <ol>
-          <li><b>Press</b> the button once. The screen shows a QR code.</li>
+          <li><b>Press</b> the button on the back once. The screen shows a square code.</li>
           <li>Point your phone's camera at it (or open <a href="go.html">Open my screen</a>).</li>
           <li>Add pictures, messages, the clock, weather or effects, in any order.</li>
           <li>Tap <b>Send to screen</b>. Your new show replaces the old one.</li>
@@ -144,17 +154,12 @@
   </div>
 </section>
 
-<section>
-  <div class="wrap">
-    <div class="notice">
-      <strong>Switching over takes one visit to a computer.</strong> Your screen needs a one-time install from Chrome or Edge with a USB cable. After that, updates and new pictures arrive over WiFi. <a href="install.html">Install the new software →</a>
-    </div>
-  </div>
-</section>
-
 <section id="faq">
   <div class="wrap">
     <h2>Questions</h2>
+    <details><summary>Does my card have the old or the new software?</summary><p>Press the button on the back once. The new software shows the Pocket Jumbotron logo with a square code, or "Not on WiFi yet". If you see neither, it still has the old software: <a href="install.html">switch it here</a>.</p></details>
+    <details><summary>What happens to the pictures on it now?</summary><p>The install replaces them with a starter show: the time, your weather, a countdown and some greetings. Then you add your own from your phone.</p></details>
+    <details><summary>I have a new router, or I moved. How do I change the WiFi?</summary><p><b>Hold</b> the button on the back for 2 seconds. The screen shows a square code: scan it with your phone's camera to join the screen's own WiFi (its name and password are on the screen too). A page opens by itself. Pick your home WiFi and type its password. The screen restarts and joins it. Your pictures stay.</p></details>
     <details><summary>Do I have to put it on my WiFi?</summary><p>No. Without WiFi it keeps playing whatever is on it. To change the pictures, the clock or the weather it needs your home WiFi.</p></details>
     <details><summary>My phone can't open the screen's page.</summary><p>Your phone must be on the same WiFi as the screen. Press the screen's button to see its code and address.</p></details>
     <details><summary>Chrome on Android asks about "nearby devices". Is that OK?</summary><p>Yes, tap <b>Allow</b>. Newer Android phones ask before Chrome opens anything on your home WiFi, and that's how your phone reaches the screen. Nothing else is shared. Tapped "Don't allow"? Open your phone's <b>Settings</b>, tap <b>Apps</b>, then <b>Chrome</b> (under <i>See all apps</i> if it's not listed), then <b>Permissions</b>, then <b>Nearby devices</b>, and pick <b>Allow</b>.</p></details>

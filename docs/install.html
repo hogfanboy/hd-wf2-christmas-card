@@ -47,6 +47,10 @@
   button.ghost { background:none; border:1px solid var(--line); color:var(--muted); font-size:15px; padding:10px 14px; width:auto; }
   button.second { background:none; border:2px solid var(--cyan); color:var(--cyan); }
   ol.mini { margin:12px 0 16px; padding-left:22px; } ol.mini li { margin-bottom:6px; }
+  button.link { background:none; color:var(--cyan); font:600 14px Inter,system-ui,sans-serif; padding:4px 0; width:auto; text-decoration:underline; }
+  .phone { display:flex; gap:18px; align-items:center; margin:14px 0; padding:16px; border:1px solid var(--line); border-radius:12px; background:#0d0d16; }
+  #wqr { flex:none; width:168px; background:#fff; border-radius:8px; } #wqr svg { display:block; width:100%; height:auto; }
+  @media (max-width:560px) { .phone { flex-direction:column; align-items:flex-start; } }
   #wstat { margin-top:12px; font-weight:600; min-height:27px; }
   .tag { display:inline-block; font-size:13px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--gold); margin-bottom:8px; }
   .tag.done { color:var(--green); }
@@ -112,18 +116,31 @@
   </header>
 
   <h1>Switch your screen to the new software</h1>
-  <p class="lede">A one-time job, about 2 minutes. After this, updates and new pictures arrive over WiFi.
+  <p class="lede">A one-time job. Give yourself 10 minutes; the install itself takes about 2. After this, updates and new pictures arrive over WiFi.
     <span id="wjump">Already switched and only need new WiFi? <a href="#wonly">Change the WiFi only</a>.</span></p>
 
-  <div class="box err" id="unsupported" hidden>
-    <b>This needs Google Chrome or Microsoft Edge on a computer</b> (Windows, Mac or Chromebook). Phones and Safari/Firefox can't talk to the screen over USB.
-    <div style="margin-top:8px">Open this page there: <b id="here"></b></div>
-    <button class="second small-btn" id="sendme">Send this page to my computer</button>
+  <div class="box warn" id="unsupported" hidden>
+    <div id="onphone" hidden>
+      <b style="font-size:21px;display:block">This one job needs a computer</b>
+      A phone or tablet can't install the software. Send yourself this page, then open it on a Windows PC, Mac or Chromebook
+      in <b>Google Chrome</b> or <b>Microsoft Edge</b>. After that, you do everything from your phone.
+    </div>
+    <div id="onpc" hidden>
+      <b style="font-size:21px;display:block">Open this page in Chrome or Edge</b>
+      This browser can't talk to the screen over USB. <b>Google Chrome</b> and <b>Microsoft Edge</b> can. Edge is already on every
+      Windows computer; Chrome is free at <a href="https://www.google.com/chrome/">google.com/chrome</a>.
+    </div>
+    <button class="small-btn" id="sendme"></button>
+    <div class="hint">Or type this address there: <b id="here" style="color:var(--text);word-break:break-word"></b></div>
+    <div class="hint">Already switched your screen? <a href="go.html">Open my screen</a>.</div>
   </div>
 
   <div class="box" id="needs">
     <b>You need:</b> your screen, the <b>USB cable with the same flat plug on both ends</b> (USB-A to USB-A), and a computer with Chrome or Edge.
-    <div class="hint">Computer only has the small oval USB-C ports? A USB-C to USB-A adapter works fine.</div>
+    <div class="hint">No such cable? A phone cable won't fit. Look for "USB-A to USB-A cable, male to male" that carries data.
+      Computer only has the small oval USB-C ports? A USB-C to USB-A adapter works fine.</div>
+    <div class="hint">The pictures on the screen now are replaced by a starter show: the time, your weather, a countdown and some greetings.
+      You add your own from your phone afterwards.</div>
   </div>
 
   <div class="box" id="installbox">
@@ -199,6 +216,8 @@
       <li>Plug straight into the computer, not into a USB hub or keyboard, and try another USB port.</li>
       <li>Some cables can only charge. Try another USB-A to USB-A cable.</li>
       <li>Windows, the first time: give it a few seconds to set up the USB connection.</li>
+      <li>Mac: if it asks to allow an accessory to connect, click <b>Allow</b>.</li>
+      <li>A work or school computer may block USB devices. Try a home computer.</li>
       <li>Still nothing? Close the window, reload this page and start again at step 3. Trying again can't hurt the screen.</li>
     </ul></details>
     <ol class="steps" id="isteps2" style="counter-reset:s 3;margin-top:18px">
@@ -253,14 +272,20 @@
       <label for="wssid">WiFi network</label>
       <select id="wssid"><option value="">Looking for networks…</option></select>
       <input id="wssid2" placeholder="Network name" hidden autocomplete="off" style="margin-top:8px">
-      <div class="hint">Don't see your network? The screen can only use 2.4 GHz WiFi. Pick "Other network…" to type a hidden one.</div>
-      <label for="wpass">Password</label>
-      <input id="wpass" type="password" autocomplete="off" placeholder="WiFi password">
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="wshow" style="width:auto"> Show password</label>
+      <div class="hint">Pick the WiFi your phone uses at home. Not in the list? The screen can only use 2.4 GHz WiFi, so a name ending in
+        "5G" won't show up: pick the one without it. "Other network…" lets you type a hidden one.
+        <button class="link" id="wscan" type="button">Look again</button></div>
+      <div id="wpwbox">
+        <label for="wpass">Password</label>
+        <input id="wpass" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Your home WiFi password">
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="wshow" style="width:auto"> Show password</label>
+      </div>
+      <div class="hint" id="wopen" hidden>This WiFi has no password. Just click Connect.</div>
       <div class="row"><button id="wgo">Connect</button></div>
     </div>
     <div id="wstat"></div>
-    <div class="row"><button class="ghost" id="wskip">Skip, I'll use the button later</button></div>
+    <button class="small-btn" id="wagain" hidden>Try again</button>
+    <div class="row"><button class="ghost" id="wskip">Skip, I'll do the WiFi from my phone</button></div>
   </div>
 
   <div class="box warn" id="retry" hidden>
@@ -270,18 +295,23 @@
 
   <div class="box" id="done" hidden>
     <div class="ok" style="font-size:22px;font-weight:800">All set! 🎉 Last thing: plug its power back in</div>
-    <p id="steps-only" hidden>The screen restarts on your WiFi in a few seconds. Unplug the USB cable; open
-      <a id="waddr2" href="#" target="_blank" rel="noopener"></a> on any phone or computer on your WiFi.</p>
+    <p id="steps-only" hidden>The screen restarts on your WiFi in a few seconds. You can unplug the USB cable.</p>
     <ol id="steps-wifi" hidden>
       <li>Unplug the USB cable, then plug the screen's own power supply back in.</li>
-      <li>The screen joins your WiFi by itself and shows its web address.</li>
-      <li>Open <a id="waddr" href="#" target="_blank" rel="noopener"></a> on any phone or computer on your WiFi to build your show.</li>
+      <li>Give it half a minute. It joins your WiFi by itself, then shows a square code for a few seconds.</li>
+      <li>Now open its page on your phone and make it yours:</li>
     </ol>
+    <div class="phone" id="phone" hidden>
+      <div id="wqr" role="img" aria-label="Code that opens your screen's page on a phone"></div>
+      <div><b>Point your phone's camera here</b> and tap the link. The phone must be on the same WiFi as the screen.
+        <div class="hint">Android: if Chrome asks about "nearby devices", tap <b>Allow</b>.</div>
+        <div class="hint">On this computer: <a id="waddr" href="#" target="_blank" rel="noopener"></a></div></div>
+    </div>
     <ol id="steps-button">
       <li>Unplug the USB cable, then plug the screen's own power supply back in.</li>
       <li>The screen plays a few starter animations and says <b>"Hold the button 2 sec to set up"</b>.</li>
-      <li>Hold the button for 2 seconds and follow the screen: join its WiFi on your phone and pick your home WiFi.</li>
-      <li>Then the screen shows its web address. Open it on any phone or computer on your WiFi to add your own pictures.</li>
+      <li>Hold the button (S1) for 2 seconds. The screen shows a square code: scan it with your phone's camera to join the screen's own WiFi, then pick your home WiFi on the page that opens.</li>
+      <li>The screen restarts and shows a new square code. Scan that one to add your own pictures.</li>
     </ol>
     <p class="hint" style="font-size:15px">Tip: press the screen's button once any time to show its address as a QR code for your phone's camera.
       <a href="go.html">Open my screen</a> also finds it again later.</p>
@@ -299,7 +329,7 @@
     <button id="wbtn" class="second">Change the WiFi</button>
   </div>
 
-  <footer>Problems? The old software can always be put back, and the screen can't be damaged by trying again.</footer>
+  <footer>Something went wrong? Just start again: trying again can't damage the screen.</footer>
 </div>
 
 <script type="module">
@@ -331,7 +361,7 @@ function showStep2() {
   status('Software installed ✓', 'ok');
   $('go').hidden = true; $('bar').parentNode.hidden = true;
   $('tag1').textContent = 'Step 1 of 2 · Done ✓'; $('tag1').classList.add('done');
-  $('isteps').hidden = true; $('isteps2').hidden = true; $('trouble').hidden = true; nowStep(); $('wonly').hidden = true; $('wjump').hidden = true; $('retry').hidden = true;
+  $('isteps').hidden = true; $('isteps2').hidden = true; $('trouble').hidden = true; nowStep(); $('wonly').hidden = true; $('wjump').hidden = true; $('retry').hidden = true; $('needs').hidden = true;
   $('next1').hidden = false;
   $('wifi').classList.add('next');
   $('wifi').hidden = false;
@@ -339,7 +369,7 @@ function showStep2() {
 }
 function demoStep2() {                                   // install.html#demo-step2: the after-install screens without a card
   showStep2(); $('wform').hidden = false;
-  $('wssid').innerHTML = '<option>My Home WiFi</option><option value="*">Other network…</option>';
+  $('wssid').innerHTML = '<option value="">Pick your home WiFi…</option><option>My Home WiFi</option><option value="*">Other network…</option>';
   wstat('');
 }
 
@@ -371,14 +401,20 @@ function md5hex(data) {
   return [a0, b0, c0, d0].map(v => [0, 8, 16, 24].map(sh => ((v >>> sh) & 255).toString(16).padStart(2, '0')).join('')).join('');
 }
 
-if (!('serial' in navigator)) {
+// Phones always get "use a computer": Chrome on Android has navigator.serial too, but its device window stays empty.
+const PHONE = navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const HOME = new URL('./', location.href).href;
+if (PHONE || !('serial' in navigator)) {
+  for (const id of ['installbox', 'wonly', 'wjump']) $(id).hidden = true;
   $('unsupported').hidden = false;
-  $('here').textContent = location.host + location.pathname;
+  $(PHONE ? 'onphone' : 'onpc').hidden = false;
+  $('here').textContent = HOME.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const url = location.origin + location.pathname, share = PHONE && navigator.share;
+  $('sendme').textContent = share ? 'Send this page to myself' : 'Copy the link';
   $('sendme').onclick = async () => {
-    try { if (navigator.share) { await navigator.share({ title: 'Install Pocket Jumbotron', url: location.href }); return; } } catch { return; }
-    try { await navigator.clipboard.writeText(location.href); $('sendme').textContent = 'Link copied ✓'; } catch {}
+    if (share) { try { await navigator.share({ title: 'Install Pocket Jumbotron', text: 'Open this on a computer, in Chrome or Edge:', url }); } catch {} return; }
+    try { await navigator.clipboard.writeText(url); $('sendme').textContent = 'Link copied ✓'; } catch { $('sendme').textContent = 'Type the address below'; }
   };
-  $('go').textContent = 'Use Chrome or Edge on a computer';
 } else {
   loadImage();
 }
@@ -416,15 +452,19 @@ $('go').onclick = async () => {
   armed = true;
   nowStep(4, 5);
   status('Window open. "No compatible devices found" is normal for now: hold S1 and plug the cable into the computer (step 4).');
+  $('isteps2').firstElementChild.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const slow = setTimeout(() => status('Still waiting for the screen. Nothing in the window yet? Pull the cable out of the computer, hold S1, and plug it back in while you keep holding.'), 30000);
   let port;
   try {
     port = await navigator.serial.requestPort({ filters: [{ usbVendorId: ESPRESSIF_VID }] });
   } catch {
     nowStep(3);
+    $('trouble').open = true;
     status('The window closed before the screen was chosen. Click the yellow button first, then hold the screen\'s button and plug it in.', 'bad');
     $('retry').hidden = false;
+    $('go').scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
-  }
+  } finally { clearTimeout(slow); }
   install(port);
 };
 
@@ -575,10 +615,24 @@ function improvDone(url) {
   if (wifiOnly) {
     $('steps-button').hidden = true; $('steps-only').hidden = !url;
     $('done').querySelector('.ok').textContent = 'All set! 🎉';
-    $('waddr2').href = url; $('waddr2').textContent = url;
     if (!url) $('done').querySelector('.ok').textContent = 'WiFi left as it was.';
-  } else if (url) { $('steps-wifi').hidden = false; $('steps-button').hidden = true; $('waddr').href = url; $('waddr').textContent = url; }
+  } else if (url) { $('steps-wifi').hidden = false; $('steps-button').hidden = true; }
+  if (url) showPhoneCode(url);
   imp?.close(); imp = null;
+}
+// The screen's page as a code for the phone (the same go link the screen shows), and remembered for "Open my screen" here.
+async function showPhoneCode(url) {
+  const addr = url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  $('waddr').href = url; $('waddr').textContent = url; $('phone').hidden = false;
+  try {
+    const old = JSON.parse(localStorage.getItem('pj-screens')) || [];
+    localStorage.setItem('pj-screens', JSON.stringify([{ addr, at: Date.now() }, ...old.filter(s => s.addr !== addr)].slice(0, 8)));
+  } catch {}
+  try {
+    const { default: qrcode } = await import('./vendor/qrcode-generator-2.0.4.js');
+    const q = qrcode(0, 'M'); q.addData(HOME + 'go#' + addr); q.make();
+    $('wqr').innerHTML = q.createSvgTag({ scalable: true, margin: 4 });
+  } catch { $('wqr').hidden = true; }
 }
 $('wskip').onclick = () => improvDone('');
 $('wbtn').onclick = async () => {
@@ -595,7 +649,15 @@ $('wbtn').onclick = async () => {
   busy = false;
 };
 $('wshow').onchange = () => { $('wpass').type = $('wshow').checked ? 'text' : 'password'; };
-$('wssid').onchange = () => { $('wssid2').hidden = $('wssid').value !== '*'; };
+const openNets = new Set();                              // networks without a password
+$('wssid').onchange = () => {
+  const open = openNets.has($('wssid').value);
+  $('wssid2').hidden = $('wssid').value !== '*'; $('wpwbox').hidden = open; $('wopen').hidden = !open;
+};
+for (const id of ['wssid2', 'wpass']) $(id).onkeydown = (e) => { if (e.key === 'Enter') $('wgo').click(); };
+// The WiFi step lost the screen: say so and offer another go, without starting over at the install.
+function wifiStuck(s) { wstat(s, 'bad'); $('wform').hidden = true; $('wagain').hidden = false; }
+$('wagain').onclick = async () => { await imp?.close(); imp = null; improvSetup(); };
 
 class Improv {
   constructor(port) { this.port = port; this.buf = []; this.waiters = []; this.backlog = []; }
@@ -661,7 +723,7 @@ class Improv {
 
 // given = a port the person just picked ("WiFi only"); else find the freshly installed screen as it restarts.
 async function improvSetup(given) {
-  $('wifi').hidden = false; $('wform').hidden = true; $('done').hidden = true;
+  $('wifi').hidden = false; $('wform').hidden = true; $('done').hidden = true; $('wagain').hidden = true;
   wstat('Waiting for the screen to start up…');
   let port = null, st = null, sawPort = false;
   const ask = async (tries) => {                       // the screen's state, asking once a second
@@ -684,9 +746,9 @@ async function improvSetup(given) {
       if (!st) { log('\n[no answer yet, reconnecting]\n'); await imp.close(); imp = null; port = null; await sleep(500); }
     }
   }
-  if (!sawPort) { wstat('Couldn\'t reach the screen over USB. That\'s OK: set up WiFi with the button instead.', 'bad'); return; }
+  if (!sawPort) { wifiStuck('Couldn\'t reach the screen over USB. Check that the cable is in at both ends, then click Try again. The software is installed, so you can also skip this and do the WiFi from your phone.'); return; }
   if (st) { await sleep(300); imp.backlog = imp.backlog.filter(m => m.kind === 'result' && m.cmd === 2); }   // answers to the extra asks
-  if (!st) { wstat('The screen didn\'t answer. Set up WiFi with the button instead.', 'bad'); return; }
+  if (!st) { wifiStuck('The screen didn\'t answer. Unplug the cable from the computer, plug it back in (no button this time), wait 5 seconds and click Try again. You can also skip this and do the WiFi from your phone.'); return; }
   if (st.v === 4) {
     const r = await imp.wait(m => m.kind === 'result' && m.cmd === 2, 1500);
     const url = r?.strs?.[0] || '';
@@ -695,31 +757,46 @@ async function improvSetup(given) {
     $('wskip').onclick = () => improvDone(url);
   } else wstat('');
   $('wform').hidden = false;
-  // Networks the screen can see (strongest first).
-  const sel = $('wssid'), seen = [];
-  imp.backlog = [];
-  await imp.send(4);
-  for (;;) {
-    const r = await imp.wait(m => m.kind === 'result' && m.cmd === 4, 15000);
-    if (!r || !r.strs.length) break;
-    seen.push(r.strs);
-  }
+  const sel = $('wssid');
+  // Networks the screen can see (strongest first). None is picked for the person: the strongest can be a neighbor's.
   const esc = (t) => t.replace(/[<&"]/g, c => ({ '<': '&lt;', '&': '&amp;', '"': '&quot;' })[c]);
-  sel.innerHTML = seen.map(([ssid]) => `<option value="${esc(ssid)}">${esc(ssid)}</option>`).join('') + '<option value="*">Other network…</option>';
-  if (!seen.length) { sel.value = '*'; $('wssid2').hidden = false; }
+  const listNets = async () => {
+    const seen = [], was = sel.value;
+    $('wgo').disabled = $('wscan').disabled = true;
+    sel.innerHTML = '<option value="">Looking for networks…</option>';
+    imp.backlog = [];
+    try {
+      await imp.send(4);
+      for (;;) {
+        const r = await imp.wait(m => m.kind === 'result' && m.cmd === 4, 15000);
+        if (!r || !r.strs.length) break;
+        seen.push(r.strs);
+      }
+    } catch { wifiStuck('The screen isn\'t connected any more. Check the USB cable, then click Try again.'); }
+    openNets.clear();
+    for (const [ssid, , locked] of seen) if (locked === 'NO') openNets.add(ssid);
+    sel.innerHTML = '<option value="">Pick your home WiFi…</option>' + seen.map(([ssid]) => `<option value="${esc(ssid)}">${esc(ssid)}</option>`).join('') + '<option value="*">Other network…</option>';
+    sel.value = !seen.length ? '*' : seen.some(([ssid]) => ssid === was) ? was : '';
+    sel.onchange();
+    $('wgo').disabled = $('wscan').disabled = false;
+  };
+  $('wscan').onclick = listNets;
+  await listNets();
   $('wgo').onclick = async () => {
-    const ssid = sel.value === '*' ? $('wssid2').value.trim() : sel.value, pass = $('wpass').value;
-    if (!ssid) { wstat('Pick your WiFi network first.', 'bad'); return; }
+    const ssid = sel.value === '*' ? $('wssid2').value.trim() : sel.value, open = openNets.has(sel.value), pass = open ? '' : $('wpass').value;
+    if (!ssid) { wstat(sel.value === '*' ? 'Type the name of your WiFi first.' : 'Pick your home WiFi first.', 'bad'); return; }
+    if (!open && pass.length < 8 && (pass || sel.value !== '*')) { wstat(pass ? 'That password is too short: WiFi passwords have at least 8 characters.' : 'Type your home WiFi password.', 'bad'); $('wpass').focus(); return; }
     const enc = new TextEncoder(), a = [...enc.encode(ssid)], b = [...enc.encode(pass)];
-    $('wgo').disabled = true;
+    $('wgo').disabled = $('wscan').disabled = true;
     wstat(`Joining ${ssid}… (up to 20 seconds)`);
     imp.backlog = [];
     try { await imp.send(1, [a.length, ...a, b.length, ...b]); }
-    catch { $('wgo').disabled = false; wstat('The screen isn\'t connected any more. Check the USB cable and reload this page, or skip and use the button.', 'bad'); return; }
+    catch { wifiStuck('The screen isn\'t connected any more. Check the USB cable, then click Try again.'); return; }
     const r = await imp.wait(m => (m.kind === 'result' && m.cmd === 1) || (m.kind === 'error' && m.v === 3), 30000);
-    $('wgo').disabled = false;
+    $('wgo').disabled = $('wscan').disabled = false;
     if (r?.kind === 'result') { wstat('Connected!', 'ok'); improvDone(r.strs[0]); }
-    else wstat(r ? 'Couldn\'t join that network. Check the password and try again.' : 'No answer from the screen. Try again, or skip and use the button.', 'bad');
+    else if (r) { wstat(`Couldn't join ${ssid}. The password is probably mistyped: tick "Show password" to check it (capital letters count), then click Connect.`, 'bad'); $('wpass').focus(); }
+    else wifiStuck('No answer from the screen. Check the USB cable, then click Try again.');
   };
 }
 </script>

@@ -128,6 +128,7 @@
       if (!reduce) requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
+    if (reduce) window.addEventListener('resize', () => p.present());   // a resize clears the canvas and no next frame comes
     return { show(name) { current = name; auto = false; if (reduce) { scenes[name](p, performance.now()); p.present(); } } };
   } };
 })();
