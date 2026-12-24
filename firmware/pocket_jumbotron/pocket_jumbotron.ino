@@ -433,9 +433,9 @@ void setup() {
     for (;;) delay(1000);
   }
   vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
+  budBegin();                      // another weather buddy, if one was picked (buddy.ino); removes a half-received one, so before the count
   appMeasure(); stoCount();        // for /api/info: now, while nothing moves yet (web.ino)
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(stoFs / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
-  budBegin();                      // another weather buddy, if one was picked (buddy.ino)
   playerAlloc();
   loadPlaylist();
   Serial.printf("%u GIFs in playlist\n", (unsigned)playlist.size());
