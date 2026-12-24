@@ -23,6 +23,7 @@
   input[type=file] { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; }
   .row2 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
   .row2 button { padding:10px 6px; font-size:14px; }
+  .addTo { font-weight:600; font-size:15px; margin-top:18px !important; }
   .items { display:grid; gap:10px; margin-top:12px; }
   [hidden] { display:none !important; }
   .item { position:relative; display:grid; grid-template-columns:128px minmax(0,1fr); gap:12px; align-items:start; background:#101019; border:1px solid var(--line); border-radius:12px; padding:8px; }
@@ -146,11 +147,9 @@
 
   <div class="box stack">
     <h2><span class="n">1</span>Build your show</h2>
-    <div class="flex themes"><span class="muted">Theme</span><span id="themeRow" style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 4px"></span></div>
-    <div id="themeName" style="font-size:13px;margin-top:-4px"></div>
     <div class="flex showline"><span id="showStatus" class="status" style="margin:0;flex:1">Reading what's on the screen…</span><button class="chip" id="loadShow">↻ Reload</button></div>
-    <div class="flex"><span class="muted">Play order</span><button class="chip on" id="ordIn">In order</button><button class="chip" id="ordShuf">🔀 Shuffle</button></div>
-    <div class="muted"><span id="ordHelp">Items play top to bottom, then start over.</span> Photos, GIFs, WEBPs and short videos are resized on this phone. Tap an item to change it.</div>
+    <div class="items" id="items"></div>
+    <div class="addTo">Add to the list</div>
     <label class="btn secondary" for="files">+ Pictures or videos</label>
     <input id="files" type="file" accept="image/*,video/*" multiple>
     <div class="row2">
@@ -165,7 +164,10 @@
     <button class="secondary" id="packBtn">★ Get the latest Pocket Jumbotron pictures</button>
     <div class="items" id="packs" hidden></div>
     <div class="status" id="packStatus"></div>
-    <div class="items" id="items"></div>
+    <div class="flex"><span class="muted">Play order</span><button class="chip on" id="ordIn">In order</button><button class="chip" id="ordShuf">🔀 Shuffle</button></div>
+    <div class="muted" id="ordHelp">Items play top to bottom, then start over.</div>
+    <div class="flex themes"><span class="muted">Theme</span><span id="themeRow" style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 4px"></span></div>
+    <div id="themeName" style="font-size:13px;margin-top:-4px"></div>
     <div>
       <div class="bar" id="bar"><i></i></div>
       <div class="muted" id="space"></div>
