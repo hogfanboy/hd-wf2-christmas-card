@@ -262,7 +262,8 @@ static void rdLoadAll(RdJob &j) {
   LittleFS.mkdir("/rdr");
   uint8_t *a = (uint8_t *)malloc(RD_FRAME), *b = (uint8_t *)malloc(RD_FRAME);
   const uint16_t h = rdHash(tw.lat, tw.lon);
-  const bool room = LittleFS.totalBytes() - LittleFS.usedBytes() > (RD_NF + 4) * 4096 + 32768;
+  stoFs = LittleFS.usedBytes();                    // (also for /api/info)
+  const bool room = LittleFS.totalBytes() - stoFs > (RD_NF + 4) * 4096 + 32768;
   if (!room) Serial.println("Radar: storage full");
   const int half = std::max(0, n - 4);             // the picture from 30 minutes ago
   bool ok = a && b && room;
