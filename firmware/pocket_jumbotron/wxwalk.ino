@@ -12,7 +12,7 @@
 // or countdown day it wears that day's hat (wgFindHolidays, by each hour's own date) with confetti at the end; every
 // lightning makes it jump. It also has toys for the weather (xplay.ino). POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
-enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
+enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_CAP, WC_PHONES, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
 enum { WW_ENTER, WW_START, WW_WALK, WW_PLAY, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
 // What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each), or a
 // day or a night from end to end (xsun.ino: soon and sun, 8 pieces of 16 LEDs).
@@ -71,6 +71,7 @@ static void wwDress(int h, const uint8_t *was, uint8_t *o) {
   r[WC_LAMP] = !wwF.day[h] && !wet;               // (one hand: the umbrella goes first)
   r[WC_HOL] = ww.hol[h] >= 0; r[WC_MASK] = wwF.air && wwF.lvl[h] > 2;
   if (r[WC_HOL]) r[WC_HAT] = r[WC_BAND] = 0;       // the day's hat instead of the wool hat or sweatband
+  if (!wwF.soon && !wwF.air) wmDress(h, r);        // nightcap, headphones (xplaymore.ino)
   if (wwF.day[h] && (k == WX_SUN || k == WX_PARTLY)) r[WC_SHADES] = k == WX_SUN ? 2 : r[WC_HOL] ? 0 : r[WC_MUFFS] || r[WC_BAND] ? 2 : 1;   // no room on the forehead then
   memcpy(o, r, sizeof(r));
 }
@@ -285,7 +286,7 @@ static void wwToss(int id, float on, int x, int y) {
 }
 static bool wwWhistles() { return !ww.dripped && !ww.sniff && !(wwF.air && wwF.lvl[wwHour()]) && ww.phase == WW_WALK && !ww.len && !ww.wv && !ww.toyOn && ww.whistle >> wwHour() & 1 && ww.val[WC_BAND] < 0.5f; }   // (too hot: it pants)
 static bool wwAir() { return ww.sky == WX_STORM && !ww.len && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
-static bool wwBare() { return ww.val[WC_HAT] < 0.4f && (ww.val[WC_HOL] < 0.4f || ww.hat == HO_FATHERS); }   // no hat on its head (a bow tie is none)
+static bool wwBare() { return ww.val[WC_HAT] < 0.4f && ww.val[WC_CAP] < 0.4f && (ww.val[WC_HOL] < 0.4f || ww.hat == HO_FATHERS); }   // no hat on its head (a bow tie is none)
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
   int k = ww.sky & 15; bool walk = ww.phase != WW_START && ww.phase != WW_PLAY;
@@ -299,6 +300,7 @@ static void wwBuddyDraw(int x, int y) {
     int fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4);
     bool up = walk && (f == 0) == (step == 1);
     if (f && ww.kicked && !air) { fx = 15; up = true; }   // the foot swings at the leaf
+    if (v[WC_UMB] > 0.5f) { if (!i) wmBoot(x + fx, y + 17, up); continue; }
     for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? bpColor(BP_SOLE, 0xBE5A00) : bpColor(BP_FOOT, 0xFF9614), true, ww.light);
   }
   if (walk && (int)((ww.x + 16) / 2) & 1) y--;     // bobs up and down
@@ -326,7 +328,8 @@ static void wwBuddyDraw(int x, int y) {
   else {
     if (ww.n % 70 < 4) eyes = BS_WALK_EYES_BLINK;
     mouth = hot ? BS_WALK_PANT : cold && k != WX_SNOW ? (ww.n % 50 < 25 ? BS_WALK_WAVY : BS_WALK_SMILE) : ww.sky == WX_SUN || k == WX_SNOW ? BS_WALK_GRIN : BS_WALK_SMILE;
-    if (wwWhistles()) mouth = BS_WALK_WHISTLE;
+    if (wwWhistles()) mouth = v[WC_PHONES] > 0.5f ? BS_WALK_GRIN : BS_WALK_WHISTLE;
+    if (v[WC_PHONES] > 0.9f && ww.n % 40 < 20) eyes = BS_WALK_EYES_HAPPY;
     wpFace(eyes, mouth);
   }
   if (v[WC_SHADES] < 1.7f || eyes == BS_WALK_EYES_BLINK) wwPiece(eyes, x, y);   // (else hidden by the shades)
@@ -336,6 +339,8 @@ static void wwBuddyDraw(int x, int y) {
   wwToss(BS_WALK_BAND, v[WC_BAND], x, y);
   wwToss(BS_WALK_MUFFS, v[WC_MUFFS], x, y);
   wwToss(BS_WALK_HAT, v[WC_HAT], x, y);
+  wwToss(BS_WALK_CAP, v[WC_CAP], x, y);
+  wwToss(BS_WALK_PHONES, v[WC_PHONES], x, y);
   if (ww.hat != HO_FATHERS || !v[WC_SCARF]) wwToss(BS_WALK_HOL_XMAS + ww.hat, v[WC_HOL], x, y);   // (the bow tie goes under a scarf)
   float s = v[WC_SHADES];                          // 2 = on the nose, 1 = pushed up, then off
   int glass = s == 2 && ww.n % 60 >= 20 && ww.n % 60 < 27 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES;
@@ -544,7 +549,7 @@ static void wwZs(int bx) {
 // The little extras around the buddy: notes, confetti.
 static void wwExtras(int bx) {
   static const uint32_t C[] = {0xFFDC32, 0x3CDCFF, 0xFF6EC8};
-  if (wwWhistles()) for (int i = 0; i < 2; i++) {  // notes rise from its mouth, one every half second
+  if (wwWhistles() && ww.val[WC_PHONES] < 0.5f) for (int i = 0; i < 2; i++) {  // notes rise from its mouth, one every half second
     static const uint8_t NOTE[] = {6, 2, 2, 3, 3};
     int q = (ww.n + i * 13) % 26, x = bx + 13 + i * 2 + (q / 6 & 1), y = WW_FLOOR - 13 - q * 3 / 5;
     if (q < 24) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (NOTE[r] >> c & 1) wwDot(x + c, y + r, C[(ww.n + i * 13) / 26 % 3]);
