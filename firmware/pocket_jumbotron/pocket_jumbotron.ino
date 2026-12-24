@@ -18,6 +18,7 @@
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
 //   xside.ino     two panels: the clock stays on one, the show plays on the other
+//   xroam.ino     two panels: the weather buddy visits both
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode

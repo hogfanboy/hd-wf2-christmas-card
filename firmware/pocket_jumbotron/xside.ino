@@ -46,7 +46,7 @@ static uint32_t sideSumOf(int y) {
   return a;
 }
 static bool sidePush(uint64_t rows) {
-  return wallPush((const uint8_t *)sideCanvas, rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1);
+  return wallPush((const uint8_t *)roamClockOut(), rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1);
 }
 static int sideFill() {                            // how far the seconds line is now, 1 to W
   struct timeval tv; gettimeofday(&tv, nullptr);
@@ -62,6 +62,7 @@ static void sideBar(int32_t left) {
   if (left < 2 && now - due < 100) return;
   due = 0; sideFull = full;
   for (int x = 0; x < W; x++) { const uint32_t c = x < full ? sideIn.acc : 0x282C38; uint8_t *p = sideCanvas[SIDE_BAR][x]; p[0] = c >> 16; p[1] = c >> 8; p[2] = c; }
+  roamClockNew(1ULL << SIDE_BAR);                  // (behind the buddy)
   sideSum[SIDE_BAR] = sideSumOf(SIDE_BAR);
   if (!sidePush(1ULL << SIDE_BAR)) sideRows |= 1ULL << SIDE_BAR;
 }
@@ -88,15 +89,18 @@ static void sideDraw() {
   hl.n = now / 40 % 90000;
   hlFrameC(sideIn);
   sideHl = hl; hl = keep; canvas = cv; wxAlpha = alpha; textEdge = edge; pjLabels = labels; setFont(font);
+  uint64_t fresh = 0;
   for (int y = 0; y < H; y++) {
     const uint32_t a = sideSumOf(y);
-    if (a != sideSum[y]) { sideSum[y] = a; sideRows |= 1ULL << y; }
+    if (a != sideSum[y]) { sideSum[y] = a; fresh |= 1ULL << y; }
   }
+  sideRows |= fresh | roamClockNew(fresh);
 }
 // left: ms until the show's next frame.
 void sideService(int32_t left) {
   if (!sideOn() || !canvas || tuneUntil) return;
   if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
+  roamClock = sideCanvas;
   const uint32_t t0 = millis(), age = t0 - sideAt;
   const int half = wallHalf();
   if ((!sideAt || age >= (sideHl.mv ? 40 : 120)) && !(sideRows && age < 1000) && (left > (int32_t)sideCost + 1 || age >= 1000)) {
@@ -104,6 +108,7 @@ void sideService(int32_t left) {
     sideCost = std::max<uint32_t>(millis() - t0, sideCost - (sideCost > 3));
   }
   if (sideAt) sideBar(left - (int32_t)(millis() - t0));
+  if (sideAt && !sideRows) sideRows |= roamStep(left - (int32_t)(millis() - t0));   // the buddy's visit
   // The rows, while there is time; when they have waited too long, one of them whatever the show does.
   bool must = age >= 1000;
   for (int r = 0; r < half && sideRows; r++) {
@@ -113,6 +118,14 @@ void sideService(int32_t left) {
     must = false;
     if (!sidePush(rows)) return;
     sideRows &= ~rows;
+  }
+  // The buddy on a picture that stands still (a moving one takes it along, roamShow).
+  if (roamDue && shownValid && millis() - roamShown > 60) for (int r = 0; r < half && roamDue; r++) {
+    uint64_t rows = 0; for (int y = r; y < H; y += half) rows |= 1ULL << y;
+    if (!(roamDue & rows)) continue;
+    if ((int32_t)(millis() - t0) + 2 > left) return;
+    if (!wallPush((const uint8_t *)roamOut[!roamClockPart()], rows, gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB, !roamClockPart())) return;
+    roamDue &= ~rows;
   }
 }
 #else

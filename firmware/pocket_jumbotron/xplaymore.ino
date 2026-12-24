@@ -47,14 +47,15 @@ static float wmPart() {                            // how far it is through this
   while (b < 12 && ww.toy[b + 1] == t) b++;
   return budClamp((ww.h - a + 0.5f) / (b - a + 1));
 }
+static const char *const WM_BALL[] = {"..qqq.." ".qqQqq." "qqqQqqq" "QQQQQQQ" "qqqQqqq" ".qqQqq." "..qqq..", "..qqQ.." ".Qqqqq." "qqQqqQQ" "qqqQQqq" "qQQqQqq" ".qqqqQ." "..Qqq.."};
+static const char *const WM_BALLOON = "..rrrrr.." ".rrwwrrr." "rrwwrrrrr" "rrwrrrrrr" "rrrrrrrrR" "rrrrrrrrR" "rrrrrrrRR" ".rrrrrRR." "..rrrRR.." "...rRR..." "....R....";
 static void wmHand(int x, int y, int dx, int dy) {
   static const char *const PALM = "hhh." "hhhh" "Hhh.";
   const int r0 = bpReach();
   if (ww.toyOn == WT_BALL) {                       // dribbles it along; it bounces in from ahead and away again
-    static const char *const BALL[] = {"..qqq.." ".qqQqq." "qqqQqqq" "QQQQQQQ" "qqqQqqq" ".qqQqq." "..qqq..", "..qqQ.." ".Qqqqq." "qqQqqQQ" "qqqQQqq" "qQQqQqq" ".qqqqQ." "..Qqq.."};
     float u = (ww.n % 15) / 15.0f, up = 1 - (2 * u - 1) * (2 * u - 1);
     int far = lroundf((1 - ww.toyV) * 70), by = WW_FLOOR - 7 - lroundf(10 * up);
-    wpArt(BALL[ww.n / 4 & 1], 7, x + 21 + r0 + far, by);
+    wpArt(WM_BALL[ww.n / 4 & 1], 7, x + 21 + r0 + far, by);
     if (!far) wpArt(PALM, 4, x + 19 + r0, std::max(y + 6, by - 3 > y + 12 ? y + 10 : by - 3));
   } else if (ww.toyOn == WT_ROLL) {                // pushes it, bigger and bigger
     const float rr = (3 + 6.5f * wmPart()) * budSmooth(ww.toyV), an = ww.x / std::max(1.f, rr);
@@ -107,11 +108,10 @@ static void wmBehind(int x, int y) {               // behind the buddy
     for (int i = 0; i < 12; i++) if ((i * 7 + ww.n / 2) % 4) wwDot(X - 2 - i * 2, Y + 5 + (i * 5 + ww.n / 3) % 4 - 1, i < 5 ? 0xFFF0A0 : 0x967832);
   }
   if (ww.toyOn == WT_BALLOON && ww.toyV > 0.05f) {
-    static const char *const B = "..rrrrr.." ".rrwwrrr." "rrwwrrrrr" "rrwrrrrrr" "rrrrrrrrR" "rrrrrrrrR" "rrrrrrrRR" ".rrrrrRR." "..rrrRR.." "...rRR..." "....R....";
     const float t = ww.n * 0.05f, v = budSmooth(ww.toyV); const int hx = x + 20, hy = y + 3;
     const int bx = hx + 5 + lroundf(1.5f * sinf(t * 1.3f)), by = hy - 6 + lroundf(1.3f * sinf(t * 2.1f)) - lroundf((1 - v) * 34);
     if (wwPass) for (int i = 0; i < 6 + (int)((1 - v) * 20); i++) wwDot(hx + (bx - hx) * i / 6, hy - i, 0xC8D2E6);
-    wpArt(B, 9, bx - 4, by - 11);
+    wpArt(WM_BALLOON, 9, bx - 4, by - 11);
   }
   if (ww.toyOn == WT_DUCK && ww.toyV > 0.02f) {
     static const char *const D = "......yyy.." ".....yyyyy." ".....yykyqq" "y....yyyyq." "yy..yyyyy.." "yyyyyyyyyy." "yyyoooyyyy." ".yyyyyyyy..";
