@@ -99,7 +99,7 @@ picked.forEach((p, i) => {
 });
 const L = (...f) => f.join('\t');
 const show = [
-  L('clock', 0, 'theme', '000000', 12, 'auto', 12),                          // theme color (Soft gold on a new card), Jumbo huge, match the weather
+  L('clock', 0, 'theme', '000000', 12, 'auto', 12),                          // theme color (Ice blue on a new card), Jumbo huge, match the weather
   L('countdown', 0, 'theme', '000000', 12, 'auto', 'next', ''),                // next holiday, Match the holiday, Jumbo huge, no start date (all year)
   ...showPics.map(p => p.dates ? L('pic', 0, p.file, '@dates=' + p.dates) : L('pic', 0, p.file)),
   // weather here (by internet address; Naperville, IL if the card can't tell) + alerts, rain on the way, 12 hours, 10 days

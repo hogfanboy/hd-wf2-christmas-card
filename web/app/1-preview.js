@@ -71,12 +71,21 @@ const THEMES = [
   { name: 'Mint', main: '#b4f0c8', acc: '#ffd27a', dim: '#8cb49c' },
   { name: 'Peach', main: '#ffc09a', acc: '#f0e4cc', dim: '#b49682' },
   { name: 'Lavender', main: '#c8c0ff', acc: '#ffd27a', dim: '#a09cc0' },
+  { name: 'Soft rose', main: '#ffa8c0', acc: '#ffd27a', dim: '#b88498' },
+  { name: 'Honey', main: '#ffe0a8', acc: '#96dce0', dim: '#b4a080' },
 ];
-let themeIx = 2;
-const TH = () => THEMES[themeIx] || THEMES[2];
+let themeIx = 3;
+const TH = () => THEMES[themeIx] || THEMES[3];
+// The colors to pick from. An older color shows only while the card still uses it; cards whose software doesn't know
+// the newest ones yet (no "themes" in /api/info = 7 colors) aren't offered them.
+const themePicks = () => {
+  const known = card.theme === undefined ? THEMES.length : card.themes || 7;
+  const l = [3, 4, 6, 7, 8].filter(i => i < known);
+  return l.includes(themeIx) || !THEMES[themeIx] ? l : [themeIx, ...l];
+};
 const WX_HI = '#ff8250', WX_LO = '#78b4ff';   // same as the card: today's high / low (and forecast lows)
 function drawThemes() {
-  $('themeRow').innerHTML = THEMES.map((t, i) => `<button class="sw${i === themeIx ? ' on' : ''}" data-i="${i}" title="${t.name}" style="background:${t.main}"></button>`).join('');
+  $('themeRow').innerHTML = themePicks().map(i => `<button class="sw${i === themeIx ? ' on' : ''}" data-i="${i}" title="${THEMES[i].name}" style="background:${THEMES[i].main}"></button>`).join('');
   $('themeName').innerHTML = `<span class="muted">Selected:</span> <b style="color:${TH().main}">${TH().name}</b>` + (card.theme === undefined && card.fw !== '?' ? ' (this screen needs new software for themes; the color is sent instead)' : '');
   $('themeRow').querySelectorAll('.sw').forEach(b => b.onclick = async () => {
     themeIx = +b.dataset.i; drawThemes();
