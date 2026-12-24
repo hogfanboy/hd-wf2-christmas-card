@@ -25,7 +25,6 @@ static uint64_t roamAt[2] = {}, roamDue = 0;       // rows with the buddy in the
 static uint32_t roamShown = 0, roamMoved = 0, roamCost = 3;   // when the show sent a picture, when the buddy moved, ms a move takes
 static int roamLeft = 0, roamRoom = 0;             // ms the show left over in this picture, and in the last ones on average
 static HlIn roamIn;
-static bool roamVideo = false;                     // the show's item is a video (playItem)
 static const int ROAM_BEHIND = 43;                 // above this row of the clock it is behind what is lit
 static const uint8_t ROAM_KEY = 1;                 // roamArt: nothing here
 

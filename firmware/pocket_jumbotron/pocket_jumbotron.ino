@@ -167,6 +167,9 @@ uint32_t kTimerPaused = 0;                             // timer paused: ms that 
 bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
 bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
 bool noBuddy = false;                                 // no cartoon buddy anywhere: the same screens with nobody in them (settings nobud, NVS "nobud")
+#if HAS_SIDE
+bool roamVideo = false;                               // the show's item is a video (playItem, for xroam.ino)
+#endif
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
