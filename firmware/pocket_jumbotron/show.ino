@@ -31,6 +31,8 @@
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
 //     big              clock on a wall of 256x128 LEDs: only the time, no weather beside it
+//     look=mix|buddy|sky|clean   clock on one 128x64 picture: a big clock with the weather and what matters next
+//                      (xlive.ino); mix = another one each time. Without it, or on other panels, the plain clock
 //   Items with a time rule are skipped until the clock is set. Older firmware ignores the field except as
 //   the last text of a line.
 //   Without /show.txt every file in /gifs plays in name order (the old behavior).
@@ -87,6 +89,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "nonudge") it.wxPages |= WXP_NONUDGE;
     else if (k == "rzoom") it.rzoom = v == "auto" ? 0 : constrain((int)v.toInt(), 4, 7);
     else if (k == "big") it.wxPages |= 1;          // a clock on a 256x128 wall: only the time, no weather
+    else if (k == "look") it.look = v == "mix" ? LK_MIX : v == "buddy" ? LK_BUDDY : v == "sky" ? LK_SKY : v == "clean" ? LK_CLEAN : LK_PLAIN;
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }
 }

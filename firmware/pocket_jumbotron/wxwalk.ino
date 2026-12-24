@@ -245,7 +245,7 @@ static void wwNext() {                             // one step of 40 ms
 }
 static uint32_t wwWalks(uint32_t sec, uint32_t one) { return std::max<uint32_t>(1, (sec * 1000 + one / 2 - 1) / one); }   // as many as come closest, the shorter one if in doubt
 static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the screen lasts: whole walks, at least sec seconds (rain, air, sun: as many as come closest, 0 = one)
-  wwDogOn = dog; wwF.soon = what == 1 || what == 2; wwF.sun = what == 2; wwF.air = what == 3;   // 0 = the 12 hours, 1 = rain on the way, 2 = sun and moon, 3 = air quality
+  wwDogOn = dog && !noBuddy; wwF.soon = what == 1 || what == 2; wwF.sun = what == 2; wwF.air = what == 3;   // 0 = the 12 hours, 1 = rain on the way, 2 = sun and moon, 3 = air quality
   wgFindHolidays();
   if (!what) wpTurn++;                             // another toy each time
   uint32_t n = 0;
@@ -259,10 +259,12 @@ static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the s
 // ---------- Drawing ----------
 static int8_t wwTopRow[W];                           // the buddy's highest LED in each column (99 = none), for rain and snow
 static uint8_t wwPass;                             // 0 = a black edge around everything, 1 = the colors
-static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && y >= (wwF.sun ? 20 : WW_TOP) && y < WW_FLOOR; }
+static bool wwWhole = false;                       // the buddy may be anywhere on the panel (the big clock, xlive.ino)
+static bool wwFree(int x, int y) { return (unsigned)x < (unsigned)W && (wwWhole ? (unsigned)y < (unsigned)H : y >= (wwF.sun ? 20 : WW_TOP) && y < WW_FLOOR); }
 static void wwDot(int x, int y, uint32_t c) { if (wwFree(x, y)) px(x, y, c); }
 static int8_t wwLean = 0, wwBlown = 0;             // the wind screen (xwind.ino): LEDs its head is ahead of its feet; the scarf's end flies
 static void wwPut(int x, int y, uint32_t c, bool buddy, float light) {
+  if (noBuddy) return;
   if (buddy && wwLean) x += (WW_FLOOR - y) * wwLean / 16;
   if (!wwFree(x, y)) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
@@ -560,6 +562,8 @@ static void wwExtras(int bx) {
   }
 }
 static void wwBuddyScene() {
+  memset(wwTopRow, 99, sizeof(wwTopRow));
+  if (noBuddy) return;                             // (the walk still sets the time: skies, clouds and the rainbow go by it)
   int bx = lroundf(ww.x), k = ww.sky; float light = ww.light;
   bool cheer = wwParty() && !wwAsleep();
   auto hop = [&](float shift) { return (ww.phase == WW_PLAY || cheer) && ww.j > 6 && ww.j < 40 ? (int)lroundf(2 * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
@@ -567,7 +571,6 @@ static void wwBuddyScene() {
   if (wwAir()) y -= lroundf(6 * sinf(PI * ww.zap / 13));
   if (ww.hop > 10) y -= lroundf(8 * sinf(PI * (ww.hop - 10) / 14));
   if (k == WX_STORM && wwFlash()) ww.light = 1;
-  for (int i = 0; i < W; i++) wwTopRow[i] = 99;
   if (ww.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) { wwLabel(); wwDogDraw(hop(1.2f)); }
   for (wwPass = 0; wwPass < 2; wwPass++) wwBallDraw();
   for (wwPass = 0; wwPass < 2; wwPass++) wwZs(bx);

@@ -44,10 +44,11 @@ const stamp = new Date().toISOString().slice(0, 10) + (rev ? ' ' + rev : '');
 const appDir = path.join(root, 'web/app');
 // The walking buddy's preview (8-walk.js, 9-*.js, budwalk.js) is only in the website copy: the card's built-in copy shows the gliding
 // sky and the plain rain bars instead, which saves flash on the HD-WF2.
-const WEBSITE_ONLY = ['8-walk.js', '9-air.js', '9-buddy.js', '9-play.js', '9-playmore.js', '9-rain.js', '9-sun.js', '9-wind.js'];
+const WEBSITE_ONLY = ['8-walk.js', '9-air.js', '9-buddy.js', '9-clock.js', '9-play.js', '9-playmore.js', '9-rain.js', '9-sun.js', '9-wind.js'];
 const appCode = (all) => fs.readdirSync(appDir).filter(f => f.endsWith('.js') && (all || !WEBSITE_ONLY.includes(f))).sort().map(f => fs.readFileSync(path.join(appDir, f), 'utf8')).join('\n');
 const budwalk = fs.readFileSync(path.join(root, 'web/budwalk.js'), 'utf8');   // its sprites (tools/make-buddy.py)
-const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replace('<!--VENDOR-->', () => vendor(all) + (all ? `\n<script>${budwalk}</script>` : ''))
+const livefont = fs.readFileSync(path.join(root, 'web/livefont.js'), 'utf8');   // the big clocks' digits (tools/make-livefont.mjs)
+const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replace('<!--VENDOR-->', () => vendor(all) + (all ? `\n<script>${budwalk}</script>\n<script>${livefont}</script>` : ''))
   .replace('<!--APP-->', () => `<script>\n${all ? squeeze(appCode(all)) : appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp);
 const html = page(true);
 const outDir = path.join(root, 'firmware/build/web');

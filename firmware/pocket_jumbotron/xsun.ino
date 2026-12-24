@@ -40,7 +40,7 @@ static void zsWalk() {                             // one step of WW_WALK
   if (!zs.night && !zs.waved && ww.x >= zsX() - 14 && ww.h > 1) { zs.waved = true; ww.wv = 1; }
   if (ww.x >= (zs.night ? 100 : 116)) wwPhase(WW_LEAVE);
 }
-static float zsRise() { return constrain((ww.x - 82) / 30, 0.f, 1.f); }   // at the end of the night: how far the sun is up
+static float zsRise() { return noBuddy ? 0 : constrain((ww.x - 82) / 30, 0.f, 1.f); }   // at the end of the night: how far the sun is up
 // The moon as it looks tonight: the lit part's edge is half an ellipse.
 static void zsMoon(int cx, int cy, float r) {
   float a = moonIcon(moonPhase(), wxLatNow) / 8.0f, k = cosf(2 * PI * a);

@@ -1,7 +1,9 @@
 // Which weather buddy the card has. The golden one is part of its software; any other is one file on the website
 // (docs/buddies/, made by tools/make-buddy.py), which the app sends when it is picked, so a card only ever holds that one.
+// "No buddy" is a setting of its own (nobud): the card keeps the buddy it has, for when it is wanted again.
 // The same file draws the previews here (the card's bud_pack.h tells how it is laid out). Website copy only, like 8-walk.js.
 const BUDDIES = [['', 'Golden buddy'], ['razorback', 'Razorback'], ['beaky', 'Beaky'], ['penguin', 'Penguin'], ['frog', 'Frog'], ['puppy', 'Puppy'], ['cat', 'Cat'], ['panda', 'Panda'], ['owl', 'Owl'], ['unicorn', 'Unicorn'], ['dino', 'Dino'], ['robot', 'Robot'], ['monster', 'Monster']];   // a new one: tools/buddies/<id>.py, then a line here
+const NO_BUDDY = '-', budNow = () => card.nobuddy ? NO_BUDDY : card.buddy || '';
 const bpFiles = {};                               // id -> promise of { bytes, art }
 let bpArt = null, bpWant = '';                    // the art in the previews now, null = golden; the buddy it should be
 const bpColor = (i, own) => bpArt ? bpArt.colors[i] : own;   // 0 = foot, its sole, hand, its shade
@@ -51,40 +53,53 @@ function bpPortrait(cv, art) {                    // the buddy standing, 28 x 28
     }
   } finally { bpArt = keep; }
 }
+function budNone(cv) {                            // the sun and the temperature colors, nobody there
+  const c = cv.getContext('2d'), S = 4, dot = (x, y, v) => { c.fillStyle = hexC(v); c.fillRect(x * S, y * S, S - 1, S - 1); };
+  cv.width = cv.height = 28 * S; c.fillStyle = '#000'; c.fillRect(0, 0, cv.width, cv.height); cv.drawn = true;
+  for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++) if (x * x + y * y < 28) dot(19 + x, 8 + y, 0xFFC81E);
+  for (let x = 2; x < 26; x++) for (let y = 27 - tr(5 + 4 * Math.sin(x / 4 - 1)); y < 27; y++) dot(x, y, mixC(0x3CDCC8, 0xFFB428, x / 26));
+}
 let budBusy = false;
 function budMark() {
-  $('budList').querySelectorAll('button').forEach(b => { const on = b.dataset.id === (card.buddy || ''); b.setAttribute('aria-pressed', on); b.style.outline = on ? '2px solid var(--gold,#ffbe3c)' : ''; b.disabled = budBusy; });
+  $('budList').querySelectorAll('button').forEach(b => { const on = b.dataset.id === budNow(); b.setAttribute('aria-pressed', on); b.style.outline = on ? '2px solid var(--gold,#ffbe3c)' : ''; b.disabled = budBusy; });
+  $('budTry').hidden = !card.budwalk || !!card.nobuddy;   // (two P5 one above the other have no walk)
 }
 function budLoad() {                              // the card's answer is in (5-card.js showTime)
   $('budBox').hidden = !card.buddies;
   if (!card.buddies) { bpUse(''); return; }
-  $('budTry').hidden = !card.budwalk;             // (two P5 one above the other have no walk)
   if (!budBusy) bpUse(card.buddy || '');
-  if (!$('budList').children.length) for (const [id, name] of BUDDIES) {
+  if (!$('budList').children.length) for (const [id, name] of card.nobuddy === undefined ? BUDDIES : [...BUDDIES, [NO_BUDDY, 'No buddy: clean, professional look']]) {
     const b = document.createElement('button'), cv = document.createElement('canvas'), t = document.createElement('span');
     b.className = 'secondary'; b.dataset.id = id; b.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px;width:calc(50% - 6px);max-width:170px';
     cv.style.cssText = 'width:84px;height:84px;border-radius:6px;background:#000'; t.textContent = name;
     b.append(cv, t); b.onclick = () => budPick(id, name); $('budList').append(b);
     if (!id) bpPortrait(cv, null);
+    if (id === NO_BUDDY) budNone(cv);
   }
   for (const b of $('budList').children) {        // the others' pictures come from the website: not there? again with the card's next answer
     const cv = b.querySelector('canvas'), id = b.dataset.id;
-    if (id && !cv.drawn) bpFile(id).then(f => { if (!cv.drawn) { cv.drawn = true; bpPortrait(cv, f.art); } }).catch(() => {});
+    if (id && id !== NO_BUDDY && !cv.drawn) bpFile(id).then(f => { if (!cv.drawn) { cv.drawn = true; bpPortrait(cv, f.art); } }).catch(() => {});
   }
   budMark();
 }
+async function budSend(id) {                      // the card gets this one's file; it turns the buddy back on by itself
+  const fd = new FormData();                      // a form even for golden: the card reads nothing else at this address
+  if (id) {
+    const f = await bpFile(id).catch(() => { throw new Error('this needs the internet, try again in a moment'); });
+    fd.append('file', new Blob([f.bytes]), id + '.bud');
+  } else fd.append('own', '1');
+  await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
+  card.buddy = id;
+}
 async function budPick(id, name) {
-  if (budBusy || id === (card.buddy || '')) return;
-  const st = $('budStatus'); st.className = 'status'; st.textContent = `Sending ${name}…`;
+  if (budBusy || id === budNow()) return;
+  const st = $('budStatus'), none = id === NO_BUDDY; st.className = 'status'; st.textContent = none ? 'Saving…' : `Sending ${name}…`;
   budBusy = true; budMark();
   try {
-    const fd = new FormData();                    // a form even for golden: the card reads nothing else at this address
-    if (id) {
-      const f = await bpFile(id).catch(() => { throw new Error('this needs the internet, try again in a moment'); });
-      fd.append('file', new Blob([f.bytes]), id + '.bud');
-    } else fd.append('own', '1');
-    await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
-    card.buddy = id; st.className = 'status ok'; st.textContent = `${name} is on your screen now.`;
+    if (none || (card.nobuddy && id === (card.buddy || ''))) await api('/api/settings?nobud=' + +none, { method: 'POST', tries: 3 });   // off, or the one it has comes back
+    else await budSend(id);
+    if (card.nobuddy !== undefined) card.nobuddy = none;
+    st.className = 'status ok'; st.textContent = none ? 'The buddy is off: clean weather screens and clocks from now on.' : `${name} is on your screen now.`;
   } catch (err) { st.className = 'status err'; st.textContent = 'Didn\'t work: ' + err.message; }
   budBusy = false; budMark(); bpUse(card.buddy || ''); updateSpace();
 }

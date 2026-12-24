@@ -36,6 +36,7 @@
 #include <AnimatedGIF.h>
 #include <JPEGDEC.h>
 #include <functional>
+#include <memory>
 #include "png_rows.h"                         // radar tiles (radar.ino)
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <vector>
@@ -163,6 +164,7 @@ bool kTimerRinging = false;
 uint32_t kTimerPaused = 0;                             // timer paused: ms that were left (kTimerEnd is kept moving)
 bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
 bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
+bool noBuddy = false;                                 // no cartoon buddy anywhere: the same screens with nobody in them (settings nobud, NVS "nobud")
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
@@ -219,6 +221,7 @@ struct ShowItem {
   int16_t lead = -1;
   uint16_t wxPages = 0;
   uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
+  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
@@ -241,6 +244,15 @@ struct RdStat { uint32_t loadMs = 0, waitMs = 0, gapMs = 0; uint8_t got = 0, z =
 extern RdStat rdStat;
 typedef std::function<bool(int, uint8_t *, uint8_t *)> RdPair;   // reads the two pictures of a pair   // the last load, the last "RADAR" screen, the longest stop of another screen
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
+// The big clocks (xlive.ino): their looks (show.txt look=), what one shows, a line of what matters next.
+enum { LK_PLAIN, LK_MIX, LK_BUDDY, LK_SKY, LK_CLEAN };
+struct HlIn {
+  String line; uint32_t lineC = 0, ink = 0, acc = 0, dim = 0;   // what matters next; the digits' color, accent, dim
+  bool wx = false, day = true, sleep = false, party = false;    // is there a forecast; the buddy sleeps, celebrates
+  int temp = 0, dow = 0, date = 1, mon = 0, sec = 0; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
+  uint8_t kind = 0, clothes = 0; int8_t outfit = -1;            // the sky (WX_*), what the buddy wears (HC_*, HO_*)
+};
+struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
 struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
@@ -583,6 +595,7 @@ void loop() {
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
+  if (hlDemoPlay()) return;                          // trying out the big clocks (xlive.ino)
   if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)

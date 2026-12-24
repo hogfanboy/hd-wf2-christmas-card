@@ -441,7 +441,7 @@ void gestureService() {
   if (e & GE_SIDE) { motionSideways = sideDir; helloUntil = 0; buttonAction = BTN_NEXT; }
   if (e & GE_LEVEL) { motionSideways = 0; buttonAction = BTN_NEXT; }
   if (motionAsleep || portalActive || tuneUntil) return;
-  if ((e & GE_PICKUP) && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
+  if ((e & GE_PICKUP) && !noBuddy && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   uint8_t t = __atomic_exchange_n(&tapEv, 0, __ATOMIC_SEQ_CST);
   if (!t) return;
   uint8_t face = t & 7, n = t >> 4;

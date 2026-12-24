@@ -174,6 +174,7 @@ function optsField(it) {
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.rainsoon && it.nudge === false) o.push('nonudge');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
+  if (it.kind === 'clock' && it.look) o.push('look=' + it.look);   // the big clocks (the card's xlive.ino); none = the plain clock
   if (it.kind === 'clock' && it.big) o.push('big');   // 256x128 walls (the card's xfull.ino)
   return '@' + o.join(' ');
 }
@@ -193,6 +194,7 @@ function parseOpts(field) {
     if (k === 'nonudge') o.nudge = false;
     if (k === 'big') o.big = true;
     if (k === 'rzoom') o.rzoom = v;
+    if (k === 'look') o.look = v;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
   return o;
@@ -367,11 +369,13 @@ const META = { text: 'Type your message below', clock: 'Shows the time (needs in
 const usesF = () => /^en-(US|LR|MM)$/i.test(navigator.language) || /-(US)$/i.test(navigator.language);
 const SIZE_NAME = { 8: 'Jumbo thin', 9: 'Jumbo small', 10: 'Jumbo medium', 11: 'Jumbo big', 12: 'Jumbo huge',
   1: 'Pixel', 2: 'Classic small', 3: 'Classic medium', 4: 'Classic big' };
+// How a clock looks (show.txt option look=), on screens that have the big clocks. Plain = as it always was.
+const CLOCK_LOOKS = [['mix', 'A different one each time'], ['buddy', 'The buddy runs the clock'], ['sky', 'The sky in the numbers'], ['clean', 'Clean and simple'], ['', 'Plain (the time and the date)']];
 function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
     font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
     text: kind === 'text' ? 'Happy Birthday!' : kind === 'countdown' ? 'Christmas' : '', date: kind === 'countdown' ? 'next' : '12-25',
-    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
+    look: kind === 'clock' && card.looks && !loadingShow ? 'mix' : '', unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
     h24: !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 }, o);
   const el = baseEl(it);
   it.metaEl.textContent = META[kind]; it.metaEl.classList.add('desc');
@@ -403,6 +407,8 @@ function addDrawn(kind, o = {}) {
       <div class="flex"><button class="chip dsave">💾 Save to a file</button><label class="chip">📂 Load from a file<input type="file" class="dloadFile" accept=".txt,.csv,text/plain,text/csv" hidden></label></div>
       <div class="muted dnote" style="font-size:13px">With a year, the screen counts it: "Kevin turns 41". Tap a name to change it.</div>
       <label>Start showing <input class="s" type="number" min="0" max="60" data-k="lead" placeholder="7" style="width:70px"> days before (each date gets its own screen; fireworks on the day)</label>` : ''}
+    ${kind === 'clock' && (card.looks || it.look) ? `<label>Look <select data-k="look">${CLOCK_LOOKS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+      <div class="muted looknote" style="font-size:13px"></div>` : ''}
     ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>${card.wall?.fine || it.big ? '<label><input type="checkbox" data-k="big"> Only the time, as big as it fits (no weather)</label>' : ''}` : ''}
     ${kind === 'stocks' ? '<div class="row syms">Loading…</div>' : ''}
     ${kind === 'weather' ? `<div class="flex"><input type="text" class="wq" placeholder="Your town" style="flex:1;min-width:0"><button class="chip wfind">Find</button></div>
@@ -432,6 +438,7 @@ function addDrawn(kind, o = {}) {
       it[k] = inp.type === 'checkbox' ? inp.checked : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : inp.value;
       if (k === 'fg') { it.useTheme = false; const c = ed.querySelector('[data-k=useTheme]'); if (c) c.checked = false; }
       if (k === 'useTheme' && it.useTheme) { it.fg = TH().main; const c = ed.querySelector('[data-k=fg]'); if (c) c.value = it.fg; }
+      if (k === 'look') lookRows();
       if (k === 'lead') { it.whenRefresh(); it.drawDates?.(); }
       el.querySelector('.name').textContent = label(it);
       if (k === 'unit') wxFetch(it);
@@ -453,6 +460,12 @@ function addDrawn(kind, o = {}) {
       it.t0 = performance.now(); updateSpace();
     };
   });
+  function lookRows() {                           // the big clocks have their own background, size and weather
+    const note = ed.querySelector('.looknote'); if (!note) return;
+    for (const k of ['bg', 'font', 'effect']) ed.querySelector(`[data-k=${k}]`).closest('label').style.display = it.look ? 'none' : '';
+    note.textContent = !it.look ? '' : (it.look === 'mix' ? (card.nobuddy ? 'Takes turns: clean, and the sky in the numbers. ' : 'Takes turns: the buddy, and the sky in the numbers. ') : it.look === 'buddy' && card.nobuddy ? 'The buddy is turned off, so this shows the clean one. ' : '') + 'With the weather and what comes next: rain, birthdays, holidays, tomorrow.';
+  }
+  lookRows();
   wxRoundNote(it);
   const hs = ed.querySelector('.hol');
   if (hs) {                                        // holiday picker: moving dates (Thanksgiving, Easter...) are worked out by the screen

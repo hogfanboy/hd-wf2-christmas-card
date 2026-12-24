@@ -16,6 +16,7 @@ function wnDress(w, ms, x, phase) {               // the buddy's state for wwBud
   wwF = { soon: false, n: 13 };
   const s = { n: tr(ms / 40), j: 0, h: 0, zap: 30, wv: 0, hop: 0, len: 0, nap: 0, hat: 0, kicked: 0, whistle: new Set(), sleep: new Set(), phase, x,
     sky: k === K_STORM ? K_RAIN : k, light: w.day ? 1 : 0.88, val: WC.map(() => 0) };
+  if (noBud()) return s;                          // (nothing to wear, so nothing blows away)
   s.val[C_SCARF] = +(t <= 45); s.val[C_UMB] = +wet; s.val[C_HAT] = +(k === K_SNOW);
   s.val[C_MUFFS] = +(t <= 32 && k !== K_SNOW); s.val[C_BAND] = +(t >= 85 && !wet); s.val[C_SHADES] = w.day && k === K_SUN ? 2 : 0;
   return s;
@@ -45,7 +46,7 @@ function drawWind(it, w, ms0) {
   const q = Math.max(0, (t + 1) % 4 - 2), g = gust > wind + 4 ? Math.sin(PI * q / 2) ** 2 : 0;   // a gust every WN_MS
   const blown = wind * t + (gust - wind) * (Math.floor((t + 1) / 4) + q / 2 - Math.sin(PI * q) / (2 * PI)), now = wind + (gust - wind) * g;
   const bend = dir * (Math.min(now, 45) * 0.2 + Math.min(1.5, now * 0.08) * Math.sin(t * 5));
-  const s = wnDress(w, ms0, 0, 'walk'), rain = wwIsWet(s.sky), strong = feel >= 20, kite = feel >= 8 && !strong && !rain, snow = s.sky === K_SNOW;
+  const s = wnDress(w, ms0, 0, 'walk'), rain = wwIsWet(s.sky), strong = feel >= 20, kite = !noBud() && feel >= 8 && !strong && !rain, snow = s.sky === K_SNOW;
   s.x = WW_QX + (146 - WW_QX) * ms / P + dir * g * (strong ? 7 : 2);
   for (let x = 0; x < W; x++) {                   // grass
     wwDot(x, WW_FLOOR - 1, snow ? 0xDCE6FF : 0x286E32);
@@ -106,7 +107,7 @@ function whFeel(w) {                              // sticky and muggy go by the 
 const whColor = (v) => v < 0.5 ? mixC(0xFF9632, 0x46D25A, Math.max(0, v * 4 - 1)) : mixC(0x46D25A, 0x2D82FF, v * 2 - 1);
 function drawHumidity(it, w, ms0) {
   const P = WN_MS / 1000, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
-  const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, here = t % P - (spot - from) / 27.5, tired = f >= WH_STICKY;
+  const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, here = t % P - (spot - from) / 27.5, tired = f >= WH_STICKY && !noBud();
   const s = wnDress(w, ms0, going ? go : spot, going ? 'walk' : 'start');
   if (f === WH_COMFY && !going && here >= 0 && here < 1.4) s.wv = 1 + tr(here * 25);
   if (tired) { s.val[C_BAND] = +!s.val[C_UMB]; s.val[C_SHADES] = 0; }
@@ -124,7 +125,7 @@ function drawHumidity(it, w, ms0) {
   const weed = spot - (here - 1.2) * 34, up = f === WH_DRY && !going ? 1 - (here - 1.2) ** 2 / 0.17 : 0;   // the tumbleweed it hops over
   if (up > 0) s.hop = 20;
   wnBuddy(s, up > 0 ? wwRound(12 * up) : 0);
-  if (f === WH_DRY) for (let y = -5; y <= 5; y++) for (let X = -5; X <= 5; X++) {
+  if (f === WH_DRY && !noBud()) for (let y = -5; y <= 5; y++) for (let X = -5; X <= 5; X++) {
     const r = X * X + y * y; if (r > 29) continue;
     const a = -t * 7, p = X * Math.cos(a) - y * Math.sin(a), q = X * Math.sin(a) + y * Math.cos(a);
     if (r > 19 || Math.abs(p) < 0.6 || Math.abs(q - 2) < 0.6 || Math.abs(p + q + 2) < 0.8) wwDot(wwRound(weed) + X, WW_FLOOR - 6 + y - Math.abs(tr(3 * Math.sin(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);

@@ -43,7 +43,7 @@ function zsScene(it, s) {
   const y = WW_FLOOR - zsHigh(zsAt(s.w)) - 7;
   for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) if (i * i + j * j < 66) wwDot(now + i, y + j, 0);
   if (night) zsMoon(it, now, y, 6.4); else { wwSun(now, y); zsMoon(it, 120, 26, 5.4); }
-  const rise = wwClamp((s.x - 82) / 30);
+  const rise = noBud() ? 0 : wwClamp((s.x - 82) / 30);
   if (night && rise > 0) wwSun(119, 46 - tr(18 * rise));   // the sun comes up for the buddy
 }
 function zsArrow(x, up) {                         // 7 LEDs wide, in the big numbers' height
