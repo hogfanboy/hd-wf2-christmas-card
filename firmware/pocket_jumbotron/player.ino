@@ -117,11 +117,12 @@ void pushCanvas() {
 #if HAS_FINE
   if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
 #endif
-  uint64_t changed = rowsChanged((const uint8_t *)canvas);
+  const uint8_t *rgb = part >= 0 ? recvOver() : (const uint8_t *)canvas;   // a new show is coming in: a strip under this one (xstrip.ino)
+  uint64_t changed = rowsChanged(rgb);
   if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
   shownValid = true;
   if (!changed) return;
-  const uint8_t *rgb = (const uint8_t *)canvas; const uint16_t *lin = pushDither ? linR : nullptr;
+  const uint16_t *lin = pushDither ? linR : nullptr;
   if (wallStd() ? panelPushFast(rgb, changed, gammaLutR, gammaLutG, gammaLutB, lin, linG, linB)
                 : wallPush(rgb, changed, gammaLutR, gammaLutG, gammaLutB, lin, linG, linB, part)) {   // wall.cpp: other panels and walls
     if (doubleBuffered) panel->flipDMABuffer();

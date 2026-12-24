@@ -286,7 +286,7 @@ void showTooBig() {
   }
   if (doubleBuffered) panel->flipDMABuffer();
   shownValid = false;
-  holdPlayback = true; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on
+  holdPlayback = true; recvShow = false; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on
 }
 static bool updFailed = false;                   // the last try to install didn't work: updateService tries again
 // How often a version was installed by itself. One that crashes in its first minute is thrown out again (markAppValid), and

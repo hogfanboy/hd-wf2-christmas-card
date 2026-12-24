@@ -81,13 +81,13 @@ static void sideDraw() {
   ShowItem it; it.fg = th().main;
   bool h24 = !geoUsesF();
   if (const ShowItem *c = sideClock()) sideLook = {c->fg, c->themed, c->rainbow, c->extra == "24", true};
-  else if (!holdPlayback) sideLook.known = false;
+  else if (!holdStop()) sideLook.known = false;
   if (sideLook.known) { it.fg = sideLook.themed ? th().main : sideLook.fg; it.rainbow = sideLook.rainbow; h24 = sideLook.h24; }
   // Everything the show may be in the middle of using is put back at the end.
   PixRow *const cv = canvas; const auto keep = hl; const uint8_t font = curFont, alpha = wxAlpha; const bool labels = pjLabels, edge = textEdge;
   canvas = sideCanvas; hl = sideHl; wxAlpha = 255; textEdge = false; pjLabels = true;
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  if (sideNews < 0 || ((int)(now / 20000) != sideNews && !holdPlayback)) {   // (not in the middle of a Send: no show, and no download now)
+  if (sideNews < 0 || ((int)(now / 20000) != sideNews && !holdStop())) {   // (not in the middle of a Send: no show, and no download now)
     sideNews = now / 20000; sideWeather();
     hlRead(sideIn, it, LK_CLEAN); hlLines(sideSay, 120 - hlLineW("WED 24"), true);
   }
