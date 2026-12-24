@@ -1,0 +1,93 @@
+// ---------- Two panels: the clock stays on one, the show plays on the other ----------
+// With two 128x64 panels next to each other or stacked (or 4x2 / 2x4 P5; wall.h wallTwo) the wall has room for two whole
+// pictures. wallSide 0 = the same picture on both. 1 or 2 = the time, the weather and what matters next (the clean big
+// clock, xlive.ino) stay on the first or second one all the time, and the show plays on the other. The show's own clock is
+// not played then, it only says how this one looks (12/24 hours, color). Setup, address and upload screens are on both.
+// The show must not stumble over it: this one is drawn in the time that is left before the show's next frame
+// (sideService, called by waitMs), in two steps: the picture (sideDraw, as often as there is time, at least once a
+// second), then only the rows that changed, one row of the chain at a time.
+#if HAS_SIDE
+static PixRow *sideCanvas = nullptr;
+static uint32_t sideAt = 0, sideMinAt = 0, sideCost = 6;   // when it was drawn, when the minute began to change, ms a drawing takes
+static uint64_t sideRows = 0;                    // rows of the picture that still have to go to the panel
+static uint32_t sideSum[H];                      // checksum of every row the panel shows
+static decltype(hl) sideHl;                      // the clock's own state: the show may play a big clock at the same time
+static int sideNews = -1;                        // which 20 seconds the weather and the news were read in
+static HlIn sideIn; static std::vector<HlSay> sideSay;
+
+bool sideOn() { return wallSide && wallTwo() && timeValid() && !panelFast; }   // before the clock is set: the show on both
+// Which of the two pictures the show draws on now: 0, 1, or -1 = both.
+int sidePart() {
+  static bool was = false;
+  const bool on = sideOn() && !tuneUntil;
+  if (on != was) { was = on; shownValid = false; }
+  if (!shownValid) sideRows = ~0ULL;               // something else was on the panels, or the colors changed
+  return on ? wallSide == 1 : -1;
+}
+static const ShowItem *sideClock() { for (const ShowItem &c : playlist) if (c.type == 'c' && itemActive(c)) return &c; return nullptr; }
+// Leave this item of the show out: a clock, and there is something else to play.
+bool sideHas(const ShowItem &it) {
+  if (it.type != 'c' || !sideOn()) return false;
+  for (const ShowItem &c : playlist) if (c.type != 'c' && itemActive(c) && !itemSkipped(c)) return true;
+  return false;
+}
+static void sideWeather() {                        // a show without weather: this clock asks for it
+  for (const ShowItem &c : playlist) if (c.type == 'w') return;
+  if (!geoOk || wxBusy()) return;
+  const String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
+  if (!wx.ok || millis() - wx.at > WX_OK) wxAsk(here, wxDue(here, 0) & WJ_FC, 0);
+}
+static void sideDraw() {
+  const uint32_t now = millis();
+  ShowItem it; it.fg = th().main;
+  bool h24 = !geoUsesF();
+  if (const ShowItem *c = sideClock()) { it.fg = c->themed ? th().main : c->fg; it.rainbow = c->rainbow; h24 = c->extra == "24"; }
+  // Everything the show may be in the middle of using is put back at the end.
+  PixRow *const cv = canvas; const auto keep = hl; const uint8_t font = curFont, alpha = wxAlpha; const bool labels = pjLabels, edge = textEdge;
+  canvas = sideCanvas; hl = sideHl; wxAlpha = 255; textEdge = false; pjLabels = true;
+  time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+  if ((int)(now / 20000) != sideNews) {
+    sideNews = now / 20000; sideWeather();
+    hlRead(sideIn, it, LK_CLEAN); hlLines(sideSay, 120 - hlLineW("WED 24"), true);
+  }
+  sideIn.ink = it.rainbow ? hsv(now / 8 % 1536) : it.fg; sideIn.sec = lt.tm_sec;
+  if (sideSay.empty()) sideIn.line = ""; else { const HlSay &l = sideSay[now / 5000 % sideSay.size()]; sideIn.line = l.s; sideIn.lineC = l.c; }
+  char d[5]; snprintf(d, sizeof(d), h24 ? "%02d%02d" : "%2d%02d", h24 ? lt.tm_hour : lt.tm_hour % 12 ? lt.tm_hour % 12 : 12, lt.tm_min);
+  if (!hl.cur[0]) strcpy(hl.cur, d);
+  else if (!hl.mv && strcmp(d, hl.cur)) { hlGo(d, HM_STAMP); sideMinAt = now; }
+  if (hl.mv) hl.j = (now - sideMinAt) / 40;        // by the clock, not by the frame: there may be time for few
+  hl.n = now / 40 % 90000;
+  hlFrameC(sideIn);
+  sideHl = hl; hl = keep; canvas = cv; wxAlpha = alpha; textEdge = edge; pjLabels = labels; setFont(font);
+  for (int y = 0; y < H; y++) {
+    uint32_t a = 2166136261u; const uint32_t *p = (const uint32_t *)sideCanvas[y];
+    for (size_t i = 0; i < sizeof(PixRow) / 4; i++) a = (a ^ p[i]) * 16777619u;
+    if (a != sideSum[y]) { sideSum[y] = a; sideRows |= 1ULL << y; }
+  }
+}
+// left: ms until the show's next frame.
+void sideService(int32_t left) {
+  if (!sideOn() || !canvas || tuneUntil) return;
+  if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
+  const uint32_t t0 = millis(), age = t0 - sideAt;
+  const int half = wallHalf();
+  if ((!sideAt || age >= (sideHl.mv ? 40 : 120)) && !(sideRows && age < 1000) && (left > (int32_t)sideCost + 1 || age >= 1000)) {
+    sideDraw(); sideAt = t0 | 1;
+    sideCost = std::max<uint32_t>(millis() - t0, sideCost - (sideCost > 3));
+  }
+  // The rows, while there is time; when they have waited too long, one of them whatever the show does.
+  bool must = age >= 1000;
+  for (int r = 0; r < half && sideRows; r++) {
+    uint64_t rows = 0; for (int y = r; y < H; y += half) rows |= 1ULL << y;
+    if (!(sideRows & rows)) continue;
+    if (!must && (int32_t)(millis() - t0) + 2 > left) return;
+    must = false;
+    if (!wallPush((const uint8_t *)sideCanvas, rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1)) return;
+    sideRows &= ~rows;
+  }
+}
+#else
+int sidePart() { return -1; }
+bool sideHas(const ShowItem &) { return false; }
+void sideService(int32_t) {}
+#endif

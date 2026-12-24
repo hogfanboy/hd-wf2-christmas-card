@@ -251,6 +251,14 @@
       <div class="stack" style="margin-top:10px">
         <div class="muted">Which LED panels are connected. <b>Save here first, then unplug the power and connect the new panels.</b></div>
         <select class="s" id="wallLay" style="max-width:100%"></select>
+        <div class="stack" id="wallSideBox" hidden>
+          <div class="muted">What the two halves show</div>
+          <select class="s" id="wallSide" style="max-width:100%">
+            <option value="1"></option>
+            <option value="2"></option>
+            <option value="0">The same picture on both</option>
+          </select>
+        </div>
         <div class="stack" id="wallCable">
           <div class="muted">How the ribbon cable runs from row to row</div>
           <select class="s" id="wallRun" style="max-width:100%">

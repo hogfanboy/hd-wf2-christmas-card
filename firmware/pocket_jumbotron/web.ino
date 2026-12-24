@@ -113,9 +113,9 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"side\":%d,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
-                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
+                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, HAS_SIDE ? wallSide : -1, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
@@ -593,6 +593,7 @@ static void handleWall() {
   c.first = web->arg("first").toInt(); c.snake = web->arg("snake").toInt(); c.turn = web->arg("turn").toInt();
   if (!wallValid(c)) { web->send(400, "text/plain", "this card can't drive that many panels"); return; }
   wallSave(c);
+  if (web->hasArg("side")) wallSideSave(web->arg("side").toInt());
   sendJson("{\"ok\":true}");
   restartRequested = true;
 }

@@ -96,6 +96,7 @@ void gifDraw(GIFDRAW *d) {
 void pushCanvas() {
   pushes++;
   ditherCheck();
+  const int part = sidePart();                            // two panels, one of them with the clock (xside.ino); -1 = everywhere
   { static uint32_t last = 0; const uint32_t now = millis();   // does a radar load hold up the screen? (/api/info radar gapMs)
     if (rdLoading && last && now - last > rdStat.gapMs) rdStat.gapMs = now - last;
     last = rdLoading ? now : 0; }
@@ -106,8 +107,9 @@ void pushCanvas() {
   if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
   shownValid = true;
   if (!changed) return;
-  auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
-  if (push((const uint8_t *)canvas, changed, gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB)) {
+  const uint8_t *rgb = (const uint8_t *)canvas; const uint16_t *lin = pushDither ? linR : nullptr;
+  if (wallStd() ? panelPushFast(rgb, changed, gammaLutR, gammaLutG, gammaLutB, lin, linG, linB)
+                : wallPush(rgb, changed, gammaLutR, gammaLutG, gammaLutB, lin, linG, linB, part)) {   // wall.cpp: other panels and walls
     if (doubleBuffered) panel->flipDMABuffer();
     return;
   }

@@ -17,6 +17,7 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xside.ino     two panels: the clock stays on one, the show plays on the other
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -533,6 +534,7 @@ bool waitMs(uint32_t ms) {
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    sideService((int32_t)(end - millis()));          // two panels: the clock on the other one, in the time that is left too (xside.ino)
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
@@ -600,14 +602,14 @@ void loop() {
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
-  if (playlist.empty()) { delay(5); return; }
+  if (playlist.empty()) { sideService(20); delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   geoService(&playlist[playOrder[playIdx]]);         // once per start: where am I (in the background)
   static size_t skipped = 0;                         // items in a row that didn't show anything: off schedule, or nothing to show
   static bool broken = false;                        // one of them should have
   const ShowItem &it = playlist[playOrder[playIdx++]];
-  const bool off = !itemActive(it), left = !off && itemSkipped(it);
+  const bool off = !itemActive(it) || sideHas(it), left = !off && itemSkipped(it);
   if (off || left) {
     broken |= left;
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
