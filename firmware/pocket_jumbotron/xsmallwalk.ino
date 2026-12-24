@@ -19,6 +19,7 @@ static uint32_t swInk(char c) {
 }
 static void swDot(int x, int y, uint32_t c) { if ((unsigned)x < 64u && y >= SW_TOP && y < SW_FLOOR) px(x, y, c); }
 static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like wwPut: first a black edge, then the colors
+  if (noBuddy) return;
   if (buddy && wwLean) x += (SW_FLOOR - y) * wwLean / 16;   // (the wind screen)
   if ((unsigned)x >= 64u || y < SW_TOP || y >= SW_FLOOR) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
@@ -259,6 +260,8 @@ static void swNotes(int bx) {                    // whistling
   }
 }
 static void swScene() {
+  memset(wwTopRow, 99, sizeof(wwTopRow));
+  if (noBuddy) return;
   int bx = lroundf(swPos(ww.x)), k = ww.sky; float light = ww.light, t = ww.n * 0.04f;
   bool cheer = wwParty() && !wwAsleep();
   auto hop = [&](float shift) { return (ww.phase == WW_PLAY || cheer) && ww.j > 6 && ww.j < 40 ? (int)lroundf(1.4f * fabsf(sinf(PI * ww.j * 0.1f + shift))) : 0; };
@@ -266,7 +269,6 @@ static void swScene() {
   if (wwAir()) y -= lroundf(3.4f * sinf(PI * ww.zap / 13));
   if (ww.hop > 10) y -= lroundf((wpRides() ? 2 : 4) * sinf(PI * (ww.hop - 10) / 14));   // (room for its hat)
   if (k == WX_STORM && wwFlash()) ww.light = 1;
-  for (int i = 0; i < W; i++) wwTopRow[i] = 99;
   if (ww.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) swDogDraw(hop(1.2f));
   for (wwPass = 0; wwPass < 2; wwPass++) swBallDraw();
   for (wwPass = 0; wwPass < 2; wwPass++) swZs(bx);

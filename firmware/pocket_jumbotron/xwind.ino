@@ -30,6 +30,7 @@ static void wnDress(uint32_t ms, float x, int phase) {   // the buddy's state fo
   wwF.soon = wwF.sun = wwF.air = false;
   ww.n = ms / 40; ww.zap = 30; ww.best = -1; ww.phase = phase; ww.x = x;
   ww.sky = k == WX_STORM ? WX_RAIN : k; ww.light = wx.day ? 1 : 0.88f;
+  if (noBuddy) return;                             // (nothing to wear, so nothing blows away)
   bool wet = k == WX_RAIN || k == WX_STORM;
   ww.val[WC_SCARF] = t <= 45; ww.val[WC_UMB] = wet; ww.val[WC_HAT] = k == WX_SNOW;
   ww.val[WC_MUFFS] = t <= 32 && k != WX_SNOW; ww.val[WC_BAND] = t >= 85 && !wet;
@@ -73,7 +74,7 @@ static void wnBlow(float t) {
   wnd.blown = wind * t + (gust - wind) * (floorf((t + 1) / 4) + q / 2 - sinf(PI * q) / (2 * PI));
   wnd.now = wind + (gust - wind) * g;
   wnd.wind = wind; wnd.gust = gust; wnd.feel = feel; wnd.g = g; wnd.dir = dir;
-  wnd.rain = wwIsWet(wnKind()); wnd.strong = feel >= 20; wnd.kite = feel >= 8 && !wnd.strong && !wnd.rain;
+  wnd.rain = wwIsWet(wnKind()); wnd.strong = feel >= 20; wnd.kite = !noBuddy && feel >= 8 && !wnd.strong && !wnd.rain;
   wnd.bend = dir * (std::min(wnd.now, 45.f) * 0.2f + std::min(1.5f, wnd.now * 0.08f) * sinf(t * 5));
 }
 static void drawWind(const ShowItem &, uint32_t, uint32_t ms0) {
@@ -159,7 +160,7 @@ static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   const float from = std::max(10.f, spot - 36);
   const float go = from + t * 27.5f, here = whHere(t, (spot - from) / 27.5f);
   const bool in = go < spot;
-  bool tired = f >= WH_STICKY;
+  bool tired = f >= WH_STICKY && !noBuddy;
   wnDress(ms0, in ? go : spot, in ? WW_WALK : WW_START);
   if (f == WH_COMFY && !in && here >= 0 && here < 1.4f) ww.wv = 1 + (int)(here * 25);
   if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
@@ -178,7 +179,7 @@ static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   float weed = spot - (here - 1.2f) * 34, up = f == WH_DRY && !in ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
   if (up > 0) ww.hop = 20;
   wnBuddy(up > 0 ? lroundf(12 * up) : 0);
-  if (f == WH_DRY) for (int y = -5; y <= 5; y++) for (int X = -5; X <= 5; X++) {
+  if (f == WH_DRY && !noBuddy) for (int y = -5; y <= 5; y++) for (int X = -5; X <= 5; X++) {
     int r = X * X + y * y; if (r > 29) continue;
     float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
     if (r > 19 || fabsf(p) < 0.6f || fabsf(q - 2) < 0.6f || fabsf(p + q + 2) < 0.8f) wwDot(lroundf(weed) + X, WW_FLOOR - 6 + y - abs((int)(3 * sinf(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);

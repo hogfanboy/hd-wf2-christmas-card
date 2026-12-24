@@ -71,6 +71,7 @@ void settingsLoad() {
   // a color keeps the soft gold it has been showing.
   if (!prefs.isKey("theme")) prefs.putUChar("theme", apPass.length() ? 2 : 3);
   themeIx = prefs.getUChar("theme", 3);
+  noBuddy = prefs.getBool("nobud", false);
   checkIn = prefs.getBool("ckin", true);
   checkinDay = prefs.getUShort("ckday", 999);
   wxHome = prefs.getString("wxhome", "");

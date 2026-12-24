@@ -753,8 +753,10 @@ function Tslide(s, y, t) {
   T(s, 2 - (k < 1200 ? 0 : Math.min(over, Math.trunc((k - 1200) / 30))), y);
 }
 function renderItem(it, t) {      // t = ms since the item started
-  curLabels = it.font >= 8;
+  const big = it.kind === 'clock' && typeof hlShown === 'function' && hlShown(it);   // the big clocks (9-clock.js, website copy only)
+  curLabels = big || it.font >= 8;
   if (it.useTheme && !it.rainbow) it.fg = TH().main;
+  if (big) { drawBigClock(it, t); return tctx.getImageData(0, 0, W, H); }
   paintBg(it, t);
   tctx.textBaseline = 'alphabetic';
   if (it.kind === 'fx') return tctx.getImageData(0, 0, W, H);

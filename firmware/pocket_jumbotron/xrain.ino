@@ -101,6 +101,7 @@ static void wsSplash() {
   }
 }
 static void wsExtras(int bx) {                     // the first drop or flake, the one it catches, splashes
+  if (noBuddy) return;
   bool snow = wsFrom >= 0 && wwKind(wsFrom) == WX_SNOW; int j = ww.j, top = WW_FLOOR - 21;
   auto flake = [](int x, int y) { static const uint8_t F[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15}; for (int r = 0; r < 5; r++) for (int c = 0; c < 5; c++) if (F[r] >> c & 1) wwDot(x + c - 2, y + r - 2, 0xFFFFFF); };
   if (ww.phase == WW_DRIP) {

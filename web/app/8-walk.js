@@ -58,6 +58,7 @@ function wwPlan(s) {                              // which hours have something 
 }
 const wwQuick = () => !!(wwF.soon || wwF.air), wwPace = () => wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP;   // rain on the way (7 s), air and sun (4 s): there from the first picture, at WW_QX
 function wwStart(w, dog, f = wwHours(w)) {
+  dog = dog && !noBud();
   wwF = f;
   const s = { w, f, dogOn: !!dog, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
     kind: [], snowy: [], x: -16, h: 0, age: 0, dog: 0, zap: 0, bolt: 0, kicked: 0, ball: null, cj: 0, wv: 0, cough: 0, sniff: 0, fly: 0, toy: [], toyOn: 0, toyV: 0, star: 0, starJ: 0, jump: new Set() };
@@ -157,7 +158,7 @@ function wwNext(s) {                              // one step of 40 ms
   s.light += (wwLight(s.sky) - s.light) * 0.12;
 }
 function wwMs(it, w) {                            // whole walks, at least the item's seconds (kept until the forecast changes)
-  const key = JSON.stringify([w.hr.slice(0, 13), w.F, !!it.dog, it.secs, w.hr0, wgHolidays()]);
+  const key = JSON.stringify([w.hr.slice(0, 13), w.F, !!it.dog && !noBud(), it.secs, w.hr0, wgHolidays()]);
   if (it.wwKey !== key) {
     const s = wwStart(w, it.dog); let n = 0;
     while (s.phase !== 'done' && n < 2000) { wwNext(s); n++; }
@@ -194,9 +195,12 @@ const wwPx = (x, y, c, a = 1) => {
   for (let j = 0; j < 3; j++) { const v = c >> (16 - 8 * j) & 255; wwBuf[o + j] = a === 1 ? v : tr(wwBuf[o + j] * (1 - a) + v * a); }
 };
 let wwLean = 0, wwBlown = 0;                      // the wind screen (9-wind.js): LEDs its head is ahead of its feet; the scarf's end flies
-const wwFree = (x, y) => x >= 0 && x < W && y >= (wwF.sun ? 20 : WW_TOP) && y < WW_FLOOR;
+const noBud = () => !!card.nobuddy;                // the buddy is turned off on this card (9-buddy.js): the same screens with nobody in them
+let wwWhole = false;                              // the buddy may be anywhere on the panel (the big clock, 9-clock.js)
+const wwFree = (x, y) => x >= 0 && x < W && (wwWhole ? y >= 0 && y < H : y >= (wwF.sun ? 20 : WW_TOP) && y < WW_FLOOR);
 const wwDot = (x, y, c) => { if (wwFree(x, y)) wwPx(x, y, c); };
 function wwPut(x, y, c, buddy, light) {           // pass 0: a black edge around everything, pass 1: the colors
+  if (noBud()) return;
   if (buddy && wwLean) x += tr((WW_FLOOR - y) * wwLean / 16);
   if (!wwFree(x, y)) return;
   if (wwPass) { wwPx(x, y, mixC(0, c, light)); return; }
@@ -425,11 +429,12 @@ function wwExtras(s, bx) {                        // notes, confetti
   }
 }
 function wwScene(s) {
+  wwTopRow.fill(99);
+  if (noBud()) return;                            // (the walk still sets the time: skies, clouds and the rainbow go by it)
   const bx = wwRound(s.x), k = s.sky, light = s.light, t = s.n * 0.04;
   const hop = (shift) => (s.phase === 'play' || (wwParty(s) && !wwAsleep(s))) && s.j > 6 && s.j < 40 ? wwRound(2 * Math.abs(Math.sin(Math.PI * s.j * 0.1 + shift))) : 0;
   const x = bx - 10, y = WW_FLOOR - 21 - hop(0) - wpLift(s) - (wwAir(s) ? wwRound(6 * Math.sin(Math.PI * s.zap / 13)) : 0) - (s.hop > 10 ? wwRound(8 * Math.sin(Math.PI * (s.hop - 10) / 14)) : 0);
   if (k === K_STORM && wwFlash(s)) s.light = 1;
-  wwTopRow.fill(99);
   if (s.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) { wwLabel(s); wwDogDraw(s, hop(1.2)); }
   for (wwPass = 0; wwPass < 2; wwPass++) wwBallDraw(s);
   for (wwPass = 0; wwPass < 2; wwPass++) wwZs(s, bx);

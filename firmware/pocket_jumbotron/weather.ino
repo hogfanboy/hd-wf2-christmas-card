@@ -181,6 +181,7 @@ void budTest(int k) {
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
+  if (k >= 90 && k <= 92) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -216,6 +217,7 @@ static int budOutfit() {
 // On a holiday, birthday or countdown day the buddy wears the day's outfit instead of acting out the weather.
 uint8_t budPick(bool weatherItem) {
   budSlot = weatherItem;
+  if (noBuddy) return BUD_NONE;
   if (budForce == BUD_DEMO || budForce == BUD_HOL_DEMO) return budForce;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
   uint8_t k = budForce;

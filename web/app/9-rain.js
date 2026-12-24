@@ -86,6 +86,7 @@ function wsSplash(s) {
   }
 }
 function wsExtras(s, bx) {                        // the first drop or flake, the one it catches, splashes
+  if (noBud()) return;
   const snow = wwF.from >= 0 && wwF.kind[wwF.from] === K_SNOW, j = s.j, top = WW_FLOOR - 21;
   const flake = (x, y) => [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((f, r) => { for (let c = 0; c < 5; c++) if (f >> c & 1) wwDot(x + c - 2, y + r - 2, 0xFFFFFF); });
   if (s.phase === 'drip') {

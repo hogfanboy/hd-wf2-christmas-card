@@ -92,6 +92,7 @@ static void xaButterfly() {
     if (a[r * 7 + c] != '.') wwPut(x + c, y + r, a[r * 7 + c] == 'a' ? 0xFF8C1E : 0xFFFFFF, false, 1);
 }
 static void xaBreath(int bx) {
+  if (noBuddy) return;
   if (ww.sniff && ww.sniff < 20) for (int i = 0; i < 3; i++) {   // fresh air streams in
     int q = (ww.sniff + i * 3) % 10, x = bx + 22 - q - i, y = WW_FLOOR - 12 + (i - 1) * (10 - q) / 2;
     for (int k = 0; k < 3; k++) wwDot(x + k, y, k ? 0x3CA0E6 : 0xBEF0FF);
