@@ -101,8 +101,8 @@ static void handleInfo() {
     if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
 #endif
 #if HAS_SD
-  { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
+  { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces; putResume: an upload the WiFi cut off goes on where it stopped
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"putAppend\":true,\"putResume\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
                                              sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
@@ -267,7 +267,7 @@ static QueueHandle_t putFree = nullptr, putFull = nullptr;
 static SemaphoreHandle_t putDone = nullptr;
 static volatile bool putWriterFailed = false;
 static volatile uint32_t putWriteMs = 0;
-static bool putActive = false, putOnVs = false, putAppend = false;
+static bool putActive = false, putOnVs = false, putAppend = false, putResume = false;
 static void putWriterTask(void *) {
   PutChunk c;
   for (;;) {
@@ -312,6 +312,7 @@ static void handlePutData() {
     upOnSd = false; putOnVs = false;
     bool isVid = low.endsWith(".pjv");                 // videos: SD card first (when one is in), else the raw flash video store
     putAppend = web->header("X-Append") == "1";       // a long video sent while the page still reads it: add to the end (SD only)
+    putResume = isVid && sdOk && web->header("X-Resume") == "1";   // cut off? Keep what came: the page asks how much that is (/api/file?max=1) and appends the rest
     if (putAppend && !(isVid && sdOk)) { upError = "append needs the SD card"; upPath = ""; return; }
     if (isVid && !sdOk && vsReady() && upTotal) {
       if (!vsOpenWrite(name, upTotal)) { upError = "screen is full"; upPath = ""; return; }
@@ -354,14 +355,15 @@ static void handlePutData() {
   } else if (raw.status == RAW_END || raw.status == RAW_ABORTED) {
     putStop();
     if (putWriterFailed && !upError.length()) upError = "write failed";
+    const bool cutOff = raw.status == RAW_ABORTED && putResume && upOnSd && !upError.length();
     if (raw.status == RAW_ABORTED) upError = "upload interrupted";
     if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
     else {
       if (upFile) upFile.close();
-      if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
+      if (upError.length() && upPath.length() && !cutOff) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
     }
     if (!upError.length() && upTotal) savedScreen();
-    if (upError.length()) holdIdleMs = 10000;
+    if (upError.length()) holdIdleMs = cutOff ? 60000 : 10000;   // cut off: time for the phone's WiFi to come back
     upPath = "";
     uint32_t ms = millis() - upT0;
     lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
@@ -744,8 +746,8 @@ static void startHomeWeb() {
   web->on("/api/cal", HTTP_POST, handleCalPost);
   web->on("/api/file", HTTP_GET, handleFileGet);
   web->onNotFound([]() { web->send(404, "text/plain", "not found"); });
-  static const char *HDRS[] = {"Origin", "X-Name", "X-Size", "X-Append"};
-  web->collectHeaders(HDRS, 4);                           // for fromOwnPage()
+  static const char *HDRS[] = {"Origin", "X-Name", "X-Size", "X-Append", "X-Resume"};
+  web->collectHeaders(HDRS, 5);                           // for fromOwnPage()
   web->begin();
   MDNS.begin(hostName.c_str());
   MDNS.addService("http", "tcp", 80);
