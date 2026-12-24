@@ -12,7 +12,7 @@
 // or countdown day it wears that day's hat (wgFindHolidays, by each hour's own date) with confetti at the end; every
 // lightning makes it jump. It also has toys for the weather (xplay.ino). POST /api/buddy?k=30..34 plays one walk with a made-up forecast to see them (wwDemo). Rows: numbers 1-11, sky 12-28, buddy 33-53 (its hat or umbrella from 27), rain bars 41-53,
 // hours 56-63. One step per 40 ms; wwMs plays the walk without drawing to know how long it takes.
-enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
+enum { WC_SHADES, WC_UMB, WC_HAT, WC_MUFFS, WC_BAND, WC_SCARF, WC_LAMP, WC_HOL, WC_MASK, WC_CAP, WC_PHONES, WC_COUNT };   // shades: 1 = pushed up, 2 = on; HOL = the day's hat
 enum { WW_ENTER, WW_START, WW_WALK, WW_PLAY, WW_DRIP, WW_CATCH, WW_END, WW_LEAVE, WW_DONE };
 // What it walks through: 13 hours, or the next 2 hours by quarters (xrain.ino: soon, up to 8 of them, 16 LEDs each), or a
 // day or a night from end to end (xsun.ino: soon and sun, 8 pieces of 16 LEDs).
@@ -71,6 +71,7 @@ static void wwDress(int h, const uint8_t *was, uint8_t *o) {
   r[WC_LAMP] = !wwF.day[h] && !wet;               // (one hand: the umbrella goes first)
   r[WC_HOL] = ww.hol[h] >= 0; r[WC_MASK] = wwF.air && wwF.lvl[h] > 2;
   if (r[WC_HOL]) r[WC_HAT] = r[WC_BAND] = 0;       // the day's hat instead of the wool hat or sweatband
+  if (!wwF.soon && !wwF.air) wmDress(h, r);        // nightcap, headphones (xplaymore.ino)
   if (wwF.day[h] && (k == WX_SUN || k == WX_PARTLY)) r[WC_SHADES] = k == WX_SUN ? 2 : r[WC_HOL] ? 0 : r[WC_MUFFS] || r[WC_BAND] ? 2 : 1;   // no room on the forehead then
   memcpy(o, r, sizeof(r));
 }
@@ -285,7 +286,7 @@ static void wwToss(int id, float on, int x, int y) {
 }
 static bool wwWhistles() { return !ww.dripped && !ww.sniff && !(wwF.air && wwF.lvl[wwHour()]) && ww.phase == WW_WALK && !ww.len && !ww.wv && !ww.toyOn && ww.whistle >> wwHour() & 1 && ww.val[WC_BAND] < 0.5f; }   // (too hot: it pants)
 static bool wwAir() { return ww.sky == WX_STORM && !ww.len && ww.zap >= 1 && ww.zap <= 12; }   // jumping at the lightning
-static bool wwBare() { return ww.val[WC_HAT] < 0.4f && (ww.val[WC_HOL] < 0.4f || ww.hat == HO_FATHERS); }   // no hat on its head (a bow tie is none)
+static bool wwBare() { return ww.val[WC_HAT] < 0.4f && ww.val[WC_CAP] < 0.4f && (ww.val[WC_HOL] < 0.4f || ww.hat == HO_FATHERS); }   // no hat on its head (a bow tie is none)
 static void wwBuddyDraw(int x, int y) {
   const float *v = ww.val; bool air = wwAir() || ww.hop > 10;
   int k = ww.sky & 15; bool walk = ww.phase != WW_START && ww.phase != WW_PLAY;
@@ -299,6 +300,7 @@ static void wwBuddyDraw(int x, int y) {
     int fx = walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4);
     bool up = walk && (f == 0) == (step == 1);
     if (f && ww.kicked && !air) { fx = 15; up = true; }   // the foot swings at the leaf
+    if (v[WC_UMB] > 0.5f) { if (!i) wmBoot(x + fx, y + 17, up); continue; }
     for (int r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r == (up ? 1 : 2) ? bpColor(BP_SOLE, 0xBE5A00) : bpColor(BP_FOOT, 0xFF9614), true, ww.light);
   }
   if (walk && (int)((ww.x + 16) / 2) & 1) y--;     // bobs up and down
@@ -326,7 +328,8 @@ static void wwBuddyDraw(int x, int y) {
   else {
     if (ww.n % 70 < 4) eyes = BS_WALK_EYES_BLINK;
     mouth = hot ? BS_WALK_PANT : cold && k != WX_SNOW ? (ww.n % 50 < 25 ? BS_WALK_WAVY : BS_WALK_SMILE) : ww.sky == WX_SUN || k == WX_SNOW ? BS_WALK_GRIN : BS_WALK_SMILE;
-    if (wwWhistles()) mouth = BS_WALK_WHISTLE;
+    if (wwWhistles()) mouth = v[WC_PHONES] > 0.5f ? BS_WALK_GRIN : BS_WALK_WHISTLE;
+    if (v[WC_PHONES] > 0.9f && ww.n % 40 < 20) eyes = BS_WALK_EYES_HAPPY;
     wpFace(eyes, mouth);
   }
   if (v[WC_SHADES] < 1.7f || eyes == BS_WALK_EYES_BLINK) wwPiece(eyes, x, y);   // (else hidden by the shades)
@@ -336,6 +339,8 @@ static void wwBuddyDraw(int x, int y) {
   wwToss(BS_WALK_BAND, v[WC_BAND], x, y);
   wwToss(BS_WALK_MUFFS, v[WC_MUFFS], x, y);
   wwToss(BS_WALK_HAT, v[WC_HAT], x, y);
+  wwToss(BS_WALK_CAP, v[WC_CAP], x, y);
+  wwToss(BS_WALK_PHONES, v[WC_PHONES], x, y);
   if (ww.hat != HO_FATHERS || !v[WC_SCARF]) wwToss(BS_WALK_HOL_XMAS + ww.hat, v[WC_HOL], x, y);   // (the bow tie goes under a scarf)
   float s = v[WC_SHADES];                          // 2 = on the nose, 1 = pushed up, then off
   int glass = s == 2 && ww.n % 60 >= 20 && ww.n % 60 < 27 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES;
@@ -544,7 +549,7 @@ static void wwZs(int bx) {
 // The little extras around the buddy: notes, confetti.
 static void wwExtras(int bx) {
   static const uint32_t C[] = {0xFFDC32, 0x3CDCFF, 0xFF6EC8};
-  if (wwWhistles()) for (int i = 0; i < 2; i++) {  // notes rise from its mouth, one every half second
+  if (wwWhistles() && ww.val[WC_PHONES] < 0.5f) for (int i = 0; i < 2; i++) {  // notes rise from its mouth, one every half second
     static const uint8_t NOTE[] = {6, 2, 2, 3, 3};
     int q = (ww.n + i * 13) % 26, x = bx + 13 + i * 2 + (q / 6 & 1), y = WW_FLOOR - 13 - q * 3 / 5;
     if (q < 24) for (int r = 0; r < 5; r++) for (int c = 0; c < 3; c++) if (NOTE[r] >> c & 1) wwDot(x + c, y + r, C[(ww.n + i * 13) / 26 % 3]);
@@ -606,12 +611,13 @@ static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
 // ---------- Trying the effects: one walk with a made-up forecast ----------
 // POST /api/buddy?k=30 cloudy day, 31 night, 32 holiday (each time the next outfit), 33 thunderstorm, 34 snow, then a
 // cloudy day (the snowball), 35 the first four in a row; the toys (xplay.ino): 80 a sunny morning (coffee, then the next
-// sunny toy each time), 81 hot, 82 rain, 83 snow, 84 a clear evening, 85 all five in a row; the page /buddy has a button for each. Only in memory: the real
+// sunny toy each time), 81 hot, 82 rain, 83 snow, 84 a clear evening, 85 all five in a row; 86..94 what xplaymore.ino adds, 95 all of that; the page /buddy has a button for each. Only in memory: the real
 // forecast is back right after it, and the show and its settings aren't touched.
-static uint16_t wwDemo = 0;                        // waiting to play, one bit each
+static uint32_t wwDemo = 0;                        // waiting to play, one bit each
+static int wmDate = 0;                              // a demo's month * 100 + day for xplaymore.ino, 0 = the real date
 static void wwDemoAsk(int k) {
-  if (!wwOn() || !((k >= 30 && k <= 35) || (k >= 80 && k <= 85))) return;
-  wwDemo = k == 35 ? 15 : k == 85 ? 31 << 5 : k >= 80 ? 1 << (k - 75) : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
+  if (!wwOn() || !((k >= 30 && k <= 35) || (k >= 80 && k <= 95))) return;
+  wwDemo = k == 35 ? 15 : k == 85 ? 31 << 5 : k == 95 ? 0x7FC00 : k > 85 ? 1 << (k - 76) : k >= 80 ? 1 << (k - 75) : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
 }
 bool wwDemoPlay() {                                // loop(): true = it played one
   if (!wwDemo) return false;
@@ -622,7 +628,12 @@ bool wwDemoPlay() {                                // loop(): true = it played o
     {8, {73, 73, 73, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 28, 32},
     {6, {2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 48, 68}, {10, {0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2}, 86, 96},
     {8, {3, 61, 63, 63, 63, 63, 61, 61, 61, 61, 3, 3, 3}, 52, 60}, {8, {3, 3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 3, 3}, 30, 24},
-    {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40}};
+    {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40},
+    // xplaymore.ino: basketball, balloon, headphones, duck and boots, snowball, fireflies and nightcap, December, Christmas Eve, New Year's Eve
+    {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {8, {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 52, 60},
+    {8, {3, 61, 63, 63, 63, 63, 63, 63, 63, 61, 61, 3, 3}, 52, 60}, {8, {3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73}, 30, 24}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 80, 68},
+    {17, {0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}, 36, 28}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 34, 26}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 44, 36}};
+  static const struct { int16_t date; uint8_t turn; } MORE[] = {{615, 1}, {615, 3}, {1010, 1}, {410, 1}, {120, 1}, {710, 0}, {1210, 0}, {1224, 0}, {1231, 0}};
   int d = 0; while (!(wwDemo >> d & 1)) d++;
   wwDemo &= ~(1 << d);
   Weather *real = new (std::nothrow) Weather(wx);
@@ -634,9 +645,11 @@ bool wwDemoPlay() {                                // loop(): true = it played o
     float t = DAY[d].t0 + (DAY[d].t12 - DAY[d].t0) * h / 12.0f; int c = DAY[d].code[h];
     wx.hrT[h] = lroundf(f ? t : (t - 32) / 1.8f); wx.hrCode[h] = c; wx.hrPop[h] = c >= 95 ? 90 : c > 50 ? 80 : 5;
     int clock = (DAY[d].hr0 + h) % 24;
-    wx.hrDay[h] = d > 4 ? clock >= 6 && clock < (d == 9 ? 17 : 21) : d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
+    wx.hrDay[h] = d > 4 ? clock >= 6 && clock < (d == 9 || d > 15 ? 17 : d == 15 ? 18 : 21) : d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
   }
   if (d == 2) { wwHolTest = outfit; outfit = (outfit + 1) % HO_COUNT; }
+  const uint8_t turn = wpTurn;
+  if (d > 9) { wmDate = MORE[d - 10].date; wpTurn = MORE[d - 10].turn - 1; }   // (wwMs adds one)
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
   SmallView sv;                                    // one P5: LED by LED
@@ -644,5 +657,6 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   wxMinMs = wwMs(1, false, false);
   if (wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
+  if (d > 9) { wmDate = 0; wpTurn = turn; }
   return true;
 }
