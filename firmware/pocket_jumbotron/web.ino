@@ -118,6 +118,8 @@ static void handleInfo() {
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
+  { size_t n = strlen(buf);                       // the power limit and the estimated current (power.ino)
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"power\":%s}", powerJson().c_str()); }
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d}", JB(checkIn), checkinCode); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
@@ -573,6 +575,7 @@ static void handleSettings() {
 #if HAS_WEB_UPDATES
   if (web->hasArg("au")) { autoUpdate = web->arg("au") != "0"; prefs.putBool("aupd", autoUpdate); }
 #endif
+  if (web->hasArg("plug")) { int p = web->arg("plug").toInt(); plugMa = p <= 0 ? 0 : constrain(p, 1000, 20000); prefs.putUShort("plug", plugMa); }   // power.ino
   if (web->hasArg("hwmin")) { hwMin = constrain((int)web->arg("hwmin").toInt(), 1, 64); prefs.putUChar("hwmin", hwMin); }
   if (web->hasArg("nl")) { nightLevel = constrain((int)web->arg("nl").toInt(), 0, 25); if (nightLevel && nightLevel < 10) nightLevel = 10; prefs.putUChar("nlevel", nightLevel); }
   forceNightCheck();

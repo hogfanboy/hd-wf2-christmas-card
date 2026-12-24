@@ -43,6 +43,7 @@ struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of 
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
 int wallH();                                     // rows of LEDs
+extern uint8_t wallLevel;                        // the panel level set last (setBrightness8)
 bool wallStd();                                  // one 128x64 panel, not turned: the original code path
 bool wallValid(const WallCfg &c);                // known panel, and small enough for this board
 int wallChain();                                 // panels in the chain

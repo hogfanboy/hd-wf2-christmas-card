@@ -68,6 +68,7 @@ typedef WallSeg Seg;
 #define segs wallSegs
 WallSeg *wallSegs = nullptr;                      // [half][panels]
 bool wallControlNew = true;
+uint8_t wallLevel = 0;
 static uint64_t *rowNeeds = nullptr;              // [half]: picture rows this chain row shows
 static uint8_t *halfPic = nullptr;                // 64x32 copy of the picture
 static uint16_t *rowBuf = nullptr;                // PSRAM panel buffers: one chain row in fast RAM
@@ -121,7 +122,7 @@ bool wallBegin() {
 
 // ---------- Drawing straight on the panel ----------
 WallPanel::WallPanel(const HUB75_I2S_CFG &c) : MatrixPanel_I2S_DMA(c) { wallControlNew = true; if (!wallStd()) { _width = PIC_W; _height = PIC_H; } }
-void WallPanel::setBrightness8(uint8_t b) { MatrixPanel_I2S_DMA::setBrightness8(b); wallControlNew = true; }
+void WallPanel::setBrightness8(uint8_t b) { MatrixPanel_I2S_DMA::setBrightness8(b); wallControlNew = true; wallLevel = b; }
 void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixelRGB888(x, y, r, g, b); return; }
   if (wallDirect) {

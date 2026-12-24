@@ -11,6 +11,7 @@
 //   online.ino    HTTPS from the website, stocks, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
 //   player.ino    GIF and full-color .pjm players, canvas push
+//   power.ino     dims very bright pictures so the power plug can keep up
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
@@ -96,6 +97,7 @@ static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
+uint16_t plugMa = 0;                           // what the power plug can give in mA, 0 = no limit (power.ino), saved in NVS
 uint8_t themeIx = 3;                           // color theme (canvas.ino THEMES), saved in NVS
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
 bool checkIn = true;                           // the daily check-in (checkin.ino) says which card it is; saved in NVS
@@ -519,6 +521,7 @@ bool waitMs(uint32_t ms) {
     netService();
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
+    powerTick();                                     // back up after a very bright picture (power.ino)
     wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
     const int32_t left = (int32_t)(end - millis());
@@ -606,6 +609,7 @@ void loop() {
   hangItem = type;
   const uint32_t before = pushes;
   itemBegins(it);
+  powerNewItem();
   playItem(it);
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }

@@ -71,6 +71,9 @@ void settingsLoad() {
   // a color keeps the soft gold it has been showing.
   if (!prefs.isKey("theme")) prefs.putUChar("theme", apPass.length() ? 2 : 3);
   themeIx = prefs.getUChar("theme", 3);
+  // The same for the power limit (power.ino): older cards came with a big supply and stay as bright as they are.
+  if (!prefs.isKey("plug")) prefs.putUShort("plug", apPass.length() ? 0 : 2400);
+  plugMa = prefs.getUShort("plug", 0);
   checkIn = prefs.getBool("ckin", true);
   checkinDay = prefs.getUShort("ckday", 999);
   wxHome = prefs.getString("wxhome", "");
@@ -121,6 +124,7 @@ void applyBrightness() {
   uint8_t hw = dark ? 0 : (uint8_t)(E + 0.5f);
   float soft = 1;
   if (!dark && E < hwMin) { hw = hwMin; soft = E / hwMin; if (soft < 0.02f) soft = 0.02f; }
+  hw = powerLevel(hw);                             // less for a picture too bright for the power plug (power.ino)
   panel->setBrightness8(hw);
   // The LEDs don't keep their balance at short on-times, so each color is scaled by the tuned table.
   float k[3];

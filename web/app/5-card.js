@@ -496,8 +496,14 @@ $('updBtn').onclick = async () => {
 // ---------- Brightness, time zone, night mode ----------
 let brightTimer;
 function brightNote(v) {
-  $('brightLabel').textContent = v + '%. ' + (!card.night ? 'The screen changes right away.' : card.nightLevel ? 'Night mode is dimming the screen right now.' : 'Night mode keeps the screen dark right now.');
+  $('brightLabel').textContent = v + '%. ' + (!card.night ? 'The screen changes right away.' : card.nightLevel ? 'Night mode is dimming the screen right now.' : 'Night mode keeps the screen dark right now.') +
+    (card.power?.on && card.power.dim < 100 ? ' This picture is very bright, so it is dimmed a little for your power plug.' : '');
 }
+$('plug').onchange = async () => {                 // what the screen is plugged into (the card's power.ino)
+  const st = $('plugStatus'); st.className = 'status';
+  try { await api('/api/settings?plug=' + $('plug').value, { method: 'POST' }); card.power.plug = +$('plug').value; st.className = 'status ok'; st.textContent = 'Saved.'; }
+  catch (err) { $('plug').value = card.power.plug; st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
+};
 $('bright').oninput = (e) => {
   brightNote(e.target.value);
   clearTimeout(brightTimer);
@@ -521,6 +527,9 @@ function showTime() {
   if (typeof wallLoad === 'function') wallLoad();
   if (typeof budLoad === 'function') budLoad();
   if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
+  // One or two panels only: bigger walls always have a real supply.
+  $('plugBox').hidden = $('plugWhy').hidden = !card.power || (card.wall?.cols ?? 1) * (card.wall?.rows ?? 1) > 2;
+  if (card.power) { const p = card.power.plug; $('plug').value = p === 0 || p > 3000 ? 0 : p > 2400 ? 3000 : 2400; }
   if (card.checkin !== undefined) { $('ckBox').hidden = false; $('ck').checked = card.checkin; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }

@@ -106,6 +106,7 @@ void pushCanvas() {
   if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
   shownValid = true;
   if (!changed) return;
+  powerPicture(changed);                                  // power.ino
   auto push = wallStd() ? panelPushFast : wallPush;       // wall.cpp: other panels and walls
   if (push((const uint8_t *)canvas, changed, gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB)) {
     if (doubleBuffered) panel->flipDMABuffer();
