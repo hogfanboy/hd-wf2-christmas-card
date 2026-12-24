@@ -113,7 +113,7 @@ static uint8_t wxDue(const String &extra, uint8_t alerts) {
 }
 // Starts the task. False: nothing to get, no WiFi, one is still going, or no memory for it.
 static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoom: the radar range
-  if (!parts || wj || WiFi.status() != WL_CONNECTED) return false;
+  if (!parts || wj || holdPlayback || WiFi.status() != WL_CONNECTED) return false;
   wj = new (std::nothrow) WxJob();
   if (!wj) return false;
   wj->extra = extra; wj->parts = parts;

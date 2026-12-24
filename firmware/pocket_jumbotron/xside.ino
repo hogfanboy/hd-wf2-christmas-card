@@ -19,6 +19,8 @@ static int sideNews = -1;                        // which 20 seconds the weather
 static HlIn sideIn; static std::vector<HlSay> sideSay;
 static bool sideAway = false;                    // a picture is on both panels (bothShow, player.ino): no clock until the next ordinary one
 void sideLeave() { sideAway = true; shownValid = false; roamGone(); }
+static bool sideStay = false;                    // a new show is coming in, and the clock stays on its panel (sideHold)
+static struct { uint32_t fg; bool themed, rainbow, h24, known; } sideLook;   // how the show's clock looked: the show is gone while a new one comes in
 static void sideDraw();
 static bool sidePush(uint64_t rows);
 
@@ -79,12 +81,14 @@ static void sideDraw() {
   const uint32_t now = millis();
   ShowItem it; it.fg = th().main;
   bool h24 = !geoUsesF();
-  if (const ShowItem *c = sideClock()) { it.fg = c->themed ? th().main : c->fg; it.rainbow = c->rainbow; h24 = c->extra == "24"; }
+  if (const ShowItem *c = sideClock()) sideLook = {c->fg, c->themed, c->rainbow, c->extra == "24", true};
+  else if (!holdStop()) sideLook.known = false;
+  if (sideLook.known) { it.fg = sideLook.themed ? th().main : sideLook.fg; it.rainbow = sideLook.rainbow; h24 = sideLook.h24; }
   // Everything the show may be in the middle of using is put back at the end.
   PixRow *const cv = canvas; const auto keep = hl; const uint8_t font = curFont, alpha = wxAlpha; const bool labels = pjLabels, edge = textEdge;
   canvas = sideCanvas; hl = sideHl; wxAlpha = 255; textEdge = false; pjLabels = true;
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  if ((int)(now / 20000) != sideNews) {
+  if (sideNews < 0 || ((int)(now / 20000) != sideNews && !holdStop())) {   // (not in the middle of a Send: no show, and no download now)
     sideNews = now / 20000; sideWeather();
     hlRead(sideIn, it, LK_CLEAN); hlLines(sideSay, 120 - hlLineW("WED 24"), true);
   }
@@ -107,6 +111,7 @@ static void sideDraw() {
 }
 // left: ms until the show's next frame.
 void sideService(int32_t left) {
+  sideStay = false;                                // the show plays (again)
   if (!sideOn() || !canvas || tuneUntil || sideAway) return;
   if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
   roamClock = sideCanvas; roamLeft = std::max<int>(roamLeft, std::min<int32_t>(left, 20));
@@ -137,7 +142,34 @@ void sideService(int32_t left) {
     roamDue &= ~rows;
   }
 }
+// The phone sends a new show: "Receiving" is drawn straight on the show's panel only, the clock stays on the other one.
+SideKeep::SideKeep() {
+  roamGone();                                      // the buddy has left before anything is drawn
+  if (!sideOn() || !canvas || tuneUntil) return;    // no clock now: on both, as always
+  if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
+  if (!sideStay || sideAway) {                     // the first time: all of it, whatever was on the panels
+    sideStay = true;
+    if (sideAway) sideBack(); else { sideDraw(); sideAt = millis() | 1; sidePush(~0ULL); }
+    sideRows = 0;
+  }
+  wallOnly = wallSide == 1 ? 1 : 0;
+}
+SideKeep::~SideKeep() { wallOnly = -1; }
+// Meanwhile nothing else runs: called between two pieces of an upload and by loop(). A new LED in the seconds line, the rest
+// once a second (every 40 ms while the minute changes): about 1% of the time, so the upload hardly notices.
+void sideHold() {
+  if (addrUntil) sideStay = false;                 // the address is on both panels: the whole clock again after it
+  if (!sideStay || !holdPlayback || !sideOn() || !canvas || tuneUntil) return;
+  if (millis() - sideAt >= (sideHl.mv ? 40u : 1000u)) {
+    sideDraw(); sideAt = millis() | 1;
+    if (sideRows && sidePush(sideRows)) sideRows = 0;
+  }
+  sideBar(100);
+}
 #else
+SideKeep::SideKeep() {}
+SideKeep::~SideKeep() {}
+void sideHold() {}
 int sidePart() { return -1; }
 void sideLeave() {}
 void sideBack() {}

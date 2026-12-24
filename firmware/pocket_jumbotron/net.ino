@@ -21,7 +21,12 @@ static const uint32_t PORTAL_IDLE_MS = 10UL * 60 * 1000;   // hotspot gives up a
 static const uint32_t NET_BOOTING = 180000;                // after a power cut the router needs a few minutes too
 static const uint32_t HOLD_IDLE_MS = 2UL * 60 * 1000;      // resume playing if a phone stops mid-upload
 
-static WebServer *web = nullptr;
+struct PjWeb : WebServer {
+  using WebServer::WebServer;
+  // From inside a raw handler: the rest of this request belongs to the caller, the server neither reads nor answers it.
+  NetworkClient take() { NetworkClient c = _currentClient; _currentClient = NetworkClient(); _clientContentLength = 0; return c; }
+};
+static PjWeb *web = nullptr;
 static DNSServer dns;
 static Preferences prefs;
 void checkinSave() { prefs.putUShort("ckday", checkinDay); }   // checkin.ino
@@ -394,7 +399,7 @@ void portalStart() {
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   WiFi.softAP(apSsid.c_str(), apPass.c_str());
   dns.start(53, "*", WiFi.softAPIP());
-  web = new WebServer(80);
+  web = new PjWeb(80);
   web->on("/", HTTP_GET, handleWifiPage);
   web->on("/api/scan", HTTP_GET, handleScan);
   web->on("/api/wifi", HTTP_POST, handleSaveWifi);
@@ -464,7 +469,8 @@ void netService() {
     showAddress(10000);
   }
   if (webStarted) {
-    if (!fileBusy()) {                               // a picture on its way to the phone goes first (filePump)
+    putService();                                    // a file for the next show is coming in on the other core (web.ino)
+    if (!fileBusy() && !putBusy()) {                 // a picture on its way to the phone goes first (filePump)
       const uint32_t t0 = millis();
       hangWeb = true; web->handleClient(); hangWeb = false;
       const uint32_t ms = millis() - t0;
@@ -472,7 +478,7 @@ void netService() {
     }
     if (restartRequested) { delay(800); ESP.restart(); }
     if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
-      holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
+      holdPlayback = false; breakItem = true; holdIdleMs = HOLD_IDLE_MS;
       showRestore();
       loadPlaylist();
       playIdx = 0;

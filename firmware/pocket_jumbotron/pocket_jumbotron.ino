@@ -19,6 +19,7 @@
 //   xfull.ino     fuller clock and weather screens for those walls
 //   xside.ino     two panels: the clock stays on one, the show plays on the other
 //   xroam.ino     two panels: the weather buddy visits both
+//   xstrip.ino    two panels: the show goes on over a strip that says how far a new show has come in
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -115,6 +116,8 @@ volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
+bool recvShow = false;                         // ... but what needs no files goes on over a strip that says how far it is (two panels, xstrip.ino)
+bool breakItem = false;                        // the show was replaced: end the item that plays
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
@@ -174,6 +177,7 @@ bool inWeather = false;                                // a weather item is play
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
+struct SideKeep { SideKeep(); ~SideKeep(); };          // two panels: while one exists, drawing straight on the panel leaves the clock's one alone (xside.ino)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
 bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
@@ -527,6 +531,7 @@ void pollButton() {
     if (longFired) armed = false;
   }
 }
+bool holdStop() { return holdPlayback && !recvShow; }   // nothing of the show plays now
 // Waits up to ms while serving the network and watching the button.
 // Returns true if something should interrupt the current picture. Always serves at least once, so a GIF whose
 // frames take longer to draw than their delay can't starve the web page and the button.
@@ -538,7 +543,8 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdStop() || breakItem || addrUntil || tuneUntil) return true;
+    recvTick();                                      // two panels: the strip under the show while a new one comes in (xstrip.ino)
     sideService((int32_t)(end - millis()));          // two panels: the clock on the other one, in the time that is left too (xside.ino)
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
@@ -551,6 +557,8 @@ void loop() {
   pollButton();
   netService();
   filePump(millis() + 10);
+  breakItem = false;
+  if (buttonAction == BTN_LONG && putBusy()) buttonAction = BTN_NONE;   // a file is coming in on the other core: not now, as with one that keeps the loop busy
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
   if (buttonAction == BTN_ADDR) { buttonAction = BTN_NONE; if (!addrUntil) showAddress(10000); }   // front double tap
@@ -584,9 +592,9 @@ void loop() {
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); markAppValid(); }   // a new panel layout or a fresh update has run fine: keep it
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
-  if (wxStuck()) quietRestart(BOOT_NET);
+  if (!putBusy() && wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
-  if (holdPlayback) { delay(5); return; }
+  if (holdStop()) { sideHold(); delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
@@ -629,7 +637,7 @@ void loop() {
   playItem(it);
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
-  else if (!holdPlayback && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
+  else if (!holdStop() && !breakItem && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }

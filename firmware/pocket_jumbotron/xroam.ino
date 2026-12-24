@@ -21,7 +21,7 @@ static struct { uint8_t kind = 0, leave = 0, wish = 0, last = 0; bool mirror = f
 static struct { bool on, left, walk, air, hand, ride, ball; int x, y, bx, by, eyes, mouth, air3; uint8_t dry; } rp;
 static PixRow *roamOut[2] = {}, *roamPic = nullptr, *roamArt = nullptr;   // what the panels show; the show without the buddy; the buddy alone
 static PixRow *roamClock = nullptr;                // the clock without the buddy (xside.ino sets it)
-static uint64_t roamAt[2] = {}, roamDue = 0;       // rows with the buddy in them; rows of the show's panel still to send
+static uint64_t roamAt[2] = {}, roamDue = 0, roamBack = 0;   // rows with the buddy in them; rows still to send: of the show's panel, of the clock's after roamOff
 static uint32_t roamShown = 0, roamMoved = 0, roamCost = 3;   // when the show sent a picture, when the buddy moved, ms a move takes
 static int roamLeft = 0, roamRoom = 0;             // ms the show left over in this picture, and in the last ones on average
 static HlIn roamIn;
@@ -266,13 +266,20 @@ static uint64_t roamBlend(int part) {
   return was | roamAt[part];
 }
 // ---------- Its place in the show ----------
-// pushCanvas: the show's picture on its way to the panel, with the buddy if it is there now. changed = the rows to send.
-const uint8_t *roamShow(uint64_t &changed) {
-  if (!roamArt) { if (!roamAlloc()) return (const uint8_t *)canvas; changed = ~0ULL; }
+// The visit is over at once, whatever it was doing: the rows it was in are sent again without it.
+static void roamOff() {
+  if (!rv.kind) return;
+  rv.kind = RV_NONE; roamBack |= roamAt[roamClockPart()]; roamDue |= roamBlend(!roamClockPart());
+  roamAt[0] = roamAt[1] = 0; rv.next = millis() + 60000;
+}
+// pushCanvas: the show's picture (rgb) on its way to the panel, with the buddy if it is there now. changed = the rows to send.
+const uint8_t *roamShow(const uint8_t *rgb, uint64_t &changed) {
+  if (!roamArt) { if (!roamAlloc()) return rgb; changed = ~0ULL; }
+  if (recvBusy()) roamOff();                       // a new show comes in: its strip has this panel's floor
   const int part = !roamClockPart(); const bool here = rv.kind || roamDue;
-  for (int y = 0; y < H; y++) if (changed >> y & 1) { memcpy(roamPic[y], canvas[y], sizeof(PixRow)); if (here) memcpy(roamOut[part][y], canvas[y], sizeof(PixRow)); }
+  for (int y = 0; y < H; y++) if (changed >> y & 1) { const uint8_t *row = rgb + y * sizeof(PixRow); memcpy(roamPic[y], row, sizeof(PixRow)); if (here) memcpy(roamOut[part][y], row, sizeof(PixRow)); }
   roamShown = millis(); roamRoom += roamLeft - roamRoom / 64; roamLeft = 0;   // (in 1/64 ms, over the last 64 or so)
-  if (!here) return (const uint8_t *)canvas;
+  if (!here) return rgb;
   if (rv.kind) roamBlend(part);                    // (over the new rows; the others are as they were)
   changed |= roamDue; roamDue = 0;
   return (const uint8_t *)roamOut[part];
@@ -289,6 +296,9 @@ static const PixRow *roamClockOut() { return rv.kind ? roamOut[roamClockPart()] 
 static uint64_t roamStep(int32_t left) {
   const uint32_t now = millis();
   if (!roamArt || !roamClock || !shownValid) return 0;
+  if (recvBusy()) roamOff();
+  if (roamBack) { const uint64_t rows = roamBack; roamBack = 0; return rows; }
+  if (recvBusy()) return 0;                        // no visit while a new show comes in (xstrip.ino)
   if (!rv.next) rv.next = now + 30000;
   if (!rv.kind) {
     if ((!rv.wish && ((int32_t)(now - rv.next) < 0 || (left < 100 && roamRoom < 640))) || noBuddy || left <= (int32_t)roamCost + 1) return 0;
@@ -311,10 +321,10 @@ static uint64_t roamStep(int32_t left) {
   roamCost = std::max<uint32_t>(millis() - now, roamCost - (roamCost > 2));
   return rows;
 }
-// A picture on both panels (sideLeave): no visit now, and none in the first minute after it.
+// Something else is drawn on the panels (sideLeave, SideKeep): no visit now, and none in the first minute after it.
 static void roamGone() {
-  rv.kind = RV_NONE; roamAt[0] = roamAt[1] = roamDue = 0;
+  rv.kind = RV_NONE; roamAt[0] = roamAt[1] = roamDue = roamBack = 0;
   if ((int32_t)(rv.next - millis()) < 60000) rv.next = millis() + 60000;
 }
-static void roamAsk(int k) { if (sideOn()) { rv.kind = RV_NONE; rv.wish = k == 113 ? RV_WATCH : k == 110 ? RV_VISIT : k == 111 ? RV_RIDE : RV_BALL; } }
+static void roamAsk(int k) { if (sideOn()) { roamOff(); rv.wish = k == 113 ? RV_WATCH : k == 110 ? RV_VISIT : k == 111 ? RV_RIDE : RV_BALL; } }
 #endif
