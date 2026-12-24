@@ -1,7 +1,7 @@
 // Which weather buddy the card has. The golden one is part of its software; any other is one file on the website
 // (docs/buddies/, made by tools/make-buddy.py), which the app sends when it is picked, so a card only ever holds that one.
 // The same file draws the previews here (the card's bud_pack.h tells how it is laid out). Website copy only, like 8-walk.js.
-const BUDDIES = [['', 'Golden buddy'], ['razorback', 'Razorback'], ['beaky', 'Beaky']];   // a new one: tools/buddies/<id>.py, then a line here
+const BUDDIES = [['', 'Golden buddy'], ['razorback', 'Razorback'], ['beaky', 'Beaky'], ['penguin', 'Penguin'], ['frog', 'Frog'], ['puppy', 'Puppy'], ['cat', 'Cat'], ['panda', 'Panda'], ['owl', 'Owl'], ['unicorn', 'Unicorn'], ['dino', 'Dino'], ['robot', 'Robot'], ['monster', 'Monster']];   // a new one: tools/buddies/<id>.py, then a line here
 const bpFiles = {};                               // id -> promise of { bytes, art }
 let bpArt = null, bpWant = '';                    // the art in the previews now, null = golden; the buddy it should be
 const bpColor = (i, own) => bpArt ? bpArt.colors[i] : own;   // 0 = foot, its sole, hand, its shade

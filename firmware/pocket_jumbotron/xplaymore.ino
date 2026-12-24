@@ -8,10 +8,11 @@ static uint16_t wmLights, wmFlies; static bool wmEve;   // one bit per hour; is 
 static void wmPlan() {                             // before the toys: which evening is it?
   wmLights = wmFlies = 0; wmEve = false;
   time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
+  if (wmDate) { lt.tm_mon = wmDate / 100 - 1; lt.tm_mday = wmDate % 100; }
   for (int h = 0; h < 13; h++) {
     struct tm d = lt; d.tm_hour = wx.hr0 + h; d.tm_min = d.tm_sec = 0; d.tm_isdst = -1; mktime(&d);
     const int mon = d.tm_mon + 1, day = d.tm_mday, clock = d.tm_hour;
-    if (wwF.day[h] || !timeValid()) continue;
+    if (wwF.day[h] || !(wmDate || timeValid())) continue;
     const bool dry = !wwIsWet(wwKind(h));
     if (wwHolTest < 0 && ((mon == 12 && day == 31 && clock >= 17) || (mon == 1 && day == 1 && !clock))) { ww.hol[h] = HO_NEWYEAR; ww.sleep &= ~(1 << h); }
     if (dry && !wwDogOn && !(ww.sleep >> h & 1) && (ww.hol[h] == HO_NEWYEAR || ww.hol[h] == HO_FLAG)) ww.toy[h] = WT_SPARK;
@@ -79,14 +80,18 @@ static void wmHand(int x, int y, int dx, int dy) {
     if (wwPass) for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) if (!i || !j) wwDot(tx + i, ty + j, 0xFFFFFF);
   }
 }
+static float wmLit, wmFire;                       // how bright the Christmas lights and the fireflies are
 static bool wmNow(uint16_t hours) { return hours >> std::min(12, (int)(ww.h + 0.5f)) & 1; }
+static void wmGlow() {                             // once a picture
+  if (!ww.n) wmLit = wmFire = 0;
+  wmLit = budClamp(wmLit + (wmNow(wmLights) && ww.phase != WW_ENTER ? 0.03f : -0.06f));
+  wmFire = budClamp(wmFire + (wmNow(wmFlies) ? 0.03f : -0.05f));
+}
 static void wmBehind(int x, int y) {               // behind the buddy
-  static float glow = 0;                           // the Christmas lights come up and go out
-  if (!wwPass) glow = budClamp(glow + (wmNow(wmLights) && ww.phase != WW_ENTER ? 0.03f : -0.06f)); 
-  if (!ww.n) glow = 0;
-  if (glow > 0.02f) {
+  if (!wwPass) wmGlow();
+  if (wmLit > 0.02f) {
     static const uint32_t C[] = {0xFF1E1E, 0x1EE63C, 0xFFC814, 0x2878FF, 0xFF46C8};
-    const int len = 46 * glow;
+    const int len = 46 * wmLit;
     for (int i = 0; i < len; i++) {                // a wire in arcs, a bulb every 5 LEDs
       int X = x + 2 - i, Y = y + 9 + lroundf(3.2f * fabsf(sinf(i * PI / 15)) + 1.5f * sinf(ww.n * 0.12f - i * 0.12f) * i / 46);
       if (i % 5 != 3) { if (wwPass) wwDot(X, Y, 0x1E9641); continue; }
@@ -124,11 +129,8 @@ static void wmExtras(int bx, int y) {              // around it
     const uint8_t *a = i & 2 ? TWO : ONE;
     if (q > 2 && q < 38) for (int r = 0; r < 5; r++) for (int c = 0; c < 5; c++) if (a[r] >> c & 1) wwDot(X + c, Y + r, C[(ww.n + i * 11) / 44 % 2 * 2 + right]);
   }
-  static float glow = 0;
-  if (!ww.n) glow = 0;
-  glow = budClamp(glow + (wmNow(wmFlies) ? 0.03f : -0.05f));
-  if (glow > 0.05f) for (int i = 0; i < 14; i++) { // fireflies, each blinking in its own time
-    float t = ww.n * 0.03f + i * 2.4f, p = budClamp(0.35f + 1.5f * sinf(t * 1.7f + i)) * glow;
+  if (wmFire > 0.05f) for (int i = 0; i < 14; i++) { // fireflies, each blinking in its own time
+    float t = ww.n * 0.03f + i * 2.4f, p = budClamp(0.35f + 1.5f * sinf(t * 1.7f + i)) * wmFire;
     int X = bx - 45 + i * 7 + lroundf(6 * sinf(t * 0.9f + i)), Y = 37 + lroundf(13 * sinf(t * 0.63f + i * 1.9f));
     if (p < 0.08f || (X >= 0 && X < W && wwTopRow[X] <= Y + 1)) continue;   // (not in front of the buddy)
     if (p > 0.5f) for (int e = -1; e < 2; e += 2) { wwDot(X + e, Y, mix(0, 0x78BE14, p)); wwDot(X, Y + e, mix(0, 0x78BE14, p)); }

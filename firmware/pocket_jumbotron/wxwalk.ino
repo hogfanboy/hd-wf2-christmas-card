@@ -611,12 +611,13 @@ static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
 // ---------- Trying the effects: one walk with a made-up forecast ----------
 // POST /api/buddy?k=30 cloudy day, 31 night, 32 holiday (each time the next outfit), 33 thunderstorm, 34 snow, then a
 // cloudy day (the snowball), 35 the first four in a row; the toys (xplay.ino): 80 a sunny morning (coffee, then the next
-// sunny toy each time), 81 hot, 82 rain, 83 snow, 84 a clear evening, 85 all five in a row; the page /buddy has a button for each. Only in memory: the real
+// sunny toy each time), 81 hot, 82 rain, 83 snow, 84 a clear evening, 85 all five in a row; 86..94 what xplaymore.ino adds, 95 all of that; the page /buddy has a button for each. Only in memory: the real
 // forecast is back right after it, and the show and its settings aren't touched.
-static uint16_t wwDemo = 0;                        // waiting to play, one bit each
+static uint32_t wwDemo = 0;                        // waiting to play, one bit each
+static int wmDate = 0;                              // a demo's month * 100 + day for xplaymore.ino, 0 = the real date
 static void wwDemoAsk(int k) {
-  if (!wwOn() || !((k >= 30 && k <= 35) || (k >= 80 && k <= 85))) return;
-  wwDemo = k == 35 ? 15 : k == 85 ? 31 << 5 : k >= 80 ? 1 << (k - 75) : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
+  if (!wwOn() || !((k >= 30 && k <= 35) || (k >= 80 && k <= 95))) return;
+  wwDemo = k == 35 ? 15 : k == 85 ? 31 << 5 : k == 95 ? 0x7FC00 : k > 85 ? 1 << (k - 76) : k >= 80 ? 1 << (k - 75) : 1 << (k - 30); buttonAction = BTN_NEXT;   // ends what is on now
 }
 bool wwDemoPlay() {                                // loop(): true = it played one
   if (!wwDemo) return false;
@@ -627,7 +628,12 @@ bool wwDemoPlay() {                                // loop(): true = it played o
     {8, {73, 73, 73, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 28, 32},
     {6, {2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 48, 68}, {10, {0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2}, 86, 96},
     {8, {3, 61, 63, 63, 63, 63, 61, 61, 61, 61, 3, 3, 3}, 52, 60}, {8, {3, 3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 3, 3}, 30, 24},
-    {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40}};
+    {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40},
+    // xplaymore.ino: basketball, balloon, headphones, duck and boots, snowball, fireflies and nightcap, December, Christmas Eve, New Year's Eve
+    {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {8, {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 52, 60},
+    {8, {3, 61, 63, 63, 63, 63, 63, 63, 63, 61, 61, 3, 3}, 52, 60}, {8, {3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73}, 30, 24}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 80, 68},
+    {17, {0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}, 36, 28}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 34, 26}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 44, 36}};
+  static const struct { int16_t date; uint8_t turn; } MORE[] = {{615, 1}, {615, 3}, {1010, 1}, {410, 1}, {120, 1}, {710, 0}, {1210, 0}, {1224, 0}, {1231, 0}};
   int d = 0; while (!(wwDemo >> d & 1)) d++;
   wwDemo &= ~(1 << d);
   Weather *real = new (std::nothrow) Weather(wx);
@@ -639,9 +645,11 @@ bool wwDemoPlay() {                                // loop(): true = it played o
     float t = DAY[d].t0 + (DAY[d].t12 - DAY[d].t0) * h / 12.0f; int c = DAY[d].code[h];
     wx.hrT[h] = lroundf(f ? t : (t - 32) / 1.8f); wx.hrCode[h] = c; wx.hrPop[h] = c >= 95 ? 90 : c > 50 ? 80 : 5;
     int clock = (DAY[d].hr0 + h) % 24;
-    wx.hrDay[h] = d > 4 ? clock >= 6 && clock < (d == 9 ? 17 : 21) : d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
+    wx.hrDay[h] = d > 4 ? clock >= 6 && clock < (d == 9 || d > 15 ? 17 : d == 15 ? 18 : 21) : d == 2 ? DAY[d].hr0 + h < 18 : d != 1;
   }
   if (d == 2) { wwHolTest = outfit; outfit = (outfit + 1) % HO_COUNT; }
+  const uint8_t turn = wpTurn;
+  if (d > 9) { wmDate = MORE[d - 10].date; wpTurn = MORE[d - 10].turn - 1; }   // (wwMs adds one)
   ShowItem it; it.type = 'w'; it.sec = 1; it.effect = FX_NONE;
   uint32_t frame = 0;
   SmallView sv;                                    // one P5: LED by LED
@@ -649,5 +657,6 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   wxMinMs = wwMs(1, false, false);
   if (wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
+  if (d > 9) { wmDate = 0; wpTurn = turn; }
   return true;
 }

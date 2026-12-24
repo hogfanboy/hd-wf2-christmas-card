@@ -606,7 +606,7 @@ REACH = (0, 0)                # LEDs further out that it holds its toys (a beak 
 INKS = {}                     # one P5: letters of the small pictures with another color than swInk's (xsmallwalk.ino)
 SMALL = {}                    # one P5: small pictures by name (swKey), each (dx, dy, rows) from where the golden one goes
 SMALL_NAMES = ('BODY TOP EYES EYES_UP BLINK HAPPY SHUT SMILE GRIN OH WAVY WHISTLE SHADES BAND HAT MUFFS SCARF TAIL TAIL_UP UMB UMB_HALF UMB_SHUT '
-               'MASK LAMP HAND XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
+               'MASK LAMP HAND CAP PHONES XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
 
 def key(name):                # = bpKey() in bud_pack.h
     h = 2166136261

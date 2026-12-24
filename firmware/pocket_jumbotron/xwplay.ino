@@ -8,7 +8,7 @@ static void spFace(int &eyes, const SmArt *&mouth) {   // like wpFace; eyes: 1 =
   else if (wpLicks()) { eyes = 3; mouth = &SW_GRIN; }
   else if (wpHas(WT_KITE)) { if (ww.n % 70 < 40) eyes = 1; }
   else if (wpHas(WT_BUBBLES)) mouth = ww.n % 48 < 24 ? &SW_WHISTLE : &SW_GRIN;
-  else if (wpRides() || wpHas(WT_ICE)) mouth = &SW_GRIN;
+  else if (wpRides() || wpHas(WT_ICE) || (ww.toyV > 0.95f && ww.toyOn >= WT_BALL && ww.toyOn != WT_DUCK)) mouth = &SW_GRIN;
 }
 static void spHand(int x, int y) {                 // in its hand: x, y = the body's top left
   static const SmArt MUG = {5, "wbbw." "RRRRw" "RRRRw" "wwww." "HH..."}, WAND = {3, "TTT" "T.T" "TTT" ".g." "HH." "HH."};
@@ -21,6 +21,7 @@ static void spHand(int x, int y) {                 // in its hand: x, y = the bo
     int gone = lroundf(wpGone() * 4);
     swArt(SmArt{4, ICE + 4 * gone}, x + 10 + dx - (wpLicks() ? 1 : 0), y + 1 + gone + dy);
   } else if (ww.toyOn == WT_BUBBLES) swArt(WAND, x + 11 + dx, y + 1 + dy);
+  else if (ww.toyOn >= WT_BALL) smMoreHand(x, y, dx, dy);
   else if (ww.toyOn == WT_KITE) swArt(SW_HAND, x + 10, y + (ww.toyV < 0.4f ? 4 : 1));
 }
 static void spRide(int x, int up) {                // under its feet
@@ -38,6 +39,7 @@ static void spBehind(int x, int y) {               // the shooting star, the kit
       swDot(lroundf(bx + d * (q - 7)), lroundf(8 + q * 0.14f), v << 16 | v << 8 | (i ? v * 3 / 4 : 255));
     }
   }
+  smMoreBehind(x, y);
   if (ww.toyOn != WT_KITE || ww.toyV < 0.1f) return;
   static const SmArt KITE = {5, "..R.." ".RRy." "RRRyy" ".yyR." "..y.."};
   float t = ww.n * 0.04f, v = budSmooth(ww.toyV);
@@ -58,5 +60,6 @@ static void spExtras(int bx, int y) {              // steam, bubbles, a drip, sp
   }
   if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 12) swDot(bx + 9 + bpReach(true), y + 5 + q * q / 24, 0xFF50B4); }
   if (wpHas(WT_SLED) && ww.hop < 11) for (int i = 0; i < 4; i++) { int q = (n + i * 3) % 9; swDot(bx - 7 - q, SW_FLOOR - 1 - (int)(q * (0.2f + i * 0.12f)), i & 1 ? 0xFFFFFF : 0xB4C8F0); }
+  smMoreExtras(bx, y);
   if (ww.sky == WX_RAIN) swSplash();
 }
