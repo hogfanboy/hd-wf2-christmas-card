@@ -19,7 +19,7 @@ static bool fromOwnPage() {
   return o == "http://" + host || o.startsWith("http://" + host + ":");
 }
 static bool touch() {
-  lastActivity = millis();
+  lastActivity = millis(); netAlive();
   Serial.printf("HTTP %s %s\n", web->method() == HTTP_POST ? "POST" : "GET", web->uri().c_str());
   if (fromOwnPage()) return true;
   Serial.printf("  refused: Host %s, Origin %s\n", web->hostHeader().c_str(), web->header("Origin").c_str());
@@ -121,7 +121,8 @@ static void handleInfo() {
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d}", JB(checkIn), checkinCode); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u]}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
+                                             netSilent, netRejoins, selfFails, itemsSkipped()); }
 #ifdef SPIRAM_DMA_BUFFER
   { size_t n = strlen(buf);                       // the last load test (POST /api/panel-load)
     if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
@@ -150,6 +151,7 @@ static void handleClear() {
   if (!touch()) return;
   holdPlayback = true;
   if (playing) { web->send(503, "text/plain", "busy"); return; }
+  if (LittleFS.exists("/show.txt")) LittleFS.rename("/show.txt", "/show.old");   // first of all: it comes back if the new show never does (showRestore)
   std::vector<String> names;
   String keep = String(",") + web->arg("keep") + ",", kept;
   File dir = LittleFS.open("/gifs");
@@ -182,7 +184,6 @@ static void handleClear() {
     for (auto &n : sdNames) { SD_FS.remove(n); hangBeat(); }
     names.insert(names.end(), sdNames.begin(), sdNames.end());
   }
-  LittleFS.remove("/show.txt");
   LittleFS.mkdir("/gifs");
   stoChanged();
   playlist.clear();
@@ -404,6 +405,8 @@ static void handlePutData() {
 
 static void handlePlay() {
   if (!touch()) return;
+  if (LittleFS.exists("/show.old")) LittleFS.remove("/show.old");   // the new show is complete
+  itemsForgive();
   loadPlaylist();
   playIdx = 0;
   holdPlayback = false;
@@ -755,6 +758,7 @@ static void startHomeWeb() {
     web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
     web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
+  web->on("/api/ping", HTTP_GET, [] { web->send(200, "text/plain", "ok"); });   // selfWatch (netwatch.ino); no touch(): this is no visit
   web->on("/api/info", HTTP_GET, handleInfo);
   web->on("/api/restart", HTTP_POST, handleRestart);
   web->on("/api/clear", HTTP_POST, handleClear);

@@ -12,6 +12,7 @@
 #include <atomic>
 static std::atomic<bool> wjDone{false}, wjSkip{false};   // the task is finished; leave out the parts not started yet
 static TaskHandle_t wjTask = nullptr;
+static uint32_t wjSince = 0;                     // millis() when it started
 static std::atomic<bool> wjSecure{false};        // an HTTPS download is at work: the lowest free memory there is
 static bool wjHold = false;                      // the next item can't start before the download is in
 static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // older: ask again in the background / wait for it
@@ -39,6 +40,7 @@ static void wxTaskRun(void *) {
   for (;;) vTaskSuspend(nullptr);                // the loop deletes the task, so its stack is free right then
 }
 bool wxBusy() { return wj && !wjDone; }
+bool wxStuck() { return wxBusy() && millis() - wjSince > 15UL * 60 * 1000; }   // every wait in there ends by itself; should one not, no weather, update or nightly restart would ever come again
 bool wxSecure() { return !HAS_PSRAM && wjSecure; }   // big pieces of memory should wait a moment (radar screen)
 static void wxTaskEnd() {                         // after wjDone: gives the task's stack back
   if (!wjTask) return;
@@ -79,6 +81,7 @@ static void wxTake() {
   if (wj->did & WJ_FEED) marketTake();
   if (wj->did & WJ_CHECKIN) checkinTake();
   uint32_t now = millis();
+  if (((wj->did & WJ_FC) && wj->fcOk) || ((wj->did & WJ_AIR) && wj->aqi >= 0) || ((wj->did & WJ_ALERTS) && wj->alCode > 0)) netAlive();
   if (wj->did & WJ_FC) { if (wj->fcOk) wx = wj->fc; else wx.failAt = now | 1; }
   if (wj->did & WJ_AIR) {
     String key = wj->extra.substring(wj->extra.indexOf(',') + 1);
@@ -115,7 +118,7 @@ static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoo
   if (!wj) return false;
   wj->extra = extra; wj->parts = parts;
   if (parts & WJ_RADAR) { float lat, lon; wxLatLon(extra, lat, lon); rdStart(wj->rd, lat, lon, rzoom); }
-  wjDone = false; wjSkip = false;
+  wjDone = false; wjSkip = false; wjSince = millis();
   if (xTaskCreatePinnedToCore(wxTaskRun, "wx", 8192, nullptr, 1, &wjTask, 0) != pdPASS) {
     Serial.println("Weather task: no memory");
     wjTask = nullptr; delete wj; wj = nullptr;

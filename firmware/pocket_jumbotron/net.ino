@@ -18,6 +18,7 @@
 #include "web_index.h"
 
 static const uint32_t PORTAL_IDLE_MS = 10UL * 60 * 1000;   // hotspot gives up after 10 min idle
+static const uint32_t NET_BOOTING = 180000;                // after a power cut the router needs a few minutes too
 static const uint32_t HOLD_IDLE_MS = 2UL * 60 * 1000;      // resume playing if a phone stops mid-upload
 
 static WebServer *web = nullptr;
@@ -45,6 +46,7 @@ void settingsLoad() {
   tzString = prefs.getString("tz", "");
   tzAuto = tzString.isEmpty();
   geoTz = prefs.getString("tzgeo", "");            // the zone the last location lookup found (online.ino)
+  geoLoad(prefs.getString("geo", ""));            // and the town (online.ino)
   if (tzAuto) tzString = geoTz.length() ? geoTz : String("UTC0");
   if (prefs.isKey("fc")) prefs.remove("fc");   // old family code (0.9.5 and older), no longer used
   nightFrom = prefs.getChar("nfrom", -1);
@@ -139,7 +141,9 @@ void applyBrightness() {
 }
 
 // A freshly installed update must confirm itself, or the next reboot goes back to the previous version
-// (see rollback.cpp). We confirm once the panel and storage started fine.
+// (see rollback.cpp). We confirm once the show has run for a minute (loop), or when the card restarts on purpose before that
+// (setup). A crash, a freeze or a power cut in the first minute = back to the previous version, which tries again at night
+// (updateService, three times at most).
 void markAppValid() {
   const esp_partition_t *running = esp_ota_get_running_partition();
   esp_ota_img_states_t state;
@@ -425,22 +429,9 @@ void netBegin() {
   WiFi.setHostname(hostName.c_str());
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);                          // mains powered: modem sleep only slows uploads (WF2 card 2: 64 -> 88 KB/s)
-  WiFi.begin(staSsid.c_str(), staPass.c_str());
+  wifiJoin(staSsid, staPass);                    // netwatch.ino, which also keeps it going
   staBeganAt = millis();
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());
-}
-
-// The core joins again by itself after most kinds of lost WiFi, but not all (a mesh router that moves the card to another
-// point, a router that just restarted and turns it away). Offline for 3 minutes: ask again, every 3 minutes.
-static void wifiWatch() {
-  static uint32_t since = 0;
-  if (WiFi.status() == WL_CONNECTED) { since = 0; return; }
-  const uint32_t now = millis() | 1;
-  if (!since) since = now;
-  if (now - since < 180000) return;
-  since = now;
-  Serial.println("WiFi: offline for 3 minutes, joining again");
-  WiFi.reconnect();
 }
 
 void netService() {
@@ -462,7 +453,11 @@ void netService() {
                   hostName.c_str(), WiFi.RSSI(), (unsigned)ESP.getFreeHeap());
     if (!quietBoot) showAddress(10000);   // not after a quiet restart (4 am)
   }
-  if (!webStarted && !staFailShown && millis() - staBeganAt > 30000) {
+  static uint32_t noRouter = 0;                    // the last time the home WiFi wasn't there at all
+  if (WiFi.status() == WL_NO_SSID_AVAIL) noRouter = millis() | 1;
+  // A wrong password shows after 30 s. No such WiFi: after a power cut the router takes a few minutes, so wait for it before
+  // sending people to the button. Not after a quiet restart (4 am: bright, and nobody there to read it).
+  if (!webStarted && !staFailShown && !quietBoot && millis() - staBeganAt > (noRouter && millis() - noRouter < 15000 ? NET_BOOTING : 30000)) {
     staFailShown = true;
     Serial.println("Home WiFi: can't connect (still retrying)");
     showAddress(10000);
@@ -477,6 +472,7 @@ void netService() {
     if (restartRequested) { delay(800); ESP.restart(); }
     if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
       holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
+      showRestore();
       loadPlaylist();
       playIdx = 0;
     }
@@ -519,7 +515,7 @@ static void imCommand(const uint8_t *d, uint8_t n) {
       WiFi.setAutoReconnect(false); WiFi.disconnect(); delay(300);
       k = WiFi.scanNetworks(false, false);
       WiFi.setAutoReconnect(true);
-      if (!staSsid.isEmpty()) WiFi.begin(staSsid.c_str(), staPass.c_str());
+      if (!staSsid.isEmpty()) wifiJoin(staSsid, staPass);
     }
     std::vector<String> seen;
     for (int i = 0; i < k && seen.size() < 20; i++) {
@@ -546,7 +542,7 @@ static void imCommand(const uint8_t *d, uint8_t n) {
     }
     if (!portalActive) WiFi.mode(WIFI_STA);
     WiFi.setHostname(hostName.c_str());
-    WiFi.begin(ssid.c_str(), pass.c_str());
+    wifiJoin(ssid, pass);
     uint32_t t0 = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) delay(100);
     if (WiFi.status() != WL_CONNECTED) {
@@ -556,7 +552,7 @@ static void imCommand(const uint8_t *d, uint8_t n) {
       else text(44, "Wrong password?", C(255, 90, 110));
       delay(1500);
       WiFi.disconnect();                                     // back to how it was; the page lets them try again
-      if (!staSsid.isEmpty()) WiFi.begin(staSsid.c_str(), staPass.c_str());
+      if (!staSsid.isEmpty()) wifiJoin(staSsid, staPass);
       panel->clearScreen();
       if (!portalActive && !playerAlloc()) ESP.restart();
       shownValid = false;

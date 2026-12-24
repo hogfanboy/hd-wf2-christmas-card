@@ -51,7 +51,7 @@ static void picStart(int w, int h) {               // w, h: the file's size. Bla
 static void picShow() {
 #if HAS_FINE
   if (picW != W) {
-    if (fineOn()) { ditherCheck(); finePushRgb(bigPic, !shownValid, fineLut()); shownValid = true; return; }
+    if (fineOn()) { pushes++; ditherCheck(); finePushRgb(bigPic, !shownValid, fineLut()); shownValid = true; return; }
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const uint8_t *p = bigPic + (2 * y * FINE_W + 2 * x) * 3, *q = p + FINE_W * 3; for (int c = 0; c < 3; c++) canvas[y][x][c] = (p[c] + p[c + 3] + q[c] + q[c + 3] + 2) >> 2; }
   }
 #endif
@@ -94,6 +94,7 @@ void gifDraw(GIFDRAW *d) {
 // short (less chance of a visible half-drawn frame). rowsChanged (panel_rows.cpp) knows them by a checksum per row.
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
 void pushCanvas() {
+  pushes++;
   ditherCheck();
   { static uint32_t last = 0; const uint32_t now = millis();   // does a radar load hold up the screen? (/api/info radar gapMs)
     if (rdLoading && last && now - last > rdStat.gapMs) rdStat.gapMs = now - last;
@@ -350,7 +351,7 @@ static void vidKeep(int vw, int vh, uint8_t *slot, const uint8_t *last) {   // n
 }
 static void vidShow(int vw, const uint8_t *slot) {
 #if HAS_FINE
-  if (vidFine(vw)) { ditherCheck(); finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
+  if (vidFine(vw)) { pushes++; ditherCheck(); finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
 #endif
   memcpy(canvas, slot, CANVAS_BYTES); pushCanvas();
 }
