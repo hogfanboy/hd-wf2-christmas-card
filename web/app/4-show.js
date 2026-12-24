@@ -606,7 +606,7 @@ function updateSpace() {
   const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil((i.fullSize || i.blob.size) / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
   const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + (i.fullSize || i.blob.size) + 4096, 0) + vneed;
-  const cap = Math.max(1, card.total - 64 * 1024);
+  const cap = Math.max(1, card.total - (card.buddy ? 88 : 64) * 1024);   // (a picked weather buddy's file stays on the screen: 20 KB)
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
   $('bar').classList.toggle('over', need > cap || vBad);
