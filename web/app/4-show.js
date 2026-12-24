@@ -7,6 +7,7 @@ function dropSource(it) {
   it.src.forEach(s => { s.canvas.width = s.canvas.height = 0; }); it.src = null;
 }
 async function rebuild(it, change) {
+  if (it.reading) { change(); marks(it); await it.reading; if (it.failed || it.format === it.made) return; }   // a video being read now: made with the new choice when it is done
   if (!it.src) {
     const was = it.metaEl.innerHTML; it.metaEl.textContent = 'Reading the picture…';
     try { it.src = await decode(it.from, it); }
@@ -17,6 +18,7 @@ async function rebuild(it, change) {
 }
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
+  it.made = it.format;
   const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq), delay: s.delay }));
   it.fi = -1; it.next = 0;
   let full, raw = false;
@@ -66,6 +68,7 @@ function move(it, d) {
   const box = $('items'); items.forEach(x => box.appendChild(x.el));
 }
 function remove(it) {
+  if (!sending) stopRead(it);                    // (a long video being sent while it is read goes on)
   items.splice(items.indexOf(it), 1); it.el.remove();
   if (selected === it) { selected = null; items[0] ? select(items[0]) : blank(); }
   updateSpace();
@@ -192,8 +195,55 @@ function parseOpts(field) {
 let working = 0, sending = false;
 async function prepWork(fn, it = null) {
   while (sending) { if (it && it.metaEl) it.metaEl.textContent = 'Waiting for Send to finish…'; await new Promise(r => setTimeout(r, 300)); }
-  working++; if (it) it.busy = true; updateSpace();
-  try { return await fn(); } finally { working--; if (it) it.busy = false; updateSpace(); }
+  working++; if (it) it.busy = (it.busy || 0) + 1; updateSpace();
+  try { return await fn(); } finally { working--; if (it) it.busy--; updateSpace(); }
+}
+// A video is read again for another part or shape. Only the last choice counts: a read still under way for this item is
+// stopped first (two at once took twice as long, and the one that ended last won).
+const stopRead = (it) => { it.readRun = (it.readRun || 0) + 1; if (it.stop) it.stop(); return it.readRun; };
+function readVideo(it, change) {
+  const run = stopRead(it), before = it.reading, gone = () => it.readRun !== run;
+  if (change) { change(); it.cardFile = null; marks(it); it.metaEl.textContent = 'Reading the video…'; }
+  const p = it.reading = (async () => {
+    await before;
+    if (gone()) return;
+    try {
+      const src = await decode(it.file, it);
+      if (gone()) return;
+      it.src = src; it.failed = false;
+      if (!it.hq && it.fit === 'auto') it.fit = src[0].canvas.width / src[0].canvas.height >= 1.6 ? 'fill' : 'fit';
+      partRow(it);
+      do await build(it); while (!gone() && it.format !== it.made && !it.longBlob);
+    } catch (err) {
+      if (gone()) return;
+      console.warn(err);
+      it.metaEl.innerHTML = '<span class="err">Couldn’t read this video (try a shorter MP4)</span>';
+      it.failed = !it.blob;
+    } finally { if (it.reading === p) it.reading = null; }
+    if (gone()) return;
+    marks(it);
+    if (items.includes(it) && (change || !selected)) select(it);
+  })();
+  return p;
+}
+// Which part of the video to show: Start at, Length, Whole video.
+function partRow(it) {
+  if (it.vr) return;
+  const max = it.longOk ? Math.ceil(it.vDur) : it.hq ? HQ_MAX_S : VIDEO_MAX_S;
+  const vr = it.vr = document.createElement('div'); vr.className = 'edit';
+  vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
+    <label>Length <input class="secs" type="number" min="0.5" max="${max}" step="0.5" data-v="vLen" value="${+Math.min(it.vLen || 10, it.vDur, max).toFixed(1)}"> s</label>${it.longOk ? ' <button class="chip" data-whole>Whole video</button>' : ''}
+    <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s it is read in the background, a few minutes for a film: keep this page open. You can press Send while it reads)`
+      : `of ${it.vDur.toFixed(1)} s (up to ${max} s${it.hq ? '' : '; longer clips get fewer frames a second'})`}</span>`;
+  it.el.insertBefore(vr, it.el.querySelector('.foot'));
+  const st = vr.querySelector('[data-v="vStart"]'), ln = vr.querySelector('[data-v="vLen"]'), whole = vr.querySelector('[data-whole]');
+  if (whole) whole.onclick = () => {             // the rest of the video from Start at (fills Length, then reads as if typed)
+    ln.value = Math.max(0.5, Math.floor((it.vDur - (+st.value || 0)) * 2) / 2); ln.onchange();
+  };
+  st.onchange = ln.onchange = () => {
+    if (+ln.value > max) ln.value = max;
+    return prepWork(() => readVideo(it, () => { it.vStart = Math.max(0, +st.value || 0); it.vLen = Math.max(0, +ln.value || 0); }), it);
+  };
 }
 $('files').addEventListener('change', async (e) => {
   const files = [...e.target.files]; e.target.value = '';
@@ -201,7 +251,8 @@ $('files').addEventListener('change', async (e) => {
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
-  const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)),
+  const video = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+  const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && video,
     noSound: !card.sound, h264x2: card.x2 };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
   it.longOk = it.hq && !!card.pjv4 && !!card.h264;   // the card streams long videos (from its SD card)
   if (set.clip) it.vLen = 1e6;                       // a pack's video clip (cut by the pack builder): all of it
@@ -213,36 +264,15 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => {
-    if (!(it.hq && it.file)) return rebuild(it, () => { it.fit = b.dataset.fit; });
-    it.fit = b.dataset.fit; it.cardFile = null; marks(it);
-    it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it);   // the video is fitted while it is read
-    await build(it); select(it); }, it));
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(() => {
+    const change = () => { it.fit = b.dataset.fit; };
+    return it.file && (it.hq || it.reading) ? readVideo(it, change) : rebuild(it, change); }, it));   // the video is fitted while it is read
   row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(() => rebuild(it, () => { it.format = b.dataset.fmt; }), it));
+  if (video) { it.from = it.file = file; await prepWork(() => readVideo(it), it); return it; }
   await prepWork(async () => { try {
     it.from = file; it.src = await decode(file, it);
-    if (it.vDur) {                                 // a video: pick which part to show
-      it.file = file;
-      const vr = document.createElement('div'); vr.className = 'edit';
-      vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
-        <label>Length <input class="secs" type="number" min="0.5" max="${it.longOk ? Math.ceil(it.vDur) : VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(it.vLen || 10, it.vDur, it.longOk ? it.vDur : it.hq ? HQ_MAX_S : VIDEO_MAX_S).toFixed(1)}"> s</label>${it.longOk ? ' <button class="chip" data-whole>Whole video</button>' : ''}
-        <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s it is read in the background, a few minutes for a film: keep this page open. You can press Send while it reads)`
-          : `of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)`}</span>`;
-      el.insertBefore(vr, el.querySelector('.foot'));
-      const whole = vr.querySelector('[data-whole]');
-      if (whole) whole.onclick = () => {           // the rest of the video from Start at (fills Length, then reads as if typed)
-        const st = vr.querySelector('[data-v="vStart"]'), ln = vr.querySelector('[data-v="vLen"]');
-        ln.value = Math.max(0.5, Math.floor((it.vDur - (+st.value || 0)) * 2) / 2); ln.onchange();
-      };
-      vr.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => prepWork(async () => {
-        it[inp.dataset.v] = Math.max(0, +inp.value || 0);
-        it.metaEl.textContent = 'Reading the video…';
-        try { it.src = await decode(it.file, it); await build(it); select(it); }
-        catch (err) { console.warn(err); it.metaEl.innerHTML = '<span class="err">Couldn’t read this video</span>'; }
-      }, it));
-    }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
-    it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
+    it.fit = set.fit || (fromCard || r >= 1.6 ? 'fill' : 'fit');
     if (it.src[0].pjv4) it.pjv4 = it.src[0].pjv4;   // a long video read back: its length for the label
     if (fromCard) {                                // a .pjv read back from the screen: "PJV3"/"PJV4" = H.264 (smaller), else raw
       const m = /\.pjv$/i.test(file.name) ? new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] : 0, pjv3 = m === 0x33 || m === 0x34;
@@ -253,7 +283,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     if (!selected && items.includes(it)) select(it);
   } catch (err) {
     console.warn(err);
-    it.metaEl.innerHTML = '<span class="err">Couldn\'t read this ' + (/^video\//.test(file.type) ? 'video (try a shorter MP4)' : 'picture') + '</span>';
+    it.metaEl.innerHTML = '<span class="err">Couldn\'t read this picture</span>';
     it.failed = true; updateSpace();
   } }, it);
   return it;

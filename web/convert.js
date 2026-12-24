@@ -91,10 +91,15 @@ async function decodeRaw(file, it) {
 // it.vStart for it.vLen seconds, at up to VIDEO_FPS (fewer for long clips, so it stays within MAX_FRAMES).
 // Frames are kept small (the screen is 128x64). Sound: the Waveshare board has a speaker, so best-quality video also carries its sound track (extractAudio).
 const VIDEO_FPS = 12, VIDEO_MAX_S = 30;
+const SEEK_IN = 0.012;   // a seek to exactly where a picture starts often lands on the one before it: a little inside is right
 const LONG_RATE = 2;   // long videos are read at this speed (decodeVideoLong)
 const HQ_FPS = 24, HQ_MAX_S = 20, HQ_SS = 4, HQ_SHARP = 0.3, HQ_DARK = 0;   // best-quality video (Waveshare, raw .pjv): 24 fps, up to 20 s, 4x supersampled
+// it.readRun: goes up when this read is no longer wanted (item removed, or another part or shape chosen: 4-show.js); it.stop() then
+// ends it at once.
+const stopped = () => Object.assign(new Error('stopped'), { stopped: true });
 async function decodeVideo(file, it = {}) {
-  const v = document.createElement('video');
+  const run = it.readRun, gone = () => it.readRun !== run;
+  let v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
   const url = URL.createObjectURL(file);
   const once = (ev) => new Promise((ok, bad) => {
@@ -103,8 +108,11 @@ async function decodeVideo(file, it = {}) {
     v.addEventListener('error', () => { clearTimeout(t); bad(new Error('this browser cannot play this video')); }, { once: true });
   });
   try {
-    const meta = once('loadeddata'); v.src = url; await meta;
-    if (!isFinite(v.duration)) { const sk = once('seeked'); v.currentTime = 1e7; await sk; }   // recorded WEBMs: length unknown until the end
+    let plays = true;                                // false: this browser can't play it (HEVC in Firefox, AVI...); ffmpeg still reads it
+    try { const meta = once('loadeddata'); v.src = url; await meta; }
+    catch (err) { if (gone() || !it.hq) throw err; console.warn(err); plays = false; }
+    if (!plays) { if (it.metaEl) it.metaEl.textContent = FF_FIRST; const el = v; v = await ffProbe(file); el.removeAttribute('src'); el.load(); }
+    else if (!isFinite(v.duration)) { const sk = once('seeked'); v.currentTime = 1e7; await sk; }   // recorded WEBMs: length unknown until the end
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 10;
     it.vDur = dur;
     const start = Math.max(0, Math.min(it.vStart || 0, Math.max(0, dur - 0.2)));
@@ -112,19 +120,25 @@ async function decodeVideo(file, it = {}) {
     it.longBlob = null; it.stream = null;
     if (it.hq && it.longOk && len > HQ_MAX_S) {    // long: streamed PJV4. First choice: decode the file itself (fast, page may be hidden); else play it through once
       try { return await decodeVideoFF(v, file, it, start, len); }
-      catch (err) { console.warn('ffmpeg reading failed, playing it through instead', err); it.stream = null; it.ffWhy = (err && err.message) || 'error'; }
+      catch (err) { if (gone() || !plays) throw err; console.warn('ffmpeg reading failed, playing it through instead', err); it.stream = null; it.ffWhy = (err && err.message) || 'error'; }
       return await decodeVideoLong(v, file, it, start, len);
     }
     if (it.hq) {
       const t0 = performance.now();
-      try {                                        // first choice: the background reader (ffmpeg.wasm): exact frames and sound, no seeking
-        const r = await ffRun(v, file, it, start, Math.min(len, HQ_MAX_S), 'frames');
+      const ff = async (canQuit) => {              // first choice: the background reader (ffmpeg.wasm): exact frames and sound, no seeking
+        const r = await ffRun(v, file, it, start, Math.min(len, HQ_MAX_S), 'frames', canQuit);
         it.readMs = Math.round(performance.now() - t0);
         it.audioWhy = ''; it.audio = it.noSound ? null : r.pcm;
         if (!it.noSound && !r.pcm) it.audioWhy = 'no sound track';
         return r.frames;
-      } catch (err) { console.warn('ffmpeg reading failed, seeking instead', err); }
-      const frames = await decodeVideoHq(v, it, start, len, once);
+      };
+      if (!it.ffSlow) {
+        try { return await ff(plays); }
+        catch (err) { if (gone() || !plays) throw err; it.ffSlow = !!err.slow; console.warn('ffmpeg reading failed, seeking instead', err); }
+      }
+      let frames;                                  // a 4K phone video: the browser reads it with the phone's video chip, much faster
+      try { frames = await decodeVideoHq(v, it, start, len, once); }
+      catch (err) { if (gone() || !it.ffSlow) throw err; return await ff(false); }
       it.readMs = Math.round(performance.now() - t0);   // H.264 test: how long reading + shrinking the frames took
       it.audioWhy = ''; it.audio = it.noSound ? null : await extractAudio(file, start, frames.length * frames[0].delay / 1000, it, v);   // sound for the Waveshare speaker (or null)
       return frames;
@@ -134,14 +148,15 @@ async function decodeVideo(file, it = {}) {
     const w = Math.max(1, Math.round(v.videoWidth * k)), h = Math.max(1, Math.round(v.videoHeight * k));
     const out = [];
     for (let i = 0; i < n; i++) {
-      const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
+      const sk = once('seeked'); v.currentTime = start + i / fps + SEEK_IN; await sk;
+      if (gone()) throw stopped();
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       c.getContext('2d').drawImage(v, 0, 0, w, h);
       out.push({ canvas: c, delay });
       if (it.metaEl && i % 5 === 0) it.metaEl.textContent = `Reading the video… ${Math.round(i * 100 / n)}%`;
     }
     return out;
-  } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); }
+  } finally { URL.revokeObjectURL(url); if (v.load) { v.removeAttribute('src'); v.load(); } }
 }
 // Sound track of a video: decoded by the browser, mixed to mono, resampled to 24 kHz, 16-bit. Small files are
 // decoded whole (fast). Big files (a whole game, hours long) can't be held in memory, so the chosen clip is played
@@ -237,9 +252,10 @@ async function decodeVideoHq(v, it, start, len, once) {
   const vr = v.videoWidth / v.videoHeight;
   if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
   const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
-  const grab = hqGrabber(v, it.fit), out = [];
+  const grab = hqGrabber(v, it.fit), out = [], run = it.readRun;
   for (let i = 0; i < n; i++) {
-    const sk = once('seeked'); v.currentTime = start + i / fps; await sk;
+    const sk = once('seeked'); v.currentTime = start + i / fps + SEEK_IN; await sk;
+    if (it.readRun !== run) throw stopped();
     const img = grab(), p = img.data;
     if (HQ_DARK) for (let o = 0; o < p.length; o += 4) {   // dark areas lose their colour (VHS colour speckle on black cloth)
       const g = 0.299 * p[o] + 0.587 * p[o + 1] + 0.114 * p[o + 2];
@@ -275,7 +291,21 @@ async function longRate(v, start) {
 // decoder skips its deblocking pass (~20% faster; invisible once 1080p is shrunk to 128x64).
 const FF_BASE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/', FF_SEG = 20, FF_PAR = 4;
 const FF_WORKER = `
-let core, cfg, enc, inp;
+let core, cfg, enc, inp, log = '', color = '', hdr = '';
+function look() {                                    // length, size and colors of the video, from what ffmpeg says about the file
+  log = ''; core.exec('-hide_banner', '-i', inp);
+  const vid = (log.match(/Stream #.*?: Video: .*/g) || []).find(l => !/attached pic/.test(l)), d = /Duration: (\\d+):(\\d+):([\\d.]+)/.exec(log), s = vid && /, (\\d{2,5})x(\\d{2,5})/.exec(vid);
+  const all = log; log = null;
+  if (!s) return null;
+  let w = +s[1], h = +s[2];
+  const sar = /SAR (\\d+):(\\d+)/.exec(vid), pal = (/yuvj?4[^(,]*\\(([^)]*)\\)/.exec(vid) || [])[1] || '';
+  // HDR (iPhones record it unless told not to): brought back to normal colors once the pictures are small, else they come out gray.
+  if (/arib-std-b67|smpte2084/.test(pal)) hdr = ',format=yuv444p10le,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.7:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv444p,scale=in_color_matrix=bt709';
+  else if (Math.min(w, h) >= 720 && !/bt709|bt2020|bt470|smpte|fcc|ycgco|gbr/.test(pal)) color = ':in_color_matrix=bt709';   // HD that doesn't say: as browsers do
+  if (sar && +sar[1] && +sar[2]) w = Math.round(w * sar[1] / sar[2]);
+  const rot = /rotation of (-?[\\d.]+)/.exec(all); if (rot && Math.round(Math.abs(rot[1]) / 90) % 2) [w, h] = [h, w];
+  return { duration: d ? d[1] * 3600 + d[2] * 60 + +d[3] : NaN, videoWidth: w, videoHeight: h };
+}
 onmessage = async (e) => {
   const m = e.data;
   try {
@@ -285,8 +315,11 @@ onmessage = async (e) => {
       core = await createFFmpegCore({ mainScriptUrlOrBlob: cfg.base + 'ffmpeg-core.js#' + btoa(JSON.stringify({ wasmURL: cfg.base + 'ffmpeg-core.wasm', workerURL: '' })) });
       core.FS.mkdir('/in'); core.FS.mount(core.FS.filesystems.WORKERFS, { files: [cfg.file] }, '/in');
       inp = '/in/' + cfg.file.name;
-      if (cfg.mode !== 'frames') enc = new WebAssembly.Instance(new WebAssembly.Module(cfg.enc)).exports;
-      postMessage({ ready: 1 });
+      core.setLogger((l) => { if (log !== null) log += l.message + '\\n'; });
+      const info = look();
+      if (cfg.mode === 'frames') core.setProgress((p) => postMessage({ prog: p.time / 1e6 }));
+      if (cfg.mode === 'pjv4') enc = new WebAssembly.Instance(new WebAssembly.Module(cfg.enc)).exports;
+      postMessage({ ready: 1, info });
     } else if (m.sound) {                          // the whole sound track, 24 kHz mono 16-bit
       let pcm = null, peak = 0;
       try {
@@ -298,8 +331,9 @@ onmessage = async (e) => {
       if (pcm && peak > 100) postMessage({ pcm, peak }, [pcm.buffer]); else postMessage({ pcm: null });
     } else if (m.seg !== undefined) {              // one piece: frames f0 .. f0+want-1
       const FPS = PJV4_FPS, FB = 256 * 128 * 4, f0 = m.seg * cfg.seg * FPS, want = m.want;
-      const vf = 'fps=' + FPS + ',' + (cfg.fit === 'fill' ? 'scale=256:128:force_original_aspect_ratio=increase:flags=area,crop=256:128'
-        : 'scale=256:128:force_original_aspect_ratio=decrease:flags=area,pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
+      const wide = cfg.ar >= 2, fill = cfg.fit === 'fill', even = (x) => Math.max(2, Math.round(x / 2) * 2);   // cfg.ar: the shape it is shown in (old camcorder files have dots that aren't square)
+      const vf = 'fps=' + FPS + ',scale=' + (wide === fill ? even(128 * cfg.ar) + ':128' : '256:' + even(256 / cfg.ar)) + ':flags=area' + color + (fill ? ',crop=256:128' : '') + hdr
+        + (fill ? '' : ',pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
       core.exec('-v', 'error', '-skip_loop_filter', 'all', '-ss', String(cfg.start + f0 / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
       let v = null; try { v = core.FS.readFile('/v.raw'); core.FS.unlink('/v.raw'); } catch (err) {}
       const got = v ? Math.floor(v.length / FB) : 0;
@@ -320,6 +354,15 @@ onmessage = async (e) => {
     }
   } catch (err) { postMessage({ error: (err && err.message) || String(err) }); }
 };`;
+const FF_FIRST = 'Reading the video… (the first time, the video reader is downloaded: about 32 MB)';
+async function ffProbe(file) {                        // a video this browser can't play: its length and size, as a <video> would tell
+  const url = URL.createObjectURL(new Blob([FF_WORKER], { type: 'text/javascript' })), wk = new Worker(url);
+  try {
+    const info = await new Promise((ok, bad) => { wk.onerror = (e) => bad(new Error(e.message || 'worker failed')); wk.onmessage = (e) => e.data.error ? bad(new Error(e.data.error)) : ok(e.data.info); wk.postMessage({ init: { file, base: FF_BASE, mode: 'probe' } }); });
+    if (!info) throw new Error('not a video ffmpeg can read');
+    return info;
+  } finally { wk.terminate(); URL.revokeObjectURL(url); }
+}
 function pjv4Source() {                               // the PJV4 part of this file, as text (from the page's own script)
   for (const sc of document.scripts) {
     const m = '// ==== PJV4 ', t = sc.textContent, a = t.indexOf(m + 'begin'), b = t.indexOf(m + 'end');   // (split so this line doesn't match itself)
@@ -331,7 +374,7 @@ async function decodeVideoFF(v, file, it, start, len) {
   // it.stream: the file as it is made (parts in order); Send can upload it before reading ends. Its name comes from
   // the source and settings (the bytes aren't known yet), so a later Send finds it on the screen again.
   const waits = [];
-  it.stream = { key: [file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false), ...(PICX > 1 ? ['256'] : [])].join('|'), parts: [], done: false, failed: null,
+  it.stream = { key: ['2', file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false), ...(PICX > 1 ? ['256'] : [])].join('|'), parts: [], done: false, failed: null,
     poke() { waits.splice(0).forEach(f => f()); }, wait() { return new Promise(r => waits.push(r)); } };
   if (typeof updateSpace === 'function') updateSpace();   // the app: Send may start now
   const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
@@ -340,7 +383,9 @@ async function decodeVideoFF(v, file, it, start, len) {
   console.log(`Long video (ffmpeg): ${res.frames} frames, ${(res.blob.size / 1048576).toFixed(1)} MB, ${((performance.now() - t0) / 1000).toFixed(0)} s`);
   return res.preview;
 }
-async function ffRun(v, file, it, start, len, mode) {
+const FF_SLOW_S = 60;   // a short clip that would take ffmpeg longer than this (4K HEVC on a phone): give up and let the browser seek through it
+async function ffRun(v, file, it, start, len, mode, canQuit = false) {
+  const run = it.readRun;
   if (!window.Worker || !window.WebAssembly) throw new Error('no workers');
   const lib = pjv4Source(); if (!lib) throw new Error('page code not found');
   if (!(await loadH264()) || !pjh264Bytes) throw new Error('couldn’t load the video encoder');
@@ -351,7 +396,7 @@ async function ffRun(v, file, it, start, len, mode) {
   const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
   const wks = [], preview = [], t0 = performance.now();
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), fine: PICX > 1, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
+  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), ar: v.videoWidth / v.videoHeight, fine: PICX > 1, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
   const segs = new Array(nSeg); let next = 0, done = 0, pcm = null, soundKnown = mode === 'frames';
   // pjv4: the file is put together in order while the pieces come in (it.stream: Send can upload it as it grows)
   const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: x2 ? 256 : 128, EH: x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
@@ -367,16 +412,27 @@ async function ffRun(v, file, it, start, len, mode) {
       if (stream) { stream.parts.push(...out.slice(stream.parts.length)); stream.poke(); }
     }
   };
+  let slowT = 0;
   try {
     await new Promise((ok, bad) => {
-      let soundLeft = mode === 'frames' && it.noSound ? 0 : 1, busy = 0;
+      it.stop = () => bad(stopped());
+      if (it.readRun !== run) return it.stop();
+      let soundLeft = mode === 'frames' && it.noSound ? 0 : 1, busy = 0, prog = 0, picT0 = 0;
       const give = (wk) => {                       // hand this worker the next job: the sound first, then the pieces in order
         if (soundLeft) { soundLeft = 0; busy++; wk.postMessage({ sound: 1 }); return; }
         if (next >= nSeg) { if (!busy && done === n) ok(); return; }
         const k = next++; busy++;
+        if (mode === 'frames') {                   // short clips are one piece: say how far it is, and stop if it crawls
+          if (it.metaEl) it.metaEl.textContent = 'Reading the video…';
+          if (canQuit) slowT = setInterval(() => {
+            const s = (performance.now() - picT0) / 1000;
+            if (s > 8 && (prog > 0 ? s * len / prog : s > 20 ? 1e9 : 0) > FF_SLOW_S) bad(Object.assign(new Error(`too slow: ${prog.toFixed(1)} of ${len} s in ${s.toFixed(0)} s`), { slow: true }));
+          }, 1000);
+          picT0 = performance.now();
+        }
         wk.postMessage({ seg: k, want: Math.min(SEGF, n - k * SEGF), last: k && segs[k - 1] ? segs[k - 1].last : null });
       };
-      if (it.metaEl) it.metaEl.textContent = 'Reading the sound… (the first time, the video reader is downloaded: about 32 MB)';
+      if (it.metaEl) it.metaEl.textContent = soundLeft ? FF_FIRST.replace('video', 'sound') : FF_FIRST;
       for (let i = 0; i < par; i++) {
         const wk = new Worker(url); wks.push(wk);
         wk.onerror = (e) => bad(new Error(e.message || 'worker failed'));
@@ -384,6 +440,10 @@ async function ffRun(v, file, it, start, len, mode) {
           const m = e.data;
           if (m.error) return bad(new Error(m.error));
           if (m.ready) return give(wk);
+          if (m.prog !== undefined) {              // (also comes while the sound is read: not counted)
+            if (picT0 && m.prog > prog) { prog = m.prog; if (it.metaEl) it.metaEl.textContent = `Reading the video… ${Math.min(99, Math.round(prog * 100 / len))}%`; }
+            return;
+          }
           busy--;
           if ('pcm' in m) {
             pcm = m.pcm ? { pcm: m.pcm, peak: m.peak } : null; soundKnown = true;
@@ -408,7 +468,7 @@ async function ffRun(v, file, it, start, len, mode) {
       }
     });
   } catch (err) { if (stream) { stream.failed = err; stream.poke(); } throw err; }
-  finally { wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
+  finally { clearInterval(slowT); if (it.readRun === run) it.stop = null; wks.forEach(w => w.terminate()); URL.revokeObjectURL(url); }
   console.log(`ffmpeg read ${n} frames with ${par} worker(s) in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   if (mode === 'frames') {
     let audio = null;
@@ -454,6 +514,7 @@ async function decodeVideoLong(v, file, it, start, len) {
   } catch (err) { why = (err && (err.name || err.message)) || 'error'; rec = null; }
   const sk = new Promise(r => v.addEventListener('seeked', r, { once: true })); v.currentTime = start; await sk;
   v.muted = !rec; v.volume = 1;
+  const run = it.readRun;
   let onVis = null, missed = 0, last = null, used = false, tick = 0, dups = 0, lastMt = -1, dt = 1 /* source frame time: learnt as it plays */, firstAt = 0, t0 = performance.now(), shownAt = 0;
   const emit = () => {
     if (used) dups++; used = true;
@@ -464,9 +525,11 @@ async function decodeVideoLong(v, file, it, start, len) {
   await new Promise((done, fail) => {
     let over = false;
     const finish = () => { if (over) return; over = true; try { while (last && tick < n) emit(); } catch (err) { fail(err); return; } done(); };
+    it.stop = () => { over = true; fail(stopped()); };
     const cb = (now, md) => {
       if (over) return;
       try {
+        if (it.readRun !== run) { it.stop(); return; }
         const t = md.mediaTime - start;
         if (lastMt >= 0 && md.mediaTime > lastMt) {
           const gap = md.mediaTime - lastMt;
@@ -814,15 +877,16 @@ const H264_QP1 = 16, h264Qp = (x2) => x2 ? H264_QP : H264_QP1;
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
 // where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
 // otherwise it comes from the website.
-let pjh264 = null, pjh264Bytes = null;
-async function loadH264() {
-  if (pjh264) return pjh264;
+let pjh264Bytes = null;
+async function loadH264() {                            // a fresh encoder every time: two videos made at once must not share one (it keeps the last picture)
+  if (pjh264Bytes) return (await WebAssembly.instantiate(pjh264Bytes)).instance.exports;
   for (const u of [location.protocol === 'file:' ? null : '/pjh264.wasm', typeof SITE === 'string' ? SITE + 'app/pjh264.wasm' : null]) {
     if (!u) continue;
     try {
       const r = await fetch(u); if (!r.ok) continue;
-      const bytes = await r.arrayBuffer(); pjh264Bytes = bytes.slice(0);
-      return pjh264 = (await WebAssembly.instantiate(bytes)).instance.exports;
+      const bytes = await r.arrayBuffer(), e = (await WebAssembly.instantiate(bytes)).instance.exports;
+      pjh264Bytes = bytes;
+      return e;
     } catch (e) { console.warn('H.264 encoder', u, e); }
   }
   return null;

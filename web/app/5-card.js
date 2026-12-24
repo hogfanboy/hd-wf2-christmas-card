@@ -23,14 +23,45 @@ const httpError = (msg, status) => Object.assign(new Error(msg), { status });
 const netError = () => Object.assign(new Error('the screen stopped answering'), { net: true });
 // A picture or video, sent again (from its start) when the WiFi drops out for a moment.
 async function sendFile(blob, name, onp) {
+  if (canResume(name)) return sendRest(blob, name, 0, onp);
   for (let n = 1; ; n++) try { return await uploadFile(blob, name, onp); } catch (err) { if (!err.net || n >= 3) throw err; await wait(1500); }
+}
+// A video for the SD card goes on where the WiFi cut it off (putResume cards keep what came). `before`: how much of the
+// file is there already (a long video goes in pieces). Gives up when nothing more arrives for RESUME_TRIES tries.
+const RESUME_TRIES = 5;
+const canResume = (name) => !!(card && card.rawUp && card.putResume && card.sd === 'ok' && /\.pjv$/i.test(name));
+async function sendRest(blob, name, before, onp) {
+  for (let got = 0, tries = 0; ;) {
+    try { return await uploadFile(got ? blob.slice(got) : blob, name, (a) => onp(got + a, blob.size), before + got > 0); }
+    catch (err) { if (!err.net || ++tries > RESUME_TRIES) throw err; }
+    const there = await sizeOnCard(name) - before;
+    if (there < 0 || there > blob.size) throw new Error('the screen lost the start of the video');
+    if (there === blob.size) return;             // all of it had come, only the answer was lost
+    if (there > got) tries = 0;
+    got = there;
+  }
+}
+// How much of a file the screen has (0: none). Waits up to about a minute for the WiFi to come back.
+async function sizeOnCard(name) {
+  for (const t0 = performance.now(); ;) {
+    await wait(2000);
+    try {
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), 10000);
+      try {
+        const r = await fetch('/api/file?max=1&name=' + encodeURIComponent(name), { signal: stop.signal, cache: 'no-store' });
+        if (r.status === 404) return 0;
+        if (r.ok) return +r.headers.get('X-Full-Size') || (await r.arrayBuffer()).byteLength;
+      } finally { clearTimeout(t); }
+    } catch {}
+    if (performance.now() - t0 > 50000) throw netError();
+  }
 }
 // Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
 const STALL_MS = 90000;                    // nothing sent and no answer for this long: the screen is gone (making room for a big video takes a while)
 function uploadFile(blob, name, onp, append = false) {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
-    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); if (append) x.setRequestHeader('X-Append', '1'); }   // X-Append: add to the end of the file (putAppend cards, SD only)   // name and size ride in headers: the card reads URL arguments only after the body
+    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); if (append) x.setRequestHeader('X-Append', '1'); if (canResume(name)) x.setRequestHeader('X-Resume', '1'); }   // X-Append: add to the end of the file (putAppend cards, SD only)   // name and size ride in headers: the card reads URL arguments only after the body
     else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     let stall; const alive = () => { clearTimeout(stall); stall = setTimeout(() => x.abort(), STALL_MS); };
     x.onloadend = () => clearTimeout(stall);
@@ -153,7 +184,8 @@ async function uploadStream(it, name, onp) {
     if (s.failed) throw new Error(`Reading “${it.name}” failed: add the video file again`);
     if (i >= s.parts.length) return sent;
     const piece = new Blob(s.parts.slice(i)); i = s.parts.length;
-    await uploadFile(piece, name, (a) => onp(sent + a, s), sent > 0);
+    const onPiece = (a) => onp(sent + a, s);
+    await (canResume(name) ? sendRest(piece, name, sent, onPiece) : uploadFile(piece, name, onPiece, sent > 0));   // (older screens: a piece can't be sent twice)
     sent += piece.size;
   }
 }
