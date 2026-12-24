@@ -338,6 +338,7 @@ $('send').onclick = async () => {
       if (dl.dates.length && !list.includes(dl)) list = ready();
     }
     const sig = showSig(list), pics = list.filter(i => i.kind === 'pic');
+    const sigIds = new Map(pics.map(i => [i, blobIds.get(i.blob)]));
     for (const it of pics) await picName(it);
     const streaming = pics.filter(i => i.busy && canStream(i));   // long videos still being read: sent as they grow
     const sizes = new Map(pics.map(i => [i.picName, streaming.includes(i) ? -1 : i.fullSize || i.blob.size]));     // a picture used twice goes over once (-1: never kept)
@@ -365,8 +366,10 @@ $('send').onclick = async () => {
         bar.max = 100; bar.value = 0; bar.style.cssText = 'display:block;width:100%;margin-top:6px';
         const label = `Sending picture ${n} of ${toSend}…`;
         if (streaming.includes(it)) {
+          const id = sigIds.get(it);
           await uploadStream(it, name, (a, s) => { st.firstChild.nodeValue = `${label} ${kb(a)} sent, the rest as it’s read${s.done ? '' : '…'}`; bar.removeAttribute('value'); });
           while (it.busy) await wait(300);   // the page finishes the item (its preview) right after reading
+          if (id) blobIds.set(it.blob, id);  // the finished film is the one that was sent, not a change (showSig)
         } else {
           await sendFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
           if (it.blob.size < 64 * 1048576) cachePut(name, it.blob);   // not long films: the browser would hold a second copy
