@@ -603,7 +603,7 @@ void loop() {
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
-  if (playlist.empty()) { sideService(20); delay(5); return; }
+  if (playlist.empty()) { sideBack(); sideService(20); delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   geoService(&playlist[playOrder[playIdx]]);         // once per start: where am I (in the background)

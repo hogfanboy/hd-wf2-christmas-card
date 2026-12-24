@@ -24,9 +24,9 @@ int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
 bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
 bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols == 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
-bool wallTwo() {
+bool wallTwo(int pw, int ph) {
   const int w = KIND_W[wall.kind] * wall.cols, h = KIND_H[wall.kind] * wall.rows;
-  return (w == 2 * PIC_W && h == PIC_H) || (w == PIC_W && h == 2 * PIC_H);
+  return ((w == 2 * PIC_W && h == PIC_H) || (w == PIC_W && h == 2 * PIC_H)) && (!pw || (pw == w && ph == h));
 }
 int wallHalf() { return KIND_H[wall.kind] / 2; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
@@ -182,14 +182,15 @@ extern const uint8_t BAYER[4][4];                 // panel_rows.cpp
 const uint64_t *panelSpread(bool raw);
 
 bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part) {
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part, bool whole) {
   const uint64_t *spread = panelSpread(false), *spreadRaw = panelSpread(true);
   frameStruct *f = panel ? panel->*get(WallFbTag()) : nullptr;
   if (!f || !segs || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
   if (!changed) return true;
   const uint8_t *src = rgb;
-  const bool native = wallNative && wallSmall();     // rows and columns 1:1
-  const int stride = native ? PIC_W : srcW;
+  if (whole && (!wallTwo() || changed != ~0ULL)) return false;
+  const bool native = whole || (wallNative && wallSmall());   // rows and columns 1:1
+  const int stride = whole ? ww : native ? PIC_W : srcW;
   if (!zoom && !native) {                          // half size: the average of each 2x2 block
     for (int y = 0; y < PIC_H / 2; y++) {
       if (!(changed >> (2 * y) & 3)) continue;

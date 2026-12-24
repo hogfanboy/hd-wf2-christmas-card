@@ -37,18 +37,32 @@ static void ditherCheck() {                        // dark-shade smoothing switc
   if (pushDither != last) { last = pushDither; shownValid = false; }
 }
 // Pictures are put together here: the canvas, or 256x128 in bigPic when the file has that size (made for a wall with that
-// many LEDs, fine.h; on a smaller one it is shown at half size).
+// many LEDs, fine.h; on a smaller one it is shown at half size), or 256x64 / 128x128 for both of two panels (bothShow).
 static uint8_t *pic = nullptr, *bigPic = nullptr;
 static int picW = W, picH = H;
+static bool bothSize(int w, int h) { return HAS_SIDE && ((w == 2 * W && h == H) || (w == W && h == 2 * H)); }   // a picture made for two panels
 static size_t picBytes() { return (size_t)picW * picH * 3; }
 static void picStart(int w, int h) {               // w, h: the file's size. Black.
   pic = (uint8_t *)canvas; picW = W; picH = H;
 #if HAS_FINE
   if (w == FINE_W && h == FINE_H && (bigPic || (bigPic = (uint8_t *)ps_malloc(FINE_W * FINE_H * 3)))) { pic = bigPic; picW = FINE_W; picH = FINE_H; }
 #endif
+  if (bothSize(w, h) && (bigPic || (bigPic = (uint8_t *)ps_malloc(w * h * 3)))) { pic = bigPic; picW = w; picH = h; }
   memset(pic, 0, picBytes());
 }
+// A picture for both panels: the clock steps aside until the next ordinary one (xside.ino). On another wall it is shown at half size.
+static void bothShow(const uint8_t *rgb, int w, int h) {
+  if (wallTwo(w, h)) {
+    pushes++; ditherCheck(); sideLeave();
+    if (wallPush(rgb, ~0ULL, gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB, -1, true)) return;
+  }
+  memset(canvas, 0, CANVAS_BYTES);
+  const int x0 = (W - w / 2) / 2, y0 = (H - h / 2) / 2;
+  for (int y = 0; y < h / 2; y++) for (int x = 0; x < w / 2; x++) { const uint8_t *p = rgb + (2 * y * w + 2 * x) * 3, *q = p + w * 3; for (int c = 0; c < 3; c++) canvas[y0 + y][x0 + x][c] = (p[c] + p[c + 3] + q[c] + q[c + 3] + 2) >> 2; }
+  pushCanvas();
+}
 static void picShow() {
+  if (pic == bigPic && bothSize(picW, picH)) { bothShow(pic, picW, picH); return; }
 #if HAS_FINE
   if (picW != W) {
     if (fineOn()) { pushes++; ditherCheck(); finePushRgb(bigPic, !shownValid, fineLut()); shownValid = true; return; }
@@ -319,10 +333,11 @@ static size_t pjvRead(void *dst, size_t n) {
 }
 static bool pjvSeek(uint32_t pos) { pjvPos = pos; return pjvVs >= 0 ? true : pjvFile.seek(pos); }
 static inline uint8_t clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
+static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {   // to 128x64, or as it is for two panels (bothSize)
   const uint8_t *Y = pic, *U = pic + vw * vh, *V = U + (vw / 2) * (vh / 2);
-  bool twice = vw == 2 * W;
-  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++, d += 3) {
+  const bool twice = vw == 2 * W && vh == 2 * H;
+  const int w = twice ? W : vw, h = twice ? H : vh;
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++, d += 3) {
     int yy, u, v;
     if (twice) {                                       // 2x: average 4 luma samples, chroma is already one per pixel
       const uint8_t *p = Y + (2 * y) * vw + 2 * x;
@@ -337,23 +352,25 @@ static void yuvToRgb(const uint8_t *pic, int vw, int vh, uint8_t *d) {
     d[2] = clip8(yy + ((454 * u) >> 8));
   }
 }
-// The pictures waiting between decoder and panel: 128x64 RGB, or on a 256x128 wall a 2x video's own 256x128 I420
+// The pictures waiting between decoder and panel: RGB (128x64, or 256x64 / 128x128 for two panels), or on a 256x128 wall a 2x video's own 256x128 I420
 // (the push turns it into colors, on the other core). Both players below use these.
 #if HAS_FINE
-static bool vidFine(int vw) { return fineOn() && vw == 2 * W; }
+static bool vidFine(int vw, int vh) { return fineOn() && vw == 2 * W && vh == 2 * H; }
 #else
-static bool vidFine(int) { return false; }
+static bool vidFine(int, int) { return false; }
 #endif
-static size_t vidBytes(int vw, int vh) { return vidFine(vw) ? (size_t)vw * vh * 3 / 2 : CANVAS_BYTES; }
-static void vidStore(const uint8_t *pic, int vw, int vh, uint8_t *slot) { if (vidFine(vw)) memcpy(slot, pic, vidBytes(vw, vh)); else yuvToRgb(pic, vw, vh, slot); }
+static size_t vidBytes(int vw, int vh) { return vidFine(vw, vh) ? (size_t)vw * vh * 3 / 2 : bothSize(vw, vh) ? (size_t)vw * vh * 3 : CANVAS_BYTES; }
+static bool vidSizeOk(int vw, int vh) { return (vw == W && vh == H) || (vw == 2 * W && vh == 2 * H) || bothSize(vw, vh); }
+static void vidStore(const uint8_t *pic, int vw, int vh, uint8_t *slot) { if (vidFine(vw, vh)) memcpy(slot, pic, vidBytes(vw, vh)); else yuvToRgb(pic, vw, vh, slot); }
 static void vidKeep(int vw, int vh, uint8_t *slot, const uint8_t *last) {   // no new picture: the last one again (or black)
   if (last) memcpy(slot, last, vidBytes(vw, vh));
-  else if (vidFine(vw)) { memset(slot, 0, vw * vh); memset(slot + vw * vh, 128, vw * vh / 2); }
-  else memset(slot, 0, CANVAS_BYTES);
+  else if (vidFine(vw, vh)) { memset(slot, 0, vw * vh); memset(slot + vw * vh, 128, vw * vh / 2); }
+  else memset(slot, 0, vidBytes(vw, vh));
 }
-static void vidShow(int vw, const uint8_t *slot) {
+static void vidShow(int vw, int vh, const uint8_t *slot) {
+  if (bothSize(vw, vh)) { bothShow(slot, vw, vh); return; }
 #if HAS_FINE
-  if (vidFine(vw)) { pushes++; ditherCheck(); finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
+  if (vidFine(vw, vh)) { pushes++; ditherCheck(); finePushYuv(slot, !shownValid, fineLut()); shownValid = true; return; }
 #endif
   memcpy(canvas, slot, CANVAS_BYTES); pushCanvas();
 }
@@ -559,7 +576,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
   uint8_t lb[4];
   if (pjvRead(lb, 4) != 4) return;
   uint32_t sb = lb[0] | lb[1] << 8 | lb[2] << 16 | (uint32_t)lb[3] << 24;
-  if (!((vw == W && vh == H) || (vw == 2 * W && vh == 2 * H)) || !n || !sb || sb > PJV_PRELOAD || delayMs < 10) { Serial.println("  pjv3: bad header"); return; }
+  if (!vidSizeOk(vw, vh) || !n || !sb || sb > PJV_PRELOAD || delayMs < 10) { Serial.println("  pjv3: bad header"); return; }
   uint8_t *strm = (uint8_t *)ps_malloc(sb);
   if (!strm) return;
   uint32_t tl = millis();
@@ -625,7 +642,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }   // running late: let the idle task run (watchdog)
     while (esp_timer_get_time() < tNextUs) { }           // last ms: spin for an exact tick
     int64_t t4 = esp_timer_get_time();
-    vidShow(vw, D->ring[D->rd % H264_RING]);
+    vidShow(vw, vh, D->ring[D->rd % H264_RING]);
     __sync_synchronize();
     D->rd++;                                             // the slot is free for the decoder again
     tPush += esp_timer_get_time() - t4;
@@ -647,7 +664,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
   Serial.printf("  %-36s h264 %dx%d %4u frames %2u loops %5.1f fps (target %.1f), %u late, %u errors, decode avg %u us max %u us, decoder RAM %d int + %d psram\n",
                 it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1000.0f / delayMs, (unsigned)late, (unsigned)errs,
                 frames ? (unsigned)(decSum / frames) : 0, (unsigned)decMax, (int)decInt, (int)decPs);
-  vidStats = { vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
+  vidStats = { bothSize(vw, vh) ? "h264both" : vw == W ? "h264" : "h264x2", 20 + sb, frames, ms, late, frames ? (uint32_t)(decSum / frames) : 0, decMax,
                ms ? (uint32_t)(decSum / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), (uint32_t)(decPs > 0 ? decPs : 0) };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
   vidStats.errs = errs; vidStats.noPic = noPic;
@@ -662,9 +679,9 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
 // ---------- Long H.264 video, streamed ("PJV4", 2026-12-11) ----------
 // Read a bit at a time (SD card or flash), so a clip can be as long as the storage holds; sound is IMA ADPCM
 // (4 bits a sample, a quarter of PCM) and rides next to the pictures it belongs to.
-// Header (32 bytes, little-endian): "PJV4", u16 w, u16 h (128x64 or 256x128 as PJV3), u32 frame time in us
+// Header (32 bytes, little-endian): "PJV4", u16 w, u16 h (128x64 or 256x128 as PJV3, 256x64 / 128x128 for two panels), u32 frame time in us
 // (41667 = 24 fps exactly, so a movie's sound stays in step), u32 frames, u32 sound rate (24000, 0 = silent),
-// u32 chunks, u32 header bytes (where chunk 1 starts), u32 0. Then a 128x64 RGB565 still for the page (16 KB).
+// u32 chunks, u32 header bytes (where chunk 1 starts), u32 0. Then an RGB565 still for the page (128x64, 16 KB; for two panels as big as the video, 32 KB).
 // Each chunk (48 frames = 2 s, starts with a key frame): u32 video bytes, u32 frames, u32 sound samples,
 // u32 sound bytes, the Annex-B frames, then the sound: i16 first sample, u8 step index, u8 0, then the 4-bit codes
 // (low nibble first).
@@ -761,7 +778,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
   auto u32at = [](const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24); };
   int vw = h[4] | h[5] << 8, vh = h[6] | h[7] << 8;
   uint32_t frameUs = u32at(h + 8), n = u32at(h + 12), rate = u32at(h2), chunks = u32at(h2 + 4), first = u32at(h2 + 8);
-  if (!((vw == W && vh == H) || (vw == 2 * W && vh == 2 * H)) || !n || !chunks || frameUs < 10000 || frameUs > 1000000 || first < 32) { Serial.println("  pjv4: bad header"); return; }
+  if (!vidSizeOk(vw, vh) || !n || !chunks || frameUs < 10000 || frameUs > 1000000 || first < 32) { Serial.println("  pjv4: bad header"); return; }
   if (rate && rate != 24000) rate = 0;
   if (!pjvSeek(first)) return;
   Pjv4Dec *D = (Pjv4Dec *)calloc(1, sizeof(Pjv4Dec));
@@ -819,7 +836,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
     else if (millis() - lastYield > 100) { delay(1); lastYield = millis(); }
     while (esp_timer_get_time() < tNextUs) { }
     int64_t t4 = esp_timer_get_time();
-    vidShow(vw, D->ring[D->rd % PJV4_RING]);
+    vidShow(vw, vh, D->ring[D->rd % PJV4_RING]);
     __sync_synchronize();
     D->rd++;
     tPush += esp_timer_get_time() - t4;
@@ -840,7 +857,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
                 it.file.c_str(), vw, vh, (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1), 1e6f / frameUs, (unsigned)late, (unsigned)left,
                 (unsigned)D->errs, (unsigned)D->noPic, made ? (unsigned)(D->decSum / made) : 0, (unsigned)D->decMax, (unsigned)(D->readMax / 1000),
                 frames ? (unsigned)(tPush / frames) : 0, (unsigned)under, D->failed ? ", READ FAILED" : "");
-  vidStats = { vw == W ? "h264s" : "h264x2s", 0, frames, ms, late, made ? (uint32_t)(D->decSum / made) : 0, D->decMax,
+  vidStats = { bothSize(vw, vh) ? "h264boths" : vw == W ? "h264s" : "h264x2s", 0, frames, ms, late, made ? (uint32_t)(D->decSum / made) : 0, D->decMax,
                ms && made ? (uint32_t)(D->decSum * frames / made / ms) : 0, (uint32_t)(decInt > 0 ? decInt : 0), 0 };
   strlcpy(vidStats.name, it.file.c_str() + 6, sizeof(vidStats.name));
   vidStats.errs = D->errs; vidStats.noPic = D->noPic;
