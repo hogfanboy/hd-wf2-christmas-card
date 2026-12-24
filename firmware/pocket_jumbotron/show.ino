@@ -125,6 +125,28 @@ void shuffleOrder() {
   if (playOrder[0] == last) std::swap(playOrder[0], playOrder[1 + esp_random() % (n - 1)]);
 }
 
+// While a new show comes in, the old list waits in /show.old (web.ino handleClear). If the new one never gets here (the phone
+// left, the power went), the old list comes back: the clock, weather and texts play on, and the pictures still there.
+void showRestore() {
+  if (!LittleFS.exists("/show.old")) return;
+  if (!LittleFS.exists("/show.txt")) {
+    File a = LittleFS.open("/show.old", "r"), b = LittleFS.open("/show.txt.new", "w");
+    bool ok = a && b;
+    while (ok && a.available()) {
+      const String line = a.readStringUntil('\n');
+      const int t = line.indexOf('\t', 4);          // pic <sec> <file>
+      String name = line.substring(t + 1); name = name.substring(0, name.indexOf('\t') < 0 ? name.length() : name.indexOf('\t'));
+      if (line.startsWith("pic\t") && (t < 0 || !pictureExists("/gifs/" + name))) continue;   // already cleared
+      ok = b.print(line) == line.length() && b.print('\n') == 1;
+    }
+    if (a) a.close();
+    if (b) b.close();
+    if (!ok) LittleFS.remove("/show.txt.new");     // no room: then with the lines of pictures that are gone, they are skipped
+    if (!LittleFS.rename(ok ? "/show.txt.new" : "/show.old", "/show.txt")) return;
+    Serial.println("Show: the new one never came, back to the old list");
+  }
+  if (LittleFS.exists("/show.old")) LittleFS.remove("/show.old");
+}
 void loadPlaylist() {
   playlist.clear();
   playOrder.clear();
