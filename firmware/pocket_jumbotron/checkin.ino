@@ -7,6 +7,8 @@
 // It goes to a private Google Sheet (tools/card-log/). The address isn't in the firmware: it is the one line of
 // docs/checkin.txt on the website, so it can be moved or switched off (any other text) for every card without an update.
 // Normally the background task sends it while another screen plays (wxfetch.ino).
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include "google_ca.h"
 int checkinCode = 0;                             // the last answer: 200/302 = arrived, 1 = switched off on the website, below 0 = failed
 static int checkinNew = 0;                       // the task's answer, until the loop takes it over
