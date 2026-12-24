@@ -216,16 +216,17 @@ async function recordClipAudio(ac, v, start, len, it) {
 // 4x4 in LINEAR light (an sRGB average greys and darkens fine detail) and sharpened a touch (LED pixels read soft).
 // Returns 128x64 canvases, already fitted. Same math as tools/make-video.mjs.
 // The frame the <video> shows now, as a 128x64 ImageData (256x128 on a wall that size; drawn at 512x256, averaged in linear light, sharpened a touch).
-function hqGrabber(v, fit) {
+const keepAt = (it) => it.cropAt ?? 0.5;               // Fill cuts off what doesn't fit: which part stays, 0 = top or left, 1 = bottom or right (4-show.js pickRow)
+function hqGrabber(v, fit, at = 0.5) {
   const W = 128 * PICX, H = 64 * PICX, SS = HQ_SS / PICX, N = SS * SS;
   const IW = W * SS, IH = H * SS, k = (fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
-  const dw = v.videoWidth * k, dh = v.videoHeight * k;
+  const dw = v.videoWidth * k, dh = v.videoHeight * k; if (fit !== 'fill') at = 0.5;
   const big = document.createElement('canvas'); big.width = IW; big.height = IH;
   const bg = big.getContext('2d', { willReadFrequently: true });
   bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = 'high';
   const lin = new Float32Array(W * H * 3), blur = new Float32Array(W * H * 3);
   return () => {
-    bg.fillStyle = '#000'; bg.fillRect(0, 0, IW, IH); bg.drawImage(v, (IW - dw) / 2, (IH - dh) / 2, dw, dh);
+    bg.fillStyle = '#000'; bg.fillRect(0, 0, IW, IH); bg.drawImage(v, (IW - dw) * at, (IH - dh) * at, dw, dh);
     const d = bg.getImageData(0, 0, IW, IH).data;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       let r = 0, g = 0, b = 0;
@@ -252,7 +253,7 @@ async function decodeVideoHq(v, it, start, len, once) {
   const vr = v.videoWidth / v.videoHeight;
   if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
   const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
-  const grab = hqGrabber(v, it.fit), out = [], run = it.readRun;
+  const grab = hqGrabber(v, it.fit, keepAt(it)), out = [], run = it.readRun;
   for (let i = 0; i < n; i++) {
     const sk = once('seeked'); v.currentTime = start + i / fps + SEEK_IN; await sk;
     if (it.readRun !== run) throw stopped();
@@ -332,7 +333,7 @@ onmessage = async (e) => {
     } else if (m.seg !== undefined) {              // one piece: frames f0 .. f0+want-1
       const FPS = PJV4_FPS, FB = 256 * 128 * 4, f0 = m.seg * cfg.seg * FPS, want = m.want;
       const wide = cfg.ar >= 2, fill = cfg.fit === 'fill', even = (x) => Math.max(2, Math.round(x / 2) * 2);   // cfg.ar: the shape it is shown in (old camcorder files have dots that aren't square)
-      const vf = 'fps=' + FPS + ',scale=' + (wide === fill ? even(128 * cfg.ar) + ':128' : '256:' + even(256 / cfg.ar)) + ':flags=area' + color + (fill ? ',crop=256:128' : '') + hdr
+      const vf = 'fps=' + FPS + ',scale=' + (wide === fill ? even(128 * cfg.ar) + ':128' : '256:' + even(256 / cfg.ar)) + ':flags=area' + color + (fill ? ',crop=256:128:(iw-ow)*' + cfg.at + ':(ih-oh)*' + cfg.at : '') + hdr
         + (fill ? '' : ',pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
       core.exec('-v', 'error', '-skip_loop_filter', 'all', '-ss', String(cfg.start + f0 / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
       let v = null; try { v = core.FS.readFile('/v.raw'); core.FS.unlink('/v.raw'); } catch (err) {}
@@ -374,7 +375,7 @@ async function decodeVideoFF(v, file, it, start, len) {
   // it.stream: the file as it is made (parts in order); Send can upload it before reading ends. Its name comes from
   // the source and settings (the bytes aren't known yet), so a later Send finds it on the screen again.
   const waits = [];
-  it.stream = { key: ['2', file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false), ...(PICX > 1 ? ['256'] : [])].join('|'), parts: [], done: false, failed: null,
+  it.stream = { key: ['2', file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false), ...(PICX > 1 ? ['256'] : []), ...(it.fit === 'fill' && keepAt(it) !== 0.5 ? ['at' + it.cropAt] : [])].join('|'), parts: [], done: false, failed: null,
     poke() { waits.splice(0).forEach(f => f()); }, wait() { return new Promise(r => waits.push(r)); } };
   if (typeof updateSpace === 'function') updateSpace();   // the app: Send may start now
   const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
@@ -396,7 +397,7 @@ async function ffRun(v, file, it, start, len, mode, canQuit = false) {
   const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
   const wks = [], preview = [], t0 = performance.now();
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-  const cfg = { file, start, len, fit: it.fit, x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), ar: v.videoWidth / v.videoHeight, fine: PICX > 1, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
+  const cfg = { file, start, len, fit: it.fit, at: keepAt(it), x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), ar: v.videoWidth / v.videoHeight, fine: PICX > 1, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
   const segs = new Array(nSeg); let next = 0, done = 0, pcm = null, soundKnown = mode === 'frames';
   // pjv4: the file is put together in order while the pieces come in (it.stream: Send can upload it as it grows)
   const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: x2 ? 256 : 128, EH: x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
@@ -491,7 +492,7 @@ async function decodeVideoLong(v, file, it, start, len) {
   if (!e) throw new Error('couldn’t load the video encoder');
   if (!('requestVideoFrameCallback' in v)) throw new Error('this browser can’t read long videos (try Chrome)');
   if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
-  const grab = hqGrabber(v, it.fit), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
+  const grab = hqGrabber(v, it.fit, keepAt(it)), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
   // Played at LONG_RATE x: a picture costs ~5 ms, so the limit is the screen's refresh (a 60 Hz screen hands over at
   // most 60 pictures a second; 2x needs 48). The sound is recorded sped up WITHOUT pitch correction, so it is the same
   // sound at twice the pitch: read back at half speed it is exact (the board's 24 kHz keeps sound up to 12 kHz).
@@ -756,7 +757,7 @@ function clearRect(rgba, w, f) {
 // Scale one source frame into an ImageData of the screen's size, 128x64 or 256x128 (fill = crop to cover, fit = letterbox on black).
 const work = document.createElement('canvas'); work.width = W; work.height = H;
 const wctx = work.getContext('2d', { willReadFrequently: true });
-function scale(src, fit, raw) {
+function scale(src, fit, raw, at = 0.5) {                      // at: which part Fill keeps (keepAt)
   const W = 128 * PICX, H = 64 * PICX;
   if (work.width !== W) { work.width = W; work.height = H; }
   const sw = src.width, sh = src.height;
@@ -765,7 +766,8 @@ function scale(src, fit, raw) {
   wctx.fillStyle = '#000'; wctx.fillRect(0, 0, W, H);
   wctx.imageSmoothingEnabled = !(PICX > 1 && sw === 128 && sh === 64);   // an old 128x64 picture: every dot doubled, as the card shows it
   wctx.imageSmoothingQuality = 'high';
-  wctx.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  if (fit !== 'fill') at = 0.5;
+  wctx.drawImage(src, (W - dw) * at, (H - dh) * at, dw, dh);
   const img = wctx.getImageData(0, 0, W, H), d = img.data;
   if (raw) return img;                                         // raw video: nothing is floored
   // near-black = black (no faint glow, GIF too)

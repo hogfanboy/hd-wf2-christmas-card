@@ -19,7 +19,7 @@ async function rebuild(it, change) {
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
   it.made = it.format;
-  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq), delay: s.delay }));
+  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq, it.hq ? 0.5 : keepAt(it)), delay: s.delay }));
   it.fi = -1; it.next = 0;
   let full, raw = false;
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
@@ -68,6 +68,7 @@ function move(it, d) {
   const box = $('items'); items.forEach(x => box.appendChild(x.el));
 }
 function remove(it) {
+  if (pickIt === it) pickClose();
   if (!sending) stopRead(it);                    // (a long video being sent while it is read goes on)
   items.splice(items.indexOf(it), 1); it.el.remove();
   if (selected === it) { selected = null; items[0] ? select(items[0]) : blank(); }
@@ -106,6 +107,7 @@ function baseEl(it) {
 let loadingShow = false;
 function setMini(it, mini) {
   it.el.classList.toggle('mini', mini);
+  if (mini && pickIt === it) pickClose();
   if (mini) it.el.querySelector('.edit.when').hidden = true;
 }
 function openItem(it) { items.forEach(x => setMini(x, x !== it)); select(it); }
@@ -240,8 +242,10 @@ function partRow(it) {
   if (whole) whole.onclick = () => {             // the rest of the video from Start at (fills Length, then reads as if typed)
     ln.value = Math.max(0.5, Math.floor((it.vDur - (+st.value || 0)) * 2) / 2); ln.onchange();
   };
+  pickRow(it, vr, st);
   st.onchange = ln.onchange = () => {
     if (+ln.value > max) ln.value = max;
+    it.pickAt(+st.value || 0);
     return prepWork(() => readVideo(it, () => { it.vStart = Math.max(0, +st.value || 0); it.vLen = Math.max(0, +ln.value || 0); }), it);
   };
 }
@@ -250,6 +254,59 @@ $('files').addEventListener('change', async (e) => {
   await prepWork(async () => { for (const file of files) await addFile(file); });
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
+// Picking by eye: the whole picture of the video at Start, with a gold frame around what the screen shows, and two sliders:
+// where the clip starts, and (Fill) which part of the picture stays. The video is read again when a slider is let go.
+// One hidden <video> for the page, handed to the item being looked at. A browser that can't play the file shows no
+// picture and only the first slider.
+let pickIt = null, pickVid = null, pickWant = -1;
+function pickClose() {
+  if (pickVid) { URL.revokeObjectURL(pickVid.src); pickVid.removeAttribute('src'); pickVid.load(); }
+  pickIt = pickVid = null; pickWant = -1;
+}
+const onPick = new IntersectionObserver((l) => l.forEach(e => { if (e.isIntersecting && e.target.pickFor.pick.t < 0) e.target.pickFor.pickAt(e.target.pickFor.vStart || 0); }));
+function pickRow(it, vr, st) {
+  const box = document.createElement('div'); box.className = 'pick';
+  box.innerHTML = `<canvas width="2" height="1"></canvas>
+    <label><span>Start</span><input type="range" min="0" step="${it.vDur > 120 ? 0.5 : 0.1}" max="${Math.max(0.1, it.vDur - 0.5).toFixed(1)}" value="${it.vStart || 0}" data-p="start" aria-label="Where the clip starts"></label>
+    <label data-keep><span></span><input type="range" min="0" max="100" value="${keepAt(it) * 100}" data-p="keep" aria-label="Which part to keep"><b></b></label>`;
+  vr.prepend(box); st.parentNode.remove(); box.querySelector('label').append(st, 's');   // the exact number sits beside its slider
+  const cv = box.querySelector('canvas'), go = box.querySelector('[data-p="start"]'), keep = box.querySelector('[data-p="keep"]'), kl = box.querySelector('[data-keep]');
+  const still = document.createElement('canvas'), at = () => keep.value / 100;
+  box.pickFor = it; it.pick = { t: -1 };
+  it.pickDraw = () => {                            // the picture, what Fill cuts off darkened, a frame around the rest
+    const vw = still.width, vh = still.height, tall = vw < vh * 2, w = tall ? vw : vh * 2, h = tall ? vw / 2 : vh, cut = tall ? 1 - h / vh : 1 - w / vw;
+    const on = it.fit === 'fill' && it.pick.t >= 0 && it.pick.ok && cut > 0.04;
+    kl.hidden = !on; kl.firstElementChild.textContent = tall ? 'Top' : 'Left'; kl.lastElementChild.textContent = tall ? 'Bottom' : 'Right';
+    if (!it.pick.ok) return;
+    if (cv.width !== vw || cv.height !== vh) { cv.width = vw; cv.height = vh; }
+    const g = cv.getContext('2d'), x = (vw - w) * at(), y = (vh - h) * at();
+    g.drawImage(still, 0, 0);
+    if (!on) return;
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, vw, vh); g.drawImage(still, x, y, w, h, x, y, w, h);
+    const b = Math.max(2, Math.round(Math.max(vw, vh) / 120)); g.strokeStyle = '#ffbe3c'; g.lineWidth = b; g.strokeRect(x + b / 2, y + b / 2, w - b, h - b);
+  };
+  const grab = () => {
+    const v = pickVid, k = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+    still.width = Math.max(1, Math.round(v.videoWidth * k)); still.height = Math.max(1, Math.round(v.videoHeight * k));
+    still.getContext('2d').drawImage(v, 0, 0, still.width, still.height); it.pick.ok = true; box.classList.add('on'); it.pickDraw();
+  };
+  const seek = () => { if (pickVid.readyState && !pickVid.seeking && pickWant >= 0) { const t = pickWant; pickWant = -1; pickVid.currentTime = t + SEEK_IN; } };
+  it.pickAt = (t) => {                             // show the video at t (only the newest wish while it is still looking for one)
+    t = Math.min(t, +go.max); it.pick.t = t; go.value = t;
+    if (pickIt !== it) {
+      pickClose(); pickIt = it;
+      const v = pickVid = document.createElement('video'); v.muted = v.playsInline = true; v.preload = 'auto';
+      v.onloadeddata = seek; v.onseeked = () => { if (pickVid !== v) return; grab(); seek(); };
+      v.src = URL.createObjectURL(it.file);
+    }
+    pickWant = t; seek();
+  };
+  go.oninput = () => { st.value = +go.value; it.pickAt(+go.value); };
+  go.onchange = () => st.onchange();
+  keep.oninput = () => it.pickDraw();
+  keep.onchange = () => prepWork(() => { const change = () => { it.cropAt = at(); }; return it.hq || it.reading ? readVideo(it, change) : rebuild(it, change); }, it);
+  it.pickDraw(); onPick.observe(box);
+}
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
   const video = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
   const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && video,
@@ -289,6 +346,7 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   return it;
 }
 function marks(it) {
+  if (it.pickDraw) it.pickDraw();
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
   it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
