@@ -617,6 +617,7 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
     http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
+    http.setReuse(false);                          // the server hangs up after its answer: else its ~50 KB stay taken for 4 more seconds
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");
       code = http.GET();
@@ -634,7 +635,8 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
         uint8_t buf[512];
         WiFiClient *st = http.getStreamPtr();
         uint32_t last = millis();
-        while (bytes < 150000 && millis() - t0 < 12000 && millis() - last < 4000) {
+        const int len = http.getSize();            // -1 = not said
+        while (bytes < 150000 && (len < 0 || bytes < (uint32_t)len) && millis() - t0 < 12000 && millis() - last < 4000) {
           size_t av = st->available();
           if (!av) { if (!st->connected()) break; delay(2); continue; }
           int got_n = st->readBytes(buf, std::min(av, sizeof(buf)));
