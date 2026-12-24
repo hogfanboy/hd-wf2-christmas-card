@@ -136,10 +136,10 @@ static void handleInfo() {
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
     if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
-      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
+      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u},\"stack\":%u}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
       (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
       (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
-      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
+      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)uxTaskGetStackHighWaterMark(nullptr)); }   // stack: the least that was ever left
 #endif
   web->send_P(200, "application/json", buf);       // (send would copy it once more)
   free(buf);
@@ -192,6 +192,7 @@ static void handleClear() {
   playOrder.clear();
   upCount = 0;
   Serial.printf("Cleared %u pictures, %u KB used\n", (unsigned)names.size(), (unsigned)(LittleFS.usedBytes() / 1024));
+  const SideKeep keepClock;                        // two panels: the clock stays on its own
   if (wallSmall()) smNote("RECEIVING", SM_GREEN, "PICTURES", SM_GREEN, "", 0, true);
   else { panel->clearScreen(); text(28, "Receiving pictures", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
@@ -208,6 +209,7 @@ static char upTitle[24];
 // one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
 // bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
 static void upTitleScreen() {
+  const SideKeep keepClock;
   if (wallSmall()) { smNote("RECEIVING", SM_GREEN, strchr(upTitle, '#') ? strchr(upTitle, '#') : "", SM_WHITE, "", 0, false); if (upTotal) smBar(0); return; }
   panel->clearScreen();
   text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
@@ -215,16 +217,19 @@ static void upTitleScreen() {
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void savedScreen() {
+  const SideKeep keepClock;
   if (wallSmall()) smNote("SAVED", SM_GREEN, "", 0, "", 0, false);
   else { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void upProgress(uint32_t got) {
+  sideHold();                                              // the clock goes on
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
   if (wallSmall()) { smBar(pc); return; }
+  const SideKeep keepClock;
   char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
   dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
   panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
@@ -412,7 +417,7 @@ static void handlePlay() {
   loadPlaylist();
   playIdx = 0;
   holdPlayback = false;
-  panel->clearScreen();
+  { const SideKeep keepClock; panel->clearScreen(); }
   if (doubleBuffered) panel->flipDMABuffer();
   stoCount();                                      // now, before the show moves: the app asks right after this
   sendJson("{\"ok\":true}");

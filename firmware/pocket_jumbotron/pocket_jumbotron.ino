@@ -170,6 +170,7 @@ bool inWeather = false;                                // a weather item is play
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
+struct SideKeep { SideKeep(); ~SideKeep(); };          // two panels: while one exists, drawing straight on the panel leaves the clock's one alone (xside.ino)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
 bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
@@ -582,7 +583,7 @@ void loop() {
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
-  if (holdPlayback) { delay(5); return; }
+  if (holdPlayback) { sideHold(); delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif

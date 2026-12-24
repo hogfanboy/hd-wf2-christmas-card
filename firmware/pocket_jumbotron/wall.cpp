@@ -14,6 +14,7 @@
 WallCfg wall;
 bool wallNative = false, wallDirect = false;
 uint8_t wallSide = 0;
+int8_t wallOnly = -1;
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
 // ---------- Layout ----------
@@ -155,9 +156,10 @@ void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint
   if (!zoom) { if ((x | y) & 1) return; x /= 2; y /= 2; }   // half size: every second pixel (QR codes with 2 LEDs per module still work, small text does not)
   int z = zoom ? zoom : 1, sh = zoom ? PIC_H : PIC_H / 2, cx, cy;
   for (int Y = top + y * z; Y + z <= wh - top; Y += sh * z)
-    for (int X = left + x * z; X + z <= ww - left; X += srcW * z)
+    for (int X = left + x * z; X + z <= ww - left; X += srcW * z) if (wallOnly < 0 || (X >= PIC_W || Y >= PIC_H) == (wallOnly == 1))
       for (int j = 0; j < z; j++) for (int i = 0; i < z; i++) { wallToChain(X + i, Y + j, cx, cy); updateMatrixDMABuffer(cx, cy, r, g, b); }
 }
+void WallPanel::clearScreen() { if (wallOnly < 0) MatrixPanel_I2S_DMA::clearScreen(); else fillRect(0, 0, PIC_W, PIC_H, 0); }
 void WallPanel::drawPixel(int16_t x, int16_t y, uint16_t color) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixel(x, y, color); return; }
   uint8_t r, g, b; color565to888(color, r, g, b); drawPixelRGB888(x, y, r, g, b);
