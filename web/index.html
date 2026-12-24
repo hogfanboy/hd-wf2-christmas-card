@@ -99,6 +99,10 @@
   .pill.on i { background:var(--green); box-shadow:0 0 6px var(--green); }
   .pill.off { color:var(--red); border-color:#5a2430; } .pill.off i { background:var(--red); }
   .warn { border-color:#5a2430; }
+  .sendBar { position:fixed; left:0; right:0; bottom:0; z-index:5; background:var(--bg2); border-top:1px solid var(--gold); padding:10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .sendBar > div { max-width:528px; min-height:46px; margin:0 auto; display:flex; align-items:center; gap:12px; font-size:14px; }
+  .sendBar span { flex:1; min-width:0; overflow-wrap:anywhere; } .sendBar button { width:auto; flex:none; }
+  body.hasBar main { padding-bottom:110px; }
   h2 { display:flex; align-items:center; gap:9px; }
   h2 .n { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--gold); color:#1a1300; font-size:13px; flex:none; }
   .sect { font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); margin:28px 4px -4px; }
@@ -304,6 +308,7 @@
   </div>
   <footer>Pocket Jumbotron</footer>
 </main>
+<div class="sendBar" id="sendBar" hidden><div><span id="barText" role="status"></span><button class="primary" id="barSend">Send to screen</button></div></div>
 
 <!--VENDOR-->
 <script>window.APP_BUILD = '/*APP_BUILD*/';</script>
