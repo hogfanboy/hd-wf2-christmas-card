@@ -271,7 +271,7 @@ const uint8_t *roamShow(uint64_t &changed) {
   if (!roamArt) { if (!roamAlloc()) return (const uint8_t *)canvas; changed = ~0ULL; }
   const int part = !roamClockPart(); const bool here = rv.kind || roamDue;
   for (int y = 0; y < H; y++) if (changed >> y & 1) { memcpy(roamPic[y], canvas[y], sizeof(PixRow)); if (here) memcpy(roamOut[part][y], canvas[y], sizeof(PixRow)); }
-  roamShown = millis(); roamRoom = (roamRoom * 7 + roamLeft * 8) / 8; roamLeft = 0;   // (in 1/8 ms)
+  roamShown = millis(); roamRoom += roamLeft - roamRoom / 64; roamLeft = 0;   // (in 1/64 ms, over the last 64 or so)
   if (!here) return (const uint8_t *)canvas;
   if (rv.kind) roamBlend(part);                    // (over the new rows; the others are as they were)
   changed |= roamDue; roamDue = 0;
@@ -291,7 +291,7 @@ static uint64_t roamStep(int32_t left) {
   if (!roamArt || !roamClock || !shownValid) return 0;
   if (!rv.next) rv.next = now + 30000;
   if (!rv.kind) {
-    if ((!rv.wish && ((int32_t)(now - rv.next) < 0 || (left < 100 && roamRoom < 80))) || noBuddy || left <= (int32_t)roamCost + 1) return 0;
+    if ((!rv.wish && ((int32_t)(now - rv.next) < 0 || (left < 100 && roamRoom < 640))) || noBuddy || left <= (int32_t)roamCost + 1) return 0;
     roamDress();
     const bool night = roamIn.sleep || nightNow;
     if (rv.wish && !roamWelcome()) return 0;       // a test waits for the next picture
