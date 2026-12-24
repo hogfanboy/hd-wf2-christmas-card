@@ -4,7 +4,7 @@
 //  * The task only writes to its own WxJob (weather.ino). The drawing loop copies it over between show items (wxTake),
 //    so the numbers never change in the middle of a screen.
 //  * The location is taken over as soon as it is in (wxTakeGeo): only the time zone changes with it.
-//  * Boards without PSRAM: HTTPS (alerts, quotes) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
+//  * Boards without PSRAM: HTTPS (alerts, quotes, check-in) needs ~50 KB, the radar almost as much. The GIF player is lent out for it
 //    (playerLend), which effects, clocks and weather screens don't need. So it never starts during a picture or video,
 //    and an item before a picture plays a little longer if the download is still going (wxHold).
 //  * There too: HTTPS takes ~74 KB for a moment (certificates), ~50 KB until it is done, and leaves ~28 KB. So it doesn't run
@@ -18,16 +18,16 @@ static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // 
 
 static void wxTaskRun(void *) {
   uint32_t t0 = millis();
-  for (uint8_t p : {WJ_GEO, WJ_FC, WJ_AIR, WJ_ALERTS, WJ_FEED, WJ_RADAR}) {
+  for (uint8_t p : {WJ_GEO, WJ_FC, WJ_AIR, WJ_ALERTS, WJ_FEED, WJ_RADAR, WJ_CHECKIN}) {
     if (!(wj->parts & p) || wjSkip) continue;
     if (p == WJ_GEO) geoGet();
     else if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
-    else if (p == WJ_ALERTS || p == WJ_FEED) {
+    else if (p == WJ_ALERTS || p == WJ_FEED || p == WJ_CHECKIN) {
       for (uint32_t t = millis(); !HAS_PSRAM && rdShowing && !wjSkip && millis() - t < 30000;) delay(50);   // the radar screen's 12 KB first
       if (wjSkip) continue;
       wjSecure = true;
-      if (p == WJ_ALERTS) alertsGet(wj->extra); else marketGet();
+      if (p == WJ_ALERTS) alertsGet(wj->extra); else if (p == WJ_FEED) marketGet(); else checkinGet();
       wjSecure = false;
     }
     else rdLoad(wj->rd);
@@ -77,6 +77,7 @@ static void wxTake() {
   wxTakeRadar();
   wxTaskEnd();
   if (wj->did & WJ_FEED) marketTake();
+  if (wj->did & WJ_CHECKIN) checkinTake();
   uint32_t now = millis();
   if (wj->did & WJ_FC) { if (wj->fcOk) wx = wj->fc; else wx.failAt = now | 1; }
   if (wj->did & WJ_AIR) {
@@ -121,7 +122,7 @@ static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoo
     return false;
   }
 #if !HAS_PSRAM
-  if (parts & (WJ_ALERTS | WJ_RADAR | WJ_FEED)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
+  if (parts & (WJ_ALERTS | WJ_RADAR | WJ_FEED | WJ_CHECKIN)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
 #endif
   return true;
 }
@@ -233,5 +234,6 @@ void wxService(const ShowItem &it) {
   if (it.type == 's' && !marketFresh() && marketDue()) return;   // the same for playStocks
   uint8_t parts = stock && marketDue() ? WJ_FEED : 0;
   if (town) parts |= wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0);
+  if (checkinDue()) parts |= WJ_CHECKIN;           // once a day (checkin.ino)
   wxAsk(key, parts, town ? town->rzoom : 0);
 }

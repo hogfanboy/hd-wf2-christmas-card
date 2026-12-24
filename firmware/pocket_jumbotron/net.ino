@@ -61,6 +61,7 @@ void settingsLoad() {
 #if !HAS_WEB_UPDATES
   autoUpdate = false;                              // no website builds for this board yet
 #endif
+  checkIn = prefs.getBool("ckin", true);
   themeIx = prefs.getUChar("theme", 2);
   wxHome = prefs.getString("wxhome", "");
   // This card's own hotspot password: two easy 4-letter words (8 letters = the WPA2 minimum). The hotspot is up only

@@ -1,0 +1,15 @@
+# Card log
+
+A private Google Sheet with one row per card: last seen, software, panels, crashes. The cards fill it in once a day
+(`firmware/pocket_jumbotron/checkin.ino`); owners can switch that off in the app (Settings > Daily check-in).
+
+1. Open https://sheets.new and name the sheet, for example "Pocket Jumbotron cards".
+2. Menu Extensions > Apps Script. Delete what is there, paste all of `Code.gs`, press the save icon.
+3. Pick `setup` in the list at the top and press Run. Google asks for permission: choose your account; at "Google hasn't
+   verified this app" press Advanced > Go to ... (it is your own script), then Allow.
+4. Deploy (top right) > New deployment > gear > Web app. "Execute as": Me. "Who has access": Anyone. Deploy, and copy the
+   Web app URL (ends in `/exec`). Opening it says "The Pocket Jumbotron card log is working."
+5. Put that URL as the only line in `docs/checkin.txt` and publish. `off` there stops every card's check-in.
+
+After changing the script: Deploy > Manage deployments > pencil > Version: New version. A *new deployment* would get another URL.
+"Anyone" only lets cards send a check-in; the sheet itself stays private. Someone could send made-up cards: delete those rows.

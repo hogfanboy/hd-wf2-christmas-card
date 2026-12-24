@@ -465,11 +465,17 @@ $('au').onchange = async () => {
   try { await api('/api/settings?au=' + ($('au').checked ? 1 : 0), { method: 'POST' }); st.className = 'status ok'; st.textContent = 'Saved.'; }
   catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
 };
+$('ck').onchange = async () => {
+  const st = $('ckStatus'); st.className = 'status';
+  try { await api('/api/settings?ck=' + ($('ck').checked ? 1 : 0), { method: 'POST' }); card.checkin = $('ck').checked; st.className = 'status ok'; st.textContent = 'Saved.'; }
+  catch (err) { $('ck').checked = !$('ck').checked; st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
+};
 function showTime() {
   if (typeof tuneLoad === 'function') tuneLoad();
   if (typeof wallLoad === 'function') wallLoad();
   if (typeof budLoad === 'function') budLoad();
   if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
+  if (card.checkin !== undefined) { $('ckBox').hidden = false; $('ck').checked = card.checkin; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }
   $('timeInfo').textContent = card.time ? 'The screen\'s clock is set' + (card.night ? ' (night mode is on now).' : '.') : 'The screen hasn\'t got the time yet (needs internet).';

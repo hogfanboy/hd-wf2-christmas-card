@@ -5,6 +5,7 @@
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
+//   checkin.ino   once a day: this card is running (id, software, panels, crashes), with an off switch
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
 //   online.ino    HTTPS from the website, stocks, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
@@ -96,6 +97,7 @@ static const uint8_t fastBits = 2;             // color bits in fast scan for th
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
 uint8_t themeIx = 2;                           // color theme (canvas.ino THEMES), saved in NVS
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
+bool checkIn = true;                           // daily check-in with the maker (checkin.ino), saved in NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
 extern bool updateNow;
 uint8_t wxMatchFx();                           // weather.ino: snow / rain / none for "match the weather"
@@ -521,6 +523,7 @@ void loop() {
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   static bool wallKept = false;
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); }   // a new panel layout has run fine: keep it
+  checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
   if (holdPlayback) { delay(5); return; }

@@ -1,0 +1,59 @@
+// Pocket Jumbotron card log: a Google Sheet with one row per card, filled in by the cards' daily check-in
+// (firmware/pocket_jumbotron/checkin.ino). This is the sheet's script: Extensions > Apps Script. Setup: README.md here.
+// The sheet stays private to its owner. The script's web address only takes check-ins; it never shows anyone the list.
+const SHEET = 'Cards';
+const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes', 'First seen', 'Check-ins', 'Full id'];
+const FIRST = 4;                 // first row with a card: summary, note and headings come before it
+const MAX_CARDS = 500;           // the address can be found by strangers: made-up cards can't fill the sheet without end
+
+// Run this once by hand (it also asks for the permission to write in this sheet).
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  const sh = ss.getSheetByName(SHEET) || ss.insertSheet(SHEET, 0);
+  sh.getRange('A1').setFormula(`="Cards running: "&COUNTIF(C${FIRST}:C,"On")&" of "&COUNTA(K${FIRST}:K)`).setFontSize(16).setFontWeight('bold');
+  sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Type the names in the first column.').setFontColor('#777777');
+  sh.getRange(FIRST - 1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1f2a44').setFontColor('#ffffff');
+  sh.setFrozenRows(FIRST - 1);
+  const rows = sh.getMaxRows() - FIRST + 1;
+  for (const c of [2, 5, 6, 7, 11]) sh.getRange(FIRST, c, rows).setNumberFormat('@');   // plain text: 1e12 is an id, not a number
+  for (const c of [4, 9]) sh.getRange(FIRST, c, rows).setNumberFormat('mmm d, h:mm am/pm');
+  [170, 60, 130, 140, 80, 90, 80, 70, 140, 80, 80].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  const status = sh.getRange(FIRST, 3, rows);
+  const color = (text, back) => SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith(text).setBackground(back).setRanges([status]).build();
+  sh.setConditionalFormatRules([color('On', '#c6efce'), color('Quiet', '#ffeb9c'), color('Gone', '#f4c7c3')]);
+}
+
+// A card's check-in: id=feeed0&board=wf2&fw=1.6.0&panels=p2.5+1x1&crashes=0
+function doPost(e) {
+  const p = (e && e.parameter) || {};
+  const ok = /^[0-9a-f]{6}$/.test(p.id) && /^[a-z0-9]{2,12}$/.test(p.board) && /^\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\d{1,3})?$/.test(p.fw) &&
+    /^p[\d.]{1,4} \d{1,2}x\d{1,2}$/.test(p.panels) && /^\d{1,9}$/.test(p.crashes);
+  if (!ok) return say('not a check-in');
+  const lock = LockService.getScriptLock();      // two cards at once
+  lock.waitLock(20000);
+  try {
+    const sh = SpreadsheetApp.getActive().getSheetByName(SHEET);
+    const now = new Date(), last = Math.max(sh.getLastRow(), FIRST - 1), n = last - FIRST + 1;
+    const ids = n ? sh.getRange(FIRST, 11, n).getDisplayValues().map(r => r[0]) : [];
+    let i = ids.indexOf(p.id);
+    if (i < 0) {
+      if (ids.filter(String).length >= MAX_CARDS) return say('full');
+      i = n;
+      if (FIRST + i > sh.getMaxRows()) sh.insertRowAfter(sh.getMaxRows());   // (takes over the formats of the row above)
+      const r = FIRST + i;
+      sh.getRange(r, 11).setNumberFormat('@').setValue(p.id);
+      sh.getRange(r, 2).setNumberFormat('@').setValue(p.id.slice(2));        // the same 4 as in the app's card report
+      sh.getRange(r, 9, 1, 2).setValues([[now, 0]]);
+      sh.getRange(r, 3).setFormulaR1C1('=IF(NOW()-RC[1]<1.5,"On",IF(NOW()-RC[1]<14,"Quiet "&INT(NOW()-RC[1])&" days","Gone quiet"))');
+    }
+    const r = FIRST + i, count = Number(sh.getRange(r, 10).getValue()) || 0;
+    sh.getRange(r, 4, 1, 5).setValues([[now, p.fw, p.board === 'wf2' ? 'Huidu WF2' : p.board === 'waveshare' ? 'Waveshare' : p.board, p.panels, Number(p.crashes)]]);
+    sh.getRange(r, 10).setValue(count + 1);
+    return say('ok');
+  } finally { lock.releaseLock(); }
+}
+
+// Opening the address in a browser: shows only that it works.
+function doGet() { return say('The Pocket Jumbotron card log is working.'); }
+
+function say(text) { return ContentService.createTextOutput(text); }
