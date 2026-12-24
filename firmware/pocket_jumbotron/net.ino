@@ -12,6 +12,8 @@
 #include <Preferences.h>
 #include <Update.h>
 #include <esp_ota_ops.h>
+#include <esp_image_format.h>
+#include <lwip/sockets.h>
 #include <qrcode.h>
 #include "web_index.h"
 
@@ -28,6 +30,7 @@ static bool webStarted = false, restartRequested = false, staFailShown = false;
 static File upFile;
 static String upError;
 static int upCount = 0;
+static uint32_t webMsLast = 0, webMsMax = 0;             // how long answering the phone held up the show (/api/info webMs)
 static uint32_t lastUpBytes = 0, lastUpMs = 0, lastUpWriteMs = 0;   // timing of the last upload (shown by /api/info)
 static size_t upFree = 0;  // free space measured once per file (usedBytes() walks the whole FS: slow)
 
@@ -372,6 +375,7 @@ static void buildScanJson() {
 void portalStart() {
   playerFree();                                  // give the GIF player memory to WiFi
   showHotspotScreen("Starting...");
+  fileEnd();
   if (web) { web->stop(); delete web; web = nullptr; webStarted = false; }
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP_STA);
@@ -458,7 +462,12 @@ void netService() {
     showAddress(10000);
   }
   if (webStarted) {
-    hangWeb = true; web->handleClient(); hangWeb = false;
+    if (!fileBusy()) {                               // a picture on its way to the phone goes first (filePump)
+      const uint32_t t0 = millis();
+      hangWeb = true; web->handleClient(); hangWeb = false;
+      const uint32_t ms = millis() - t0;
+      if (ms > 2 && !holdPlayback) { webMsLast = ms; webMsMax = std::max(webMsMax, ms); }
+    }
     if (restartRequested) { delay(800); ESP.restart(); }
     if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
       holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;

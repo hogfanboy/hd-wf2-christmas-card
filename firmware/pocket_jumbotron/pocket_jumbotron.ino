@@ -222,6 +222,7 @@ struct ShowItem {
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
 extern volatile bool rdLoading, rdShowing;      // radar.ino
+extern uint32_t stoFs;                          // web.ino: storage in use
 // Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
 static const uint8_t RD_NF = 7;                 // pictures in the loop: the last hour
 struct RdSet { float lat = 0, lon = 0; uint8_t z = 0, n = 0; bool whole = false; uint32_t t[RD_NF] = {}, used = 0; int8_t v[RD_NF - 1][2] = {}; };   // v = how the rain moves to the next one
@@ -430,7 +431,8 @@ void setup() {
     for (;;) delay(1000);
   }
   vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
-  Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+  appMeasure(); stoCount();        // for /api/info: now, while nothing moves yet (web.ino)
+  Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(stoFs / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
   budBegin();                      // another weather buddy, if one was picked (buddy.ino)
   playerAlloc();
   loadPlaylist();
@@ -477,6 +479,7 @@ bool waitMs(uint32_t ms) {
   do {
     pollButton();
     netService();
+    filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
@@ -490,6 +493,7 @@ void loop() {
   hangItem = 0;
   pollButton();
   netService();
+  filePump(millis() + 10);
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
   if (buttonAction == BTN_ADDR) { buttonAction = BTN_NONE; if (!addrUntil) showAddress(10000); }   // front double tap

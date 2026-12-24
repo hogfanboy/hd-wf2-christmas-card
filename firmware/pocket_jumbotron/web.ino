@@ -65,21 +65,45 @@ static int countPictures() {
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
 uint64_t spaceTotal() { return (uint64_t)LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
-uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByUs() : 0) + vsUsedBytes(); }
+// How full it is and how many pictures there are. Counting walks the whole storage (~0.1 s), so /api/info gives the last
+// count, else every look from the phone made scrolling text stumble. Counted at the start and as a new show begins to
+// play; whatever else adds or removes files calls stoChanged(), then the next /api/info counts again. The radar's few
+// small files come and go by themselves: its download refreshes stoFs (radar.ino).
+uint32_t stoFs = 0;                                  // LittleFS bytes used
+static uint64_t stoSd = 0;                           // our videos on the SD card
+static uint32_t stoSdMB = 0, stoPics = 0;            // everything on the SD card; pictures and videos
+static bool stoStale = true;
+void stoChanged() { stoStale = true; }
+void stoCount() {
+  stoFs = LittleFS.usedBytes();
+  stoPics = countPictures();
+#if HAS_SD
+  if (sdOk) { stoSd = sdUsedByUs(); stoSdMB = SD_MMC.usedBytes() >> 20; }
+#endif
+  stoStale = false;
+}
+uint64_t spaceUsed() { return (uint64_t)stoFs + stoSd + vsUsedBytes(); }
+// The size of this software and of its slot. (ESP.getSketchSize() would check the whole program, 1.7 MB, for the same number.)
+static uint32_t appSize = 0, appMax = 0;
+void appMeasure() {
+  const esp_partition_t *p = esp_ota_get_running_partition();
+  esp_image_metadata_t m = {};
+  if (p) { const esp_partition_pos_t pos = {p->address, p->size}; if (esp_image_get_metadata(&pos, &m) == ESP_OK) appSize = m.image_len; }
+  appMax = ESP.getFreeSketchSpace();                 // = the app slot size
+}
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
   static const size_t N = 3072;                  // not on the stack: this runs on top of whatever screen is playing
   char *buf = (char *)malloc(N), cardId[8];
   if (!buf) { web->send(503, "text/plain", "out of memory, try again"); return; }
-  static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
-  if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
+  if (stoStale) stoCount();
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
   snprintf(buf, N, "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
-           FW_VERSION, hostName.c_str(), (unsigned long long)spaceTotal(), (unsigned long long)spaceUsed(), countPictures(),
+           FW_VERSION, hostName.c_str(), (unsigned long long)spaceTotal(), (unsigned long long)spaceUsed(), (int)stoPics,
            (unsigned)playlist.size(), brightnessPct, (unsigned)ESP.getFreeHeap(),
            (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), BOOT_NAME[bootKind], bootDetail,
            (unsigned)rtcQuietN, (unsigned)rtcCrashN, jsonEsc(tzString).c_str(), nightFrom, nightTo, nightLevel, (unsigned)hwMin,
@@ -94,8 +118,8 @@ static void handleInfo() {
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
-  { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
+  { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u]}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax); }
 #ifdef SPIRAM_DMA_BUFFER
   { size_t n = strlen(buf);                       // the last load test (POST /api/panel-load)
     if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
@@ -103,7 +127,7 @@ static void handleInfo() {
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
-                                             sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
+                                             sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)stoSdMB,
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
     if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
@@ -158,6 +182,7 @@ static void handleClear() {
   }
   LittleFS.remove("/show.txt");
   LittleFS.mkdir("/gifs");
+  stoChanged();
   playlist.clear();
   playOrder.clear();
   upCount = 0;
@@ -239,6 +264,7 @@ static void handleUploadData() {
     if (upError.length()) holdIdleMs = 10000;     // page gave up: go back to the show soon instead of staying on "Receiving"
     if (upError.length() && upPath.length()) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }   // no half pictures left taking up space
     upPath = "";
+    stoChanged();
     uint32_t ms = millis() - upT0;
     lastUpBytes = up.totalSize; lastUpMs = ms; lastUpWriteMs = upWrite;
     Serial.printf("Upload %s -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing) %s\n", up.filename.c_str(), upOnSd ? "SD" : "flash", (unsigned)up.totalSize, (unsigned)ms,
@@ -363,6 +389,7 @@ static void handlePutData() {
     if (!upError.length() && upTotal) savedScreen();
     if (upError.length()) holdIdleMs = 10000;
     upPath = "";
+    stoChanged();
     uint32_t ms = millis() - upT0;
     lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
     Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing, %u erasing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
@@ -378,6 +405,7 @@ static void handlePlay() {
   holdPlayback = false;
   panel->clearScreen();
   if (doubleBuffered) panel->flipDMABuffer();
+  stoCount();                                      // now, before the show moves: the app asks right after this
   sendJson("{\"ok\":true}");
 }
 
@@ -394,37 +422,61 @@ static void handleShowGet() {
   web->streamFile(f, "text/plain");
   f.close();
 }
-// One stored picture, so the page can load the current show back for editing.
+// One stored picture, so the page can load the current show back for editing. The phone reads every picture it has no copy
+// of as the app opens. Sending them in one go stopped the screen for seconds, so a file goes out in small pieces while
+// the show waits for its next frame (filePump, from waitMs and loop). Until it is through, other requests wait their turn, as before.
+static struct { NetworkClient to; File f; int vs = -1; uint32_t pos = 0, total = 0, at = 0, ran = 0; uint8_t *buf = nullptr; size_t have = 0, sent = 0; } fileOut;
+static const size_t FILE_PIECE = HAS_PSRAM ? 4096 : 1436;
+bool fileBusy() { return fileOut.buf; }
+void fileEnd() {
+  if (!fileOut.buf) return;
+  free(fileOut.buf); fileOut.buf = nullptr;
+  if (fileOut.f) fileOut.f.close();
+  fileOut.to.stop();                               // the phone knows the length: a file cut short is an error there, and it asks again
+}
+// Sends what the WiFi takes until `end` (millis). A show that is behind and has no time left still gives it
+// a few pieces every 40 ms, so the phone is never left waiting.
+void filePump(uint32_t end) {
+  if (!fileOut.buf) return;
+  const uint32_t now = millis();
+  int must = now - fileOut.ran >= 40 ? 4 : 0;
+  if ((int32_t)(end - now) > 20) end = now + 20;     // the button and the panel watch want a turn too
+  while (must-- > 0 || (int32_t)(end - millis()) >= 4) {
+    if (fileOut.sent == fileOut.have) {              // the next piece
+      const size_t want = std::min<size_t>(FILE_PIECE, fileOut.total - fileOut.pos);
+      const size_t got = !want ? 0 : fileOut.vs >= 0 ? vsRead(fileOut.vs, fileOut.pos, fileOut.buf, want) : fileOut.f.read(fileOut.buf, want);
+      if (!got) { fileEnd(); return; }               // all sent (or it can't be read)
+      fileOut.pos += got; fileOut.have = got; fileOut.sent = 0;
+    }
+    const int n = send(fileOut.to.fd(), fileOut.buf + fileOut.sent, fileOut.have - fileOut.sent, MSG_DONTWAIT);
+    if (n > 0) { fileOut.sent += n; fileOut.at = fileOut.ran = millis(); continue; }
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOMEM && errno != ENOBUFS) { fileEnd(); return; }   // the phone is gone
+    if (millis() - fileOut.at > 10000) { Serial.println("  the phone stopped reading"); fileEnd(); }
+    return;                                          // the WiFi has enough for now
+  }
+}
 static void handleFileGet() {
   if (!touch()) return;
   String n = web->arg("name");
   if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.isEmpty()) { web->send(400, "text/plain", "bad name"); return; }
-  int vi = vsReady() ? vsFind(n) : -1;
-  uint32_t maxB = web->hasArg("max") ? (uint32_t)web->arg("max").toInt() : 0;   // max=: only the start of a long video (the page needs its header + still)
-  if (vi >= 0) {                                     // a video in the raw store: send it in 16 KB pieces
-    uint32_t total = vsSizeAt(vi), pos = 0;
-    uint8_t *buf = (uint8_t *)ps_malloc(16384);
-    if (!buf) { web->send(500, "text/plain", "out of memory"); return; }
-    if (maxB && total > maxB) { web->sendHeader("X-Full-Size", String(total)); total = maxB; }
-    web->setContentLength(total);
-    web->send(200, "application/octet-stream", "");
-    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
-    free(buf);
-    return;
+  const uint32_t maxB = HAS_PSRAM && web->hasArg("max") ? (uint32_t)web->arg("max").toInt() : 0;   // max=: only the start of a long video (the page needs its header + still)
+  const int vi = vsReady() ? vsFind(n) : -1;         // a video in the raw store
+  File f;
+  if (vi < 0) {
+    f = LittleFS.open("/gifs/" + n, "r");
+    if (!f && sdOk) f = SD_FS.open("/gifs/" + n, "r");
+    if (!f) { web->send(404, "text/plain", "not found"); return; }
   }
-  File f = LittleFS.open("/gifs/" + n, "r");
-  if (!f && sdOk) f = SD_FS.open("/gifs/" + n, "r");
-  if (!f) { web->send(404, "text/plain", "not found"); return; }
-  // In pieces, not streamFile: a big video to a phone with weak WiFi can take minutes (hangBeat).
-  const uint32_t full = f.size(), piece = HAS_PSRAM ? 16384 : 1436, total = HAS_PSRAM && maxB && full > maxB ? maxB : full;
-  uint8_t *buf = (uint8_t *)(HAS_PSRAM ? ps_malloc(piece) : malloc(piece));
-  if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
+  const uint32_t full = vi >= 0 ? vsSizeAt(vi) : f.size(), total = maxB && full > maxB ? maxB : full;
+  uint8_t *buf = (uint8_t *)(HAS_PSRAM ? ps_malloc(FILE_PIECE) : malloc(FILE_PIECE));
+  if (!buf) { if (f) f.close(); web->send(500, "text/plain", "out of memory"); return; }
   if (total < full) web->sendHeader("X-Full-Size", String(full));
   web->setContentLength(total);
   web->send(200, "application/octet-stream", "");
-  for (uint32_t pos = 0; pos < total && web->client().connected();) { size_t k = f.read(buf, std::min(piece, total - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
-  free(buf);
-  f.close();
+  fileOut.to = web->client();                        // (the web server lets go of it, this keeps it open)
+  fileOut.f = f; fileOut.vs = vi; fileOut.pos = 0; fileOut.total = total; fileOut.have = fileOut.sent = 0;
+  fileOut.at = fileOut.ran = millis();
+  fileOut.buf = buf;
 }
 // Birthdays & dates (/dates.txt, screens.ino): kept apart from the show, so Send and Clear leave it alone.
 static void handleDatesGet() {
@@ -446,6 +498,7 @@ static void saveText(const char *path, size_t most) {
   bool ok = f && f.print(body) == body.length();
   if (f) f.close();
   if (ok) { f = LittleFS.open(part, "r"); ok = f && f.size() == body.length(); if (f) f.close(); }   // a full card only shows once it is closed
+  stoChanged();
   if (!ok || !LittleFS.rename(part, path)) { LittleFS.remove(part); web->send(500, "text/plain", "write failed"); return; }
   sendJson("{\"ok\":true}");
 }
@@ -484,6 +537,7 @@ static void handleBuddyData() {
 static void handleBuddyDone() {
   if (!touch()) return;
   String err = budError; budError = "no file";
+  stoChanged();
   if (web->hasArg("own")) { bpFree(); LittleFS.remove(BP_FILE); sendJson("{\"ok\":true,\"buddy\":\"\"}"); return; }
   if (!err.length() && !bpLoad(BP_NEW, false)) err = "this buddy doesn't fit this screen's software";
   if (!err.length()) {
