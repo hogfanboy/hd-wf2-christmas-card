@@ -295,6 +295,7 @@ static int updTries(const String &ver) { return prefs.getString("updver", "") ==
 static bool otaFromSite(const String &ver, const String &file, int size, const String &sha) {
   Serial.printf("Update: %s -> %s (%d bytes)\n", FW_VERSION, ver.c_str(), size);
   playerFree();
+  markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
   updateScreen(ver, 0);
   bool ok = false;
   String err;
@@ -383,12 +384,12 @@ static void updChecked(int day) { if (day != updDay) { updDay = day; prefs.putIn
 static bool updMissed(int day) {
   if (!updDay) updDay = prefs.getInt("updday", 0);
   if (!updDay || updDay > day) updChecked(day);    // counts from the first day with this software
-  return day - updDay >= UPD_MISSED && upSec() > 600;
+  return day - updDay >= UPD_MISSED && upSec() > 600 && millis() - lastActivity > 120000;   // (not while someone uses the app)
 }
 void updateService() {
   static int doneDay = -1;
   if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
-  if (!autoUpdate || WiFi.status() != WL_CONNECTED || !timeValid()) return;
+  if (!autoUpdate || holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);
   const int day = t / 86400;

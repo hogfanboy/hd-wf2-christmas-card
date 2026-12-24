@@ -666,6 +666,7 @@ static void handleUpdateData() {
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
     holdPlayback = true;
+    markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
     Serial.printf("Firmware update: %s (%u bytes sent, slot %u)\n", up.filename.c_str(), (unsigned)web->clientContentLength(), (unsigned)ESP.getFreeSketchSpace());
     // The request is the file plus a few hundred bytes of form fields: more than 1 KB over the slot can't fit.
     if (web->clientContentLength() > 0 && (uint32_t)web->clientContentLength() > ESP.getFreeSketchSpace() + 1024) upError = UPD_TOO_BIG;
