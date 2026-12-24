@@ -73,6 +73,14 @@ const budBad = buds.filter(id => {
   return b.toString('latin1', 0, 4) !== 'PJBD' || b.readUInt32LE(12) !== b.length || b.readUInt32LE(20) !== zlib.crc32(b.subarray(24)) || b.toString('latin1', 24, 24 + id.length + 1) !== id + '\0';
 });
 check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, budBad.join(', '));
+// The color themes are one table kept in two places (a card saves the row number).
+{
+  const rows = (file, re) => [...(new RegExp('THEMES(?:\\[\\])? = [\\[{]\\n([\\s\\S]*?)\\n[\\]}];').exec(fs.readFileSync(path.join(root, file), 'utf8').replace(/\r/g, ''))?.[1] ?? '').matchAll(re)]
+    .map(m => m.slice(1).join(' ').toLowerCase()).join('\n');
+  const c = rows('firmware/pocket_jumbotron/canvas.ino', /\{0x(\w{6}), 0x(\w{6}), 0x(\w{6})\}/g);
+  const p = rows('web/app/1-preview.js', /main: '#(\w{6})', acc: '#(\w{6})', dim: '#(\w{6})'/g);
+  check('color themes match (firmware THEMES vs page THEMES)', c.length > 0 && c === p);
+}
 
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
 const h = path.join(root, 'firmware/pocket_jumbotron/web_index.h');

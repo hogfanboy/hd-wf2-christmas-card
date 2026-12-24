@@ -13,7 +13,7 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32 };   // GEO, FEED: online.ino
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32, WJ_CHECKIN = 64 };   // GEO, FEED: online.ino, CHECKIN: checkin.ino
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
@@ -764,6 +764,7 @@ void alertsBetweenItems() {
 // round; while it matters (wxStrongWind, wxBadAir) wind or air plays every round, before the one whose turn it is.
 // The app's wxRound (3-weather.js) works out the same: change them together.
 static const uint32_t WX_LOOK_S = 6;
+static const uint32_t WX_TOO_OLD = 3UL * 3600 * 1000;   // a "now" from longer ago isn't one
 static bool wxStrongWind() { return !isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50); }   // mph, km/h
 static bool wxBadAir() { return aqiNow() > 100; }
 enum { S_NOW, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_WIND, S_HUMIDITY, S_DETAILS, S_AIR, S_SUN };   // in the order they play
@@ -792,7 +793,12 @@ static void playWeather(const ShowItem &item) {
   else if (wa.key != alertKey(it.extra)) wa = {};  // another town's alerts
   if (aq.key != it.extra.substring(it.extra.indexOf(',') + 1)) aq = {};
   if (it.alerts && !weatherQuick && alertsTop() && playAlerts(1, 4500)) return;   // first, so a warning is seen even without a forecast
-  if (!wx.ok || wx.key != it.extra) return;
+  // No numbers, or so old that they would be wrong: with the WiFi gone, say so (a new router or password is easy to miss
+  // otherwise). With the WiFi fine it is the weather service: leave the weather out until it is back.
+  if (!wx.ok || wx.key != it.extra || millis() - wx.at > WX_TOO_OLD) {
+    if (WiFi.status() != WL_CONNECTED) noWifiScreen(6000);
+    return;
+  }
   if (!wxBusy() && wxRadarDue(it, it.extra)) wxAskRadar(it.extra, it.rzoom);   // loads while the first screens play
   bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched

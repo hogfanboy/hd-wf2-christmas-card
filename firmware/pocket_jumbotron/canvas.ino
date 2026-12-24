@@ -67,17 +67,21 @@ class CanvasGFX : public Adafruit_GFX {
 static CanvasGFX cg;
 
 // Color themes (picked on the page): main text, accent (titles, weather word, day names), dim (dates, places).
+// Cards save the row number: add new rows at the end, never move or remove one. The page offers 3, 4, 6, 7 and 8;
+// 0-2 and 5 stay for cards that already use them.
 static const Theme THEMES[] = {
   {0xFFFFFF, 0xFFBE3C, 0xB4B4C8},   // 0 pure white
   {0xF0E4CC, 0xFFBE3C, 0xB4AA96},   // 1 warm white
-  {0xFFD27A, 0xF0E4CC, 0xB49C78},   // 2 soft gold (default)
-  {0xA8D8FF, 0xFFD27A, 0x8CA0B8},   // 3 ice blue
+  {0xFFD27A, 0xF0E4CC, 0xB49C78},   // 2 soft gold (standard until 1.5.0)
+  {0xA8D8FF, 0xFFD27A, 0x8CA0B8},   // 3 ice blue (standard on new cards)
   {0xB4F0C8, 0xFFD27A, 0x8CB49C},   // 4 mint
   {0xFFC09A, 0xF0E4CC, 0xB49682},   // 5 peach
   {0xC8C0FF, 0xFFD27A, 0xA09CC0},   // 6 lavender
+  {0xFFA8C0, 0xFFD27A, 0xB88498},   // 7 soft rose
+  {0xFFE0A8, 0x96DCE0, 0xB4A080},   // 8 honey
 };
 static const uint8_t THEME_N = sizeof(THEMES) / sizeof(THEMES[0]);
-static inline const Theme &th() { return THEMES[themeIx < THEME_N ? themeIx : 2]; }
+static inline const Theme &th() { return THEMES[themeIx < THEME_N ? themeIx : 3]; }
 // Fixed colors that mean something whatever the theme: today's high / low (and the forecast lows).
 static const uint32_t WX_HI = 0xFF8250, WX_LO = 0x78B4FF;
 static uint32_t hsv(uint16_t h) {                // h 0..1535, full saturation and value

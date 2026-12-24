@@ -5,6 +5,8 @@
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
+//   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
+//   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
 //   online.ino    HTTPS from the website, stocks, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
@@ -88,14 +90,15 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.5.0";
+static const char *FW_VERSION = "1.6.0-beta1";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
-uint8_t themeIx = 2;                           // color theme (canvas.ino THEMES), saved in NVS
+uint8_t themeIx = 3;                           // color theme (canvas.ino THEMES), saved in NVS
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
+bool checkIn = true;                           // the daily check-in (checkin.ino) says which card it is; saved in NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
 extern bool updateNow;
 uint8_t wxMatchFx();                           // weather.ino: snow / rain / none for "match the weather"
@@ -222,6 +225,7 @@ struct ShowItem {
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
 extern volatile bool rdLoading, rdShowing;      // radar.ino
+extern uint32_t stoFs;                          // web.ino: storage in use
 // Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
 static const uint8_t RD_NF = 7;                 // pictures in the loop: the last hour
 struct RdSet { float lat = 0, lon = 0; uint8_t z = 0, n = 0; bool whole = false; uint32_t t[RD_NF] = {}, used = 0; int8_t v[RD_NF - 1][2] = {}; };   // v = how the rain moves to the next one
@@ -263,6 +267,7 @@ bool nightNow = false;
 bool startPanel(bool dbl, bool fast = false);   // panel.ino
 void alertsBetweenItems();                      // weather.ino: warnings come back every few items
 // Player state (player.ino), here because the panel restart (panel.ino) resets it too.
+static uint32_t pushes = 0;                    // pictures shown so far (loop: did this item show anything?)
 static bool shownValid = false;                // the panel shows the last pushed picture: only changed rows are drawn (pushCanvas)
 static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3 (allocated only if a GIF uses it)
 
@@ -272,10 +277,11 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 // survives a software restart, so the card then skips the intro and the address screen and keeps the clock (night
 // mode stays right). It also counts quiet restarts and crashes since power-on, for the soak test.
 RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang;
-static const uint32_t RTC_MAGIC = 0x50A11E57, QUIET_MAGIC = 0x51E7B007;
+static const uint32_t RTC_MAGIC = 0x50A11E58,   // (another number whenever the list above or the one below changes)
+                      QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
-enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL, BOOT_HANG };
-static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel", "hang"};
+enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL, BOOT_HANG, BOOT_NET };
+static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel", "hang", "network"};
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -294,6 +300,34 @@ static void quietRestart(uint8_t why) {
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
   delay(100);
   ESP.restart();
+}
+// ---- An item that crashes the card, again and again ----
+// A picture damaged in a way its decoder can't take, or an item that needs more than the power supply gives: the card would
+// start, play it, crash and start again, for ever. So the item that plays is noted here. Three crashes in a row with the
+// same one, each within an hour of the start: it is left out (/api/info "skipped") until a new show is sent, the nightly
+// restart, or the power goes off.
+RTC_NOINIT_ATTR static uint32_t rtcItem, rtcItemUp, rtcBad, rtcBadN, rtcSkip[3];   // items as itemKey(); 0 = none
+static uint32_t itemKey(const ShowItem &it) {
+  uint32_t h = 2166136261u ^ (uint8_t)it.type ^ it.effect << 8;
+  for (const String *s : {&it.file, &it.text, &it.extra}) for (unsigned i = 0; i < s->length(); i++) h = (h ^ (uint8_t)(*s)[i]) * 16777619u;
+  return h ? h : 1;
+}
+static bool itemSkipped(const ShowItem &it) {
+  if (!(rtcSkip[0] | rtcSkip[1] | rtcSkip[2])) return false;
+  const uint32_t k = itemKey(it);
+  return k == rtcSkip[0] || k == rtcSkip[1] || k == rtcSkip[2];
+}
+unsigned itemsSkipped() { unsigned n = 0; for (uint32_t k : rtcSkip) n += k != 0; return n; }
+void itemsForgive() { rtcBad = rtcBadN = 0; for (uint32_t &k : rtcSkip) k = 0; }
+static void itemBegins(const ShowItem &it) { rtcItemUp = upSec(); rtcItem = itemKey(it); }
+static void itemEnds() { rtcItem = 0; }
+static void itemCrashed() {                      // healthBoot, after a crash
+  if (!rtcItem || rtcItemUp > 3600) { rtcBad = rtcBadN = 0; return; }
+  if (rtcItem != rtcBad) { rtcBad = rtcItem; rtcBadN = 0; }
+  if (++rtcBadN < 3) return;
+  rtcSkip[2] = rtcSkip[1]; rtcSkip[1] = rtcSkip[0]; rtcSkip[0] = rtcBad;
+  rtcBad = rtcBadN = 0;
+  Serial.println("Three crashes with the same item: leaving it out for now");
 }
 // ---- Freeze guard: the drawing loop itself hangs ----
 // The chip's own watchdogs only see crashes and a busy core 0. If the loop gets stuck, the picture and the web page stand
@@ -337,11 +371,11 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
   bootDetail = r == ESP_RST_POWERON ? "power on" : r == ESP_RST_SW ? "software" : r == ESP_RST_PANIC ? "panic" :
                r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ? "watchdog" : r == ESP_RST_BROWNOUT ? "brownout" :
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
-  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; }
+  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; rtcItem = 0; itemsForgive(); }
   const bool hang = r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && rtcWhy == BOOT_HANG;   // the freeze guard
   if (hang) { rtcCrashN++; bootDetail = hangText(); }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
-  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL || hang)) {
+  else if (r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && (rtcWhy == BOOT_NIGHTLY || rtcWhy == BOOT_LOWMEM || rtcWhy == BOOT_PANEL || rtcWhy == BOOT_NET || hang)) {
     bootKind = rtcWhy; quietBoot = true;
     if (rtcTime) {                               // keep the clock until NTP answers again
       timeval tv = {(time_t)rtcTime + 2, 0}; settimeofday(&tv, nullptr);
@@ -349,6 +383,9 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
     }
   } else if (r != ESP_RST_POWERON) bootKind = BOOT_SOFT;
   rtcQuiet = 0;
+  if (crash || hang) itemCrashed();
+  if (bootKind == BOOT_NIGHTLY) itemsForgive();   // the next try: it may have been the weather's numbers
+  rtcItem = 0;
   Preferences life;                            // its own namespace: one small write per start
   if (life.begin("pjlife", false)) {
     lifeBoots = life.getUInt("boots", 0) + 1; life.putUInt("boots", lifeBoots);
@@ -364,6 +401,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
 }
 void healthService() {                         // loop(), between items
   uint32_t up = upSec();
+  if (netWantsRestart() && !kTimerEnd && !kTimerRinging) quietRestart(BOOT_NET);   // netwatch.ino
   if (up > 600 && ESP.getMaxAllocHeap() < LOWMEM_BLOCK) quietRestart(BOOT_LOWMEM);
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
@@ -430,12 +468,14 @@ void setup() {
     for (;;) delay(1000);
   }
   vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
-  Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
-  budBegin();                      // another weather buddy, if one was picked (buddy.ino)
+  budBegin();                      // another weather buddy, if one was picked (buddy.ino); removes a half-received one, so before the count
+  appMeasure(); stoCount();        // for /api/info: now, while nothing moves yet (web.ino)
+  Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(stoFs / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
   playerAlloc();
+  showRestore();                   // the power went while a new show came in
   loadPlaylist();
   Serial.printf("%u GIFs in playlist\n", (unsigned)playlist.size());
-  markAppValid();                 // we started fine: cancel automatic rollback of a fresh update
+  if (esp_register_shutdown_handler(markAppValid) != ESP_OK) Serial.println("No restart hook");   // a restart on purpose is no failed start (a crash doesn't come through here)
   if (!quietBoot) playIntro();
   if (playlist.empty()) showMessage("POCKET", "JUMBOTRON");
   netBegin();
@@ -477,6 +517,7 @@ bool waitMs(uint32_t ms) {
   do {
     pollButton();
     netService();
+    filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
@@ -490,6 +531,7 @@ void loop() {
   hangItem = 0;
   pollButton();
   netService();
+  filePump(millis() + 10);
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
   if (buttonAction == BTN_ADDR) { buttonAction = BTN_NONE; if (!addrUntil) showAddress(10000); }   // front double tap
@@ -520,8 +562,10 @@ void loop() {
   }
   if (tuneUntil) { tuneTick(); delay(5); return; }   // Color tune screen (tune.ino)
   static bool wallKept = false;
-  if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); }   // a new panel layout has run fine: keep it
+  if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); markAppValid(); }   // a new panel layout or a fresh update has run fine: keep it
+  checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
+  if (wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
@@ -547,18 +591,28 @@ void loop() {
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   geoService(&playlist[playOrder[playIdx]]);         // once per start: where am I (in the background)
-  static size_t skipped = 0;                         // items in a row that are off schedule right now
+  static size_t skipped = 0;                         // items in a row that didn't show anything: off schedule, or nothing to show
+  static bool broken = false;                        // one of them should have
   const ShowItem &it = playlist[playOrder[playIdx++]];
-  if (!itemActive(it)) {
-    if (++skipped >= playlist.size()) { skipped = 0; panel->clearScreen(); shownValid = false; waitMs(1000); }
+  const bool off = !itemActive(it), left = !off && itemSkipped(it);
+  if (off || left) {
+    broken |= left;
+    if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
     return;
   }
-  skipped = 0;
   wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
   navMoved = false;
   hangItem = type;
+  const uint32_t before = pushes;
+  itemBegins(it);
   playItem(it);
+  itemEnds();
+  if (pushes != before) { skipped = 0; broken = false; }
+  else if (!holdPlayback && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
+    broken |= type == 'p';
+    if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
+  }
   if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // front-tap hold: play it again
   if (type != 'w') alertsBetweenItems();
 }

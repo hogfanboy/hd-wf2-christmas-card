@@ -58,7 +58,7 @@ static uint32_t vsAlloc(uint32_t need) {
   }
 }
 static bool vsOpenWrite(const String &name, uint32_t size) {
-  if (!vsPart || vsWriting || name.length() >= sizeof(vsDir[0].name) || size == 0) return false;
+  if (!vsPart || vsWriting || vsN >= VS_MAX || name.length() >= sizeof(vsDir[0].name) || size == 0) return false;
   uint32_t need = (size + VS_BLOCK - 1) / VS_BLOCK * VS_BLOCK;
   uint32_t off = vsAlloc(need);
   if (off == 0xFFFFFFFFu) return false;
