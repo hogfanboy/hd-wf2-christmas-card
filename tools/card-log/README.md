@@ -1,7 +1,8 @@
 # Card log
 
 A private Google Sheet with one row per card: last seen, software, panels, crashes in the last 7 days. The cards fill it in once a day
-(`firmware/pocket_jumbotron/checkin.ino`); owners can switch that off in the app (Settings > Daily check-in).
+(`firmware/pocket_jumbotron/checkin.ino`); owners can leave out the card's id in the app
+(Settings > Daily check-in). Cards without an id are only counted per day, on the tab "Without id".
 
 1. Open https://sheets.new and name the sheet, for example "Pocket Jumbotron cards".
 2. Menu Extensions > Apps Script. Delete what is there, paste all of `Code.gs`, press the save icon.

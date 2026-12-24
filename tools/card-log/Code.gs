@@ -3,6 +3,7 @@
 // The sheet stays private to its owner. The script's web address only takes check-ins; it never shows anyone the list.
 const SHEET = 'Cards';
 const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes, last 7 days', 'First seen', 'Check-ins', 'Full id', 'Total', 'By day'];   // the last three are hidden
+const NOID = 'Without id';       // cards whose owner left out the id: only counted, one row per day
 const FIRST = 4;                 // first row with a card: summary, note and headings come before it
 const MAX_CARDS = 500;           // the address can be found by strangers: made-up cards can't fill the sheet without end
 
@@ -10,7 +11,9 @@ const MAX_CARDS = 500;           // the address can be found by strangers: made-
 function setup() {
   const ss = SpreadsheetApp.getActive();
   const sh = ss.getSheetByName(SHEET) || ss.insertSheet(SHEET, 0);
-  sh.getRange('A1').setFormula(`="Cards running: "&COUNTIF(C${FIRST}:C,"On")&" of "&COUNTA(K${FIRST}:K)`).setFontSize(16).setFontWeight('bold');
+  noIdSheet(ss);
+  const day = (d) => `SUMPRODUCT(('${NOID}'!A2:A=TEXT(TODAY()-${d},"yyyy-mm-dd"))*'${NOID}'!B2:B)`;   // today isn't over yet: the higher of two days
+  sh.getRange('A1').setFormula(`="Cards running: "&COUNTIF(C${FIRST}:C,"On")&" of "&COUNTA(K${FIRST}:K)&IF(MAX(${day(0)},${day(1)})>0,", plus "&MAX(${day(0)},${day(1)})&" without an id","")`).setFontSize(16).setFontWeight('bold');
   sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Crashes: 0 is healthy. Type the names in the first column.').setFontColor('#777777');
   sh.getRange(FIRST - 1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1f2a44').setFontColor('#ffffff');
   sh.setFrozenRows(FIRST - 1);
@@ -32,12 +35,14 @@ function setup() {
 // A card's check-in: id=feeed0&board=wf2&fw=1.6.0&panels=p2.5+1x1&crashes=0
 function doPost(e) {
   const p = (e && e.parameter) || {};
-  const ok = /^[0-9a-f]{6}$/.test(p.id) && /^[a-z0-9]{2,12}$/.test(p.board) && /^\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\d{1,3})?$/.test(p.fw) &&
-    /^p[\d.]{1,4} \d{1,2}x\d{1,2}$/.test(p.panels) && /^\d{1,9}$/.test(p.crashes);
+  if (!/^[a-z0-9]{2,12}$/.test(p.board) || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\d{1,3})?$/.test(p.fw)) return say('not a check-in');
+  const known = p.id !== undefined;              // no id at all: only counted
+  const ok = !known || /^[0-9a-f]{6}$/.test(p.id) && /^p[\d.]{1,4} \d{1,2}x\d{1,2}$/.test(p.panels) && /^\d{1,9}$/.test(p.crashes);
   if (!ok) return say('not a check-in');
   const lock = LockService.getScriptLock();      // two cards at once
   lock.waitLock(20000);
   try {
+    if (!known) return countOne(p);
     const sh = SpreadsheetApp.getActive().getSheetByName(SHEET);
     const now = new Date(), last = Math.max(sh.getLastRow(), FIRST - 1), n = last - FIRST + 1;
     const ids = n ? sh.getRange(FIRST, 11, n).getDisplayValues().map(r => r[0]) : [];
@@ -57,6 +62,33 @@ function doPost(e) {
     sh.getRange(r, 10).setValue(count + 1);
     return say('ok');
   } finally { lock.releaseLock(); }
+}
+
+function noIdSheet(ss) {
+  let sh = ss.getSheetByName(NOID);
+  if (sh) return sh;
+  sh = ss.insertSheet(NOID, 1);
+  sh.getRange(1, 1, 1, 3).setValues([['Day', 'Screens', 'Software']]).setFontWeight('bold').setBackground('#1f2a44').setFontColor('#ffffff');
+  sh.getRange(2, 1, sh.getMaxRows() - 1, 3).setNumberFormat('@');
+  sh.getRange(2, 2, sh.getMaxRows() - 1).setNumberFormat('0');
+  sh.setFrozenRows(1); sh.setColumnWidth(3, 300);
+  return sh;
+}
+// A check-in without an id: today's row goes up by one. A card sends at most one a day. Software reads "wf2 1.6.0: 3, wf2 1.5.1: 1".
+function countOne(p) {
+  const ss = SpreadsheetApp.getActive(), sh = noIdSheet(ss);
+  const day = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  let r = Math.max(sh.getLastRow(), 1);
+  if (r < 2 || sh.getRange(r, 1).getDisplayValues()[0][0] !== day) {
+    r++;
+    if (r > sh.getMaxRows()) sh.insertRowAfter(sh.getMaxRows());
+    sh.getRange(r, 1).setNumberFormat('@').setValue(day);
+  }
+  const which = p.board + ' ' + p.fw, soft = {};
+  for (const part of String(sh.getRange(r, 3).getValue()).split(', ')) { const m = /^(.+): (\d+)$/.exec(part); if (m) soft[m[1]] = +m[2]; }
+  if (soft[which] || Object.keys(soft).length < 20) soft[which] = (soft[which] || 0) + 1;
+  sh.getRange(r, 2, 1, 2).setValues([[(Number(sh.getRange(r, 2).getValue()) || 0) + 1, Object.keys(soft).map(k => k + ': ' + soft[k]).join(', ')]]);
+  return say('ok');
 }
 
 // Cards send their crashes since they were new, which says little. The sheet remembers the last total and what was added

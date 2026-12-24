@@ -94,7 +94,7 @@ static void handleInfo() {
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
-  { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): on or off, and the last answer (0 = none yet)
+  { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d}", JB(checkIn), checkinCode); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }

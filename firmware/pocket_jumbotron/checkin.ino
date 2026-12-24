@@ -2,7 +2,9 @@
 // Once a day, and a few minutes after a start, the card says that it is running, so the maker can see which cards are in
 // use and whether they are up to date. It sends five things and nothing else:
 //   id (the last 6 digits of the MAC), board ("wf2"), software version, panels ("p2.5 1x1"), crashes over the card's life.
-// Never the name, WiFi, address, town, pictures or messages. The switch is in the app (Settings > Daily check-in).
+// Never the name, WiFi, address, town, pictures or messages. The switch in the app (Settings > Daily check-in) leaves out
+// the id, and then also the panels and crashes: only board and software are sent, so the maker can count the card but
+// not tell which one it is. Such a card sends once per calendar day at most (NVS "ckday"), or restarts would be counted twice.
 //
 // It goes to a private Google Sheet (tools/card-log/). The address isn't in the firmware: it is the one line of
 // docs/checkin.txt on the website, so it can be moved or switched off (any other text) for every card without an update.
@@ -16,11 +18,16 @@ static uint32_t checkinOkAt = 0, checkinTryAt = 0;   // 0 = not since the start
 static bool checkinSoon = false;                 // just switched on: don't wait
 static const uint32_t CHECKIN_FIRST = 5UL * 60 * 1000, CHECKIN_EVERY = 24UL * 3600 * 1000, CHECKIN_RETRY = 3600UL * 1000;
 
+static int checkinDay = -1;                      // without the id: the day of the year it last arrived, -1 = not read yet
+static int checkinToday() { time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt); return lt.tm_yday; }
 void checkinAgain() { checkinOkAt = checkinTryAt = 0; checkinSoon = true; }
 bool checkinDue() {
-  if (!checkIn || WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificates needs the date
+  if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificates needs the date
   if (!checkinSoon && millis() < CHECKIN_FIRST && !checkinOkAt) return false;
-  if (checkinOkAt && millis() - checkinOkAt < CHECKIN_EVERY) return false;
+  if (!checkIn) {
+    if (checkinDay < 0) checkinDay = prefs.getUShort("ckday", 999);
+    if (checkinDay == checkinToday()) return false;
+  } else if (checkinOkAt && millis() - checkinOkAt < CHECKIN_EVERY) return false;
   return !(checkinTryAt && millis() - checkinTryAt < CHECKIN_RETRY);
 }
 void checkinGet() {                              // runs in the task
@@ -31,7 +38,8 @@ void checkinGet() {                              // runs in the task
   if (!to.startsWith("https://script.google.com/macros/s/")) { checkinNew = 1; return; }
   uint8_t mac[6]; WiFi.macAddress(mac);
   char body[160];
-  snprintf(body, sizeof(body), "id=%02x%02x%02x&board=" BOARD_NAME "&fw=%s&panels=%s+%ux%u&crashes=%u", mac[3], mac[4], mac[5], FW_VERSION,
+  if (!checkIn) snprintf(body, sizeof(body), "board=" BOARD_NAME "&fw=%s", FW_VERSION);
+  else snprintf(body, sizeof(body), "id=%02x%02x%02x&board=" BOARD_NAME "&fw=%s&panels=%s+%ux%u&crashes=%u", mac[3], mac[4], mac[5], FW_VERSION,
            wall.kind == WALL_P5 ? "p5" : "p2.5", wall.cols, wall.rows, (unsigned)lifeCrashes);
   WiFiClientSecure tls;
   tls.setCACert(GOOGLE_CA);
@@ -48,7 +56,10 @@ void checkinTake() {                             // drawing loop
   checkinCode = checkinNew;
   checkinSoon = false;
   checkinTryAt = millis() | 1;
-  if (checkinCode == 200 || checkinCode == 302 || checkinCode == 1) checkinOkAt = checkinTryAt;
+  if (checkinCode == 200 || checkinCode == 302 || checkinCode == 1) {
+    checkinOkAt = checkinTryAt;
+    if (!checkIn) { checkinDay = checkinToday(); prefs.putUShort("ckday", checkinDay); }
+  }
   Serial.printf("Check-in: %d\n", checkinCode);
 }
 // A show with nothing but pictures never leaves the task a moment for HTTPS: it checks in at 3 am, where the update check

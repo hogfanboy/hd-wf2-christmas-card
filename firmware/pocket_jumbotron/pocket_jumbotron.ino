@@ -5,7 +5,7 @@
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
-//   checkin.ino   once a day: this card is running (id, software, panels, crashes), with an off switch
+//   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
 //   online.ino    HTTPS from the website, stocks, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
@@ -97,7 +97,7 @@ static const uint8_t fastBits = 2;             // color bits in fast scan for th
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
 uint8_t themeIx = 2;                           // color theme (canvas.ino THEMES), saved in NVS
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
-bool checkIn = true;                           // daily check-in with the maker (checkin.ino), saved in NVS
+bool checkIn = true;                           // the daily check-in (checkin.ino) says which card it is; saved in NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
 extern bool updateNow;
 uint8_t wxMatchFx();                           // weather.ino: snow / rain / none for "match the weather"
