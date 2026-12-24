@@ -43,7 +43,7 @@ struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of 
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
 extern uint8_t wallSide;                         // two pictures next to each other or stacked: 0 the same on both, 1 the clock on the left / top one, 2 on the other
-bool wallTwo();                                  // room for exactly two whole pictures at 1x (two 128x64 panels, or 4x2 / 2x4 P5)
+bool wallTwo(int w = 0, int h = 0);              // room for exactly two whole pictures at 1x (two 128x64 panels, or 4x2 / 2x4 P5); w, h: and this is its size
 int wallHalf();                                  // chain rows
 void wallSideSave(uint8_t side);
 int wallH();                                     // rows of LEDs
@@ -58,5 +58,5 @@ void wallStable();                               // running fine for a while: ke
 bool wallBegin();                                // builds the lookup tables; false = no memory
 uint64_t rowsChanged(const uint8_t *rgb);        // panel_rows.cpp: the rows (bit y) that differ from the last call
 bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part = -1);   // changed = rows to draw, all bits = everything; part = only the first (0) or second (1) of two pictures; false = draw it pixel by pixel
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part = -1, bool whole = false);   // changed = rows to draw, all bits = everything; part = only the first (0) or second (1) of two pictures; whole = the picture is as big as a wallTwo() wall; false = draw it pixel by pixel
 void wallTest();                                 // panel test screen: number, arrow and colors on every panel

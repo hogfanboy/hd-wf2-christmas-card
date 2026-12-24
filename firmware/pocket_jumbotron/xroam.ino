@@ -311,5 +311,10 @@ static uint64_t roamStep(int32_t left) {
   roamCost = std::max<uint32_t>(millis() - now, roamCost - (roamCost > 2));
   return rows;
 }
+// A picture on both panels (sideLeave): no visit now, and none in the first minute after it.
+static void roamGone() {
+  rv.kind = RV_NONE; roamAt[0] = roamAt[1] = roamDue = 0;
+  if ((int32_t)(rv.next - millis()) < 60000) rv.next = millis() + 60000;
+}
 static void roamAsk(int k) { if (sideOn()) { rv.kind = RV_NONE; rv.wish = k == 113 ? RV_WATCH : k == 110 ? RV_VISIT : k == 111 ? RV_RIDE : RV_BALL; } }
 #endif

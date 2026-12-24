@@ -17,6 +17,10 @@ static const int SIDE_BAR = 44;                  // its row (hlFrameC)
 static decltype(hl) sideHl;                      // the clock's own state: the show may play a big clock at the same time
 static int sideNews = -1;                        // which 20 seconds the weather and the news were read in
 static HlIn sideIn; static std::vector<HlSay> sideSay;
+static bool sideAway = false;                    // a picture is on both panels (bothShow, player.ino): no clock until the next ordinary one
+void sideLeave() { sideAway = true; shownValid = false; roamGone(); }
+static void sideDraw();
+static bool sidePush(uint64_t rows);
 
 bool sideOn() { return wallSide && wallTwo() && timeValid() && !panelFast; }   // before the clock is set: the show on both
 // Which of the two pictures the show draws on now: 0, 1, or -1 = both.
@@ -24,9 +28,14 @@ int sidePart() {
   static bool was = false;
   const bool on = sideOn() && !tuneUntil;
   if (on != was) { was = on; shownValid = false; }
+  if (sideAway) {                                  // back again: the whole clock at once, with the show's picture
+    sideAway = false; shownValid = false; sideFull = 0; sideHl.cur[0] = 0; sideHl.mv = 0;
+    if (on && sideCanvas) { sideDraw(); sideAt = millis() | 1; sidePush(~0ULL); }
+  }
   if (!shownValid) sideRows = ~0ULL;               // something else was on the panels, or the colors changed
   return on ? wallSide == 1 : -1;
 }
+void sideBack() { if (sideAway) sidePart(); }      // nothing left to play: the clock doesn't stay away
 static const ShowItem *sideClock() { for (const ShowItem &c : playlist) if (c.type == 'c' && itemActive(c)) return &c; return nullptr; }
 // Leave this item of the show out: a clock, and there is something else to play.
 bool sideHas(const ShowItem &it) {
@@ -98,7 +107,7 @@ static void sideDraw() {
 }
 // left: ms until the show's next frame.
 void sideService(int32_t left) {
-  if (!sideOn() || !canvas || tuneUntil) return;
+  if (!sideOn() || !canvas || tuneUntil || sideAway) return;
   if (!sideCanvas && !(sideCanvas = (PixRow *)ps_malloc(CANVAS_BYTES))) return;
   roamClock = sideCanvas; roamLeft = std::max<int>(roamLeft, std::min<int32_t>(left, 20));
   const uint32_t t0 = millis(), age = t0 - sideAt;
@@ -130,6 +139,8 @@ void sideService(int32_t left) {
 }
 #else
 int sidePart() { return -1; }
+void sideLeave() {}
+void sideBack() {}
 bool sideHas(const ShowItem &) { return false; }
 void sideService(int32_t) {}
 #endif

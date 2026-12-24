@@ -5,6 +5,10 @@ const W = 128, H = 64, MAX_FRAMES = 150, STILL_MS = 10000, JPEG_Q = 92;   // jpe
 // 2 = the screen is a wall of 256x128 LEDs (/api/info wall.fine): pictures and videos are made at that size. Set by the
 // app (5-card.js loadInfo) before anything is converted; the pack builder and every other screen stay at 1.
 let PICX = 1;
+// Two panels (/api/info wall.both): a picture or video can fill both, 256x64 or 128x128. it.both = that size, else the
+// ordinary one. The card knows it by the size in the file.
+const bothDims = (w, h) => (w === 256 && h === 64) || (w === 128 && h === 128);
+const picDims = (it) => (it && it.both) || [W * PICX, H * PICX];
 
 // ---------- Decoding pictures ----------
 // Returns full-size frames as canvases + delays (ms). Long animations keep every Nth frame, and each kept
@@ -19,7 +23,7 @@ function sniffType(buf, fallback) {
   return fallback || 'image/jpeg';
 }
 const imgCanvas = (img) => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').putImageData(img, 0, 0); return c; };
-const pxCanvas = (px) => imgCanvas(px.length > W * H * 4 ? new ImageData(px, 2 * W, 2 * H) : new ImageData(px, W, H));   // RGBA bytes, 128x64 or 256x128
+const pxCanvas = (px, it) => imgCanvas(new ImageData(px, ...picDims(it)));   // RGBA bytes of a picture that size
 function keepFrames(n, delayOf, grab) {
   const step = Math.max(1, Math.ceil(n / MAX_FRAMES));
   const out = [];
@@ -35,7 +39,7 @@ const toCanvas = (src, w, h) => { const c = document.createElement('canvas'); c.
 // square) are cut off so the art fills the 128x64 screen instead of being a tiny patch in the middle.
 async function decode(file, it) {
   if (it) it.audio = null;
-  const frames = trimBorders(await decodeRaw(file, it));
+  const frames = trimBorders(await decodeRaw(file, it), it);
   if (frames.length === 1) frames[0].canvas = shrinkStill(frames[0].canvas);
   return frames;
 }
@@ -215,10 +219,11 @@ async function recordClipAudio(ac, v, start, len, it) {
 // Best-quality video: every frame is drawn at 4x the screen size (512x256, fit/fill as chosen), then averaged down
 // 4x4 in LINEAR light (an sRGB average greys and darkens fine detail) and sharpened a touch (LED pixels read soft).
 // Returns 128x64 canvases, already fitted. Same math as tools/make-video.mjs.
-// The frame the <video> shows now, as a 128x64 ImageData (256x128 on a wall that size; drawn at 512x256, averaged in linear light, sharpened a touch).
+// The frame the <video> shows now, as an ImageData of the item's size (128x64; drawn at 512x256, averaged in linear light, sharpened a touch).
 const keepAt = (it) => it.cropAt ?? 0.5;               // Fill cuts off what doesn't fit: which part stays, 0 = top or left, 1 = bottom or right (4-show.js pickRow)
-function hqGrabber(v, fit, at = 0.5) {
-  const W = 128 * PICX, H = 64 * PICX, SS = HQ_SS / PICX, N = SS * SS;
+function hqGrabber(v, it) {
+  const fit = it.fit, [W, H] = picDims(it); let at = keepAt(it);
+  const SS = HQ_SS / PICX, N = SS * SS;
   const IW = W * SS, IH = H * SS, k = (fit === 'fill' ? Math.max : Math.min)(IW / v.videoWidth, IH / v.videoHeight);
   const dw = v.videoWidth * k, dh = v.videoHeight * k; if (fit !== 'fill') at = 0.5;
   const big = document.createElement('canvas'); big.width = IW; big.height = IH;
@@ -253,7 +258,7 @@ async function decodeVideoHq(v, it, start, len, once) {
   const vr = v.videoWidth / v.videoHeight;
   if (!it.fit || it.fit === 'auto') it.fit = vr >= 1.6 ? 'fill' : 'fit';
   const fps = Math.min(HQ_FPS, 480 / Math.min(len, HQ_MAX_S)), n = Math.max(1, Math.floor(Math.min(len, HQ_MAX_S) * fps)), delay = Math.round(1000 / fps);
-  const grab = hqGrabber(v, it.fit, keepAt(it)), out = [], run = it.readRun;
+  const grab = hqGrabber(v, it), out = [], run = it.readRun;
   for (let i = 0; i < n; i++) {
     const sk = once('seeked'); v.currentTime = start + i / fps + SEEK_IN; await sk;
     if (it.readRun !== run) throw stopped();
@@ -285,7 +290,7 @@ async function longRate(v, start) {
 }
 // Long video, first choice: ffmpeg compiled to WebAssembly (ffmpeg.wasm core, ~32 MB, fetched once from FF_BASE and
 // cached by the browser) decodes the file in workers, several times faster than real time, and the page can be in
-// the background. Pictures come out at 256x128 in 20 s pieces (hq2x makes the 128x64 frames; a 256x128 wall gets them as they are), sound exactly from the
+// the background. Pictures come out at twice the size in 20 s pieces (hq2x halves them; a 256x128 wall gets 256x128 as it is), sound exactly from the
 // file. Each worker runs the PJV4 part of this file plus the H.264 encoder. A piece is 10 whole PJV4 chunks (each
 // starts on a key frame), so up to FF_PAR workers read different pieces at once and the page joins them in order:
 // the decoder runs on one core per worker, so this is ~3x faster on a 4-core computer. -skip_loop_filter: the
@@ -331,20 +336,20 @@ onmessage = async (e) => {
       } catch (err) {}
       if (pcm && peak > 100) postMessage({ pcm, peak }, [pcm.buffer]); else postMessage({ pcm: null });
     } else if (m.seg !== undefined) {              // one piece: frames f0 .. f0+want-1
-      const FPS = PJV4_FPS, FB = 256 * 128 * 4, f0 = m.seg * cfg.seg * FPS, want = m.want;
-      const wide = cfg.ar >= 2, fill = cfg.fit === 'fill', even = (x) => Math.max(2, Math.round(x / 2) * 2);   // cfg.ar: the shape it is shown in (old camcorder files have dots that aren't square)
-      const vf = 'fps=' + FPS + ',scale=' + (wide === fill ? even(128 * cfg.ar) + ':128' : '256:' + even(256 / cfg.ar)) + ':flags=area' + color + (fill ? ',crop=256:128:(iw-ow)*' + cfg.at + ':(ih-oh)*' + cfg.at : '') + hdr
-        + (fill ? '' : ',pad=256:128:(ow-iw)/2:(oh-ih)/2:black');
+      const FPS = PJV4_FPS, TW = cfg.w * (cfg.fine ? 1 : 2), TH = cfg.h * (cfg.fine ? 1 : 2), FB = TW * TH * 4, f0 = m.seg * cfg.seg * FPS, want = m.want;
+      const wide = cfg.ar >= TW / TH, fill = cfg.fit === 'fill', even = (x) => Math.max(2, Math.round(x / 2) * 2);   // cfg.ar: the shape it is shown in (old camcorder files have dots that aren't square)
+      const vf = 'fps=' + FPS + ',scale=' + (wide === fill ? even(TH * cfg.ar) + ':' + TH : TW + ':' + even(TW / cfg.ar)) + ':flags=area' + color + (fill ? ',crop=' + TW + ':' + TH + ':(iw-ow)*' + cfg.at + ':(ih-oh)*' + cfg.at : '') + hdr
+        + (fill ? '' : ',pad=' + TW + ':' + TH + ':(ow-iw)/2:(oh-ih)/2:black');
       core.exec('-v', 'error', '-skip_loop_filter', 'all', '-ss', String(cfg.start + f0 / FPS), '-i', inp, '-an', '-vf', vf, '-frames:v', String(want), '-pix_fmt', 'rgba', '-f', 'rawvideo', '/v.raw');
       let v = null; try { v = core.FS.readFile('/v.raw'); core.FS.unlink('/v.raw'); } catch (err) {}
       const got = v ? Math.floor(v.length / FB) : 0;
       let last = m.last || null;                   // a piece that comes out short repeats its last picture (or the one before it)
-      if (!got && !last) { if (!m.seg) throw new Error('ffmpeg could not read the pictures'); last = new Uint8ClampedArray(cfg.fine ? FB : 128 * 64 * 4); for (let q = 3; q < last.length; q += 4) last[q] = 255; }   // past the end: black
+      if (!got && !last) { if (!m.seg) throw new Error('ffmpeg could not read the pictures'); last = new Uint8ClampedArray(cfg.w * cfg.h * 4); for (let q = 3; q < last.length; q += 4) last[q] = 255; }   // past the end: black
       const wr = cfg.mode === 'frames' ? { frames: 0, out: [], add(f) { this.out.push(f); this.frames++; } }
-        : new Pjv4Writer(enc, { x2: cfg.x2, qp: cfg.qp, pack: (parts) => { const o = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let q = 0; for (const p of parts) { o.set(p, q); q += p.length; } return o; } });
+        : new Pjv4Writer(enc, { x2: cfg.x2, both: cfg.both, qp: cfg.qp, pack: (parts) => { const o = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let q = 0; for (const p of parts) { o.set(p, q); q += p.length; } return o; } });
       const preview = [];
       for (let k = 0; k < want; k++) {
-        if (k < got) { const px = v.subarray(k * FB, (k + 1) * FB); last = cfg.fine ? new Uint8ClampedArray(px) : hq2x(px, cfg.sharp); }
+        if (k < got) { const px = v.subarray(k * FB, (k + 1) * FB); last = cfg.fine ? new Uint8ClampedArray(px) : hq2x(px, cfg.sharp, cfg.w, cfg.h); }
         wr.add(cfg.mode === 'frames' ? last.slice(0) : last);
         if (f0 + k < 10 * FPS && cfg.mode !== 'frames') preview.push(last.slice(0));
       }
@@ -375,7 +380,7 @@ async function decodeVideoFF(v, file, it, start, len) {
   // it.stream: the file as it is made (parts in order); Send can upload it before reading ends. Its name comes from
   // the source and settings (the bytes aren't known yet), so a later Send finds it on the screen again.
   const waits = [];
-  it.stream = { key: ['2', file.name, file.size, file.lastModified, start, len, it.fit, it.h264x2 !== false, h264Qp(it.h264x2 !== false), ...(PICX > 1 ? ['256'] : []), ...(it.fit === 'fill' && keepAt(it) !== 0.5 ? ['at' + it.cropAt] : [])].join('|'), parts: [], done: false, failed: null,
+  it.stream = { key: ['2', file.name, file.size, file.lastModified, start, len, it.fit, itX2(it), h264Qp(itX2(it)), ...(it.both ? ['both' + it.both.join('x')] : PICX > 1 ? ['256'] : []), ...(it.fit === 'fill' && keepAt(it) !== 0.5 ? ['at' + it.cropAt] : [])].join('|'), parts: [], done: false, failed: null,
     poke() { waits.splice(0).forEach(f => f()); }, wait() { return new Promise(r => waits.push(r)); } };
   if (typeof updateSpace === 'function') updateSpace();   // the app: Send may start now
   const t0 = performance.now(), res = await ffRun(v, file, it, start, len, 'pjv4');
@@ -397,10 +402,10 @@ async function ffRun(v, file, it, start, len, mode, canQuit = false) {
   const url = URL.createObjectURL(new Blob([lib, FF_WORKER], { type: 'text/javascript' }));
   const wks = [], preview = [], t0 = performance.now();
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-  const cfg = { file, start, len, fit: it.fit, at: keepAt(it), x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), ar: v.videoWidth / v.videoHeight, fine: PICX > 1, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
+  const cfg = { file, start, len, fit: it.fit, at: keepAt(it), x2: itX2(it), both: it.both, qp: h264Qp(itX2(it)), ar: v.videoWidth / v.videoHeight, w: picDims(it)[0], h: picDims(it)[1], fine: PICX > 1 && !it.both, sharp: HQ_SHARP, enc: pjh264Bytes.slice(0), base: FF_BASE, seg: FF_SEG, mode };
   const segs = new Array(nSeg); let next = 0, done = 0, pcm = null, soundKnown = mode === 'frames';
   // pjv4: the file is put together in order while the pieces come in (it.stream: Send can upload it as it grows)
-  const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: x2 ? 256 : 128, EH: x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
+  const x2 = cfg.x2, wr = Object.assign(Object.create(Pjv4Writer.prototype), { EW: cfg.both ? cfg.w : x2 ? 256 : 128, EH: cfg.both ? cfg.h : x2 ? 128 : 64, chunks: [], cur: [], frames: n, thumb: null });
   const nChunks = Math.ceil(n / PJV4_CHUNK), out = [], ima = { idx: 0 }, stream = mode === 'frames' ? null : it.stream;
   let emit = 0, ef = 0, audio = null;
   const pump = () => {
@@ -453,7 +458,7 @@ async function ffRun(v, file, it, start, len, mode, canQuit = false) {
           }
           else {
             segs[m.seg] = m;
-            if (m.preview) for (const px of m.preview) preview.push({ canvas: pxCanvas(px), delay: 1000 / FPS });
+            if (m.preview) for (const px of m.preview) preview.push({ canvas: pxCanvas(px, it), delay: 1000 / FPS });
             m.preview = null;
             if (m.chunks) for (const c of m.chunks) c.video = new Blob([c.video]);   // the browser may keep finished pieces on disk
             pump();
@@ -475,7 +480,7 @@ async function ffRun(v, file, it, start, len, mode, canQuit = false) {
     let audio = null;
     if (pcm) { const g = Math.min(4, 0.9 * 32767 / pcm.peak), out = new Int16Array(Math.min(pcm.pcm.length, Math.round(n * PJV4_RATE / FPS)));
       for (let i = 0; i < out.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(pcm.pcm[i] * g))); audio = out; }
-    return { pcm: audio, frames: segs.flatMap(s => s.frames).map(px => ({ canvas: pxCanvas(px), delay: Math.round(1000 / FPS) })) };
+    return { pcm: audio, frames: segs.flatMap(s => s.frames).map(px => ({ canvas: pxCanvas(px, it), delay: Math.round(1000 / FPS) })) };
   }
   pump();
   if (emit < nSeg) throw new Error('pieces missing');
@@ -492,13 +497,13 @@ async function decodeVideoLong(v, file, it, start, len) {
   if (!e) throw new Error('couldn’t load the video encoder');
   if (!('requestVideoFrameCallback' in v)) throw new Error('this browser can’t read long videos (try Chrome)');
   if (!it.fit || it.fit === 'auto') it.fit = v.videoWidth / v.videoHeight >= 1.6 ? 'fill' : 'fit';
-  const grab = hqGrabber(v, it.fit, keepAt(it)), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
+  const grab = hqGrabber(v, it), FPS = PJV4_FPS, n = Math.max(1, Math.floor(len * FPS)), PREV = 10 * FPS, preview = [];
   // Played at LONG_RATE x: a picture costs ~5 ms, so the limit is the screen's refresh (a 60 Hz screen hands over at
   // most 60 pictures a second; 2x needs 48). The sound is recorded sped up WITHOUT pitch correction, so it is the same
   // sound at twice the pitch: read back at half speed it is exact (the board's 24 kHz keeps sound up to 12 kHz).
   // A slow computer can't hand over pictures that fast: a 2 s trial at LONG_RATE x picks 1x when pictures would be lost.
   const R = await longRate(v, start);
-  const wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), pack: parts => new Blob(parts) });
+  const wr = new Pjv4Writer(e, { x2: itX2(it), both: it.both, qp: h264Qp(itX2(it)), pack: parts => new Blob(parts) });
   const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
   // Sound: the element plays into a recorder only (nothing comes out of the speakers).
   let ac = null, rec = null, recT = 0, chunks = [], why = '';
@@ -606,7 +611,7 @@ async function encodePjv4(frames, audio, it = {}) {
   const t0 = performance.now();
   let wr;
   try {
-    wr = new Pjv4Writer(e, { x2: it.h264x2 !== false, qp: h264Qp(it.h264x2 !== false), pack: parts => new Blob(parts) });
+    wr = new Pjv4Writer(e, { x2: itX2(it), both: it.both, qp: h264Qp(itX2(it)), pack: parts => new Blob(parts) });
     // PJV4 runs at exactly 24 fps; a short clip is read at 24 fps too (fewer only past 20 s, which goes the long way).
     const step = Math.max(1, Math.round(frames[0].delay * PJV4_FPS / 1000));
     for (let i = 0; i < frames.length; i++) {
@@ -689,9 +694,8 @@ function decodeGif(buf) {
 async function decodePjv(buf) {           // raw video (Waveshare, RGB888 "PJV1" or RGB565 "PJV2"): frames for the preview, no re-encoding
   if (buf[3] === 0x33) return decodePjv3(buf);
   if (buf[3] === 0x34) {                                // long H.264 video: the page only has its start, show the still
-    const inf = pjv4Info(buf), c = document.createElement('canvas'); c.width = W; c.height = H;
-    c.getContext('2d').putImageData(new ImageData(inf.still, W, H), 0, 0);
-    return [{ canvas: c, delay: STILL_MS, pjv4: inf }];
+    const inf = pjv4Info(buf);
+    return [{ canvas: imgCanvas(new ImageData(inf.still, inf.sw, inf.sh)), delay: STILL_MS, pjv4: inf }];
   }
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), c565 = buf[3] === 0x32, bpp = c565 ? 2 : 3;
   const w = dv.getUint16(4, true), h = dv.getUint16(6, true), delay = dv.getUint16(8, true), n = dv.getUint32(12, true), out = [];
@@ -719,11 +723,11 @@ async function decodePjm(buf) {           // our own full-color format, read bac
 }
 // Border = all four corners the same plain color. The box holding everything else (over up to 20 frames, so
 // moving parts stay inside) plus a small margin is kept, if it is clearly smaller than the picture. Frames already
-// at screen size (read back from a screen) are left alone.
+// at screen size, and those read back from a screen, are left alone.
 const TRIM_DIFF = 48;                      // summed RGB difference from the border color that counts as content
-function trimBorders(frames) {
+function trimBorders(frames, it) {
   const w = frames[0].canvas.width, h = frames[0].canvas.height;
-  if ((w === W && h === H) || (w === W * PICX && h === H * PICX)) return frames;
+  if (it?.fromCard || (w === W && h === H) || (w === W * PICX && h === H * PICX)) return frames;
   const px = (c) => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
   const first = px(frames[0].canvas), at = (x, y) => (y * w + x) * 4;
   const bg = [first[0], first[1], first[2]];
@@ -754,12 +758,12 @@ function clearRect(rgba, w, f) {
   for (let y = f.y; y < f.y + f.height; y++) rgba.fill(0, (y * w + f.x) * 4, (y * w + f.x + f.width) * 4);
 }
 
-// Scale one source frame into an ImageData of the screen's size, 128x64 or 256x128 (fill = crop to cover, fit = letterbox on black).
+// Scale one source frame into an ImageData of the item's size (picDims; fill = crop to cover, fit = letterbox on black).
 const work = document.createElement('canvas'); work.width = W; work.height = H;
 const wctx = work.getContext('2d', { willReadFrequently: true });
-function scale(src, fit, raw, at = 0.5) {                      // at: which part Fill keeps (keepAt)
-  const W = 128 * PICX, H = 64 * PICX;
-  if (work.width !== W) { work.width = W; work.height = H; }
+const workSize = (w, h) => { if (work.width !== w || work.height !== h) { work.width = w; work.height = h; } };
+function scale(src, fit, raw, at = 0.5, [W, H] = picDims()) {   // at: which part Fill keeps (keepAt)
+  workSize(W, H);
   const sw = src.width, sh = src.height;
   const k = fit === 'fill' ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
   const dw = sw * k, dh = sh * k;
@@ -825,7 +829,7 @@ function encodeGif(frames) {
 // JPEG keeps color at half resolution, which smears reds and greens badly at 128x64.
 async function encodePjm(frames) {
   const W = frames[0].img.width, H = frames[0].img.height;
-  if (work.width !== W) { work.width = W; work.height = H; }
+  workSize(W, H);
   const parts = [new TextEncoder().encode('PJM1')], out = [];
   for (const f of frames) {
     const d = new Uint8ClampedArray(f.img.data);
@@ -876,6 +880,7 @@ const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'
 // WF2 (1x, 128x64): QP 16, sharper for ~40% more bytes (it has no RAM for 2x). Measured on 3 test clips: QP 20 -> 16 =
 // +3.5 dB, 25-52 -> 35-74 KB/s, biggest frame under 5 KB.
 const H264_QP1 = 16, h264Qp = (x2) => x2 ? H264_QP : H264_QP1;
+const itX2 = (it) => it.h264x2 !== false && !it.both;   // for two panels the video has one dot per LED, as on a WF2: twice the size of 256x64 is more than the card can decode in time
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
 // where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
 // otherwise it comes from the website.
@@ -897,7 +902,7 @@ async function encodeH264(frames, audio, it = {}) {
   if (!('WebAssembly' in window)) { it.h264Why = 'this browser can’t run the video encoder'; return null; }
   const e = await loadH264();
   if (!e) { it.h264Why = 'couldn’t load the video encoder'; return null; }
-  const t0 = performance.now(), X2 = it.h264x2 !== false, EW = X2 ? 2 * W : W, EH = X2 ? 2 * H : H, FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
+  const t0 = performance.now(), X2 = itX2(it), [EW, EH] = it.both || (X2 ? [2 * W, 2 * H] : [W, H]), FS = EW * EH * 3 / 2, delay = Math.round(frames[0].delay);
   const inp = e.pj_init(EW, EH, H264_GOP);
   if (!inp) { it.h264Why = 'the video encoder failed to start'; return null; }
   const chunks = [];
@@ -923,7 +928,7 @@ async function encodeH264(frames, audio, it = {}) {
 }
 // ==== PJV4 begin (no page code in here: tools/make-pjv4.mjs runs this part in Node too) ====
 // "PJV4" = long H.264 video, read by the board a bit at a time (player.ino playPjv4 has the byte layout): a 32-byte
-// header, a 128x64 RGB565 still (the page shows it when it reads the video back), then chunks of 48 frames (2 s,
+// header, an RGB565 still (the page shows it when it reads the video back; 128x64, for two panels the video's size), then chunks of 48 frames (2 s,
 // each starts with a key frame) with their own sound next to them, IMA ADPCM (4 bits a sample: a quarter of PCM).
 const toLin = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
 const fromLinTab = new Uint8Array(4096).map((_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
@@ -972,21 +977,22 @@ function toI420(rgba, ew, eh, x2) {
 // Frames go in one at a time (add), so a whole film never sits in memory: each finished chunk is handed to pack()
 // (a Blob in the page, a Buffer in Node). finish(audio) adds the sound (audio.at(i) = 16-bit sample, audio.n) and
 // returns the file's parts in order.
+const pjv4Still = (w, h) => (w === 256 && h === 64) || (w === 128 && h === 128) ? [w, h] : [128, 64];   // size of the still
 class Pjv4Writer {
-  constructor(enc, { x2 = true, qp = 20, pack = parts => parts } = {}) {
+  constructor(enc, { x2 = true, both = null, qp = 20, pack = parts => parts } = {}) {   // both: [w, h] of a video for two panels
     this.e = enc; this.x2 = x2; this.qp = qp; this.pack = pack;
-    this.EW = x2 ? 256 : 128; this.EH = x2 ? 128 : 64;
+    [this.EW, this.EH] = both || (x2 ? [256, 128] : [128, 64]);
     this.inp = enc.pj_init(this.EW, this.EH, PJV4_CHUNK);
     if (!this.inp) throw new Error('the video encoder failed to start');
     this.chunks = []; this.cur = []; this.frames = 0; this.thumb = null; this.bytes = 0;
   }
-  add(rgba) {                                       // 128x64, or 256x128 (kept as it is, x2 only)
-    const big = rgba.length > 128 * 64 * 4, FS = this.EW * this.EH * 3 / 2;
+  add(rgba) {                                       // 128x64, 256x128 (kept as it is, x2 only) or the size for two panels
+    const big = this.x2 && rgba.length > 128 * 64 * 4, FS = this.EW * this.EH * 3 / 2;
     new Uint8Array(this.e.memory.buffer, this.inp, FS).set(toI420(rgba, this.EW, this.EH, this.x2 && !big));   // memory may grow: a new view each time
     const n = this.e.pj_encode(this.qp, 0);
     if (n <= 0) throw new Error('the video encoder failed');
     this.cur.push(new Uint8Array(this.e.memory.buffer, this.e.pj_out(), n).slice());
-    if (!this.frames || this.frames === 72) this.thumb = big ? hq2x(rgba, 0) : rgba.slice(0, 128 * 64 * 4);   // the page's still: 3 s in
+    if (!this.frames || this.frames === 72) this.thumb = big ? hq2x(rgba, 0) : rgba.slice();   // the page's still: 3 s in
     this.frames++;
     if (this.cur.length === PJV4_CHUNK) this.flush();
   }
@@ -1003,14 +1009,14 @@ class Pjv4Writer {
     for (const c of this.chunks) { parts.push(...this.chunkParts(c, f, audio, st)); f += c.nf; }
     return parts;
   }
-  head(audio, nChunks = this.chunks.length) {        // 32-byte header + the 128x64 still (frames: this.frames)
-    const h = new DataView(new ArrayBuffer(32)), parts = [new Uint8Array(h.buffer)];
+  head(audio, nChunks = this.chunks.length) {        // 32-byte header + the still (frames: this.frames)
+    const N = pjv4Still(this.EW, this.EH).reduce((a, b) => a * b), h = new DataView(new ArrayBuffer(32)), parts = [new Uint8Array(h.buffer)];
     [80, 74, 86, 52].forEach((c, i) => h.setUint8(i, c));   // "PJV4"
     h.setUint16(4, this.EW, true); h.setUint16(6, this.EH, true); h.setUint32(8, Math.round(1e6 / PJV4_FPS), true);
     h.setUint32(12, this.frames, true); h.setUint32(16, audio && audio.n ? PJV4_RATE : 0, true); h.setUint32(20, nChunks, true);
-    h.setUint32(24, PJV4_HDR, true);
-    const th = new Uint8Array(128 * 64 * 2), t = this.thumb || new Uint8Array(128 * 64 * 4);
-    for (let q = 0; q < 128 * 64; q++) { const v = (Math.round(t[q * 4] * 31 / 255) << 11) | (Math.round(t[q * 4 + 1] * 63 / 255) << 5) | Math.round(t[q * 4 + 2] * 31 / 255); th[q * 2] = v & 255; th[q * 2 + 1] = v >> 8; }
+    h.setUint32(24, 32 + N * 2, true);
+    const th = new Uint8Array(N * 2), t = this.thumb || new Uint8Array(N * 4);
+    for (let q = 0; q < N; q++) { const v = (Math.round(t[q * 4] * 31 / 255) << 11) | (Math.round(t[q * 4 + 1] * 63 / 255) << 5) | Math.round(t[q * 4 + 2] * 31 / 255); th[q * 2] = v & 255; th[q * 2 + 1] = v >> 8; }
     parts.push(th);
     return parts;
   }
@@ -1022,32 +1028,32 @@ class Pjv4Writer {
     return snd ? [new Uint8Array(ch.buffer), c.video, snd] : [new Uint8Array(ch.buffer), c.video];
   }
 }
-function hq2x(src, sharp) {                        // 256x128 RGBA -> 128x64 RGBA: 2x2 average in linear light, then a light unsharp mask
-  const lin = new Float32Array(128 * 64 * 3), out = new Uint8ClampedArray(128 * 64 * 4);
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
-    const o = (y * 2 * 256 + x * 2) * 4, j = (y * 128 + x) * 3;
-    for (let c = 0; c < 3; c++) lin[j + c] = (toLin[src[o + c]] + toLin[src[o + 4 + c]] + toLin[src[o + 1024 + c]] + toLin[src[o + 1028 + c]]) / 4;
+function hq2x(src, sharp, W = 128, H = 64) {       // 256x128 RGBA -> 128x64 RGBA (or 2W x 2H -> W x H): 2x2 average in linear light, then a light unsharp mask
+  const lin = new Float32Array(W * H * 3), out = new Uint8ClampedArray(W * H * 4), R = W * 8;   // R: bytes in a row of src
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = y * 2 * R + x * 8, j = (y * W + x) * 3;
+    for (let c = 0; c < 3; c++) lin[j + c] = (toLin[src[o + c]] + toLin[src[o + 4 + c]] + toLin[src[o + R + c]] + toLin[src[o + R + 4 + c]]) / 4;
   }
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) for (let c = 0; c < 3; c++) {
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) {
     let sm = 0, w = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= 64 || xx < 0 || xx >= 128) continue;
-      const wt = (dx ? 1 : 2) * (dy ? 1 : 2); sm += lin[(yy * 128 + xx) * 3 + c] * wt; w += wt;
+      const yy = y + dy, xx = x + dx; if (yy < 0 || yy >= H || xx < 0 || xx >= W) continue;
+      const wt = (dx ? 1 : 2) * (dy ? 1 : 2); sm += lin[(yy * W + xx) * 3 + c] * wt; w += wt;
     }
-    const v = lin[(y * 128 + x) * 3 + c], v2 = v + sharp * (v - sm / w);
-    out[(y * 128 + x) * 4 + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))];
+    const v = lin[(y * W + x) * 3 + c], v2 = v + sharp * (v - sm / w);
+    out[(y * W + x) * 4 + c] = fromLinTab[Math.max(0, Math.min(4095, Math.round(v2 * 4095)))];
   }
   for (let q = 3; q < out.length; q += 4) out[q] = 255;
   return out;
 }
-function pjv4Info(buf) {                              // header + still of a PJV4 (only its first PJV4_HDR bytes needed)
+function pjv4Info(buf) {                              // header + still of a PJV4 (only its start needed: PJV4_HDR bytes, pjv4Start for two panels)
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const still = new Uint8ClampedArray(128 * 64 * 4);
-  for (let q = 0; q < 128 * 64 && 32 + q * 2 + 1 < buf.length; q++) {
+  const w = dv.getUint16(4, true), h = dv.getUint16(6, true), [sw, sh] = pjv4Still(w, h), still = new Uint8ClampedArray(sw * sh * 4);
+  for (let q = 0; q < sw * sh && 32 + q * 2 + 1 < buf.length; q++) {
     const v = buf[32 + q * 2] | buf[33 + q * 2] << 8, R = v >> 11, G = (v >> 5) & 63, B = v & 31;
     still[q * 4] = R << 3 | R >> 2; still[q * 4 + 1] = G << 2 | G >> 4; still[q * 4 + 2] = B << 3 | B >> 2; still[q * 4 + 3] = 255;
   }
-  return { w: dv.getUint16(4, true), h: dv.getUint16(6, true), frameUs: dv.getUint32(8, true), frames: dv.getUint32(12, true), rate: dv.getUint32(16, true), still };
+  return { w, h, sw, sh, frameUs: dv.getUint32(8, true), frames: dv.getUint32(12, true), rate: dv.getUint32(16, true), still };
 }
 // ==== PJV4 end ====
 // PJV3 read back from the card: decoded with WebCodecs for the preview (colour converted with the card's own math).
@@ -1070,7 +1076,8 @@ async function loadH264Dec() {
 async function decodePjv3(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const ew = dv.getUint16(4, true), eh = dv.getUint16(6, true), delay = dv.getUint16(8, true), sb = dv.getUint32(16, true);
-  const blank = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [{ canvas: c, delay: STILL_MS }]; };
+  const [PW, PH] = bothDims(ew, eh) ? [ew, eh] : [W, H], X2 = ew === 2 * PW;
+  const blank = () => { const c = document.createElement('canvas'); c.width = PW; c.height = PH; return [{ canvas: c, delay: STILL_MS }]; };
   const s = buf.subarray(20, 20 + sb), starts = [];
   for (let i = 0; i + 3 < s.length; i++) if (s[i] === 0 && s[i + 1] === 0 && (s[i + 2] === 1 || (s[i + 2] === 0 && s[i + 3] === 1))) { starts.push(i); i += 2; }
   const aus = []; let from = 0;                       // access units: everything up to and including each slice NAL
@@ -1080,15 +1087,14 @@ async function decodePjv3(buf) {
   }
   const out = [];
   const toFrame = (Yp, Ys, Up, Vp, Cs, Ci) => {       // planes: Y (stride Ys), U/V (stride Cs, step Ci: 1 = I420, 2 = NV12)
-    const img = new ImageData(W, H), p = img.data, yAt = (x, y) => Yp[y * Ys + x];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const sx = ew === 2 * W ? 2 * x : x, sy = eh === 2 * H ? 2 * y : y;
-      const yy = ew === 2 * W ? (yAt(sx, sy) + yAt(sx + 1, sy) + yAt(sx, sy + 1) + yAt(sx + 1, sy + 1) + 2) >> 2 : yAt(sx, sy);
-      const c = (sy >> 1) * Cs + (sx >> 1) * Ci, u = Up[c] - 128, v = Vp[c] - 128, o = (y * W + x) * 4;
+    const img = new ImageData(PW, PH), p = img.data, yAt = (x, y) => Yp[y * Ys + x];
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      const sx = X2 ? 2 * x : x, sy = X2 ? 2 * y : y;
+      const yy = X2 ? (yAt(sx, sy) + yAt(sx + 1, sy) + yAt(sx, sy + 1) + yAt(sx + 1, sy + 1) + 2) >> 2 : yAt(sx, sy);
+      const c = (sy >> 1) * Cs + (sx >> 1) * Ci, u = Up[c] - 128, v = Vp[c] - 128, o = (y * PW + x) * 4;
       p[o] = yy + ((359 * v) >> 8); p[o + 1] = yy - ((88 * u + 183 * v) >> 8); p[o + 2] = yy + ((454 * u) >> 8); p[o + 3] = 255;
     }
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(img, 0, 0);
-    out.push({ canvas: cv, delay });
+    out.push({ canvas: imgCanvas(img), delay });
   };
   if ('VideoDecoder' in window) {
     const got = [];
