@@ -18,14 +18,13 @@ static uint32_t checkinOkAt = 0, checkinTryAt = 0;   // 0 = not since the start
 static bool checkinSoon = false;                 // just switched on: don't wait
 static const uint32_t CHECKIN_FIRST = 5UL * 60 * 1000, CHECKIN_EVERY = 24UL * 3600 * 1000, CHECKIN_RETRY = 3600UL * 1000;
 
-static int checkinDay = -1;                      // without the id: the day of the year it last arrived, -1 = not read yet
+static int checkinDay = -1;                      // without the id: the day of the year it last arrived (kept in NVS, net.ino)
 static int checkinToday() { time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt); return lt.tm_yday; }
 void checkinAgain() { checkinOkAt = checkinTryAt = 0; checkinSoon = true; }
 bool checkinDue() {
   if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificates needs the date
   if (!checkinSoon && millis() < CHECKIN_FIRST && !checkinOkAt) return false;
   if (!checkIn) {
-    if (checkinDay < 0) checkinDay = prefs.getUShort("ckday", 999);
     if (checkinDay == checkinToday()) return false;
   } else if (checkinOkAt && millis() - checkinOkAt < CHECKIN_EVERY) return false;
   return !(checkinTryAt && millis() - checkinTryAt < CHECKIN_RETRY);
@@ -58,7 +57,7 @@ void checkinTake() {                             // drawing loop
   checkinTryAt = millis() | 1;
   if (checkinCode == 200 || checkinCode == 302 || checkinCode == 1) {
     checkinOkAt = checkinTryAt;
-    if (!checkIn) { checkinDay = checkinToday(); prefs.putUShort("ckday", checkinDay); }
+    if (!checkIn) { checkinDay = checkinToday(); checkinSave(); }
   }
   Serial.printf("Check-in: %d\n", checkinCode);
 }

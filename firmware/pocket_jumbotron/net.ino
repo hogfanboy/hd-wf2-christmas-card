@@ -21,6 +21,7 @@ static const uint32_t HOLD_IDLE_MS = 2UL * 60 * 1000;      // resume playing if 
 static WebServer *web = nullptr;
 static DNSServer dns;
 static Preferences prefs;
+void checkinSave() { prefs.putUShort("ckday", checkinDay); }   // checkin.ino
 static String apSsid, apPass, hostName, staSsid, staPass;
 static String scanJson = "[]";
 static uint32_t lastActivity = 0, staBeganAt = 0;
@@ -62,6 +63,7 @@ void settingsLoad() {
   autoUpdate = false;                              // no website builds for this board yet
 #endif
   checkIn = prefs.getBool("ckin", true);
+  checkinDay = prefs.getUShort("ckday", 999);
   themeIx = prefs.getUChar("theme", 2);
   wxHome = prefs.getString("wxhome", "");
   // This card's own hotspot password: two easy 4-letter words (8 letters = the WPA2 minimum). The hotspot is up only
