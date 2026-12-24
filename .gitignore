@@ -38,3 +38,4 @@ docs/feeds/
 
 # Soak test logs (tools/soak-log.ps1)
 soak/
+__pycache__/
