@@ -61,7 +61,10 @@ void settingsLoad() {
 #if !HAS_WEB_UPDATES
   autoUpdate = false;                              // no website builds for this board yet
 #endif
-  themeIx = prefs.getUChar("theme", 2);
+  // New cards start in ice blue. A card from before that change (it has a hotspot password already) that never picked
+  // a color keeps the soft gold it has been showing.
+  if (!prefs.isKey("theme")) prefs.putUChar("theme", apPass.length() ? 2 : 3);
+  themeIx = prefs.getUChar("theme", 3);
   wxHome = prefs.getString("wxhome", "");
   // This card's own hotspot password: two easy 4-letter words (8 letters = the WPA2 minimum). The hotspot is up only
   // for the minute or two of WiFi setup. Cards from before 1.1.9 had 8 digits: those get words too.

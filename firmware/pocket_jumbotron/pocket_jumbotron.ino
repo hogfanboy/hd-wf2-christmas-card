@@ -94,7 +94,7 @@ static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
 static const uint8_t fastBits = 2;             // color bits in fast scan for the QR screen (~650 Hz; 2-6 tried, 2 reads best)
 uint8_t brightnessPct = 100;                   // user setting, saved in NVS
-uint8_t themeIx = 2;                           // color theme (canvas.ino THEMES), saved in NVS
+uint8_t themeIx = 3;                           // color theme (canvas.ino THEMES), saved in NVS
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
 extern bool updateNow;

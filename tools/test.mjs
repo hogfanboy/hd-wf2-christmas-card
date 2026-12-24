@@ -64,6 +64,15 @@ try {
 } catch (e) { orderErr = e.message; }
 check('version order (release > its betas, beta10 > beta9)', !orderErr, orderErr);
 
+// The color themes are one table kept in two places (a card saves the row number).
+{
+  const rows = (file, re) => [...(new RegExp('THEMES(?:\\[\\])? = [\\[{]\\n([\\s\\S]*?)\\n[\\]}];').exec(fs.readFileSync(path.join(root, file), 'utf8').replace(/\r/g, ''))?.[1] ?? '').matchAll(re)]
+    .map(m => m.slice(1).join(' ').toLowerCase()).join('\n');
+  const c = rows('firmware/pocket_jumbotron/canvas.ino', /\{0x(\w{6}), 0x(\w{6}), 0x(\w{6})\}/g);
+  const p = rows('web/app/1-preview.js', /main: '#(\w{6})', acc: '#(\w{6})', dim: '#(\w{6})'/g);
+  check('color themes match (firmware THEMES vs page THEMES)', c.length > 0 && c === p);
+}
+
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
 const h = path.join(root, 'firmware/pocket_jumbotron/web_index.h');
 // web/app/*.js become one script: a second top-level "function x" silently replaces the first (beta20: the

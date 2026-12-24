@@ -13,7 +13,7 @@ const TOTAL = process.env.BOARD === 'waveshare' ? 2 ** 31 - 1 : 0x460000;   // W
 
 const json = (res, o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
 const files = () => fs.readdirSync(store).filter(f => /.(gif|pjm|pjv)$/.test(f));
-let settings = { tz: 'UTC0', nightFrom: -1, nightTo: -1, nightLevel: 0, theme: 2 };
+let settings = { tz: 'UTC0', nightFrom: -1, nightTo: -1, nightLevel: 0, theme: 3, themes: 9 };
 const showFile = path.join(store, 'show.txt');
 const datesFile = path.join(store, 'dates.txt');
 

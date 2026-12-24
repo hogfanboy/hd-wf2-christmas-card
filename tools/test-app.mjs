@@ -46,6 +46,9 @@ const loaded=p=>p.waitForFunction(()=>!['start','loading'].includes(showState),n
 const send=async p=>{await p.click('#send');await p.waitForFunction(()=>/ok|err/.test($('sendStatus').className),null,{timeout:40000});return p.textContent('#sendStatus')};
 const T={
  async 'new + old card, plain send'(b){for(const i of [NEW,OLD]){const [p,S]=await mk(b,i);await loaded(p);const r=await send(p);ok('send '+i.fw,/Done/.test(r)&&S.show.split('\n').filter(l=>/^pic/.test(l)).length===3&&/dates=1201-1231/.test(S.show)&&!S.err.length,[r,S.show,S.err])}},
+ async 'theme colors'(b){const see=async i=>{const [p,S]=await mk(b,i);await loaded(p);return [p,()=>p.evaluate(()=>[...document.querySelectorAll('#themeRow .sw')].map(e=>e.title+(e.classList.contains('on')?'*':'')).join())]};
+  let [p,l]=await see({...NEW,theme:2,themes:9});const a=await l();await p.evaluate(()=>document.querySelector('#themeRow [data-i="8"]').click());const c=await l();[p,l]=await see({...NEW,theme:3});const d=await l();
+  ok('dropped color stays until another is picked',a==='Soft gold*,Ice blue,Mint,Lavender,Soft rose,Honey'&&c==='Ice blue,Mint,Lavender,Soft rose,Honey*',[a,c]);ok('older software: no new colors',d==='Ice blue*,Mint,Lavender',d)},
  async 'comes alive'(b){const [p,S]=await mk(b,NEW,{up:false});await p.waitForFunction(()=>!$('connHelp').hidden);S.up=true;await loaded(p);ok('reconnects by itself',await p.evaluate(()=>items.length===3&&$('connHelp').hidden))},
  async 'upload drops'(b){let n=0;const [p,S]=await mk(b,NEW,{fault:(m,k)=>k==='/api/upload'&&n++<2?'drop':null});await loaded(p);const r=await send(p);ok('send survives 2 drops',/Done/.test(r),r)},
  async 'other drops'(b){const s={};const [p,S]=await mk(b,NEW,{fault:(m,k)=>m==='POST'&&/clear|show|play/.test(k)&&!s[k]&&(s[k]=1)?'drop':null});await loaded(p);const r=await send(p);ok('clear/show/play dropped once',/Done/.test(r)&&Object.keys(s).length===3,[r,s])},
