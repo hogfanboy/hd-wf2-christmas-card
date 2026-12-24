@@ -2,7 +2,7 @@
 // Once a day, and a few minutes after a start, the card says that it is running, so the maker can see which cards are in
 // use and whether they are up to date. It sends five things and nothing else:
 //   id (the last 6 digits of the MAC), board ("wf2"), software version, panels ("p2.5 1x1"), crashes over the card's life.
-// Never the name, WiFi, address, town, pictures or messages. The switch in the app (Settings > Daily check-in) leaves out
+// Never the name, WiFi, address, town, pictures or messages. The switch in the app (Settings > Daily health report) leaves out
 // the id, and then also the panels and crashes: only board and software are sent, so the maker can count the card but
 // not tell which one it is. Such a card sends once per calendar day at most (NVS "ckday"), or restarts would be counted twice.
 //
