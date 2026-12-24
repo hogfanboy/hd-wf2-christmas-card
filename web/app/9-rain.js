@@ -78,6 +78,13 @@ function wsRainbow(s) {
     if (k >= 0 && k < 6 && Math.atan2(dy, -dx) / Math.PI <= to) wwDot(x, y, [0xFF1E28, 0xFF8200, 0xFFE100, 0x1EDC3C, 0x1E8CFF, 0xA03CFF][k]);
   }
 }
+function wsSplash(s) {
+  if (s.hop && s.hop <= 11) for (let i = 0; i < 12; i++) {   // out of the puddle to both sides
+    const I = tr(i / 2), q = 11.5 - s.hop, d = 8 + I + q * (0.5 + I * 0.2), up = q * (3.6 - I * 0.3) - q * q * 0.33;
+    const x = wwRound(s.hx + (i & 1 ? d : -d)), y = WW_FLOOR - 1 - wwRound(up);
+    if (up >= 0) for (let k = 0; k < 4; k++) wwDot(x + (k & 1), y + tr(k / 2), k ? 0xBEE6FF : 0xFFFFFF);
+  }
+}
 function wsExtras(s, bx) {                        // the first drop or flake, the one it catches, splashes
   const snow = wwF.from >= 0 && wwF.kind[wwF.from] === K_SNOW, j = s.j, top = WW_FLOOR - 21;
   const flake = (x, y) => [0x15, 0x0E, 0x1F, 0x0E, 0x15].forEach((f, r) => { for (let c = 0; c < 5; c++) if (f >> c & 1) wwDot(x + c - 2, y + r - 2, 0xFFFFFF); });
@@ -92,11 +99,7 @@ function wsExtras(s, bx) {                        // the first drop or flake, th
     if (j > 9) for (let r = 0; r < 9; r++) for (let c = 0; c < 2; c++) if (r !== 6) wwDot(bx + 14 + c, top - 1 + r - (j < 12), 0xFFDC46);
   }
   if (s.phase === 'catch' && j < 25) flake(bx + wwRound(3 * Math.sin(j * 0.35) * (1 - j / 25)), top - 6 + tr(j * 19 / 25));
-  if (s.hop && s.hop <= 11) for (let i = 0; i < 12; i++) {   // out of the puddle to both sides
-    const I = tr(i / 2), q = 11.5 - s.hop, d = 8 + I + q * (0.5 + I * 0.2), up = q * (3.6 - I * 0.3) - q * q * 0.33;
-    const x = wwRound(s.hx + (i & 1 ? d : -d)), y = WW_FLOOR - 1 - wwRound(up);
-    if (up >= 0) for (let k = 0; k < 4; k++) wwDot(x + (k & 1), y + tr(k / 2), k ? 0xBEE6FF : 0xFFFFFF);
-  }
+  wsSplash(s);
 }
 const wsClock = (w, slot) => hhmm((wwF.t0 + 15 * slot) % 1440, w.F).split(' ')[0];   // "3:15" (no AM or PM: it is within 2 hours) or "15:15"
 function wsTop(w) {

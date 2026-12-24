@@ -1,5 +1,20 @@
 // Building pictures, the show list, schedules (when an item plays), item editors.
 // Part of the card app: tools/build-web.mjs joins web/app/*.js in name order into one <script> in web/index.html.
+// The full-size pictures of a long GIF or WEBP can take hundreds of MB, so they go once the item is made; a change of
+// shape or colors reads the file again.
+function dropSource(it) {
+  if (it.vDur || !it.src || it.src.length < 2 || it.src[0].canvas.width * it.src[0].canvas.height <= 512 * 256) return;
+  it.src.forEach(s => { s.canvas.width = s.canvas.height = 0; }); it.src = null;
+}
+async function rebuild(it, change) {
+  if (!it.src) {
+    const was = it.metaEl.innerHTML; it.metaEl.textContent = 'Reading the picture…';
+    try { it.src = await decode(it.from, it); }
+    catch (err) { console.warn(err); it.metaEl.innerHTML = was; alert('The phone couldn\'t read this file again. The item stays as it is; to change it, add the picture again.'); return; }
+  }
+  change(); it.cardFile = null; marks(it);
+  await build(it); dropSource(it); select(it);
+}
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
   const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq), delay: s.delay }));
@@ -67,7 +82,7 @@ function baseEl(it) {
       <div class="row ends"><button class="chip mv" data-mv="-1" title="Move up in the show" aria-label="Move up">▲</button><button class="chip mv" data-mv="1" title="Move down in the show" aria-label="Move down">▼</button>
         <span class="lbl">Move</span><span style="flex:1"></span><button class="chip editBtn">✓ Done</button></div>
     </div>`;
-  it.el = el; it.thumb = el.querySelector('canvas'); it.metaEl = el.querySelector('.meta');
+  it.el = el; it.thumb = el.querySelector('canvas'); onView.observe(it.thumb); it.metaEl = el.querySelector('.meta');
   el.querySelector('.name').textContent = label(it);
   const secs = el.querySelector('.secs');
   secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); wxRoundNote(it); };
@@ -198,12 +213,14 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => { it.fit = b.dataset.fit; it.cardFile = null; marks(it);
-    if (it.hq && it.file) { it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it); }   // the video is fitted while it is read
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => {
+    if (!(it.hq && it.file)) return rebuild(it, () => { it.fit = b.dataset.fit; });
+    it.fit = b.dataset.fit; it.cardFile = null; marks(it);
+    it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it);   // the video is fitted while it is read
     await build(it); select(it); }, it));
-  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(async () => { it.format = b.dataset.fmt; it.cardFile = null; marks(it); await build(it); select(it); }, it));
+  row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(() => rebuild(it, () => { it.format = b.dataset.fmt; }), it));
   await prepWork(async () => { try {
-    it.src = await decode(file, it);
+    it.from = file; it.src = await decode(file, it);
     if (it.vDur) {                                 // a video: pick which part to show
       it.file = file;
       const vr = document.createElement('div'); vr.className = 'edit';
@@ -231,14 +248,15 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
       const m = /\.pjv$/i.test(file.name) ? new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] : 0, pjv3 = m === 0x33 || m === 0x34;
       it.format = pjv3 ? 'h264' : /\.pjv$/i.test(file.name) ? 'raw' : /\.pjm$/i.test(file.name) ? 'full' : 'gif'; it.cardFile = file;
     }
-    await build(it);
+    await build(it); dropSource(it);
     marks(it);
-    if (!selected) select(it);
+    if (!selected && items.includes(it)) select(it);
   } catch (err) {
     console.warn(err);
     it.metaEl.innerHTML = '<span class="err">Couldn\'t read this ' + (/^video\//.test(file.type) ? 'video (try a shorter MP4)' : 'picture') + '</span>';
     it.failed = true; updateSpace();
   } }, it);
+  return it;
 }
 function marks(it) {
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
@@ -468,6 +486,8 @@ function datesFromText(txt) {               // the card's /dates.txt
   return txt.split('\n').map(l => l.replace('\r', '').split('\t')).filter(f => f.length >= 4 && /^\d\d-\d\d$/.test(f[0]))
     .map(f => ({ date: f[0], year: f[1], kind: DATE_KINDS[f[2]] ? f[2] : 'b', name: f.slice(3).join(' ') }));
 }
+// The list on the screen; throws when it can't be read. Screens before 1.1.0 have none (404).
+const readDates = () => api('/api/dates', { ms: 20000, tries: 3 }).then(datesFromText, (err) => { if (err.status === 404) return []; throw err; });
 const datesFile = (list) => '# Pocket Jumbotron birthdays & dates. One per line: name, date (month/day/year born), kind\n'
   + datesSorted(list).sort((a, b) => a.date.localeCompare(b.date)).map(e => `${e.name}, ${+e.date.slice(0, 2)}/${+e.date.slice(3)}${e.year ? '/' + e.year : ''}, ${DATE_KINDS[e.kind].toLowerCase()}`).join('\n') + '\n';
 function datesLines(e, font) {             // what the card shows for one date: [big, line 1, line 2]
@@ -518,6 +538,7 @@ function addDates(o = {}) {
     addOne({ name, date: String(f('.dmon').value).padStart(2, '0') + '-' + String(f('.dday').value).padStart(2, '0'), year: /^\d{4}$/.test(y) ? y : '', kind: f('.dkind').value });
     f('.dname').value = ''; f('.dyear').value = ''; changed(); f('.dname').focus();
   };
+  it.addDate = addOne;
   const addText = (txt, where) => {
     const lines = txt.split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')), bad = [];
     let n = 0;
@@ -549,7 +570,8 @@ function addDates(o = {}) {
 $('addDates').onclick = async () => {
   if (items.some(i => i.kind === 'dates')) { openItem(items.find(i => i.kind === 'dates')); return; }   // one list is enough
   const it = addDates();
-  try { const r = await fetch('/api/dates'); if (r.ok) { it.dates = datesFromText(await r.text()); it.drawDates(); updateSpace(); } } catch {}
+  // unread: the list on the screen couldn't be read; Send reads it again and adds these to it instead of replacing it
+  try { it.dates = await readDates(); it.drawDates(); updateSpace(); } catch { it.unread = true; }
   it.relabel();
   it.offerRestore();
 };

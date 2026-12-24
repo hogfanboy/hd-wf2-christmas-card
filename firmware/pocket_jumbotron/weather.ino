@@ -13,7 +13,7 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8 };
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32 };   // GEO, FEED: online.ino
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
@@ -170,7 +170,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 70..73 = the radar now, made-up storms, light rain, snow (radar.ino).
+// 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -736,8 +736,7 @@ static bool playAlert(const WxAlert &a, uint32_t ms) {
     printAt(until, (W - textWidth(until)) / 2, 54 + pjf->cap, col);
     }
     pushCanvas();
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return true;
+    if (waitFrame(t0, 40)) return true;
   }
   return false;
 }
@@ -781,6 +780,7 @@ static uint8_t &wxLastTurn(const String &key) {
 static void playWeather(const ShowItem &item) {
   SmallView sv;
   ShowItem it = item;
+  if (it.extra.indexOf("auto") > 0 && !geoOk && !wxGetGeo(it)) return;   // the card's own town, and it isn't known yet
   if (it.extra.indexOf("auto") > 0 && it.text.isEmpty()) it.text = geoOk ? geoCity : String("Naperville");
   it.extra = wxTown(item);
   // The numbers were normally fetched while the item before this one played (wxfetch.ino). Only when there are none
@@ -875,8 +875,7 @@ static void playWeather(const ShowItem &item) {
     budDraw(bud, millis() - start);
     pushCanvas();
     frame++;
-    int32_t wait = 40 - (int32_t)(millis() - t0);
-    if (waitMs(wait > 0 ? wait : 1)) return true;
+    if (waitFrame(t0, 40)) return true;
   }
   return false;
   };

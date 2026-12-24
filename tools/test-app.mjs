@@ -1,0 +1,69 @@
+// The built app (docs/app/index.html, run build-web.mjs first) in a real browser against a made-up card: old and new card
+// software, WiFi drops at every step of Send, slow and unreadable pictures. Needs Chrome (or CHROME_PATH). Under a minute.
+// Usage: node tools/test-app.mjs [page.html]
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import gifenc from 'gifenc';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const html = fs.readFileSync(process.argv[2] || path.join(root, 'docs/app/index.html'), 'utf8');
+const { GIFEncoder, quantize, applyPalette } = gifenc;
+function makeGif(k, w = 128, h = 64, n = 3) {
+  const g = GIFEncoder();
+  for (let f = 0; f < n; f++) {
+    const p = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) p.set([(i % w) * 255 / w, (i / w * 3 + f * 20) & 255, k * 60, 255], i * 4);
+    const pal = quantize(p, 64); g.writeFrame(applyPalette(p, pal), w, h, { palette: pal, delay: 80 });
+  }
+  g.finish(); return Buffer.from(g.bytes());
+}
+const gif = [0, 1, 2].map(k => makeGif(k)), bigGif = makeGif(1, 900, 600, 12);
+const NEW = { fw: '1.3.0', wxgraph: true, budwalk: true, rainwalk: true, nudge: true, radarmap: true, wxturns: true, h264: true, hwMin: 12, theme: 2, time: 1, id: 'aa', name: 'x', total: 4587520, used: 9, files: 3, items: 3, brightness: 50 };
+const OLD = { fw: '1.0.0', name: 'old', total: 4587520, used: 9, files: 3, brightness: 50 };
+const phone = { viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true };
+let failed = 0;
+async function mk(b,info,o={}){const c=await b.newContext({...phone});const p=await c.newPage();const S={up:true,hits:[],files:{'a.gif':gif[0],'b.gif':gif[1],'c.gif':gif[2]},dates:'03-14\t1985\tb\tKevin\n06-20\t1980\ta\tMom\n',show:'pic\t0\ta.gif\t@dates=1201-1231\npic\t0\tb.gif\t@days=12345\npic\t0\tc.gif\t@hours=7-22\n',fault:()=>null,...o};
+ S.err=[];p.on('pageerror',e=>S.err.push(e.message));p.on('dialog',d=>{S.dialogs=(S.dialogs||[]).concat(d.message());d.accept()});
+ await p.route('**/*',async r=>{const u=new URL(r.request().url()),m=r.request().method(),k=u.pathname;
+  if(k==='/')return r.fulfill({contentType:'text/html',body:html});
+  if(!k.startsWith('/api/'))return r.abort();
+  S.hits.push(m+' '+k); if(!S.up)return r.abort('connectionreset');
+  const f=await S.fault(m,k,u);if(f==='drop')return r.abort('connectionreset');if(f)return r.fulfill({status:f,body:'boom'});
+  if(k==='/api/info')return r.fulfill({json:info});
+  if(k==='/api/show'&&m==='GET')return r.fulfill({contentType:'text/plain',body:S.show});
+  if(k==='/api/show'){S.show=r.request().postData();return r.fulfill({json:{ok:true}})}
+  if(k==='/api/dates'&&info===OLD)return r.fulfill({status:404,body:'not found'});
+  if(k==='/api/dates'&&m==='GET')return r.fulfill({contentType:'text/plain',body:S.dates});
+  if(k==='/api/dates'){S.dates=r.request().postData();return r.fulfill({json:{ok:true}})}
+  if(k==='/api/file'){const b=S.files[u.searchParams.get('name')];return b?r.fulfill({body:b}):r.fulfill({status:404,body:'x'})}
+  if(k==='/api/cal')return r.fulfill({json:{levels:[],gain:[[1,1,1],[1,1,1],[1,1,1],[1,1,1],[1,1,1]],level:-1,saved:true}});
+  return r.fulfill({json:{ok:true,kept:[]}})});
+ await p.goto('http://card.test/');return [p,S]}
+const ok=(n,c,x='')=>{if(!c)failed++;console.log(c?'ok  ':'FAIL',n,c?'':JSON.stringify(x))};
+const loaded=p=>p.waitForFunction(()=>!['start','loading'].includes(showState),null,{timeout:25000});
+const send=async p=>{await p.click('#send');await p.waitForFunction(()=>/ok|err/.test($('sendStatus').className),null,{timeout:40000});return p.textContent('#sendStatus')};
+const T={
+ async 'new + old card, plain send'(b){for(const i of [NEW,OLD]){const [p,S]=await mk(b,i);await loaded(p);const r=await send(p);ok('send '+i.fw,/Done/.test(r)&&S.show.split('\n').filter(l=>/^pic/.test(l)).length===3&&/dates=1201-1231/.test(S.show)&&!S.err.length,[r,S.show,S.err])}},
+ async 'comes alive'(b){const [p,S]=await mk(b,NEW,{up:false});await p.waitForFunction(()=>!$('connHelp').hidden);S.up=true;await loaded(p);ok('reconnects by itself',await p.evaluate(()=>items.length===3&&$('connHelp').hidden))},
+ async 'upload drops'(b){let n=0;const [p,S]=await mk(b,NEW,{fault:(m,k)=>k==='/api/upload'&&n++<2?'drop':null});await loaded(p);const r=await send(p);ok('send survives 2 drops',/Done/.test(r),r)},
+ async 'other drops'(b){const s={};const [p,S]=await mk(b,NEW,{fault:(m,k)=>m==='POST'&&/clear|show|play/.test(k)&&!s[k]&&(s[k]=1)?'drop':null});await loaded(p);const r=await send(p);ok('clear/show/play dropped once',/Done/.test(r)&&Object.keys(s).length===3,[r,s])},
+ async 'gone'(b){const [p,S]=await mk(b,NEW);await loaded(p);S.up=false;const r=await send(p);ok('gone for good: says so, items stay',/went wrong/.test(r)&&await p.evaluate(()=>items.length===3&&!sending),r)},
+ async 'picture 500'(b){const [p,S]=await mk(b,NEW,{fault:(m,k,u)=>k==='/api/file'&&u.search.includes('b.gif')?500:null});await loaded(p);const r=await p.evaluate(()=>[showState,items.length,$('showStatus').textContent]);ok('unreadable picture warns',r[0]==='failed'&&r[1]===2&&/1 picture/.test(r[2]),r)},
+ async 'picture 404'(b){const [p,S]=await mk(b,NEW);S.show;delete S.files['b.gif'];await p.reload();await loaded(p);const r=await p.evaluate(()=>[showState,items.length]);ok('missing picture skipped',r[0]==='ok'&&r[1]===2,r)},
+ async 'delete while loading'(b){const [p,S]=await mk(b,NEW,{fault:async(m,k,u)=>{if(k==='/api/file'&&!u.search.includes('a.gif'))await new Promise(r=>setTimeout(r,1500))}});await p.waitForFunction(()=>items.length===1&&items[0].blob);await p.evaluate(()=>{const it=items[0];setTimeout(()=>remove(it),1600)});await loaded(p);const r=await p.evaluate(()=>items.map(i=>[i.name,i.when.days,i.when.h1]));ok('schedules stay with their picture',r.length===2&&r[0][1]==='12345'&&r[1][2]==='7',r)},
+ async 'double reload'(b){const [p,S]=await mk(b,NEW,{fault:async(m,k)=>{if(k==='/api/file')await new Promise(r=>setTimeout(r,400))}});await p.waitForFunction(()=>items.length>=1);await p.click('#loadShow');await p.waitForTimeout(300);await loaded(p);await p.waitForTimeout(1500);const r=await p.evaluate(()=>[items.length,document.querySelectorAll('#items>.item').length,loadingShow]);ok('reload during load: no doubles',r[0]===3&&r[1]===3&&!r[2],r)},
+ async 'dates'(b){let bad=true;const [p,S]=await mk(b,NEW,{fault:(m,k)=>k==='/api/dates'&&bad?'drop':null});await loaded(p);await p.click('#addDates');await p.waitForFunction(()=>items.some(i=>i.unread),null,{timeout:15000});await p.evaluate(()=>{const e=items.find(i=>i.kind==='dates').el;e.querySelector('.dname').value='Zoe';e.querySelector('.dadd').click()});bad=false;const r=await send(p);ok('unread birthday list is merged, not replaced',/Done/.test(r)&&/Kevin/.test(S.dates)&&/Mom/.test(S.dates)&&/Zoe/.test(S.dates),[r,S.dates])},
+ async 'old dates'(b){const [p,S]=await mk(b,OLD);await loaded(p);await p.click('#addDates');await p.waitForTimeout(800);await p.evaluate(()=>{const e=items.find(i=>i.kind==='dates').el;e.querySelector('.dname').value='Zoe';e.querySelector('.dadd').click()});const r=await send(p);ok('old card without dates still sends',/Done/.test(r),r)},
+ async 'bad item'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async()=>{const t=addDrawn('clock');t.effect='none';Object.defineProperty(t,'bg',{get(){throw new Error('x')}});items.unshift(items.pop());const f=addDrawn('fx');await wait(700);return f.drawnAt>performance.now()-300});ok('one broken item does not stop the rest',r)},
+ async 'effect resumes'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async()=>{const f=addDrawn('fx');await wait(900);const fr=f.fx.frame,o=f.fx;f.thumb.offView=true;const keep=onView;keep.disconnect();big.offView=true;await wait(2500);const mid=f.fx.frame;f.thumb.offView=false;await wait(400);return [fr,mid,f.fx.frame,f.fx===o]});ok('effect goes on where it stopped',r[1]-r[0]<=2&&r[2]-r[1]<25&&r[2]>r[1]&&r[3],r)},
+ async 'big GIF'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async b64=>{const f=new File([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],'big.gif',{type:'image/gif'});const it=await addFile(f);const freed=it.src===null,a=picHash(new Uint8Array(await it.blob.arrayBuffer()));const tap=async s=>{it.el.querySelector(s).click();await wait(50);while(it.busy)await wait(50);return picHash(new Uint8Array(await it.blob.arrayBuffer()))};const fill=await tap('[data-fit=fill]'),fit=await tap('[data-fit=fit]');it.from={name:'gone.gif',type:'image/gif',arrayBuffer(){throw new Error('gone')}};const gone=await tap('[data-fit=fill]');return {freed,frames:it.frames.length,back:fit===a,differs:fill!==a,kept:gone===a&&it.fit==='fit'}},bigGif.toString('base64'));ok('big GIF: memory freed, Fill/Fit still work',r.freed&&r.frames===12&&r.back&&r.differs&&r.kept,r)},
+ async 'worker code'(b){const [p]=await mk(b,NEW);const r=await p.evaluate(()=>{const s=pjv4Source();return !!s&&new Function(s+';return typeof Pjv4Writer+typeof hq2x+typeof toI420')()});ok('video worker finds its code',r==='functionfunctionfunction',r)},
+};
+const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+const list = Object.entries(T);
+for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(([n, f]) => f(b).catch(e => { failed++; console.log('FAIL', n, e.message.split('\n')[0]); })));
+await b.close();
+console.log(failed ? `\n${failed} app test(s) failed` : '\nAll app tests passed');
+process.exit(failed ? 1 : 0);

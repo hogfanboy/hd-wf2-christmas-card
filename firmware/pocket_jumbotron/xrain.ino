@@ -93,6 +93,13 @@ static void wsRainbow() {                          // grows from the left foot t
     if (k >= 0 && k < 6 && (atan2f(dy, -dx) / PI) <= to) wwDot(x, y, C[k]);
   }
 }
+static void wsSplash() {
+  if (ww.hop && ww.hop <= 11) for (int i = 0; i < 12; i++) {   // out of the puddle to both sides, big drops
+    float q = 11.5f - ww.hop, d = 8 + i / 2 + q * (0.5f + i / 2 * 0.2f), up = q * (3.6f - i / 2 * 0.3f) - q * q * 0.33f;
+    int x = lroundf(ww.hx + (i & 1 ? d : -d)), y = WW_FLOOR - 1 - lroundf(up);
+    if (up >= 0) for (int k = 0; k < 4; k++) wwDot(x + (k & 1), y + k / 2, k ? 0xBEE6FF : 0xFFFFFF);
+  }
+}
 static void wsExtras(int bx) {                     // the first drop or flake, the one it catches, splashes
   bool snow = wsFrom >= 0 && wwKind(wsFrom) == WX_SNOW; int j = ww.j, top = WW_FLOOR - 21;
   auto flake = [](int x, int y) { static const uint8_t F[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15}; for (int r = 0; r < 5; r++) for (int c = 0; c < 5; c++) if (F[r] >> c & 1) wwDot(x + c - 2, y + r - 2, 0xFFFFFF); };
@@ -107,11 +114,7 @@ static void wsExtras(int bx) {                     // the first drop or flake, t
     if (j > 9) for (int r = 0; r < 9; r++) for (int c = 0; c < 2; c++) if (r != 6) wwDot(bx + 14 + c, top - 1 + r - (j < 12), WS_GOLD);
   }
   if (ww.phase == WW_CATCH && j < 25) flake(bx + lroundf(3 * sinf(j * 0.35f) * (1 - j / 25.0f)), top - 6 + j * 19 / 25);
-  if (ww.hop && ww.hop <= 11) for (int i = 0; i < 12; i++) {   // out of the puddle to both sides, big drops
-    float q = 11.5f - ww.hop, d = 8 + i / 2 + q * (0.5f + i / 2 * 0.2f), up = q * (3.6f - i / 2 * 0.3f) - q * q * 0.33f;
-    int x = lroundf(ww.hx + (i & 1 ? d : -d)), y = WW_FLOOR - 1 - lroundf(up);
-    if (up >= 0) for (int k = 0; k < 4; k++) wwDot(x + (k & 1), y + k / 2, k ? 0xBEE6FF : 0xFFFFFF);
-  }
+  wsSplash();
 }
 // The two lines of text: big on top, the times below.
 static void wsTop() {

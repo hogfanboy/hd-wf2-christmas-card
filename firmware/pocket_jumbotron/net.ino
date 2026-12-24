@@ -420,18 +420,32 @@ void netBegin() {
   Serial.printf("Joining home WiFi %s ...\n", staSsid.c_str());
 }
 
+// The core joins again by itself after most kinds of lost WiFi, but not all (a mesh router that moves the card to another
+// point, a router that just restarted and turns it away). Offline for 3 minutes: ask again, every 3 minutes.
+static void wifiWatch() {
+  static uint32_t since = 0;
+  if (WiFi.status() == WL_CONNECTED) { since = 0; return; }
+  const uint32_t now = millis() | 1;
+  if (!since) since = now;
+  if (now - since < 180000) return;
+  since = now;
+  Serial.println("WiFi: offline for 3 minutes, joining again");
+  WiFi.reconnect();
+}
+
 void netService() {
   improvPoll();                                    // WiFi details from the install page over USB
   if (portalActive) {
     if (millis() - portalStartedAt < 5000 && buttonAction == BTN_LONG) buttonAction = BTN_NONE;   // never cancel right away
     dns.processNextRequest();
-    web->handleClient();
+    hangWeb = true; web->handleClient(); hangWeb = false;
     if (restartRequested) { delay(800); ESP.restart(); }
     smPortalTick();
     if (millis() - lastActivity > PORTAL_IDLE_MS) portalStop();
     return;
   }
   if (staSsid.isEmpty()) return;
+  wifiWatch();
   if (!webStarted && WiFi.status() == WL_CONNECTED) {
     startHomeWeb();
     Serial.printf("Home WiFi ok: http://%s  (http://%s.local)  RSSI %d, free heap %u\n", WiFi.localIP().toString().c_str(),
@@ -444,7 +458,7 @@ void netService() {
     showAddress(10000);
   }
   if (webStarted) {
-    web->handleClient();
+    hangWeb = true; web->handleClient(); hangWeb = false;
     if (restartRequested) { delay(800); ESP.restart(); }
     if (holdPlayback && millis() - lastActivity > holdIdleMs) {   // phone went away mid-upload
       holdPlayback = false; holdIdleMs = HOLD_IDLE_MS;
@@ -531,6 +545,7 @@ static void imCommand(const uint8_t *d, uint8_t n) {
       panel->clearScreen();
       if (!portalActive && !playerAlloc()) ESP.restart();
       shownValid = false;
+      if (!portalActive) buttonAction = BTN_NEXT;            // the picture that was playing lost its memory: end it
       return;
     }
     prefs.putString("ssid", ssid);

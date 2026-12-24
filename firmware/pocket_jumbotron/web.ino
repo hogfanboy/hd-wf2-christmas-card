@@ -38,7 +38,7 @@ static void sendPage(const uint8_t *gz, size_t len) {
 static const char BUDDY_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Buddy effects</title>
 <style>body{font:18px system-ui;background:#14161c;color:#eee;max-width:420px;margin:0 auto;padding:20px}button{display:block;width:100%;margin:12px 0;padding:16px;font:600 18px system-ui;border:0;border-radius:12px;background:#ffc83c;color:#222}p{color:#aab}</style>
 <h2>Try the buddy</h2><p>Tap one and look at the display. It plays once with made-up weather, then your show goes on. Nothing is saved.</p>
-<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><h2>Rain and snow on the way</h2><button value="38">The nudge: rain is close</button><button value="39">The nudge: snow is close</button><button value="36">Rain screen</button><button value="37">Snow screen</button><h2>Wind and humidity</h2><button value="40">All six in a row</button><button value="41">Breezy day: the kite</button><button value="42">Strong cold wind</button><button value="43">Strong wind and rain</button><button value="44">Dry air</button><button value="45">Comfortable air</button><button value="46">Muggy air</button><h2>Sunrise and sunset</h2><button value="50">By day</button><button value="51">By night</button><h2>Air quality</h2><button value="60">Clean air</button><button value="61">Bad air that clears up</button><button value="62">Clean winter air</button><h2>Radar</h2><button value="70">The real radar, now</button><button value="71">Storms on the way (made up)</button><button value="72">Light rain (made up)</button><button value="73">Snow (made up)</button><p id="s"></p>
+<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><h2>Things to play with</h2><button value="85">All five in a row</button><button value="80">Morning coffee, then kite, skateboard or bubbles (tap again: next one)</button><button value="81">Hot day: ice cream</button><button value="82">Rain: puddles</button><button value="83">Snow: the sled</button><button value="84">Clear evening: shooting star</button><h2>Rain and snow on the way</h2><button value="38">The nudge: rain is close</button><button value="39">The nudge: snow is close</button><button value="36">Rain screen</button><button value="37">Snow screen</button><h2>Wind and humidity</h2><button value="40">All six in a row</button><button value="41">Breezy day: the kite</button><button value="42">Strong cold wind</button><button value="43">Strong wind and rain</button><button value="44">Dry air</button><button value="45">Comfortable air</button><button value="46">Muggy air</button><h2>Sunrise and sunset</h2><button value="50">By day</button><button value="51">By night</button><h2>Air quality</h2><button value="60">Clean air</button><button value="61">Bad air that clears up</button><button value="62">Clean winter air</button><h2>Radar</h2><button value="70">The real radar, now</button><button value="71">Storms on the way (made up)</button><button value="72">Light rain (made up)</button><button value="73">Snow (made up)</button><p id="s"></p>
 <script>document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{const s=document.getElementById('s');s.textContent='...';try{s.textContent=(await fetch('/api/buddy?k='+b.value,{method:'POST'})).ok?'Playing: '+b.textContent:'The display said no.'}catch(e){s.textContent='No answer from the display.'}})</script></html>)HTML";
 
 // ---------- Home-WiFi page + API ----------
@@ -55,11 +55,11 @@ static int countPictures() {
 // What this card can play, so the app needn't know boards (board.h). h264: PJV3 ("Smaller video") at 1x, x2: also
 // 256x128; raw: raw .pjv ("Best video"); sound: plays a video's sound; shake: the snow globe effect; pjv4: streams long PJV4 videos;
 // wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows);
-// budwalk: the weather buddy walks the 12 hours, with the dog option; rainwalk: also the rain screen; nudge: it breaks into the show;
+// play: it has toys on that walk (xplay.ino); budwalk: the weather buddy walks the 12 hours, with the dog option; rainwalk: also the rain screen; nudge: it breaks into the show;
 // radarmap: radar with Auto range (rzoom=auto), and it knows city names on its maps;
 // wxturns: the shorter weather round, where wind, humidity, air and sun take turns (weather.ino).
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"budwalk\":%s,\"rainwalk\":%s,\"nudge\":true,\"radarmap\":true,\"wxturns\":true"
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"play\":true,\"budwalk\":%s,\"rainwalk\":%s,\"nudge\":true,\"radarmap\":true,\"wxturns\":true"
 #define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(wwOn()), JB(wwOn() && !wallSmall())
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
@@ -69,11 +69,13 @@ uint64_t spaceUsed() { return (uint64_t)LittleFS.usedBytes() + (sdOk ? sdUsedByU
 bool pictureExists(const String &p) { return LittleFS.exists(p) || (sdOk && SD_FS.exists(p)) || (vsReady() && vsFind(p.substring(6)) >= 0); }
 static void handleInfo() {
   if (!touch()) return;
-  char buf[2048], cardId[8];
+  static const size_t N = 3072;                  // not on the stack: this runs on top of whatever screen is playing
+  char *buf = (char *)malloc(N), cardId[8];
+  if (!buf) { web->send(503, "text/plain", "out of memory, try again"); return; }
   static uint32_t appSize = 0, appMax = 0;       // reading the app size scans the whole image: once is enough
   if (!appSize) { appSize = ESP.getSketchSize(); appMax = ESP.getFreeSketchSpace(); }   // = the app slot size
   uint8_t mac[6]; WiFi.macAddress(mac); snprintf(cardId, sizeof(cardId), "%02x%02x", mac[4], mac[5]);   // e.g. eed0
-  snprintf(buf, sizeof(buf), "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
+  snprintf(buf, N, "{\"api\":1,\"fw\":\"%s\",\"name\":\"%s\",\"total\":%llu,\"used\":%llu,\"files\":%d,\"items\":%u,\"brightness\":%u,\"heap\":%u,"
            "\"up\":%u,\"minHeap\":%u,\"block\":%u,\"boot\":\"%s\",\"bootWhy\":\"%s\",\"quietRestarts\":%u,\"crashes\":%u,"
            "\"tz\":\"%s\",\"nightFrom\":%d,\"nightTo\":%d,\"nightLevel\":%u,\"hwMin\":%u,\"night\":%s,\"time\":%lu,\"place\":\"%s\",\"tzAuto\":%s,\"autoUpdate\":%s,\"theme\":%u,\"wxHome\":\"%s\","
            "\"id\":\"%s\",\"rssi\":%d,\"chip\":\"%s rev %u\",\"app\":%u,\"appMax\":%u,\"boots\":%u,\"lifeCrashes\":%u,\"lastCrash\":\"%s\"" BOARD_JSON "}",
@@ -87,28 +89,29 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
 #ifdef SPIRAM_DMA_BUFFER
   { size_t n = strlen(buf);                       // the last load test (POST /api/panel-load)
-    if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
+    if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
 #endif
 #if HAS_SD
   { size_t n = strlen(buf);                       // putAppend: long videos stream to the SD card in pieces
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"putAppend\":true,\"sd\":\"%s\",\"sdMB\":%u,\"sdUsedMB\":%u,\"vtotal\":%u,\"vused\":%u}",
                                              sdWhy, (unsigned)(sdOk ? SD_MMC.totalBytes() >> 20 : 0), (unsigned)(sdOk ? SD_MMC.usedBytes() >> 20 : 0),
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
-    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, sizeof(buf) - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
+    if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
       "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
       (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
       (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
 #endif
-  sendJson(buf);
+  web->send_P(200, "application/json", buf);       // (send would copy it once more)
+  free(buf);
 }
 
 // "Replace everything": stop playing, then wipe all pictures. While a GIF is still open the phone is
@@ -128,7 +131,7 @@ static void handleClear() {
     else names.push_back(String("/gifs/") + n);
   }
   dir.close();
-  for (auto &n : names) LittleFS.remove(n);
+  for (auto &n : names) { LittleFS.remove(n); hangBeat(); }
 #if HAS_VSTORE
   if (vsReady()) {                                   // same rule for the raw video store
     for (int i = vsN - 1; i >= 0; i--) {
@@ -148,7 +151,7 @@ static void handleClear() {
       else sdNames.push_back(String("/gifs/") + n);
     }
     sd.close();
-    for (auto &n : sdNames) SD_FS.remove(n);
+    for (auto &n : sdNames) { SD_FS.remove(n); hangBeat(); }
     names.insert(names.end(), sdNames.begin(), sdNames.end());
   }
   LittleFS.remove("/show.txt");
@@ -201,6 +204,7 @@ static void upProgress(uint32_t got) {
   if (doubleBuffered) panel->flipDMABuffer();               // (not used: both boards are single buffered)
 }
 static void handleUploadData() {
+  hangBeat();
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -289,6 +293,7 @@ static void putStop() {                              // flush what is queued, st
   putActive = false;
 }
 static void handlePutData() {
+  hangBeat();
   lastActivity = millis();
   HTTPRaw &raw = web->raw();
   if (raw.status == RAW_START) {
@@ -321,9 +326,16 @@ static void handlePutData() {
     putFree = xQueueCreate(PUT_BUFS, sizeof(uint8_t));
     putFull = xQueueCreate(PUT_BUFS + 1, sizeof(PutChunk));
     putDone = xSemaphoreCreateBinary();
-    for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
-    putWriterFailed = false; putWriteMs = 0; putActive = true;
-    xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0);
+    putWriterFailed = false; putWriteMs = 0;
+    if (putFree && putFull && putDone) for (uint8_t i = 0; i < PUT_BUFS; i++) xQueueSend(putFree, &i, 0);
+    putActive = putFree && putFull && putDone && xTaskCreatePinnedToCore(putWriterTask, "putwr", 4096, nullptr, 2, nullptr, 0) == pdPASS;
+    if (!putActive) {                                // without the writer the upload would wait for it forever
+      for (int j = 0; j < PUT_BUFS; j++) { free(putBuf[j]); putBuf[j] = nullptr; }
+      if (putFree) vQueueDelete(putFree); if (putFull) vQueueDelete(putFull); if (putDone) vSemaphoreDelete(putDone);
+      putFree = putFull = nullptr; putDone = nullptr;
+      upError = "out of memory"; if (putOnVs) vsClose(false); else upFile.close();
+      return;
+    }
     if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
     upTitleScreen();
@@ -394,25 +406,22 @@ static void handleFileGet() {
     if (maxB && total > maxB) { web->sendHeader("X-Full-Size", String(total)); total = maxB; }
     web->setContentLength(total);
     web->send(200, "application/octet-stream", "");
-    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
+    while (pos < total) { size_t k = vsRead(vi, pos, buf, 16384); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
     free(buf);
     return;
   }
   File f = LittleFS.open("/gifs/" + n, "r");
   if (!f && sdOk) f = SD_FS.open("/gifs/" + n, "r");
   if (!f) { web->send(404, "text/plain", "not found"); return; }
-#if HAS_PSRAM
-  if (maxB && f.size() > maxB) {
-    uint8_t *buf = (uint8_t *)ps_malloc(16384);
-    if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
-    web->sendHeader("X-Full-Size", String((uint32_t)f.size()));
-    web->setContentLength(maxB);
-    web->send(200, "application/octet-stream", "");
-    for (uint32_t pos = 0; pos < maxB;) { size_t k = f.read(buf, min((uint32_t)16384, maxB - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; }
-    free(buf); f.close(); return;
-  }
-#endif
-  web->streamFile(f, "application/octet-stream");
+  // In pieces, not streamFile: a big video to a phone with weak WiFi can take minutes (hangBeat).
+  const uint32_t full = f.size(), piece = HAS_PSRAM ? 16384 : 1436, total = HAS_PSRAM && maxB && full > maxB ? maxB : full;
+  uint8_t *buf = (uint8_t *)(HAS_PSRAM ? ps_malloc(piece) : malloc(piece));
+  if (!buf) { f.close(); web->send(500, "text/plain", "out of memory"); return; }
+  if (total < full) web->sendHeader("X-Full-Size", String(full));
+  web->setContentLength(total);
+  web->send(200, "application/octet-stream", "");
+  for (uint32_t pos = 0; pos < total && web->client().connected();) { size_t k = f.read(buf, std::min(piece, total - pos)); if (!k) break; web->sendContent((const char *)buf, k); pos += k; hangBeat(); }
+  free(buf);
   f.close();
 }
 // Birthdays & dates (/dates.txt, screens.ino): kept apart from the show, so Send and Clear leave it alone.
@@ -423,23 +432,28 @@ static void handleDatesGet() {
   web->streamFile(f, "text/plain");
   f.close();
 }
+// Saves the text the page sent, whole or not at all: it goes to a second file first, which then takes the old one's place.
+// A full card, a power cut or too little memory to hold the text (the web server then hands over an empty one) keeps the
+// old list.
+static void saveText(const char *path, size_t most) {
+  const String &body = web->arg("plain");
+  if (body.length() > most) { web->send(400, "text/plain", "list too long"); return; }
+  if (web->clientContentLength() > 0 && body.length() != (size_t)web->clientContentLength()) { web->send(500, "text/plain", "not all of it arrived"); return; }
+  const String part = String(path) + ".new";
+  File f = LittleFS.open(part, "w");
+  bool ok = f && f.print(body) == body.length();
+  if (f) f.close();
+  if (ok) { f = LittleFS.open(part, "r"); ok = f && f.size() == body.length(); if (f) f.close(); }   // a full card only shows once it is closed
+  if (!ok || !LittleFS.rename(part, path)) { LittleFS.remove(part); web->send(500, "text/plain", "write failed"); return; }
+  sendJson("{\"ok\":true}");
+}
 static void handleDatesPost() {
   if (!touch()) return;
-  String body = web->arg("plain");
-  if (body.length() > 24000) { web->send(400, "text/plain", "list too long"); return; }
-  File f = LittleFS.open("/dates.txt", "w");
-  if (!f || f.print(body) != body.length()) { web->send(500, "text/plain", "write failed"); return; }
-  f.close();
-  sendJson("{\"ok\":true}");
+  saveText("/dates.txt", 24000);
 }
 static void handleShowPost() {
   if (!touch()) return;
-  String body = web->arg("plain");
-  if (body.length() > 16000) { web->send(400, "text/plain", "show too long"); return; }
-  File f = LittleFS.open("/show.txt", "w");
-  if (!f || f.print(body) != body.length()) { web->send(500, "text/plain", "write failed"); return; }
-  f.close();
-  sendJson("{\"ok\":true}");
+  saveText("/show.txt", 16000);
 }
 
 // Time zone (POSIX TZ string from the page) and night mode hours.
@@ -535,6 +549,7 @@ static void handleBrightness() {
 // Firmware update: written to the other app slot; the bootloader switches to it on restart.
 #define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
 static void handleUpdateData() {
+  hangBeat();
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -652,6 +667,12 @@ static void startHomeWeb() {
   web->on("/api/play", HTTP_POST, handlePlay);
   web->on("/api/brightness", HTTP_POST, handleBrightness);
   web->on("/buddy", HTTP_GET, []() { if (!touch()) return; web->send_P(200, "text/html", BUDDY_PAGE); });   // buttons for the walking buddy's effects
+  web->on("/api/hang-test", HTTP_POST, []() {       // test of the freeze guard: the loop hangs, the card restarts within 2:10
+    if (!touch()) return;
+    sendJson("{\"ok\":true}"); web->client().stop();
+    Serial.println("Freeze test: the loop stops here");
+    for (;;) delay(1000);
+  });
   web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
 #ifdef SPIRAM_DMA_BUFFER
   web->on("/api/panel-load", HTTP_POST, []() {      // keeps PSRAM busy: does the refresh hold? (panel.ino)

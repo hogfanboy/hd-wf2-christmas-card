@@ -5,7 +5,7 @@
 // each over its own end, at the bottom how long it still takes. The buddy walks past in front (wxwalk.ino, wwF.sun):
 // out of the dark with its lantern, sunglasses on, a wave at the sun, and the lantern again after sunset. At night it
 // is the other way round (asleep from 9 pm to 6 am), and the sun comes up in front of it at the end. One walk, no stops:
-// about 4.5 seconds.
+// about 4 seconds.
 static const uint32_t ZS_UP = 0xFFDC46, ZS_DOWN = 0xFF8232;
 static const int ZS_A = 16, ZS_B = 112;            // the columns of sunrise and sunset
 static struct { bool night, waved; int16_t from, to; } zs;   // what is on: minutes after midnight, to may be tomorrow

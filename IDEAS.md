@@ -5,11 +5,12 @@ At the end of a session: promote what was built and verified to PROJECT-NOTES.md
 Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they don't come back.
 
 ## Character and moments
-- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen, on the big panels and one P5. Each needs both sizes and the app preview.
+- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen (eight toys built 2026-12-23: coffee, kite, skateboard, bubbles, ice cream, puddles, sled, shooting star), on the big panels and one P5. Each needs both sizes and the app preview.
 - **"Show what matters right now"**: Hog is still thinking about it.
 
 ## Panels and boards
 - **Giant clock wall** (Hog builds the hardware later): replace his 32 in x 7 ft WS2812 wall clock with a Waveshare driving P5 panels (64x32 each). 5x5 (320x160) and 6x4 (384x128) worth testing; start test = his 8 spare P5 as 4x2.
+- **Lean weather wall** (waiting until January 2027, Hog): 5x4 or 5x5 P5 at one LED per pixel, only clock, weather and countdown; no photos, video or sound. Leading option: a Raspberry Pi with a Colorlight receiver card instead of the Waveshare. Try it on the 8 spare P5 before buying parts.
 - **Installer: choose the panel and layout** (the app has it now: Settings > Panels), so a new card can start on P5 panels.
 - **Small walls, next steps** (one P5 or two stacked): the snow globe and the Waveshare's hello/tall clock in their own 64-wide layouts; app previews drawn at 64x32 / 64x64.
 - **Walls, next steps**: 2x videos at full 256x128 on a doubled wall; two different items side by side on wide walls (4x2 P5); 5x5 and 6x4 P5 (raise `WALL_MAX_LEDS`, picture 2x with black sides).
@@ -21,9 +22,9 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 A family kitchen display that feels alive and proactive, not a voice assistant: it notices the day and brings content to you.
 - **Gentle nudges**: trash day; countdowns to holidays/trips.
 - **Morning greeting and routines**: first sound in the morning (sound level only, nothing recorded) = greeting with today's weather and reminders; breakfast, after school, dinner, bedtime screens built from the show schedule.
-- **Family notes**: a parent sends "Proud of you!" or "Dinner at 6" from their phone; the card chimes softly and shows it.
 
 ## Housekeeping
+- **Waveshare: stop the panel's refresh before a restart**: it reads PSRAM while the chip shuts down, which may be the watchdog crash seen at restarts after a WiFi update. A guess; try after PR 79.
 
 ## Dropped (decided with Hog, don't re-propose)
-Voice listening, remote control, sports, flights, news/sports tickers, living-window weather, card fetching packs by itself + "new pack" hint, bigger sleigh scene, soft font edges, more weather icon frames, Bluetooth setup, "on this day" photo memories, per-clip crop/zoom, YouTube to the board, fingernail swipe gesture, picture sharing between owners, GitHub/HDPlayer research scan, public-history cleanup, VBUS check, dark-gray/color-depth tests, Huidu WiFi-update (LedArt) long shot (mail a pre-flashed spare instead).
+Voice listening, family notes, remote control, sports, flights, news/sports tickers, living-window weather, card fetching packs by itself + "new pack" hint, bigger sleigh scene, soft font edges, more weather icon frames, Bluetooth setup, "on this day" photo memories, per-clip crop/zoom, YouTube to the board, fingernail swipe gesture, picture sharing between owners, GitHub/HDPlayer research scan, public-history cleanup, VBUS check, dark-gray/color-depth tests, Huidu WiFi-update (LedArt) long shot (mail a pre-flashed spare instead).

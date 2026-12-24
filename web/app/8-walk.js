@@ -3,7 +3,7 @@
 // What it walks through is wwF: the 13 hours, the same with the air of each (wwF.air, 9-air.js), the next 2 hours by
 // quarters (wwF.soon, 9-rain.js), or a day or night from end to end (soon and sun, 9-sun.js). 9-wind.js only draws the buddy.
 // Everything is drawn into one 128x64 buffer first (wwBuf), the numbers go on top with the app's own letters.
-const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.6, WW_QSTEP = 1.1, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
+const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.6, WW_QSTEP = 1.24, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
 const WW_KIND = ['sun', 'partly', 'cloud', 'fog', 'rain', 'snow', 'storm'], [K_SUN, K_PARTLY, K_CLOUD, K_FOG, K_RAIN, K_SNOW, K_STORM] = WW_KIND.keys();
 const WC = ['shades', 'umb', 'hat', 'muffs', 'band', 'scarf', 'lamp', 'hol', 'mask'], [C_SHADES, C_UMB, C_HAT, C_MUFFS, C_BAND, C_SCARF, C_LAMP, C_HOL, C_MASK] = WC.keys();
 const wwRound = (v) => Math.sign(v) * Math.round(Math.abs(v)), wwClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -54,13 +54,13 @@ function wwPlan(s) {                              // which hours have something 
     for (let i = 0; i < n; i++) (i < a ? s.whistle : s.kick).add(h + i);
     if (n >= 4) s.wave.add(h + a);
   }
-  if (wwF.air) xaPlan(s);
+  if (wwF.air) xaPlan(s); else wpPlan(s);
 }
-const wwQuick = () => !!(wwF.soon || wwF.air), wwPace = () => wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP;   // rain on the way (7 s), air and sun (4.5 s): there from the first picture, at WW_QX
+const wwQuick = () => !!(wwF.soon || wwF.air), wwPace = () => wwF.sun || wwF.air ? WW_QSTEP : WW_HSTEP;   // rain on the way (7 s), air and sun (4 s): there from the first picture, at WW_QX
 function wwStart(w, dog, f = wwHours(w)) {
   wwF = f;
-  const s = { w, f, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
-    kind: [], snowy: [], x: -16, h: 0, age: 0, dog: 0, zap: 0, bolt: 0, kicked: 0, ball: null, cj: 0, wv: 0, cough: 0, sniff: 0, fly: 0 };
+  const s = { w, f, dogOn: !!dog, hop: 0, hx: 0, dripped: false, caught: false, rainbow: false, phase: 'enter', i: 1, j: 0, n: 0, len: 0, off: false, on: false, met: false, lead: false, trot: false, best: dog ? wwBest(w) : -1, side: 1, face: 1,
+    kind: [], snowy: [], x: -16, h: 0, age: 0, dog: 0, zap: 0, bolt: 0, kicked: 0, ball: null, cj: 0, wv: 0, cough: 0, sniff: 0, fly: 0, toy: [], toyOn: 0, toyV: 0, star: 0, starJ: 0, jump: new Set() };
   const pics = wgHolidays();
   s.hol = f.t.map((_, h) => pics[f.soon ? 0 : tr((w.hr0 + h) / 24)]); s.hat = Math.max(0, s.hol[0]);
   wwPlan(s);
@@ -145,6 +145,7 @@ function wwNext(s) {                              // one step of 40 ms
   else if (s.phase === 'leave') { s.x += wwPace(); if (s.x >= 146) go('done'); }
   s.nap = wwAsleep(s) ? s.nap + 1 : 0;
   if (wwF.air) xaNext(s);
+  wpNext(s);
   wwBall(s);
   if (s.best >= 0) {                              // the dog follows
     s.lead = (Math.abs(s.dog - s.x) < 21.5 || s.lead) && s.h <= s.best + 0.45 && s.phase !== 'leave' && s.phase !== 'done';
@@ -165,7 +166,7 @@ function wwMs(it, w) {                            // whole walks, at least the i
   return it.wwLen;
 }
 // The same for the screens with their own hours (9-air.js, 9-sun.js): slots(w) = what it walks through; kept in it.own[name].
-const wwWalks = (secs, one) => Math.max(1, tr(((secs || 0) * 1000 + one / 2) / one));   // whole walks, as many as come closest
+const wwWalks = (secs, one) => Math.max(1, tr(((secs || 0) * 1000 + one / 2 - 1) / one));   // whole walks, as many as come closest, the shorter one if in doubt
 function wwOwnMs(it, w, name, slots) {
   const f = slots(w), key = JSON.stringify([f, w.F, it.secs, wgHolidays()]), own = it.own ??= {};
   if (own[name]?.key !== key) {
@@ -215,10 +216,11 @@ function wwToss(s, id, on, x, y) {                // on its way: over the should
   const q = 1 - on;
   wwPiece(s, id, x - wwRound(24 * q), y + wwRound(18 * q * q - 11 * Math.sin(Math.PI * Math.min(1, q * 1.15))));
 }
-const wwWhistles = (s) => !s.dripped && !s.sniff && !(wwF.air && wwF.lvl[wwHour(s)]) && s.phase === 'walk' && !s.len && !s.wv && s.whistle.has(wwHour(s)) && s.val[C_BAND] < 0.5;
+const wwWhistles = (s) => !s.dripped && !s.sniff && !(wwF.air && wwF.lvl[wwHour(s)]) && s.phase === 'walk' && !s.len && !s.wv && !s.toyOn && s.whistle.has(wwHour(s)) && s.val[C_BAND] < 0.5;
 const wwAir = (s) => s.sky === K_STORM && !s.len && s.zap >= 1 && s.zap <= 12;   // jumping at the lightning
 function wwBuddyDraw(s, x, y) {
-  const v = s.val, k = s.sky & 15, air = wwAir(s) || s.hop > 10, walk = !air && !['start', 'play'].includes(s.phase), cold = v[C_SCARF] > 0.5, hot = v[C_BAND] > 0.5;
+  const v = s.val, k = s.sky & 15, air = wwAir(s) || s.hop > 10, ride = wpRides(s) && s.toyV > 0.5, walk = !air && !ride && !['start', 'play'].includes(s.phase), cold = v[C_SCARF] > 0.5, hot = v[C_BAND] > 0.5;
+  wpRide(s, x, WW_FLOOR - 21 - wpLift(s) - y);
   const step = walk ? tr((s.x + 16) / 4) & 1 : 0;
   for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
     const kick = f && s.kicked && !air, fx = kick ? 15 : walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4), up = kick || (walk && (f === 0) === (step === 1));
@@ -227,7 +229,7 @@ function wwBuddyDraw(s, x, y) {
   if (walk && tr((s.x + 16) / 2) & 1) y--;
   const P = (id, dy = 0, cols) => wwPiece(s, id, x, y + dy, cols);
   P('BODY'); P(cold && k !== K_SNOW ? 'CHEEKS_COLD' : hot ? 'CHEEKS_HOT' : 'CHEEKS');
-  let eyes = walk ? 'EYES_RIGHT' : 'EYES', mouth = 'SMILE';
+  let eyes = walk || ride ? 'EYES_RIGHT' : 'EYES', mouth = 'SMILE';
   if (wwAsleep(s)) { eyes = 'EYES_BLINK'; mouth = s.nap % 50 < 25 ? 'SMILE' : 'OH'; }
   else if (s.len && (wwF.soon || s.cj * 2 < s.len)) {
     const q = s.cj / s.len;
@@ -245,6 +247,7 @@ function wwBuddyDraw(s, x, y) {
     if (s.n % 70 < 4) eyes = 'EYES_BLINK';
     mouth = hot ? 'PANT' : cold && k !== K_SNOW ? (s.n % 50 < 25 ? 'WAVY' : 'SMILE') : s.sky === K_SUN || k === K_SNOW ? 'GRIN' : 'SMILE';
     if (wwWhistles(s)) mouth = 'WHISTLE';
+    [eyes, mouth] = wpFace(s, eyes, mouth);
   }
   if (v[C_SHADES] < 1.7 || eyes === 'EYES_BLINK') P(eyes);
   P(mouth);
@@ -255,6 +258,7 @@ function wwBuddyDraw(s, x, y) {
   const g = v[C_SHADES], glass = g === 2 && s.n % 60 >= 20 && s.n % 60 < 27 ? 'SHADES_GLINT' : 'SHADES';
   if (g >= 1) P(glass, -wwRound(4 * (2 - g))); else wwToss(s, glass, g, x, y - 4);
   wwToss(s, 'LAMP', v[C_LAMP], x, y);
+  wpHand(s, x, y);
   if (s.wv) wwPiece(s, 'HAND', x + (s.wv > 4 && s.wv < 30 && tr(s.wv / 5) & 1 ? 2 : 0), y + (s.wv < 3 || s.wv > 31 ? 4 : 0));
   const u = v[C_UMB];
   if (u > 0.12) P(u < 0.4 ? 'UMB_SHUT' : u < 0.8 ? 'UMB_HALF' : 'UMB');
@@ -421,14 +425,16 @@ function wwExtras(s, bx) {                        // notes, confetti
 function wwScene(s) {
   const bx = wwRound(s.x), k = s.sky, light = s.light, t = s.n * 0.04;
   const hop = (shift) => (s.phase === 'play' || (wwParty(s) && !wwAsleep(s))) && s.j > 6 && s.j < 40 ? wwRound(2 * Math.abs(Math.sin(Math.PI * s.j * 0.1 + shift))) : 0;
-  const x = bx - 10, y = WW_FLOOR - 21 - hop(0) - (wwAir(s) ? wwRound(6 * Math.sin(Math.PI * s.zap / 13)) : 0) - (s.hop > 10 ? wwRound(8 * Math.sin(Math.PI * (s.hop - 10) / 14)) : 0);
+  const x = bx - 10, y = WW_FLOOR - 21 - hop(0) - wpLift(s) - (wwAir(s) ? wwRound(6 * Math.sin(Math.PI * s.zap / 13)) : 0) - (s.hop > 10 ? wwRound(8 * Math.sin(Math.PI * (s.hop - 10) / 14)) : 0);
   if (k === K_STORM && wwFlash(s)) s.light = 1;
   wwTopRow.fill(99);
   if (s.best >= 0) for (wwPass = 0; wwPass < 2; wwPass++) { wwLabel(s); wwDogDraw(s, hop(1.2)); }
   for (wwPass = 0; wwPass < 2; wwPass++) wwBallDraw(s);
   for (wwPass = 0; wwPass < 2; wwPass++) wwZs(s, bx);
+  for (wwPass = 0; wwPass < 2; wwPass++) wpBehind(s, x, y);
   for (wwPass = 0; wwPass < 2; wwPass++) wwBuddyDraw(s, x, y);
   wwExtras(s, bx);
+  if (!wwQuick()) wpExtras(s, bx, y);
   s.light = light;
   if (k === K_SNOW && (s.val[C_HAT] > 0.9 || s.val[C_HOL] > 0.9)) {       // snow piles up on the hat
     const deep = s.age < 1.6 ? 0 : s.age < 3 ? 1 : 2;
@@ -450,7 +456,7 @@ const wsW = (s) => [...s].reduce((n, ch) => n + wgChar(ch), 0) - 1;   // how wid
 function drawHoursWalk(it, w, ms) {
   wwMs(it, w);                                    // (a new forecast or setting starts over)
   const k = tr(ms / 40);
-  if (!it.ww || k < it.wwDone) { it.ww = wwStart(w, it.dog); it.wwDone = 0; }
+  if (!it.ww || k < it.wwDone) { wpTurn++; it.ww = wwStart(w, it.dog); it.wwDone = 0; }
   for (; it.wwDone < k; it.wwDone++) { wwNext(it.ww); if (it.ww.phase === 'done') it.ww = wwStart(w, it.dog); }
   const s = it.ww;
   wwF = s.f;

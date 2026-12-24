@@ -52,6 +52,7 @@ void wallLoad(bool crashed);                     // before the panel starts: rea
 void wallSave(const WallCfg &c);                 // takes effect at the next start
 void wallStable();                               // running fine for a while: keep the layout
 bool wallBegin();                                // builds the lookup tables; false = no memory
-bool wallPush(const uint8_t *rgb, const uint8_t *prev, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // whole picture; false = draw it pixel by pixel
+uint64_t rowsChanged(const uint8_t *rgb);        // panel_rows.cpp: the rows (bit y) that differ from the last call
+bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // changed = rows to draw, all bits = everything; false = draw it pixel by pixel
 void wallTest();                                 // panel test screen: number, arrow and colors on every panel

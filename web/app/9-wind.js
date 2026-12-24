@@ -1,6 +1,6 @@
 // Wind, then humidity, with the weather buddy: the previews of the card's xwind.ino, step for step (see the notes there).
 // Everything is worked out from the time. Only in the website copy of the app.
-const WN_MS = 4520, wnMs = (it) => wwWalks(it.secs, WN_MS) * WN_MS;   // whole walks
+const WN_MS = 4000, wnMs = (it) => wwWalks(it.secs, WN_MS) * WN_MS;   // whole walks
 const wnMph = (w, v) => v == null ? 0 : w.F ? v : v * 0.621;
 const wnNum = (v) => v == null ? '-' : String(wwRound(v));
 function wnSmall(s, x, c, right) { const w = wsW(s); wgSmall(s, right ? x - w + tr(w / 2) + 1 : x + tr(w / 2), 56, c); }   // from x, or ending there
@@ -42,8 +42,8 @@ function wnPine(x, h, bend, snow) {
 function drawWind(it, w, ms0) {
   const P = WN_MS, PI = Math.PI, ms = ms0 % P, t = ms0 / 1000;
   const wind = wnMph(w, w.wind), gust = Math.max(wind, wnMph(w, w.gust)), feel = Math.max(wind, gust * 0.7), dir = w.windDir > 0 && w.windDir < 180 ? -1 : 1;
-  const q = Math.max(0, (t + 1) % 4.5 - 2.5), g = gust > wind + 4 ? Math.sin(PI * q / 2) ** 2 : 0;   // a gust every 4.5 s
-  const blown = wind * t + (gust - wind) * (Math.floor((t + 1) / 4.5) + q / 2 - Math.sin(PI * q) / (2 * PI)), now = wind + (gust - wind) * g;
+  const q = Math.max(0, (t + 1) % 4 - 2), g = gust > wind + 4 ? Math.sin(PI * q / 2) ** 2 : 0;   // a gust every WN_MS
+  const blown = wind * t + (gust - wind) * (Math.floor((t + 1) / 4) + q / 2 - Math.sin(PI * q) / (2 * PI)), now = wind + (gust - wind) * g;
   const bend = dir * (Math.min(now, 45) * 0.2 + Math.min(1.5, now * 0.08) * Math.sin(t * 5));
   const s = wnDress(w, ms0, 0, 'walk'), rain = wwIsWet(s.sky), strong = feel >= 20, kite = feel >= 8 && !strong && !rain, snow = s.sky === K_SNOW;
   s.x = WW_QX + (146 - WW_QX) * ms / P + dir * g * (strong ? 7 : 2);
@@ -106,7 +106,7 @@ function whFeel(w) {                              // sticky and muggy go by the 
 const whColor = (v) => v < 0.5 ? mixC(0xFF9632, 0x46D25A, Math.max(0, v * 4 - 1)) : mixC(0x46D25A, 0x2D82FF, v * 2 - 1);
 function drawHumidity(it, w, ms0) {
   const P = WN_MS / 1000, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
-  const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, on = t - (spot - from) / 27.5, here = on - P * Math.floor((on + 2.1) / P), tired = f >= WH_STICKY;
+  const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, here = t % P - (spot - from) / 27.5, tired = f >= WH_STICKY;
   const s = wnDress(w, ms0, going ? go : spot, going ? 'walk' : 'start');
   if (f === WH_COMFY && !going && here >= 0 && here < 1.4) s.wv = 1 + tr(here * 25);
   if (tired) { s.val[C_BAND] = +!s.val[C_UMB]; s.val[C_SHADES] = 0; }
