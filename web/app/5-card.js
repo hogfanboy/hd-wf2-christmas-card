@@ -293,7 +293,7 @@ async function loadShow(auto) {
     if (!mine.length && items.length) select(items[0]);
     mine.filter(it => items.includes(it)).forEach(it => { items.splice(items.indexOf(it), 1); items.push(it); $('items').appendChild(it.el); });
     showState = 'ok';
-    st.className = 'status ok'; st.textContent = `✓ Your screen's ${lines.length} item${lines.length > 1 ? 's are' : ' is'} below. Add or change things, then Send.`;
+    st.className = 'status ok'; st.textContent = `✓ Your screen plays ${lines.length > 1 ? `these ${lines.length} items` : 'this item'}. Tap one to change it, then Send.`;
     if (lost) { showState = 'failed'; st.className = 'status err'; st.textContent = `${lost} picture${lost > 1 ? 's' : ''} on the screen couldn't be read, so Send would erase ${lost > 1 ? 'them' : 'it'}. Tap Reload to try again.`; }
     items.forEach(i => { const s = i.el.querySelector('.secs'); s.value = i.secs || ''; });
   } catch (err) { if (old()) return; loadRun++; showState = 'failed'; st.className = 'status err'; st.textContent = 'Couldn\'t read what\'s on the screen (' + err.message + '). Tap Reload.'; }
