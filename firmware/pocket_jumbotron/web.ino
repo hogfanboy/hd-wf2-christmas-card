@@ -461,7 +461,6 @@ static void handleShowPost() {
 // Another buddy (bud_pack.h): the app sends its file, about 20 KB, as a form post; a form field own=1 without a file =
 // back to the golden one (as ?own=1 it never arrives: a post with no form is taken as raw data here). Kept apart from the show, so Send and Clear leave it alone. The show goes on while it comes in: it goes to
 // a second file first, and only a whole, unharmed one takes the old one's place.
-static const char *const BP_NEW = "/buddy.new";
 static File budFile;
 static String budError = "no file";
 static void handleBuddyData() {
@@ -470,7 +469,7 @@ static void handleBuddyData() {
   if (up.status == UPLOAD_FILE_START) {
     budError = "";
     if (!fromOwnPage()) { budError = "refused"; return; }
-    if (LittleFS.totalBytes() - LittleFS.usedBytes() < BP_MOST + 16384) { budError = "screen is full"; return; }
+    if (LittleFS.totalBytes() - LittleFS.usedBytes() < std::min<size_t>(web->clientContentLength(), BP_MOST) + 16384) { budError = "screen is full"; return; }
     budFile = LittleFS.open(BP_NEW, "w");
     if (!budFile) budError = "can't create file";
   } else if (up.status == UPLOAD_FILE_WRITE && budFile) {
@@ -485,7 +484,8 @@ static void handleBuddyDone() {
   if (!touch()) return;
   String err = budError; budError = "no file";
   if (web->hasArg("own")) { bpFree(); LittleFS.remove(BP_FILE); sendJson("{\"ok\":true,\"buddy\":\"\"}"); return; }
-  if (!err.length() && !bpLoad(BP_NEW, false)) err = "this buddy doesn't fit this screen's software";
+  if (!err.length()) for (uint32_t t = millis(); wxSecure() && millis() - t < 15000; delay(20)) hangBeat();   // the alerts' HTTPS needs the memory: a second or two
+  if (!err.length() && !bpLoad(BP_NEW, false)) err = bpNoMem ? "the screen is short of memory, try again in a minute" : "this buddy doesn't fit this screen's software";
   if (!err.length()) {
     bpFree();
     if (!LittleFS.rename(BP_NEW, BP_FILE)) err = "write failed";

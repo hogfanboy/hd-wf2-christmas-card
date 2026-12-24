@@ -65,7 +65,11 @@ function budLoad() {                              // the card's answer is in (5-
     b.className = 'secondary'; b.dataset.id = id; b.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px;width:calc(50% - 6px);max-width:170px';
     cv.style.cssText = 'width:84px;height:84px;border-radius:6px;background:#000'; t.textContent = name;
     b.append(cv, t); b.onclick = () => budPick(id, name); $('budList').append(b);
-    if (id) bpFile(id).then(f => bpPortrait(cv, f.art)).catch(() => {}); else bpPortrait(cv, null);
+    if (!id) bpPortrait(cv, null);
+  }
+  for (const b of $('budList').children) {        // the others' pictures come from the website: not there? again with the card's next answer
+    const cv = b.querySelector('canvas'), id = b.dataset.id;
+    if (id && !cv.drawn) bpFile(id).then(f => { if (!cv.drawn) { cv.drawn = true; bpPortrait(cv, f.art); } }).catch(() => {});
   }
   budMark();
 }
@@ -82,7 +86,7 @@ async function budPick(id, name) {
     await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
     card.buddy = id; st.className = 'status ok'; st.textContent = `${name} is on your screen now.`;
   } catch (err) { st.className = 'status err'; st.textContent = 'Didn\'t work: ' + err.message; }
-  budBusy = false; budMark(); bpUse(card.buddy || '');
+  budBusy = false; budMark(); bpUse(card.buddy || ''); updateSpace();
 }
 $('budTry').onclick = async () => {               // one walk with made-up weather, then the show goes on
   const st = $('budStatus'); st.className = 'status'; st.textContent = '';
