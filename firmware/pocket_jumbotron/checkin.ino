@@ -64,7 +64,7 @@ void checkinTake() {                             // drawing loop
 // A show with nothing but pictures never leaves the task a moment for HTTPS: it checks in at 3 am, where the update check
 // stops the screen anyway.
 void checkinNight() {
-  if (checkinOkAt || wxBusy() || !checkinDue()) return;
+  if (checkinOkAt || holdPlayback || wxBusy() || !checkinDue()) return;
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);
   if (lt.tm_hour != 3 || lt.tm_min < mac[5] % 50) return;

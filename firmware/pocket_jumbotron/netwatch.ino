@@ -152,12 +152,19 @@ static bool noWifiScreen(uint32_t ms) {
   const bool sm = wallSmall();
   return noticeScreen(sm ? "NO WIFI" : staSsid.length() ? "No WiFi" : "Not on WiFi yet", NC_BAD, sm ? "HOLD BUTTON" : staSsid.length() ? "New router? Hold" : "Hold the button", NC_DO, sm ? "2 SECONDS" : staSsid.length() ? "the button 2 sec" : "for 2 seconds", NC_DO, ms);
 }
+// Dark for a second. Two panels with the clock on one: only the show's panel (wiping both would blink the clock).
+static void idleDark() {
+  if (canvas && sidePart() >= 0) { memset(canvas, 0, CANVAS_BYTES); pushCanvas(); }
+  else { panel->clearScreen(); shownValid = false; }
+  waitMs(1000);
+}
 // Nothing in the show can play right now. Without this the panel stayed black after a power cut with the internet down.
 void idleScreen(bool broken) {
+  bool online = !timeValid(), any = online;        // the time comes from the internet
+  for (auto &it : playlist) if (itemActive(it)) { any = true; online |= !itemSkipped(it) && (it.type == 'w' || it.type == 's'); }
+  if (!any) { idleDark(); return; }   // nothing is meant to play now ("only from 7 to 22"): dark, whatever the network does
   if (staSsid.isEmpty() || WiFi.status() != WL_CONNECTED) { noWifiScreen(5000); return; }
-  bool online = !timeValid();                      // the time comes from the internet
-  for (auto &it : playlist) online |= it.type == 'w' || it.type == 's';
   if (online) noticeScreen(wallSmall() ? "NO INTERNET" : "No internet yet", NC_BAD, wallSmall() ? "TRYING" : "Your show starts", NC_SAY, wallSmall() ? "AGAIN..." : "by itself", NC_SAY, 5000);
   else if (broken) noticeScreen(wallSmall() ? "CAN'T PLAY" : "Can't play this", NC_BAD, wallSmall() ? "SEND YOUR" : "Send your show", NC_DO, wallSmall() ? "SHOW AGAIN" : "again from the app", NC_DO, 5000);
-  else { panel->clearScreen(); shownValid = false; waitMs(1000); }
+  else idleDark();
 }

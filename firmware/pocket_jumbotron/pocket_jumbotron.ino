@@ -309,6 +309,7 @@ static void quietArm(uint8_t why) {             // the next software restart is 
 }
 static void quietRestart(uint8_t why) {
   quietArm(why);
+  if (why == BOOT_LOWMEM || why == BOOT_PANEL) esp_unregister_shutdown_handler(markAppValid);   // a fresh update that gets here in its first minute doesn't work: back to the old version
   Serial.printf("Quiet restart (%s): up %u s, free %u, largest block %u, lowest free %u\n", BOOT_NAME[why], (unsigned)upSec(),
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
   delay(100);
@@ -580,7 +581,7 @@ void loop() {
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (wxStuck()) quietRestart(BOOT_NET);
-  if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
+  if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
