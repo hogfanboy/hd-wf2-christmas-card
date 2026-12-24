@@ -5,12 +5,15 @@
 // not played then, it only says how this one looks (12/24 hours, color). Setup, address and upload screens are on both.
 // The show must not stumble over it: this one is drawn in the time that is left before the show's next frame
 // (sideService, called by waitMs), in two steps: the picture (sideDraw, as often as there is time, at least once a
-// second), then only the rows that changed, one row of the chain at a time.
+// second), then only the rows that changed, one row of the chain at a time. The seconds line has its own way in
+// (sideBar): one more LED every 0.47 s, right on time, however busy the show is.
 #if HAS_SIDE
 static PixRow *sideCanvas = nullptr;
 static uint32_t sideAt = 0, sideMinAt = 0, sideCost = 6;   // when it was drawn, when the minute began to change, ms a drawing takes
 static uint64_t sideRows = 0;                    // rows of the picture that still have to go to the panel
 static uint32_t sideSum[H];                      // checksum of every row the panel shows
+static int sideFull = 0;                         // LEDs lit in the seconds line
+static const int SIDE_BAR = 44;                  // its row (hlFrameC)
 static decltype(hl) sideHl;                      // the clock's own state: the show may play a big clock at the same time
 static int sideNews = -1;                        // which 20 seconds the weather and the news were read in
 static HlIn sideIn; static std::vector<HlSay> sideSay;
@@ -37,6 +40,31 @@ static void sideWeather() {                        // a show without weather: th
   const String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
   if (!wx.ok || millis() - wx.at > WX_OK) wxAsk(here, wxDue(here, 0) & WJ_FC, 0);
 }
+static uint32_t sideSumOf(int y) {
+  uint32_t a = 2166136261u; const uint32_t *p = (const uint32_t *)sideCanvas[y];
+  for (size_t i = 0; i < sizeof(PixRow) / 4; i++) a = (a ^ p[i]) * 16777619u;
+  return a;
+}
+static bool sidePush(uint64_t rows) {
+  return wallPush((const uint8_t *)sideCanvas, rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1);
+}
+static int sideFill() {                            // how far the seconds line is now, 1 to W
+  struct timeval tv; gettimeofday(&tv, nullptr);
+  return (tv.tv_sec % 60 * 1000 + tv.tv_usec / 1000) * W / 60000 + 1;
+}
+// The next LED of the seconds line, without drawing the rest again (about a millisecond).
+static void sideBar(int32_t left) {
+  static uint32_t due = 0;                         // waiting for a free moment since then
+  const int full = sideFill();
+  if (full == sideFull) return;
+  const uint32_t now = millis();
+  if (!due) due = now | 1;
+  if (left < 2 && now - due < 100) return;
+  due = 0; sideFull = full;
+  for (int x = 0; x < W; x++) { const uint32_t c = x < full ? sideIn.acc : 0x282C38; uint8_t *p = sideCanvas[SIDE_BAR][x]; p[0] = c >> 16; p[1] = c >> 8; p[2] = c; }
+  sideSum[SIDE_BAR] = sideSumOf(SIDE_BAR);
+  if (!sidePush(1ULL << SIDE_BAR)) sideRows |= 1ULL << SIDE_BAR;
+}
 static void sideDraw() {
   const uint32_t now = millis();
   ShowItem it; it.fg = th().main;
@@ -50,7 +78,8 @@ static void sideDraw() {
     sideNews = now / 20000; sideWeather();
     hlRead(sideIn, it, LK_CLEAN); hlLines(sideSay, 120 - hlLineW("WED 24"), true);
   }
-  sideIn.ink = it.rainbow ? hsv(now / 8 % 1536) : it.fg; sideIn.sec = lt.tm_sec;
+  sideIn.ink = it.rainbow ? hsv(now / 8 % 1536) : it.fg; if (!sideFull) sideFull = sideFill();   // (sideBar moves it on)
+  sideIn.fill = sideFull;
   if (sideSay.empty()) sideIn.line = ""; else { const HlSay &l = sideSay[now / 5000 % sideSay.size()]; sideIn.line = l.s; sideIn.lineC = l.c; }
   char d[5]; snprintf(d, sizeof(d), h24 ? "%02d%02d" : "%2d%02d", h24 ? lt.tm_hour : lt.tm_hour % 12 ? lt.tm_hour % 12 : 12, lt.tm_min);
   if (!hl.cur[0]) strcpy(hl.cur, d);
@@ -60,8 +89,7 @@ static void sideDraw() {
   hlFrameC(sideIn);
   sideHl = hl; hl = keep; canvas = cv; wxAlpha = alpha; textEdge = edge; pjLabels = labels; setFont(font);
   for (int y = 0; y < H; y++) {
-    uint32_t a = 2166136261u; const uint32_t *p = (const uint32_t *)sideCanvas[y];
-    for (size_t i = 0; i < sizeof(PixRow) / 4; i++) a = (a ^ p[i]) * 16777619u;
+    const uint32_t a = sideSumOf(y);
     if (a != sideSum[y]) { sideSum[y] = a; sideRows |= 1ULL << y; }
   }
 }
@@ -75,6 +103,7 @@ void sideService(int32_t left) {
     sideDraw(); sideAt = t0 | 1;
     sideCost = std::max<uint32_t>(millis() - t0, sideCost - (sideCost > 3));
   }
+  if (sideAt) sideBar(left - (int32_t)(millis() - t0));
   // The rows, while there is time; when they have waited too long, one of them whatever the show does.
   bool must = age >= 1000;
   for (int r = 0; r < half && sideRows; r++) {
@@ -82,7 +111,7 @@ void sideService(int32_t left) {
     if (!(sideRows & rows)) continue;
     if (!must && (int32_t)(millis() - t0) + 2 > left) return;
     must = false;
-    if (!wallPush((const uint8_t *)sideCanvas, rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1)) return;
+    if (!sidePush(rows)) return;
     sideRows &= ~rows;
   }
 }

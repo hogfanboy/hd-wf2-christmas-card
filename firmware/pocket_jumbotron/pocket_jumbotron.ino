@@ -250,7 +250,7 @@ enum { LK_PLAIN, LK_MIX, LK_BUDDY, LK_SKY, LK_CLEAN };
 struct HlIn {
   String line; uint32_t lineC = 0, ink = 0, acc = 0, dim = 0;   // what matters next; the digits' color, accent, dim
   bool wx = false, day = true, sleep = false, party = false;    // is there a forecast; the buddy sleeps, celebrates
-  int temp = 0, dow = 0, date = 1, mon = 0, sec = 0; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
+  int temp = 0, dow = 0, date = 1, mon = 0, sec = 0, fill = -1; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
   uint8_t kind = 0, clothes = 0; int8_t outfit = -1;            // the sky (WX_*), what the buddy wears (HC_*, HO_*)
 };
 struct HlSay { String s; uint32_t c; };
