@@ -43,8 +43,9 @@ async function build(it) {
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
   const long = it.longBlob && !it.cardFile ? it.longSecs : it.pjv4 ? it.pjv4.frames * it.pjv4.frameUs / 1e6 : 0;
   const jerky = it.longBlob && !it.cardFile && it.longMissed > it.longFrames / 200 ? ` · <span class="err">${it.longMissed} pictures were missed while reading, so it will stutter: keep the page on screen and read it again</span>` : '';
-  const what = (long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`) + jerky;
-  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : (full ? 'Full color' : 'GIF') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '')}</span>`;
+  const what = (long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : it.frames.length > 1 ? `Animation, ${it.frames.length} pictures` : 'Picture') + jerky;
+  const tag = raw ? vidTag : (full ? 'Full color' : '') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '');
+  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}${tag && `<span class="tag">${tag}</span>`}`;
   updateSpace();
 }
 
@@ -92,7 +93,7 @@ function baseEl(it) {
   secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); wxRoundNote(it); };
   it.thumb.onclick = () => select(it);
   el.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => move(it, +b.dataset.mv));
-  el.querySelector('.del').onclick = () => remove(it);
+  el.querySelector('.del').onclick = () => takeOut(it);
   el.querySelector('.editBtn').onclick = (e) => { e.stopPropagation(); setMini(it, true); };
   el.addEventListener('click', (e) => { if (el.classList.contains('mini') && !e.target.closest('.del')) openItem(it); });
   whenPanel(it, el);
@@ -113,7 +114,7 @@ function setMini(it, mini) {
 function openItem(it) { items.forEach(x => setMini(x, x !== it)); select(it); }
 
 // ---------- When an item plays (the screen checks it: dates every year, weekdays, hours) ----------
-const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
 const mmdd = (v) => v ? v.slice(5, 7) + v.slice(8, 10) : '';                 // "2026-12-01" -> "1201"
 const dateVal = (m) => m ? new Date().getFullYear() + '-' + m.slice(0, 2) + '-' + m.slice(2, 4) : '';
@@ -121,7 +122,7 @@ const md = (m) => new Date(2000, +m.slice(0, 2) - 1, +m.slice(2, 4)).toLocaleDat
 function whenSummary(it) {
   const w = it.when, parts = [];
   if (w.from && w.to) parts.push(md(w.from) + '–' + md(w.to));
-  if (w.days.length < 7) parts.push(w.days === '12345' ? 'weekdays' : w.days === '06' ? 'weekends' : w.days.split('').map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(' '));
+  if (w.days.length < 7) parts.push(w.days === '12345' ? 'weekdays' : w.days === '06' ? 'weekends' : w.days.split('').map(d => DAY_NAMES[d]).join(' '));
   if (w.h1 !== '' && w.h2 !== '' && w.h1 !== w.h2) parts.push(hourName(+w.h1) + '–' + hourName(+w.h2));
   if (it.kind === 'countdown' && it.lead !== '' && it.lead != null) parts.push(`only the last ${it.lead} days`);
   return parts.join(' · ');
@@ -131,8 +132,9 @@ function whenPanel(it, el) {
   const hours = '<option value="">any time</option>' + Array.from({ length: 24 }, (_, h) => `<option value="${h}">${hourName(h)}</option>`).join('');
   const wp = document.createElement('div'); wp.className = 'edit when'; wp.hidden = true;
   wp.innerHTML = `<label>Only from <input type="date" data-w="from"> to <input type="date" data-w="to"></label>
-    <label>On ${DAY_LETTERS.map((d, i) => `<button class="chip" data-d="${i}">${d}</button>`).join('')}</label>
+    <div class="lrow">On ${DAY_LETTERS.map((d, i) => `<button class="chip" data-d="${i}" aria-label="${DAY_NAMES[i]}">${d}</button>`).join('')}</div>
     <label>From <select data-w="h1">${hours}</select> to <select data-w="h2">${hours}</select></label>
+    <div class="err whenHalf" style="font-size:13px" hidden></div>
     <div class="muted" style="font-size:12px">Dates repeat every year. Leave blank to always show. Needs the screen's clock (internet).</div>`;
   el.querySelector('.plays').after(wp);
   const sum = document.createElement('div'); sum.className = 'meta whenSum'; sum.style.color = 'var(--cyan)';
@@ -143,6 +145,11 @@ function whenPanel(it, el) {
     wp.querySelector('[data-w=h1]').value = it.when.h1;
     wp.querySelector('[data-w=h2]').value = it.when.h2;
     wp.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', it.when.days.includes(b.dataset.d)));
+    const w = it.when, half = [];                  // only one end picked: the screen can't use it, so say so
+    if (!w.from !== !w.to) half.push('Pick both dates, or it plays all year.');
+    if ((w.h1 === '') !== (w.h2 === '')) half.push('Pick both times, or it plays all day.');
+    else if (w.h1 !== '' && w.h1 === w.h2) half.push('Pick two different times, or it plays all day.');
+    const hf = wp.querySelector('.whenHalf'); hf.hidden = !half.length; hf.textContent = half.join(' ');
     const t = whenSummary(it); sum.textContent = t ? '⏰ ' + t : ''; el.querySelector('.whenBtn').classList.toggle('on', !!t);
   };
   wp.querySelectorAll('[data-w]').forEach(inp => inp.oninput = () => {
@@ -317,8 +324,8 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
-  row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
+  row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill the screen</button><button class="chip" data-fit="fit">Whole picture</button></span></div>
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">Standard</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(() => {
@@ -353,7 +360,7 @@ function marks(it) {
 
 // Message / clock / countdown items with their own little editor.
 const COLORS = { fg: '#ffbe3c', bg: '#000000' };
-const META = { text: 'Message', clock: 'Shows the time (needs internet)', countdown: 'Counts the days (needs internet). With "days before" it only shows near the date, with fireworks on the day',
+const META = { text: 'Type your message below', clock: 'Shows the time (needs internet)', countdown: 'Counts the days (needs internet). With "days before" it only shows near the date, with fireworks on the day',
   dates: 'Birthdays and other dates, every year. Plays only when one is coming up (needs internet)',
   fx: 'Drawn by the screen itself: takes no space', weather: '⚠ Pick a town below. Weather without a town is not sent to the screen.',
   stocks: 'Market prices and today\'s change (needs internet, updated every hour, may be delayed)' };
@@ -411,6 +418,11 @@ function addDrawn(kind, o = {}) {
     <label>Size <select data-k="font">${sizes}</select></label>
     <label>Effect <select data-k="effect">${fxOptions(kind)}</select></label>`;
   el.insertBefore(ed, el.querySelector('.foot'));
+  const msg = kind === 'text' && ed.querySelector('[data-k=text]');
+  if (msg) {                                      // typing replaces the example; Enter puts the keyboard away
+    msg.enterKeyHint = 'done'; msg.onkeydown = (e) => { if (e.key === 'Enter') msg.blur(); };
+    if (!loadingShow) msg.onfocus = () => { if (msg.value === 'Happy Birthday!') setTimeout(() => msg.select(), 0); msg.onfocus = null; };
+  }
   ed.querySelectorAll('[data-k]').forEach(inp => {
     const k = inp.dataset.k;
     if (inp.type === 'checkbox') inp.checked = !!it[k];

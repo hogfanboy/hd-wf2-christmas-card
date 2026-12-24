@@ -88,7 +88,7 @@ function retryInfo() { clearTimeout(infoTimer); infoTimer = setTimeout(() => doc
 async function reloadWhenBack() {
   await wait(20000);
   for (let n = 0; n < 40; n++) { try { await api('/api/info', { ms: 4000 }); break; } catch { await wait(2000); } }
-  location.reload();
+  leaving = true; location.reload();
 }
 async function loadInfo() {
   try {
@@ -104,7 +104,7 @@ async function loadInfo() {
       ['Software', card.fw], ['App', location.pathname === '/local' ? 'built-in' : APP_BUILD], ['Space used', card.total ? kb(card.used) + ' of ' + kb(card.total) : '']]
       .filter(r => r[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
     $('bright').value = card.brightness;
-    $('brightLabel').textContent = card.brightness + '%';
+    brightNote(card.brightness);
     if (card.theme !== undefined) themeIx = card.theme;
     drawThemes();
     showTime();
@@ -251,7 +251,8 @@ async function loadShow(auto) {
     setShuffle(!!ord && ord.split('\t')[1] === 'shuffle');
     const lines = all.filter(l => l !== ord);
     if (!auto) items.slice().forEach(remove);
-    if (!lines.length) { showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
+    noUndo();
+    if (!lines.length) { onScreenNow([]); showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
     loadingShow = true;
     let lost = 0;                          // pictures the screen has but couldn't hand over
     // Fetch the pictures one after another in the background while the page decodes the previous one
@@ -288,6 +289,8 @@ async function loadShow(auto) {
       if (added) { Object.assign(added.when, op.when); added.whenRefresh(); }
     }
     loadingShow = false;
+    onScreenNow(items.filter(it => !mine.includes(it)));
+    if (!mine.length && items.length) select(items[0]);
     mine.filter(it => items.includes(it)).forEach(it => { items.splice(items.indexOf(it), 1); items.push(it); $('items').appendChild(it.el); });
     showState = 'ok';
     st.className = 'status ok'; st.textContent = `✓ Your screen's ${lines.length} item${lines.length > 1 ? 's are' : ' is'} below. Add or change things, then Send.`;
@@ -322,7 +325,8 @@ $('send').onclick = async () => {
   if (showState === 'failed' && !confirm('This page couldn\'t read what the screen is playing, so Send will erase it. Send anyway?')) return;
   const noTown = items.filter(i => i.kind === 'weather' && !i.lat).length;
   if (noTown && !confirm(`${noTown === 1 ? 'A weather item has' : noTown + ' weather items have'} no town and won't be sent. Send the rest?`)) return;
-  if (!confirm(`Replace everything on the screen with these ${list.length} item${list.length > 1 ? 's' : ''}?`)) return;
+  const gone = showState === 'ok' ? takenOut() : [];   // ask only when something on the screen would go away
+  if (gone.length && !confirm(`Send takes ${gone.slice(0, 3).map(label).join(', ')}${gone.length > 3 ? ` and ${gone.length - 3} more` : ''} off the screen. Go on?`)) return;
   const st = $('sendStatus'); st.className = 'status';
   sending = true; $('send').disabled = true; $('send').textContent = 'Sending…';
   try {
@@ -333,7 +337,7 @@ $('send').onclick = async () => {
       mine.forEach(dl.addDate); dl.unread = false; dl.drawDates(); dl.relabel();
       if (dl.dates.length && !list.includes(dl)) list = ready();
     }
-    const pics = list.filter(i => i.kind === 'pic');
+    const sig = showSig(list), pics = list.filter(i => i.kind === 'pic');
     for (const it of pics) await picName(it);
     const streaming = pics.filter(i => i.busy && canStream(i));   // long videos still being read: sent as they grow
     const sizes = new Map(pics.map(i => [i.picName, streaming.includes(i) ? -1 : i.fullSize || i.blob.size]));     // a picture used twice goes over once (-1: never kept)
@@ -392,11 +396,14 @@ $('send').onclick = async () => {
     }
     await api('/api/show', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lines.join('\n') + '\n', tries: 3 });
     await api('/api/play', { method: 'POST', tries: 3 });
+    onScreenNow(list, sig);
+    if (showState === 'failed') { showState = 'ok'; $('showStatus').className = 'status ok'; $('showStatus').textContent = '✓ Your screen plays the list below.'; }
     st.className = 'status ok'; st.textContent = `Done! ${list.length} item${list.length > 1 ? 's are' : ' is'} now playing.`
       + (already ? ` ${already} picture${already > 1 ? 's were' : ' was'} already on the screen, so ${already > 1 ? 'they weren’t' : 'it wasn’t'} sent again.` : '');
     if (card.fw && !newer(card.fw, '1.1.0') && list.some(i => i.kind === 'countdown' && isBaby(i.date)))   // older screens skip it
       st.textContent += ' The baby countdown needs the newest screen software: update the screen to see it.';
   } catch (err) {
+    sentSig = null;                              // (the old show may be gone already)
     st.className = 'status err'; st.textContent = 'Something went wrong: ' + err.message + '. Try again.';
   }
   sending = false; updateSpace();
@@ -485,10 +492,14 @@ $('updBtn').onclick = async () => {
 
 // ---------- Brightness, time zone, night mode ----------
 let brightTimer;
+function brightNote(v) {
+  $('brightLabel').textContent = v + '%. ' + (!card.night ? 'The screen changes right away.' : card.nightLevel ? 'Night mode is dimming the screen right now.' : 'Night mode keeps the screen dark right now.');
+}
 $('bright').oninput = (e) => {
-  $('brightLabel').textContent = e.target.value + '%';
+  brightNote(e.target.value);
   clearTimeout(brightTimer);
-  brightTimer = setTimeout(() => api('/api/brightness?v=' + e.target.value, { method: 'POST' }).catch(() => {}), 250);
+  brightTimer = setTimeout(() => api('/api/brightness?v=' + e.target.value, { method: 'POST', ms: 15000, tries: 2 })
+    .catch(() => { $('brightLabel').textContent = 'The screen didn\'t answer, so this isn\'t set. Try again in a moment.'; }), 250);
 };
 for (const id of ['nf', 'nt']) $(id).innerHTML = '<option value="-1">—</option>' +
   Array.from({ length: 24 }, (_, h) => `<option value="${h}">${new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`).join('');
@@ -513,16 +524,20 @@ function showTime() {
   $('timeInfo').textContent = card.time ? 'The screen\'s clock is set' + (card.night ? ' (night mode is on now).' : '.') : 'The screen hasn\'t got the time yet (needs internet).';
 }
 $('saveTime').onclick = async () => {
-  const st = $('timeStatus'); st.className = 'status';
+  const st = $('timeStatus'), nf = +$('nf').value, nt = +$('nt').value, nl = +$('nl').value; st.className = 'status';
+  if ((nf < 0) !== (nt < 0) || (nf >= 0 && nf === nt)) {      // the screen would take it as off
+    st.className = 'status err'; st.textContent = nf === nt ? 'Pick two different hours.' : 'Pick both hours, or — for both to turn night mode off.'; return;
+  }
   try {
-    await api(`/api/settings?${card.tzAuto === false ? 'tz=auto&' : ''}nf=${$('nf').value}&nt=${$('nt').value}&nl=${$('nl').value}`, { method: 'POST' });
-    st.className = 'status ok'; st.textContent = 'Saved.';
+    await api(`/api/settings?${card.tzAuto === false ? 'tz=auto&' : ''}nf=${nf}&nt=${nt}&nl=${nl}`, { method: 'POST' });
+    st.className = 'status ok'; st.textContent = nf < 0 ? 'Saved. Night mode is off.' : `Saved. The screen ${nl ? 'dims to ' + nl + '%' : 'goes dark'} from ${hourName(nf)} to ${hourName(nt)}.`;
     setTimeout(loadInfo, 3000);
   } catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
 };
 
 $('forget').onclick = async () => {
   if (!confirm('Make the screen forget this WiFi?')) return;
+  leaving = true;
   try { await api('/api/forget-wifi', { method: 'POST' }); } catch {}
   document.querySelector('main').innerHTML = '<h1>Pocket <span>Jumbotron</span></h1><div class="box">Done. The screen is restarting. Hold its button for 2 seconds to connect it to a WiFi network.</div>';
 };
