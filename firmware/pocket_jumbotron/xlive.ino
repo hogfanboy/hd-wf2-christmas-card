@@ -8,10 +8,14 @@
 //   mix    another one each time the clock comes on (hlPick): buddy and sky; with the buddy turned off (noBuddy) sky and clean.
 // All three have the temperature and one line of what matters next (hlLines): rain that is close goes first, then a
 // birthday or holiday, snow, rain later, tomorrow. Without a weather forecast they are still a clock with the date.
-// Only on one picture of 128x64 LEDs (hlOn): one P5, two P5 and 256x128 walls keep the plain clock. The digits take the
+// One picture of 128x64 LEDs; one P5 and two P5 one above the other have them drawn for their size (xsmclock.ino). 256x128
+// walls keep the plain clock (hlOn). The digits take the
 // item's color; its background and effect are not used. POST /api/buddy?k=100 buddy, 101 sky, 102 clean plays one with the
 // minutes changing every few seconds. Digits: tools/make-livefont.mjs. The app draws the same in web/app/9-clock.js.
 #include "live_font.h"
+static const uint8_t SC_X[4] = {2, 16, 36, 50};    // small panels (xsmclock.ino): where the buddy clock's digits stand
+// Short names for them of the holidays, in the order of HOLIDAYS (screens.ino).
+static const char *const SC_HOL[] = {"NEW YEAR", "MLK DAY", "FEB 14", "HOLIDAY", "ST PAT", "EASTER", "MOMS DAY", "HOLIDAY", "DADS DAY", "JULY 4", "HOLIDAY", "OCT 31", "HOLIDAY", "TURKEY", "XMAS"};
 
 enum { HC_SHADES = 1, HC_UMB = 2, HC_HAT = 4, HC_MUFFS = 8, HC_SCARF = 16, HC_BAND = 32 };   // the clothes, one bit each
 enum { HM_NONE, HM_STAMP, HM_DROP, HM_RUN, HM_QUIET };   // how the minute changes
@@ -22,7 +26,7 @@ static HlBit *hlBit = nullptr; static int hlBits = 0;   // only there while the 
 // cur, nxt: the digits on the panel and the ones they change to; mv, j: how (HM_*) and the step it is at; ch: which
 // digits change, one bit each; n: step since the start (40 ms); bx: the buddy; snow: how deep it lies in each column (1/32 LED)
 static struct { char cur[5], nxt[5]; uint8_t mv, ch; int16_t j; int32_t n; float bx; uint8_t snow[W]; bool walk; int8_t shake; } hl;
-static bool hlOn() { return wwOn() && !wallSmall(); }
+static bool hlOn() { return wwOn() || wallSmall(); }
 static bool hlLit(char c, int gx, int gy) {        // is LED gx, gy of digit c lit?
   if (c < '0' || c > '9') return false;
   setFont(12); const PJGlyph &g = pjGlyph(c); const int x = gx - g.dx;
@@ -188,13 +192,14 @@ static void hlFrameA(const HlIn &s) {
 
 // ---------- The sky shows through the digits ----------
 // What is the same for a whole frame, worked out once: this runs for every lit LED.
-static struct { uint32_t row[LIVE_CAP]; float sx, sy; float cx[6]; int8_t drop[W]; int8_t flake[W / 4 + 1][2]; int sway; } hb;
+// cap: the digits' height; z: 1, or 0.5 on 64 columns (xsmclock.ino), where everything in the sky is half as big and in flat colors.
+static struct { uint32_t row[LIVE_CAP]; float sx, sy, z; int cap; float cx[6], cy[6], r[6]; int8_t drop[W]; int8_t flake[W / 4 + 1][2]; int sway; } hb;
 static const uint8_t HB_CLOUD[6][3] = {{0, 9, 13}, {34, 20, 10}, {62, 7, 12}, {92, 17, 14}, {124, 9, 10}, {150, 24, 12}};
-static void hbFrame(const HlIn &s) {
-  const float t = hl.n * 0.04f;
+static void hbFrame(const HlIn &s, int cap = LIVE_CAP, float z = 1) {
+  const float t = hl.n * 0.04f; hb.cap = cap; hb.z = z;
   const bool wet = s.kind == WX_RAIN || s.kind == WX_STORM;
-  for (int y = 0; y < LIVE_CAP; y++) {
-    const float v = y / (LIVE_CAP - 1.f); uint32_t a, b;
+  for (int y = 0; y < cap; y++) {
+    const float v = y / (cap - 1.f); uint32_t a, b;
     if (s.sun < 0) { a = 0x1E2D9B; b = 0x5A5AE6; }                             // night
     else if (wet) { a = 0x32508C; b = 0x5A8CC8; } else if (s.kind == WX_SNOW) { a = 0x46649B; b = 0x82AAE1; }
     else if (s.kind == WX_CLOUD || s.kind == WX_FOG) { a = 0x5A78B4; b = 0xA0BEE6; }
@@ -202,32 +207,33 @@ static void hbFrame(const HlIn &s) {
     else { a = 0x0064FF; b = 0x50D2FF; }
     hb.row[y] = mix(a, b, v);
   }
-  hb.sx = s.sun < 0 ? 100 : 8 + s.sun * 112; hb.sy = s.sun < 0 ? 13 : 40 - 32 * sinf(PI * constrain(s.sun, 0.f, 1.f));
-  for (int i = 0; i < 6; i++) hb.cx[i] = fmodf(HB_CLOUD[i][0] + t * 5, 176) - 24;
-  if (wet) for (int x = 0; x < W; x++) { const int seed = (x * x * 7 + x * 31 + 5) % 23; hb.drop[x] = fmodf(t * (50 + seed) + seed * 7.7f, 60); }
-  if (s.kind == WX_SNOW) for (int x = 0; x <= W / 4; x++) for (int k = 0; k < 2; k++) { const int seed = (x * 37 + k * 11) % 23; hb.flake[x][k] = fmodf(t * (9 + seed % 5) + seed * 5.3f + k * 27, 54); }
+  const float tall = z == 1 ? 1 : cap / (float)LIVE_CAP;
+  hb.sx = (s.sun < 0 ? 100 : 8 + s.sun * 112) * z; hb.sy = (s.sun < 0 ? 13 : 40 - 32 * sinf(PI * constrain(s.sun, 0.f, 1.f))) * tall;
+  for (int i = 0; i < 6; i++) { hb.cx[i] = (fmodf(HB_CLOUD[i][0] + t * 5, 176) - 24) * z; hb.cy[i] = HB_CLOUD[i][1] * tall; hb.r[i] = HB_CLOUD[i][2] * z; }
+  if (wet) for (int x = 0; x < W; x++) { const int seed = (x * x * 7 + x * 31 + 5) % 23; hb.drop[x] = fmodf(t * (50 + seed) * z + seed * 7.7f, cap + 10); }
+  if (s.kind == WX_SNOW) for (int x = 0; x <= W / 4; x++) for (int k = 0; k < 2; k++) { const int seed = (x * 37 + k * 11) % 23; hb.flake[x][k] = fmodf(t * (9 + seed % 5) * z + seed * 5.3f + k * 27, cap + 4); }
   hb.sway = (int)(t * 1.4f) & 1;
 }
 static uint32_t hbAt(const HlIn &s, int x, int y) {   // the sky with everything in it
   uint32_t c = hb.row[y];
   if (!s.day && (x * 73 + y * 151) % 97 == 5) c = mix(c, 0xFFFFFF, 0.4f + 0.6f * sin8(hl.n * 3 + x * 9) / 255.f);   // stars
   if (s.kind <= WX_PARTLY) {                       // the sun with an orange rim, or the moon
-    const float d2 = (x - hb.sx) * (x - hb.sx) + (y - hb.sy) * (y - hb.sy), R = s.sun < 0 ? 64 : 100;
+    const float d2 = (x - hb.sx) * (x - hb.sx) + (y - hb.sy) * (y - hb.sy), R = (s.sun < 0 ? 64 : 100) * hb.z * hb.z;
     if (d2 < R) c = s.sun < 0 ? 0xFFF5C8 : 0xFFF078; else if (d2 < R * 1.9f && s.sun >= 0) c = 0xFFB428;
   }
   if (s.kind >= WX_PARTLY && s.kind != WX_FOG) for (int i = s.kind == WX_PARTLY; i < 6; i += s.kind == WX_PARTLY ? 2 : 1) {   // clouds, drifting
-    const float r = HB_CLOUD[i][2], dx = x - hb.cx[i]; if (dx > r * 1.75f || dx < -r * 1.7f) continue;
-    const float dy = (y - HB_CLOUD[i][1]) * 1.7f; if (dy >= r * 0.55f || dy <= -r) continue;
+    const float r = hb.r[i], dx = x - hb.cx[i]; if (dx > r * 1.75f || dx < -r * 1.7f) continue;
+    const float dy = (y - hb.cy[i]) * 1.7f; if (dy >= r * 0.55f || dy <= -r) continue;
     const float r2 = r * r - dy * dy;
     if (dx * dx >= r2 && (dx - r) * (dx - r) >= r2 - r * r * 0.5f && (dx + r) * (dx + r) >= r2 - r * r * 0.6f) continue;
-    const float k = budClamp(0.6f - dy / r * 0.6f);
+    const float k = hb.z < 1 ? 1 : budClamp(0.6f - dy / r * 0.6f);
     c = s.day ? (s.kind >= WX_RAIN ? mix(0x6E82A5, 0xB4C8E6, k) : mix(0xB4C8EB, 0xFFFFFF, k)) : mix(0x5064AA, 0x8CA0DC, k);
   }
   if ((s.kind == WX_RAIN || s.kind == WX_STORM) && x % 2 && y <= hb.drop[x] && y > hb.drop[x] - 6) c = mix(c, 0xE6F5FF, 0.35f + 0.65f * (1 - (hb.drop[x] - y) / 6.f));
   if (s.kind == WX_SNOW) {
     const int X = x + hb.sway; const int8_t *f = hb.flake[X / 4];
     if (X % 4 < 2 && (y == f[0] || y == f[0] + 1 || y == f[1] || y == f[1] + 1)) c = 0xFFFFFF;
-    if (y > LIVE_CAP - 1 - hl.snow[0] / 8 - sin8(x * 5) / 90) c = 0xFFFFFF;   // it lies at the bottom
+    if (y > hb.cap - 1 - (int)(hl.snow[0] / 8 * hb.z) - sin8(x * 5) / 90) c = 0xFFFFFF;   // it lies at the bottom
   }
   return c;
 }
@@ -282,42 +288,55 @@ static void hlFrameC(const HlIn &s) {
 
 // ---------- What it shows ----------
 // What matters next, the most urgent first, each at most room LEDs wide. Rain within the hour is the only one: it can't wait.
-static void hlLines(std::vector<HlSay> &out, int room, bool dated) {
+static void hlLines(std::vector<HlSay> &out, int room, bool dated) {   // on small panels in the 5x7 letters
   out.clear();
+  const bool sm = smOn();
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  auto add = [&](std::initializer_list<String> forms, uint32_t c) {   // the first wording that fits
-    for (const String &f : forms) if (hlLineW(f) <= room) { out.push_back({f, c}); return true; }
+  // The first wording that fits: they are separated by |, 1 to 4 stand for a to d. ~ in front = only on small panels,
+  // _ = never there, # at the end = as many letters as fit.
+  auto add = [&](const char *forms, uint32_t c, const String &a = "", const String &b = "", const String &cc = "", const String &d = "") {
+    const String *const with[] = {&a, &b, &cc, &d};
+    for (const char *f = forms; *f;) {
+      const bool skip = *f == (sm ? '_' : '~'); if (*f == '_' || *f == '~') f++;
+      String s; bool chop = false;
+      for (; *f && *f != '|'; f++) { if (*f >= '1' && *f <= '4') s += *with[*f - '1']; else if (*f == '#') chop = true; else s += *f; }
+      if (*f) f++;
+      auto wide = [&]() { return sm ? smW(s) : hlLineW(s); };
+      while (chop && s.length() && wide() > room) s.remove(s.length() - 1);
+      if (!skip && s.length() && wide() <= room) { out.push_back({s, c}); return true; }
+    }
     return false;
   };
-  auto when = [&](int days, bool shrt) { return String(days == 0 ? "TODAY" : days == 1 ? (shrt ? "TOMOR." : "TOMORROW") : WX_DOW[(lt.tm_wday + days) % 7]); };
+  auto day = [&](int days) { return WX_DOW[(lt.tm_wday + days) % 7]; };
+  auto when = [&](int days, bool shrt) { return days == 0 ? "TODAY" : days == 1 ? (shrt ? "TOMOR." : "TOMORROW") : day(days); };
   if (wxHere()) {
-    bool snow, now = false; int ends; const int m = rainSoon(&snow, &ends); const String w = snow ? "SNOW" : "RAIN"; const uint32_t c = snow ? 0xDCEBFF : 0x5AB4FF;
-    auto r5 = [](int v) { return String(std::max(5, (v + 2) / 5 * 5)); };
-    if (m > 0) now = add({w + " IN " + r5(m) + " MIN"}, c) && m <= 60;
+    bool snow, now = false; int ends; const int m = rainSoon(&snow, &ends); const char *const w = snow ? "SNOW" : "RAIN"; const uint32_t c = snow ? 0xDCEBFF : 0x5AB4FF;
+    if (m > 0) now = add("1 IN 2 MIN|~1 2 MIN|~1 2M", c, w, String(std::max(5, (m + 2) / 5 * 5))) && m <= 60;
     else if (!m) {
       String at = zsClock((nowMin() + ends + 7) / 15 * 15 % 1440); if (wxF() && at.endsWith(":00")) at = at.substring(0, at.length() - 3);   // "RAIN UNTIL 5"
-      now = ends > 0 ? add({w + " UNTIL " + at, (snow ? "ENDS AT " : "DRY AT ") + at}, c) && ends <= 60 : add({snow ? "SNOWING NOW" : "RAINING NOW"}, c) && false;
+      if (ends > 0) now = add(snow ? "1 UNTIL 2|ENDS AT 2|~ENDS 2" : "1 UNTIL 2|DRY AT 2|~DRY 2", c, w, at) && ends <= 60;
+      else add("1ING NOW|~1 NOW", c, w);
     }
     if (now) return;
     const int kind = wnKind();
     if (m < 0 && !wwIsWet(kind)) for (int h = 1; h < 13 && h < wx.hrN; h++) {   // rain later today
       const int k = wgKind(wx.hrCode[h], wx.hrT[h], wx.hrPop[h]); if (!wwIsWet(k) || wx.hrPop[h] < 50) continue;
-      add({String(k == WX_SNOW ? "SNOW" : "RAIN") + " AT " + hourName(wx.hr0 + h)}, k == WX_SNOW ? 0xDCEBFF : 0x5AB4FF); break;
+      add("1 AT 2|~1 2", k == WX_SNOW ? 0xDCEBFF : 0x5AB4FF, k == WX_SNOW ? "SNOW" : "RAIN", hourName(wx.hr0 + h)); break;
     }
-    if (wx.fcN > 0 && wx.fcSnow[0] >= 1.3f && lt.tm_hour < 18) { const int in = lroundf(wxF() ? wx.fcSnow[0] / 2.54f : wx.fcSnow[0]); add({"SNOW " + String(in) + (wxF() ? " IN TODAY" : " CM TODAY"), "SNOW " + String(in) + (wxF() ? " IN" : " CM")}, 0xDCEBFF); }
+    if (wx.fcN > 0 && wx.fcSnow[0] >= 1.3f && lt.tm_hour < 18) add("SNOW 1 2 TODAY|SNOW 1 2", 0xDCEBFF, String((int)lroundf(wxF() ? wx.fcSnow[0] / 2.54f : wx.fcSnow[0])), wxF() ? "IN" : "CM");
   }
   bool dates = false; for (auto &it : playlist) dates |= it.type == 'b';
-  if (dates) for (const DateHit &h : datesComing(3, 2)) { String n = upcase(h.name); if (h.kind != 'o' || h.days) add({n + " " + when(h.days, false), n + " " + when(h.days, true), n + " " + WX_DOW[(lt.tm_wday + h.days) % 7], n}, 0xFF6EC8); }
+  if (dates) for (const DateHit &h : datesComing(3, 2)) if (h.kind != 'o' || h.days) add(h.kind == 'b' ? "1 2|1 3|1 4|1|~BIRTHDAY|~1#" : "1 2|1 3|1 4|1|~1#", 0xFF6EC8, upcase(h.name), when(h.days, false), when(h.days, true), day(h.days));
   for (int i = 0; i < N_HOLIDAYS; i++) {
     int m, d; holidayDay(i, lt.tm_year + 1900, m, d); int n = daysTo(lt.tm_year + 1900, m, d);
     if (n < -300) { holidayDay(i, lt.tm_year + 1901, m, d); n = daysTo(lt.tm_year + 1901, m, d); }
-    if (n >= 0 && n < 4) { const String h = HOLIDAYS[i].name; add({n ? h + " " + when(n, false) : h + "!", n ? h + " " + WX_DOW[(lt.tm_wday + n) % 7] : h, h}, 0xFF5046); break; }
+    if (n >= 0 && n < 4) { add(n ? "1 2|1 4|_1|~3 4|1|~3" : "1!|_1|~3!|1|~3", 0xFF5046, HOLIDAYS[i].name, when(n, false), SC_HOL[i], day(n)); break; }
   }
   if (wxHere() && wx.fcN > 1) {
-    if (lt.tm_hour >= 18) add({"TOMORROW " + String((int)lroundf(wx.fcHi[1]))}, 0x96AAE6);
-    else add({"HIGH " + String((int)lroundf(wx.fcHi[0])) + " TODAY"}, 0xFFBE3C);
+    if (lt.tm_hour >= 18) add("TOMORROW 1|~TMRW 1", 0x96AAE6, String((int)lroundf(wx.fcHi[1])));
+    else add("HIGH 1 TODAY|~HIGH 1", 0xFFBE3C, String((int)lroundf(wx.fcHi[0])));
   }
-  if (!dated) add({!wxHere() ? String(DAY7[lt.tm_wday]) : String(WX_DOW[lt.tm_wday]) + " " + MONTH3[lt.tm_mon] + " " + String(lt.tm_mday)}, 0xB49C78);
+  if (!dated) { if (wxHere()) add("1 2 3|~1 3", 0xB49C78, day(0), MONTH3[lt.tm_mon], String(lt.tm_mday)); else add("1|~1#", 0xB49C78, DAY7[lt.tm_wday]); }
 }
 // The weather as it is now, the clothes for it, the day.
 static void hlRead(HlIn &s, const ShowItem &it, uint8_t look) {
@@ -351,6 +370,7 @@ static uint8_t hlPick(uint8_t want, bool again) {
 static bool playBig(const ShowItem &it, bool demo) {
   static uint32_t ended = 0; static uint8_t was = 0;
   if (!hlOn()) return false;
+  SmallView sv;
   const bool again = ended && millis() - ended < 1500;   // this clock right after itself: carry on where it was
   const uint8_t look = hlPick(it.look, again && !demo);
   const bool h12 = it.extra != "24", on = again && was == look && !demo;
@@ -367,19 +387,20 @@ static bool playBig(const ShowItem &it, bool demo) {
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
     // until its time is over; a minute about to change is worth staying for
     if (ms >= total && !hl.mv && !(lt.tm_sec >= (it.sec ? 57 : 52) && ms < total + 12000 && !demo) && !wxHold(ms - total)) break;
-    if ((int)(ms / 1000) / 20 != seen) { seen = ms / 20000; hlRead(s, it, look); hlLines(say, look == LK_BUDDY ? 71 : look == LK_SKY ? 92 : 120 - hlLineW("WED 24"), look == LK_CLEAN || (look == LK_BUDDY && h12 && s.wx && (lt.tm_hour + 11) % 12 < 9)); }
+    if ((int)(ms / 1000) / 20 != seen) { seen = ms / 20000; hlRead(s, it, look); if (smOn()) scLines(say, s, look, h12); else hlLines(say, look == LK_BUDDY ? 71 : look == LK_SKY ? 92 : 120 - hlLineW("WED 24"), look == LK_CLEAN || (look == LK_BUDDY && h12 && s.wx && (lt.tm_hour + 11) % 12 < 9)); }
     t = demo ? first + ms / 5000 * 60 : t + 1; localtime_r(&t, &lt);   // a second ahead: the new digit lands as the minute begins
     char d[5]; const int h = h12 ? (lt.tm_hour % 12 ? lt.tm_hour % 12 : 12) : lt.tm_hour;
     snprintf(d, sizeof(d), h12 ? "%2d%02d" : "%02d%02d", h, lt.tm_min);
     if (!hl.cur[0]) {                              // the first picture; what has fallen lies there already
-      strcpy(hl.cur, d); hl.bx = HL_X[3];
+      strcpy(hl.cur, d); hl.bx = smOn() ? SC_X[3] : HL_X[3];
       if (s.kind == WX_SNOW) for (int x = 0; x < W; x++) hl.snow[x] = 60 + sin8(x * 23) / 8;
     }
     s.sec = demo ? ms % 5000 * 60 / 5000 : (lt.tm_sec + 59) % 60;
     if (!hl.mv && strcmp(d, hl.cur)) hlGo(d, s.sleep ? HM_QUIET : HM_STAMP + mv++ % 3);
     if (say.empty()) s.line = ""; else { const HlSay &l = say[ms / 5000 % say.size()]; s.line = l.s; s.lineC = s.sleep ? mix(0x3C4678, l.c, 0.35f) : l.c; }
     if (it.rainbow) s.ink = hsv(t0 / 8 % 1536);
-    look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
+    if (smOn()) scFrame(s, look);
+    else look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
     pushCanvas();
     if (waitFrame(t0, 40)) break;
   }

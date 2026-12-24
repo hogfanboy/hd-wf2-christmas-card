@@ -3,6 +3,7 @@
 // columns, swPos turns them into ours), drawn by hand for this size: the buddy is 11 LEDs wide, every picture one letter
 // per LED. Rows: temperatures 0-6, sky 8-13, buddy 14-25 (its hat or umbrella from 10), rain bars 19-25, hours 27-31.
 static const int SW_TOP = 8, SW_FLOOR = 26;       // the scene's first row, the row under the feet and the bars
+static int swLo = SW_TOP, swHi = SW_FLOOR;         // the rows it may draw on; the big clock (xsmclock.ino) takes them all
 static float swPos(float x) { return wwF.soon ? x / 2 : 6 + (x - wgX(0)) * 52 / (wgX(4) - wgX(0)); }
 static int swEdge(int h) { return h <= 0 ? 0 : h >= wwF.n ? 64 : wwF.soon ? h * 64 / wwF.n : (int)lroundf(swPos((wwX(h - 1) + wwX(std::min(h, 12))) / 2)); }
 static uint32_t swInk(char c) {
@@ -17,11 +18,11 @@ static uint32_t swInk(char c) {
   }
   return 0;
 }
-static void swDot(int x, int y, uint32_t c) { if ((unsigned)x < 64u && y >= SW_TOP && y < SW_FLOOR) px(x, y, c); }
+static void swDot(int x, int y, uint32_t c) { if ((unsigned)x < 64u && y >= swLo && y < swHi) px(x, y, c); }
 static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like wwPut: first a black edge, then the colors
   if (noBuddy) return;
   if (buddy && wwLean) x += (SW_FLOOR - y) * wwLean / 16;   // (the wind screen)
-  if ((unsigned)x >= 64u || y < SW_TOP || y >= SW_FLOOR) return;
+  if ((unsigned)x >= 64u || y < swLo || y >= swHi) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) swDot(x + i, y + j, 0);
   if (buddy && y < wwTopRow[x]) wwTopRow[x] = y;
