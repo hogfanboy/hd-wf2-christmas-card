@@ -211,6 +211,7 @@ void loadPlaylist() {
   shuffleOrder();
 }
 
+void showStart() { showNew = false; loadPlaylist(); playIdx = 0; }   // the saved show, from its first item
 void playItem(const ShowItem &item) {
   ShowItem it = item;
   if (it.themed) it.fg = th().main;

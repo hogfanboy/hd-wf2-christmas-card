@@ -409,9 +409,10 @@ static void handlePlay() {
   if (!touch()) return;
   if (LittleFS.exists("/show.old")) LittleFS.remove("/show.old");   // the new show is complete
   itemsForgive();
-  loadPlaylist();
-  playIdx = 0;
   holdPlayback = false;
+  // The app clears first, so nothing plays now. Without that (its clear was too long ago, so the old show came back) a video on
+  // a WF2 has the memory, and a long show would be cut short: the loop reads it as soon as the video has stopped.
+  if (playing) showNew = true; else showStart();
   panel->clearScreen();
   if (doubleBuffered) panel->flipDMABuffer();
   stoCount();                                      // now, before the show moves: the app asks right after this
