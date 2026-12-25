@@ -20,7 +20,6 @@ const items = [
   ['01-merry-christmas', 'snow', { msg: 'MERRY CHRISTMAS!' }, 70, 128],
   ['02-pocket-jumbotron', 'name', {}, 80, 30],
   ['03-happy-holidays', 'snow', { msg: 'HAPPY HOLIDAYS!' }, 70, 122],
-  ['04-full-color', 'color', {}, 120, 40],
 ];
 let total = 0;
 for (const [name, scene, opts, step, count] of items) {
