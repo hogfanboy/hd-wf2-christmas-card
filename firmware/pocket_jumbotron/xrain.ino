@@ -215,8 +215,8 @@ static void wsShow(bool nudge) {
 bool wsNudge() {                                   // true = it played
   static time_t wet = 0;                           // when it last rained, or when the rain that had its nudge starts
   if (!timeValid() || !wx.ok || millis() - wx.at > 40UL * 60 * 1000) return false;
-  const ShowItem *home = nullptr;
-  for (const ShowItem &p : playlist) if (p.type == 'w' && (p.wxPages & WXP_RAINSOON)) { home = &p; break; }
+  const ShowItem *home = mtOn() && (matters & MT_WEATHER) ? &mtTown() : nullptr;   // (ymatter.ino)
+  if (!mtOn()) for (const ShowItem &p : playlist) if (p.type == 'w' && (p.wxPages & WXP_RAINSOON)) { home = &p; break; }
   if (!home || (home->wxPages & WXP_NONUDGE) || wx.key != wxTown(*home)) return false;
   bool snow; int ends, m = rainSoon(&snow, &ends);
   if (m < 0) return false;

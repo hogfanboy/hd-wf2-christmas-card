@@ -181,6 +181,7 @@ void budTest(int k) {
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
+  if (k >= 110 && k <= 114) { mtDemoAsk(k); return; }   // what matters (ymatter.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
@@ -203,9 +204,7 @@ static int budOutfit() {
   if (have && millis() - at < 600000UL) return cached;
   have = true; at = millis(); cached = -1;
   time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
-  bool dates = false;
-  for (auto &it : playlist) if (it.type == 'b') dates = true;
-  if (dates) { auto h = datesComing(0, 1); if (!h.empty()) return cached = h[0].kind == 'a' ? HO_HEART : HO_BDAY; }
+  if (mtDates()) { auto h = datesComing(0, 1); if (!h.empty()) return cached = h[0].kind == 'a' ? HO_HEART : HO_BDAY; }
   for (int i = 0; i < N_HOLIDAYS; i++) {
     int m, d; holidayDay(i, lt.tm_year + 1900, m, d);
     if (m == lt.tm_mon + 1 && d == lt.tm_mday) return cached = HOLIDAYS[i].bud;
