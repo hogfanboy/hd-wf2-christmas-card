@@ -71,7 +71,7 @@ jobs:
       # The app in a real browser against a made-up card, with WiFi drops (not hourly: nothing in the app changed then).
       - name: App tests
         if: github.event_name != 'schedule'
-        run: node tools/test-app.mjs
+        run: node tools/test-app.mjs && node tools/test-install.mjs
 
       # The pictures live in a private repo, so they aren't browsable on GitHub; the packs on the website and the
       # install image's first show are built from it (the website itself is public).
