@@ -203,6 +203,7 @@ static void wsShow(bool nudge) {
   rainSoon(&snow, &ends);
   if (nudge) {
     soundNudge();
+    if (oneOn() && oneNudge()) return;             // two panels as one picture: the radar beside the time (xone.ino)
     if (!wallSmall() && !(HAS_FINE && wallFine()) && wsWash(snow)) return;
   }
   ShowItem it; it.type = 'w'; it.sec = wwOn() ? 1 : 10; it.font = 12; it.effect = FX_NONE; it.fg = th().main;

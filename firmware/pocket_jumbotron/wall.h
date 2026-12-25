@@ -44,6 +44,7 @@ bool wallFine();                                 // 256x128 LEDs on a HAS_FINE b
 struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
+extern bool wallOne;                             // two panels as one picture (xone.ino; NVS and /api/wall side=3): works like wallSide 1
 extern uint8_t wallSide;                         // two pictures next to each other or stacked: 0 the same on both, 1 the clock on the left / top one, 2 on the other
 bool wallTwo(int w = 0, int h = 0);              // room for exactly two whole pictures at 1x (two 128x64 panels, or 4x2 / 2x4 P5); w, h: and this is its size
 int wallHalf();                                  // chain rows

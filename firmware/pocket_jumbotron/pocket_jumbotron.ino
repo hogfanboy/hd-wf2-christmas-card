@@ -17,6 +17,7 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xone.ino      two panels as one picture: time and weather stay, the other panel takes turns
 //   xside.ino     two panels: the clock stays on one, the show plays on the other
 //   xroam.ino     two panels: the weather buddy visits both
 //   xstrip.ino    two panels: the show goes on over a strip that says how far a new show has come in
@@ -55,6 +56,7 @@
 #include <esp_private/system_internal.h>          // esp_restart_noos (hangCheck)
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <esp_sleep.h>
 #include <WiFi.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
@@ -431,6 +433,25 @@ void healthService() {                         // loop(), between items
   if (lt.tm_hour == 4) quietRestart(BOOT_NIGHTLY);
 }
 
+// The panel can't start, most likely because its memory (PSRAM) didn't answer: the system then starts without it. That can
+// come from a restart that caught it at work, and waiting doesn't help. So: noted (/api/info lifeCrashes, lastCrash), and
+// another start after a second. With PSRAM that second is a deep sleep that takes its power away, like pulling the plug.
+static void panelNoStart() {
+  const bool mem = !HAS_PSRAM || psramFound();
+  Serial.printf("Panel init FAILED%s\n", mem ? "" : ": no PSRAM");
+  Preferences life;
+  if (life.begin("pjlife", false)) {
+    life.putUInt("crashes", life.getUInt("crashes", 0) + 1);
+    life.putString("last", String(mem ? "panel didn't start, " : "no PSRAM at the start, ") + FW_VERSION); life.end();
+  }
+  delay(1000);
+#if HAS_PSRAM
+  esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF);
+  esp_deep_sleep(1000000);
+#else
+  delay(9000); ESP.restart();
+#endif
+}
 void setup() {
   Serial.begin(115200);
   delay(300);
@@ -472,7 +493,7 @@ void setup() {
   wallLoad(rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
   bool panelOk = wallBegin() && fineBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
   if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); fineEnd(); panelOk = startPanel(false); }
-  if (!panelOk) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
+  if (!panelOk) panelNoStart();
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();

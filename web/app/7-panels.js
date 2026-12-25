@@ -28,10 +28,11 @@ function wallDraw() {
   $('wallCable').hidden = w.rows < 2;
   const two = wallTwo(w), sides = two && w.side >= 0;
   $('wallSideBox').hidden = !sides;
-  if (two) [0, 1].forEach((i) => { $('wallSide').options[i].textContent = `Clock and weather always on the ${(w.rows * k.h > 64 ? ['top', 'bottom'] : ['left', 'right'])[i]}, the show ${(w.rows * k.h > 64 ? ['below', 'above'] : ['on the right', 'on the left'])[i]}`; });
+  if (two) $('wallSide').options[0].textContent = `One big picture: time and weather ${w.rows * k.h > 64 ? 'on top, the rest below' : 'on the left, the rest on the right'}`;
+  if (two) [0, 1].forEach((i) => { $('wallSide').options[i + 1].textContent = `Clock and weather always on the ${(w.rows * k.h > 64 ? ['top', 'bottom'] : ['left', 'right'])[i]}, the show ${(w.rows * k.h > 64 ? ['below', 'above'] : ['on the right', 'on the left'])[i]}`; });
   const copies = Math.floor(ww / 128) * Math.floor(wh / 64) / Math.max(1, Math.min(Math.floor(ww / 128), Math.floor(wh / 64))) ** 2;
   $('wallInfo').textContent = `${(w.cols * 12.6).toFixed(0)} x ${(w.rows * 6.3).toFixed(0)} inches, ${ww} x ${wh} LEDs. ` +
-    (ww < 128 ? 'Clock, weather, countdown and text have their own big-letter layout for this size. Photos and videos are shown at half size. ' : sides && w.side ? 'A photo or video can also fill both panels: pick Full screen on it. The clock takes its color and 12 or 24 hours from the clock in your show, which is not played as well. ' : copies > 1 ? 'Shows the same picture twice. ' + (sides ? 'A photo or video can also fill both panels: pick Full screen on it. ' : '') : ww === 256 ? 'Letters, icons, photos and videos use every LED. Pictures already on the screen stay blocky: add them again to make them sharp. ' : '') +
+    (ww < 128 ? 'Clock, weather, countdown and text have their own big-letter layout for this size. Photos and videos are shown at half size. ' : sides && w.side === 3 ? 'The rest takes turns: the next hours, the next days, air quality, the radar when rain is close, and everything else in your show. A photo or video can also fill both panels: pick Full screen on it. ' : sides && w.side ? 'A photo or video can also fill both panels: pick Full screen on it. The clock takes its color and 12 or 24 hours from the clock in your show, which is not played as well. ' : copies > 1 ? 'Shows the same picture twice. ' + (sides ? 'A photo or video can also fill both panels: pick Full screen on it. ' : '') : ww === 256 ? 'Letters, icons, photos and videos use every LED. Pictures already on the screen stay blocky: add them again to make them sharp. ' : '') +
     (n > 1 ? `Power: a 5 V supply of at least ${n * 4} A, with its own power lead to every panel. Never power the panels through the card.` : '');
 }
 function wallLoad() {
@@ -42,7 +43,7 @@ function wallLoad() {
   if (!list.some(([k, c, r]) => k === w.kind && c === w.cols && r === w.rows)) list.push([w.kind, w.cols, w.rows]);
   $('wallLay').innerHTML = list.map(([kind, cols, rows]) => `<option value="${kind},${cols},${rows}">${wallName({ kind, cols, rows })}</option>`).join('');
   $('wallLay').value = [w.kind, w.cols, w.rows].join(); $('wallRun').value = w.first + ',' + w.snake; $('wallTurn').checked = !!w.turn;
-  if (w.side >= 0) $('wallSide').value = wallTwo(w) ? w.side : 1;   // new to two panels: the clock on the first one
+  if (w.side >= 0) $('wallSide').value = wallTwo(w) ? w.side : 3;   // new to two panels: one big picture
   $('wallNow').textContent = 'now: ' + wallName(w);
   wallDraw();
 }

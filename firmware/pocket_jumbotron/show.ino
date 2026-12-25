@@ -220,7 +220,7 @@ void playItem(const ShowItem &item) {
     case 'w': playWeather(it); break;
     case 's': playStocks(it); break;
     case 't': playText(it); break;
-    case 'c': playClock(it); break;
+    case 'c': if (oneOn()) oneClock(it); else playClock(it); break;
     case 'd': playCountdown(it); break;
     case 'b': playDates(it); break;
     default: {
