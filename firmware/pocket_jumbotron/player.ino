@@ -122,6 +122,9 @@ void pushCanvas() {
   uint64_t changed = rowsChanged(rgb);
   if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
   shownValid = true;
+#if HAS_SIDE
+  if (part >= 0) rgb = roamShow(rgb, changed);            // the buddy may be on this panel (xroam.ino)
+#endif
   if (!changed) return;
   const uint16_t *lin = pushDither ? linR : nullptr;
   if (wallStd() ? panelPushFast(rgb, changed, gammaLutR, gammaLutG, gammaLutB, lin, linG, linB)
