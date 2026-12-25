@@ -728,6 +728,7 @@ static void handleBrightness() {
 #define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
 static void handleUpdateData() {
   hangBeat();
+  panelWatch();                                    // (the loop is busy with this for half a minute)
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
