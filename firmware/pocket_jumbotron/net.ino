@@ -72,6 +72,7 @@ void settingsLoad() {
   if (!prefs.isKey("theme")) prefs.putUChar("theme", apPass.length() ? 2 : 3);
   themeIx = prefs.getUChar("theme", 3);
   noBuddy = prefs.getBool("nobud", false);
+  matters = prefs.getUChar("matter", matters);
   checkIn = prefs.getBool("ckin", true);
   checkinDay = prefs.getUShort("ckday", 999);
   wxHome = prefs.getString("wxhome", "");

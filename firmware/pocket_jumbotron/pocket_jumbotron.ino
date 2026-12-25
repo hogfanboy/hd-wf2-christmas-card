@@ -31,6 +31,7 @@
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
 //   xsmallmsg.ino start-up, WiFi, address and message screens on small walls
+//   ymatter.ino   the "what matters right now" mode: the display picks what to show
 //   wxfetch.ino   when to ask for new weather, stocks and the location, and the task on the other core that gets them
 #include <LittleFS.h>
 #include <AnimatedGIF.h>
@@ -165,6 +166,8 @@ uint32_t kTimerPaused = 0;                             // timer paused: ms that 
 bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
 bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
 bool noBuddy = false;                                 // no cartoon buddy anywhere: the same screens with nobody in them (settings nobud, NVS "nobud")
+enum { MT_ON = 1, MT_WEATHER = 2, MT_DATES = 4, MT_OWN = 8 };   // the "what matters right now" mode (ymatter.ino): on; what it may show
+uint8_t matters = MT_WEATHER | MT_DATES | MT_OWN;      // off, everything ticked (settings mt, NVS "matter")
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
@@ -594,13 +597,15 @@ void loop() {
   }
 #endif
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
-  if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
+  if (wsNudge()) { mtHome(); return; }               // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
   if (hlDemoPlay()) return;                          // trying out the big clocks (xlive.ino)
   if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
+  if (mtDemoPlay()) return;                          // trying out what matters (ymatter.ino)
+  if (mtPlay()) return;                              // the display picks what to show (ymatter.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)

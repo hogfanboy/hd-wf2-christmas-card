@@ -269,7 +269,7 @@ static void hlFrameC(const HlIn &s) {
   hlRolled();
   if (s.wx) {
     wxMiniDN(s.kind, s.day, 111, 11, hl.n);
-    setFont(9); const String t = String(s.temp) + "\x7f"; const int w = textWidth(t); printAt(t, std::min(113 - w / 2, W - w), top + SLIM_CAP - 1, tempColor(s.temp));
+    setFont(9); const String t = String(s.temp) + "\x7f"; const int w = textWidth(t); printAt(t, std::min(113 - w / 2, W - w), top + SLIM_CAP - 1, s.sleep ? 0x6E82BE : tempColor(s.temp));
   } else { wgSmall(MONTH3[s.mon], 111, 6, s.dim); setFont(10); const String d(s.date); printAt(d, 111 - textWidth(d) / 2, top + SLIM_CAP, s.ink); }
   const int full = (s.sec + 1) * W / 60;           // fills up with the seconds
   for (int x = 0; x < W; x++) px(x, 44, x < full ? s.acc : 0x282C38);
@@ -290,7 +290,8 @@ static void hlLines(std::vector<HlSay> &out, int room, bool dated) {
     return false;
   };
   auto when = [&](int days, bool shrt) { return String(days == 0 ? "TODAY" : days == 1 ? (shrt ? "TOMOR." : "TOMORROW") : WX_DOW[(lt.tm_wday + days) % 7]); };
-  if (wxHere()) {
+  const bool news = wxHere() && (!mtOn() || (matters & MT_WEATHER));   // (the mode may leave the weather out, ymatter.ino)
+  if (news) {
     bool snow, now = false; int ends; const int m = rainSoon(&snow, &ends); const String w = snow ? "SNOW" : "RAIN"; const uint32_t c = snow ? 0xDCEBFF : 0x5AB4FF;
     auto r5 = [](int v) { return String(std::max(5, (v + 2) / 5 * 5)); };
     if (m > 0) now = add({w + " IN " + r5(m) + " MIN"}, c) && m <= 60;
@@ -306,14 +307,13 @@ static void hlLines(std::vector<HlSay> &out, int room, bool dated) {
     }
     if (wx.fcN > 0 && wx.fcSnow[0] >= 1.3f && lt.tm_hour < 18) { const int in = lroundf(wxF() ? wx.fcSnow[0] / 2.54f : wx.fcSnow[0]); add({"SNOW " + String(in) + (wxF() ? " IN TODAY" : " CM TODAY"), "SNOW " + String(in) + (wxF() ? " IN" : " CM")}, 0xDCEBFF); }
   }
-  bool dates = false; for (auto &it : playlist) dates |= it.type == 'b';
-  if (dates) for (const DateHit &h : datesComing(3, 2)) { String n = upcase(h.name); if (h.kind != 'o' || h.days) add({n + " " + when(h.days, false), n + " " + when(h.days, true), n + " " + WX_DOW[(lt.tm_wday + h.days) % 7], n}, 0xFF6EC8); }
-  for (int i = 0; i < N_HOLIDAYS; i++) {
+  if (mtDates()) for (const DateHit &h : datesComing(3, 2)) { String n = upcase(h.name); if (h.kind != 'o' || h.days) add({n + " " + when(h.days, false), n + " " + when(h.days, true), n + " " + WX_DOW[(lt.tm_wday + h.days) % 7], n}, 0xFF6EC8); }
+  if (!mtOn() || (matters & MT_DATES)) for (int i = 0; i < N_HOLIDAYS; i++) {
     int m, d; holidayDay(i, lt.tm_year + 1900, m, d); int n = daysTo(lt.tm_year + 1900, m, d);
     if (n < -300) { holidayDay(i, lt.tm_year + 1901, m, d); n = daysTo(lt.tm_year + 1901, m, d); }
     if (n >= 0 && n < 4) { const String h = HOLIDAYS[i].name; add({n ? h + " " + when(n, false) : h + "!", n ? h + " " + WX_DOW[(lt.tm_wday + n) % 7] : h, h}, 0xFF5046); break; }
   }
-  if (wxHere() && wx.fcN > 1) {
+  if (news && wx.fcN > 1) {
     if (lt.tm_hour >= 18) add({"TOMORROW " + String((int)lroundf(wx.fcHi[1]))}, 0x96AAE6);
     else add({"HIGH " + String((int)lroundf(wx.fcHi[0])) + " TODAY"}, 0xFFBE3C);
   }
@@ -326,8 +326,8 @@ static void hlRead(HlIn &s, const ShowItem &it, uint8_t look) {
   s.wx = wxHere(); s.day = now >= up && now < down; s.sun = s.day ? (now - up) / (float)(down - up) : -1;
   s.kind = s.wx ? wnKind() : WX_SUN; s.temp = s.wx ? lroundf(wx.temp) : 0;
   s.dow = lt.tm_wday; s.date = lt.tm_mday; s.mon = lt.tm_mon;
-  s.sleep = look == LK_BUDDY && !s.day && (lt.tm_hour >= 22 || lt.tm_hour < 6);
-  s.ink = s.sleep ? 0x5A6EB4 : it.fg; s.acc = th().acc; s.dim = th().dim;
+  s.sleep = mtOn() ? look != LK_SKY && mtNight() : look == LK_BUDDY && !s.day && (lt.tm_hour >= 22 || lt.tm_hour < 6);
+  s.ink = s.sleep ? 0x5A6EB4 : it.fg; s.acc = s.sleep ? 0x46558C : th().acc; s.dim = s.sleep ? 0x46558C : th().dim;
   if (look != LK_BUDDY) return;
   s.outfit = budOutfit(); s.party = s.outfit >= 0 && !s.sleep; s.clothes = 0;
   if (s.sleep || !s.wx) return;

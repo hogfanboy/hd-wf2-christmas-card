@@ -219,7 +219,9 @@ void wxService(const ShowItem &it) {
   // Lent memory comes back here; a piece that can't be had yet is tried again at every item. Only pictures can't do without.
   if (!wj && !playerWhole() && !playerAlloc() && it.type == 'p') quietRestart(BOOT_LOWMEM);
   const ShowItem *next = nullptr, *town = nullptr, *stock = nullptr;
-  size_t n = playOrder.size();
+  const bool mtMode = mtOn();                      // the display picks (ymatter.ino): its town, and a show item only if one is next
+  if (mtMode) { mtComing(next, stock); if (geoOk || upSec() > 120 || mtTown().extra.indexOf("auto") < 0) town = &mtTown(); }
+  size_t n = mtMode ? 0 : playOrder.size();
   for (size_t k = 0; k < n && !(next && town && stock); k++) {
     const ShowItem &c = playlist[playOrder[(playIdx + k) % n]];   // playIdx is already past this item
     if (!itemActive(c)) continue;

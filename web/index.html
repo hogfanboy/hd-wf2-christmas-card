@@ -113,6 +113,18 @@
   h2 { display:flex; align-items:center; gap:9px; }
   h2 .n { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--gold); color:#1a1300; font-size:13px; flex:none; }
   .sect { font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); margin:28px 4px -4px; }
+  .mtModes { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .mtModes button { display:flex; flex-direction:column; gap:4px; text-align:left; padding:12px; border:2px solid var(--line); border-radius:12px; background:none; color:inherit; font-weight:400; }
+  .mtModes button b { font-size:16px; }
+  .mtModes button span { font-size:13px; line-height:1.35; color:var(--muted); }
+  .mtModes button[aria-checked=true] { border-color:var(--cyan); background:rgba(76,195,255,.1); }
+  .mtRow { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; }
+  .mtRow + .mtRow { border-top:1px solid var(--line); }
+  .mtRow span span { display:block; margin-top:2px; }
+  input.tog { appearance:none; -webkit-appearance:none; flex:none; width:48px; height:28px; margin:0; padding:0; border:0; border-radius:14px; background:#33334a; position:relative; cursor:pointer; }
+  input.tog::after { content:""; position:absolute; left:3px; top:3px; width:22px; height:22px; border-radius:50%; background:#fff; transition:left .15s; }
+  input.tog:checked { background:var(--green); }
+  input.tog:checked::after { left:23px; }
   .setting + .setting { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }
   .setting h3 { font-size:15px; margin:0 0 8px; }
   dl.kv { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:0; font-size:14px; }
@@ -151,8 +163,19 @@
     <div class="muted" style="margin-top:8px" id="bigLabel">Preview: tap an item to see how it looks on the screen.</div>
   </div>
 
+  <div class="box stack" id="mtBox" hidden>
+    <h2>What should it show?</h2>
+    <div class="mtModes" role="radiogroup" aria-label="What should it show?">
+      <button role="radio" id="mtNormal"><b>Normal</b><span>Your show, just as you built it.</span></button>
+      <button role="radio" id="mtPick"><b>What matters</b><span>The screen picks: the clock, and what's worth knowing right now.</span></button>
+    </div>
+    <div id="mtParts" hidden></div>
+    <div class="status" id="mtStatus"></div>
+  </div>
+
   <div class="box stack">
     <h2><span class="n">1</span>Build your show</h2>
+    <div class="muted" id="mtShow" hidden></div>
     <div class="flex showline"><span id="showStatus" class="status" style="margin:0;flex:1">Reading what's on the screen…</span><button class="chip" id="loadShow">↻ Reload</button></div>
     <div class="items" id="items"></div>
     <div class="addTo">Add to the list</div>
