@@ -50,4 +50,5 @@ cd firmware && "$A" compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,C
 - Weather buddies: `python3 tools/make-buddy.py` (needs numpy, ~20 s) writes the golden one (`bud_sprites.h`, `web/budwalk.js`) and every `tools/buddies/<id>.py` as `docs/buddies/<id>.bud` (committed). Original characters only: no team logos or mascots.
 - Big clocks' digits: `node tools/make-livefont.mjs` writes `live_font.h` + `web/livefont.js`.
 - Effect sprites: `node tools/make-fxsprites.mjs [preview.png]` writes `fx_sprites.h` + `web/fxsprites.js` (then build-web, recompile). `node tools/fx-render.mjs out.png [frames] [effects]` renders the page's effect code to a PNG.
+- Home page demo "Weather buddy": `node tools/make-demo.mjs` (after build-web) records `docs/demo-buddy.png` from the app's preview; `docs/panel.js` plays it.
 - Picture conversion (decode, GIF/full-color choice, encoders) is `web/convert.js`, shared by the card app and the pack builder.

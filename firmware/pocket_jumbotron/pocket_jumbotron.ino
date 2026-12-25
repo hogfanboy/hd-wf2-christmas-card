@@ -95,7 +95,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.0-beta1";
+static const char *FW_VERSION = "1.6.0-beta3";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -118,6 +118,7 @@ bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
 bool playing = false;                          // a GIF file is open
+bool showNew = false;                          // a new show was saved while a picture or video plays: loop() reads it once that has let go of its memory
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
 WallPanel *panel = nullptr;
@@ -537,7 +538,7 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil) return true;
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
@@ -585,6 +586,7 @@ void loop() {
   if (wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
   if (holdPlayback) { delay(5); return; }
+  if (showNew) showStart();
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
@@ -627,7 +629,7 @@ void loop() {
   playItem(it);
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
-  else if (!holdPlayback && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
+  else if (!holdPlayback && !showNew && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }

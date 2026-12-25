@@ -17,6 +17,7 @@ static int checkinNew = 0;                       // the task's answer, until the
 static uint32_t checkinOkAt = 0, checkinTryAt = 0;   // 0 = not since the start
 static bool checkinSoon = false;                 // just switched on: don't wait
 static const uint32_t CHECKIN_FIRST = 5UL * 60 * 1000, CHECKIN_EVERY = 24UL * 3600 * 1000, CHECKIN_RETRY = 3600UL * 1000;
+static const uint32_t CHECKIN_ROOM = 75000;      // free bytes it wants before the player lends its part (wxfetch.ino): it takes about 80 KB with its task
 
 static int checkinDay = -1;                      // without the id: the day of the year it last arrived (kept in NVS, net.ino)
 static int checkinToday() { time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt); return lt.tm_yday; }
@@ -61,7 +62,7 @@ void checkinTake() {                             // drawing loop
   }
   Serial.printf("Check-in: %d\n", checkinCode);
 }
-// A show with nothing but pictures never leaves the task a moment for HTTPS: it checks in at 3 am, where the update check
+// A show with nothing but pictures, or one that fills the memory, never leaves the task a moment for this: it checks in at 3 am, where the update check
 // stops the screen anyway.
 void checkinNight() {
   if (checkinOkAt || holdPlayback || wxBusy() || !checkinDue()) return;
