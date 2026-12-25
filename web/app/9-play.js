@@ -65,7 +65,7 @@ function wpFace(s, eyes, mouth) {
   if (wpHas(s, WT_BUBBLES)) return [eyes, s.n % 48 < 24 ? 'WHISTLE' : 'GRIN'];
   return [eyes, wpRides(s) || (s.toyV > 0.95 && s.toyOn >= WT_BALL && s.toyOn !== WT_DUCK) ? 'GRIN' : mouth];
 }
-const WP_C = { r: 0xFF2828, R: 0xAA0F14, y: 0xFFDC32, o: 0xFF9614, w: 0xFFFFFF, g: 0xAAB4C8, b: 0x28A0FF, B: 0x1450C8, h: 0xFFC81E, H: 0xDC8C0A, n: 0xC87832, N: 0x7D411E, p: 0xFF6EAA, P: 0xD23C78, t: 0x28DCBE, k: 0x32281E, q: 0xFF7814, Q: 0x7D2D08, W: 0xC8DCFF };
+const WP_C = { r: 0xFF2828, R: 0xAA0F14, y: 0xFFDC32, o: 0xFF9614, w: 0xFFFFFF, g: 0xAAB4C8, b: 0x28A0FF, B: 0x1450C8, h: 0xFFC81E, H: 0xDC8C0A, n: 0xC87832, N: 0x7D411E, p: 0xFF6EAA, P: 0xD23C78, t: 0x28DCBE, k: 0x32281E, q: 0xFF7814, Q: 0x7D2D08, W: 0xC8DCFF, s: 0xFFB48C };
 const WP_MUG = 'wwwwww..wNNNNwg.rrrrrr.grrrrrr.gwwwwwgg.hhwwwg..Hhh.....', WP_WAND = '..ttt..t...t.t...t.t...t..ttt....g.....g...hhg...Hhh....Hg..', WP_KITE = '....r.......rry.....rrryy...rrrryyy.rrrrryyyy.yyyyrrr...yyyrr.....yyr.......y....';
 const WP_ICE = '...ppp.....pwppp....ppppP....ppppP...wwwwwwg..wwwwwwg..wwwwwgg...nNnNn....NnNnN.....nNn....hhNnN....Hhhn......HHn....';
 const WP_SLED = '....................rr..rrrrrrrrrrrrrrrrrrrr..r.nnnnnnnnnnnnnnnnnnnnn.r...g....g.....g....g..g..ggggggggggggggggggggg...';
