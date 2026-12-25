@@ -10,4 +10,6 @@ over WiFi. The same code also runs on the Waveshare ESP32-S3-RGB-Matrix board (P
 **Want to build one?** Please make your own copy, so your screen gets its app and updates from you and not from the site
 above: [how to do it](https://hogfanboy.github.io/hd-wf2-christmas-card/make-your-own.html), all in a browser.
 
+License: GPL 3 ([LICENSE](LICENSE)); parts by others and exceptions: [THIRD-PARTY.md](THIRD-PARTY.md).
+
 How it works and what is verified: [PROJECT-NOTES.md](PROJECT-NOTES.md).
