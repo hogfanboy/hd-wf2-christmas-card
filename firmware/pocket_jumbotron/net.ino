@@ -315,7 +315,7 @@ static void drawAddress() {
     String ip = WiFi.localIP().toString();
     panel->setBrightness8(qrSmall ? 64 : 128);
     qrBox = 58;                               // the big code's column (version 1, 2 LEDs per module)
-    addrHasQr = drawQr(qrSmall ? "https://hogfanboy.github.io/hd-wf2-christmas-card/go#" + ip : "HTTP://" + ip);
+    addrHasQr = drawQr(qrSmall ? PJ_SITE "go#" + ip : "HTTP://" + ip);
     if (!addrHasQr && qrSmall) addrHasQr = drawQr("HTTP://" + ip);    // just in case: the old small code
     qrBox = 0;
     if (!addrHasQr) qrSize = 0;

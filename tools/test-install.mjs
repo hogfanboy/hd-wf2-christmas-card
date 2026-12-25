@@ -49,7 +49,7 @@ function fakeSerial() {
 let failed = 0;
 const ok = (name, c, x = '') => { if (!c) failed++; console.log(c ? 'ok  ' : 'FAIL', name, c ? '' : JSON.stringify(x)); };
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
-async function open(page, { serial = true, ...ctx } = {}) {
+async function open(page, { serial = true, friends = 'off', ...ctx } = {}) {
   const c = await browser.newContext({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce', ...ctx }), p = await c.newPage();
   p.errors = []; p.on('pageerror', e => p.errors.push(e.message));
   await c.route('**/*', (r) => {
@@ -57,6 +57,7 @@ async function open(page, { serial = true, ...ctx } = {}) {
     if (u.host !== 'pj.test') return r.abort();
     if (f === 'firmware/info.json') return r.fulfill({ json: info });
     if (f === 'firmware/i.bin') return r.fulfill({ body: image });
+    if (f === 'friends.txt') return r.fulfill({ body: friends });
     if (/esptool/.test(f)) return r.fulfill({ contentType: 'text/javascript', body: ESPTOOL });
     const file = path.join(docs, f || 'index.html');
     return fs.existsSync(file) ? r.fulfill({ contentType: TYPES[path.extname(file)] || 'text/plain', body: fs.readFileSync(file) }) : r.fulfill({ status: 404, body: '' });
@@ -109,13 +110,31 @@ const T = {
     const p = await open('install.html'); await p.click('#wbtn'); await form(p); await p.selectOption('#wssid', 'Home'); await p.fill('#wpass', 'right-password'); await p.click('#wgo');
     await p.waitForSelector('#wqr svg'); ok('WiFi only: done', await shown(p, 'steps-only') && !await shown(p, 'steps-wifi') && !await shown(p, 'steps-button'));
   },
+  async 'friends code'() {
+    const friends = crypto.createHash('sha256').update('pj:SNOW4711').digest('hex') + '\n';
+    let p = await open('install.html', { friends }); await p.waitForSelector('#gate:visible'); await shot(p, 'code');
+    ok('no code: no installer, but the WiFi change stays', !await shown(p, 'installbox') && !await shown(p, 'needs') && await shown(p, 'wonly') && await p.isDisabled('#go'));
+    await p.fill('#gcode', 'nope'); await p.press('#gcode', 'Enter'); await p.waitForSelector('#gbad:visible');
+    ok('wrong code: still closed', !await shown(p, 'installbox'));
+    await p.fill('#gcode', 'snow 4711'); await p.press('#gcode', 'Enter'); await p.waitForSelector('#go:enabled');
+    ok('right code opens it', await shown(p, 'installbox') && !await shown(p, 'gate'));
+    await p.goto(SITE + 'install.html'); await p.waitForSelector('#go:enabled'); ok('and is remembered', !await shown(p, 'gate') && !p.errors.length, p.errors);
+    p = await open('?f=SNOW-4711', { friends }); await p.waitForTimeout(300); await p.click('.cta .btn'); await p.waitForSelector('#go:enabled');
+    ok('the link on the home page: nothing to type', !await shown(p, 'gate') && !p.errors.length, p.errors);
+    p = await open('install.html', { friends }); await p.waitForSelector('#gate:visible'); await p.click('#wbtn'); await form(p); await p.selectOption('#wssid', 'Cafe'); await p.click('#wgo');
+    await p.waitForSelector('#wqr svg'); ok('WiFi change works without a code', !await shown(p, 'gate') && !await shown(p, 'installbox'));
+    p = await open('install.html?f=snow-4711', { friends, viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Mobile Safari/537.36' });
+    await p.waitForSelector('#onphone:visible'); ok('phone: hands the code on to the computer', /SNOW-4711/.test(await text(p, 'herecode'))); await shot(p, 'phone-code');
+    p = await open('install.html', { friends: '<html>404' }); await p.waitForSelector('#go:enabled'); ok('unreadable code file: open', !await shown(p, 'gate'));
+  },
   async 'phones'() {
     const p = await open('install.html', { viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Mobile Safari/537.36' });
+    await p.waitForSelector('#onphone:visible');
     ok('Android Chrome (has navigator.serial): use a computer', await shown(p, 'onphone') && !await shown(p, 'installbox') && !await shown(p, 'wonly') && !p.errors.length, p.errors);
     await shot(p, 'phone');
   },
   async 'Safari/Firefox on a computer'() {
-    const p = await open('install.html', { serial: false });
+    const p = await open('install.html', { serial: false }); await p.waitForSelector('#onpc:visible');
     ok('other browser: open it in Chrome or Edge', await shown(p, 'onpc') && !await shown(p, 'onphone') && !await shown(p, 'installbox') && !p.errors.length, p.errors);
     await shot(p, 'other-browser');
   },

@@ -62,6 +62,10 @@
 #include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware (board.h: pins and features per board) ----
+#if !__has_include("site_url.h")
+#error "First run: node tools/build-web.mjs (it writes site_url.h, the website your cards will use)"
+#endif
+#include "site_url.h"                          // PJ_SITE: this copy's website (tools/site.mjs)
 #include "board.h"
 #include "wall.h"                              // the panels: type, how many, how they are chained
 #include "fine.h"                              // walls of 256x128 LEDs in full detail

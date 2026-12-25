@@ -8,10 +8,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SITE } from './site.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'docs/feeds');
-const SITE = 'https://hogfanboy.github.io/hd-wf2-christmas-card/feeds/';
+const FEEDS = SITE + 'feeds/';
 const UA = { 'User-Agent': 'Mozilla/5.0 (PocketJumbotron feed builder)' };
 
 // Yahoo symbol, label on the panel (short: 128 px wide).
@@ -30,7 +31,7 @@ async function get(url, ms = 15000) {
 }
 async function keepOld(file, why) {
   console.log(`  ${file}: ${why}; keeping the published copy`);
-  try { fs.writeFileSync(path.join(out, file), await get(SITE + file)); return true; } catch { console.log(`  ${file}: no published copy either`); return false; }
+  try { fs.writeFileSync(path.join(out, file), await get(FEEDS + file)); return true; } catch { console.log(`  ${file}: no published copy either`); return false; }
 }
 
 async function quote(sym, label) {

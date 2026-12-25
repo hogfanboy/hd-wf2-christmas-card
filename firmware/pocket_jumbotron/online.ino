@@ -8,7 +8,7 @@
 #include <WiFiClientSecure.h>
 #include "site_ca.h"
 
-static const char *SITE = "https://hogfanboy.github.io/hd-wf2-christmas-card/";
+static const char *SITE = PJ_SITE;            // this copy's own website (site_url.h)
 
 // ---------- HTTPS GET from the website ----------
 static bool siteFetch(const String &path, String &body, size_t maxLen) {   // the caller sees to the memory (~50 KB)
