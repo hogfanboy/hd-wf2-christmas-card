@@ -106,7 +106,7 @@ void calAt(float E, float out[3]) {
 }
 float panelLevel() {                               // the panel level (of 255) wanted right now
   if (tuneUntil && tuneLevel >= 0) return CAL_LEVEL[tuneLevel];
-  return (float)MAX_BRIGHTNESS * brightnessPct * (nightNow ? nightLevel : 100) / 10000.0f;
+  return (float)MAX_BRIGHTNESS * brightnessPct * (!nightNow ? 100 : timerOn() ? std::max<int>(nightLevel, 20) : nightLevel) / 10000.0f;
 }
 // The library's CIE 1931 curve (lumConvTab_8bit) without its rounding: panel level x 256 for an input 0..255.
 static uint16_t cieLin(float v) {
@@ -118,7 +118,7 @@ void applyBrightness() {
   float E = panelLevel();
   // The panel dims by shortening each row's on-time; at a few steps out of 255 the rows no longer match and
   // text shows bands. So the panel never goes under hwMin; dimmer than that is done by darkening the colors.
-  bool dark = ((nightNow && !nightLevel) || motionAsleep) && !(tuneUntil && tuneLevel >= 0);   // night = Off, or laid down
+  bool dark = ((nightNow && !nightLevel && !timerOn()) || (motionAsleep && !kTimerRinging)) && !(tuneUntil && tuneLevel >= 0);   // night = Off, or laid down; the kitchen timer lights it up
   uint8_t hw = dark ? 0 : (uint8_t)(E + 0.5f);
   float soft = 1;
   if (!dark && E < hwMin) { hw = hwMin; soft = E / hwMin; if (soft < 0.02f) soft = 0.02f; }

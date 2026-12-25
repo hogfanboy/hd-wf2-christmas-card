@@ -175,7 +175,7 @@ static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
 #if HAS_SENSORS
-  if (k == 9) { kTimerEnd = millis() + 5000; kTimerPaused = 0; buttonAction = BTN_NEXT; return; }
+  if (k == 9) { timerStart(5000); buttonAction = BTN_NEXT; return; }
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
