@@ -67,8 +67,11 @@
     }
 
     const { set, clear, text } = makeDrawer(buf);
+    let ready = false;   // a ready-made picture is on src already
+    function picture(im, y) { sctx.drawImage(im, 0, y, W, H, 0, 0, W, H); ready = true; }
     function present() {
-      sctx.putImageData(img, 0, 0);
+      if (!ready) sctx.putImageData(img, 0, 0);
+      ready = false;
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
@@ -76,7 +79,7 @@
     }
     resize();
     window.addEventListener('resize', resize);
-    return { set, clear, text, present, src };
+    return { set, clear, text, picture, present, src };
   }
 
   function hsv(h, s, v) {
@@ -86,6 +89,10 @@
   }
 
   // ---- Scenes ----
+  // demo-buddy.png (tools/make-demo.mjs): the frames of one walk under each other, BUDDY_MS each; BUDDY_STILL = the one for reduced motion.
+  const BUDDY_MS = 80, BUDDY_STILL = 46;
+  let buddyImg = null;
+  const buddyReady = () => !!buddyImg && buddyImg.complete && buddyImg.naturalHeight > 0, buddyFrames = () => buddyImg.naturalHeight / H;
   const flakes = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 0.15 + Math.random() * 0.45 }));
   const scenes = {
     snow(p, t, opts) {
@@ -101,11 +108,10 @@
       const x = W - ((t / 28) % (w + W));
       p.text(msg, x, 6, (cx) => hsv(((cx + t / 12) / 160) % 1, 0.65, 1), 2);
     },
-    color(p, t) {
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const v = Math.sin(x / 11 + t / 900) + Math.sin(y / 7 - t / 1300) + Math.sin((x + y) / 17 + t / 700);
-        p.set(x, y, ...hsv(((v + 3) / 6 + t / 9000) % 1, 0.9, 0.95));
-      }
+    buddy(p, t, opts) {   // the 12-hour weather, recorded from the card's own screen; until it has loaded the last picture stays
+      if (!buddyReady()) return;
+      const n = buddyFrames();
+      p.picture(buddyImg, (opts && opts.still ? BUDDY_STILL : Math.floor(((opts && opts.ms) || 0) / BUDDY_MS)) % n * H);
     },
     name(p, t) {
       p.clear();
@@ -122,13 +128,20 @@
     let current = (opts && opts.scene) || 'snow', last = performance.now(), auto = true, sceneStart = last;
     const order = Object.keys(scenes);
     const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const draw = (now) => { scenes[current](p, now, { ms: now - sceneStart, still: reduce }); p.present(); };
+    buddyImg = new Image();
+    buddyImg.onload = () => { if (current === 'buddy') { sceneStart = performance.now(); if (reduce) draw(sceneStart); } };
+    buddyImg.src = 'demo-buddy.png';
     function frame(now) {
-      if (auto && now - sceneStart > 9000) { current = order[(order.indexOf(current) + 1) % order.length]; sceneStart = now; opts.onScene && opts.onScene(current); }
-      scenes[current](p, now); p.present();
+      if (auto && now - sceneStart > (current === 'buddy' && buddyReady() ? buddyFrames() * BUDDY_MS : 9000)) {
+        do current = order[(order.indexOf(current) + 1) % order.length]; while (current === 'buddy' && !buddyReady());
+        sceneStart = now; opts.onScene && opts.onScene(current);
+      }
+      draw(now);
       if (!reduce) requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);
-    if (reduce) window.addEventListener('resize', () => p.present());   // a resize clears the canvas and no next frame comes
-    return { show(name) { current = name; auto = false; if (reduce) { scenes[name](p, performance.now()); p.present(); } } };
+    if (reduce) window.addEventListener('resize', () => draw(performance.now()));   // a resize clears the canvas and no next frame comes
+    return { show(name) { current = name; auto = false; sceneStart = performance.now(); if (reduce) draw(sceneStart); } };
   } };
 })();
