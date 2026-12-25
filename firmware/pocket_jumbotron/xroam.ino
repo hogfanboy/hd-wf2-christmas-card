@@ -266,6 +266,8 @@ static uint64_t roamBlend(int part) {
   return was | roamAt[part];
 }
 // ---------- Its place in the show ----------
+// A new show is coming in, or its strip is still on the panels (xstrip.ino): no visit.
+static bool roamHush() { return holdPlayback || recvBusy(); }
 // The visit is over at once, whatever it was doing: the rows it was in are sent again without it.
 static void roamOff() {
   if (!rv.kind) return;
@@ -275,7 +277,7 @@ static void roamOff() {
 // pushCanvas: the show's picture (rgb) on its way to the panel, with the buddy if it is there now. changed = the rows to send.
 const uint8_t *roamShow(const uint8_t *rgb, uint64_t &changed) {
   if (!roamArt) { if (!roamAlloc()) return rgb; changed = ~0ULL; }
-  if (recvBusy()) roamOff();                       // a new show comes in: its strip has this panel's floor
+  if (roamHush()) roamOff();
   const int part = !roamClockPart(); const bool here = rv.kind || roamDue;
   for (int y = 0; y < H; y++) if (changed >> y & 1) { const uint8_t *row = rgb + y * sizeof(PixRow); memcpy(roamPic[y], row, sizeof(PixRow)); if (here) memcpy(roamOut[part][y], row, sizeof(PixRow)); }
   roamShown = millis(); roamRoom += roamLeft - roamRoom / 64; roamLeft = 0;   // (in 1/64 ms, over the last 64 or so)
@@ -296,9 +298,9 @@ static const PixRow *roamClockOut() { return rv.kind ? roamOut[roamClockPart()] 
 static uint64_t roamStep(int32_t left) {
   const uint32_t now = millis();
   if (!roamArt || !roamClock || !shownValid) return 0;
-  if (recvBusy()) roamOff();
+  if (roamHush()) roamOff();
   if (roamBack) { const uint64_t rows = roamBack; roamBack = 0; return rows; }
-  if (recvBusy()) return 0;                        // no visit while a new show comes in (xstrip.ino)
+  if (roamHush()) return 0;
   if (!rv.next) rv.next = now + 30000;
   if (!rv.kind) {
     if ((!rv.wish && ((int32_t)(now - rv.next) < 0 || (left < 100 && roamRoom < 640))) || noBuddy || left <= (int32_t)roamCost + 1) return 0;

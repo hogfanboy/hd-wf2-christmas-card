@@ -57,6 +57,7 @@ static uint32_t sideSumOf(int y) {
   return a;
 }
 static bool sidePush(uint64_t rows) {
+  if (recvBusy()) { recvTouch(); return true; }    // the next squeezed picture has it (xstrip.ino)
   return wallPush((const uint8_t *)roamClockOut(), rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1);
 }
 static int sideFill() {                            // how far the seconds line is now, 1 to W
@@ -134,7 +135,7 @@ void sideService(int32_t left) {
     sideRows &= ~rows;
   }
   // The buddy on a picture that stands still (a moving one takes it along, roamShow).
-  if (roamDue && shownValid && millis() - roamShown > 60) for (int r = 0; r < half && roamDue; r++) {
+  if (roamDue && shownValid && !recvBusy() && millis() - roamShown > 60) for (int r = 0; r < half && roamDue; r++) {
     uint64_t rows = 0; for (int y = r; y < H; y += half) rows |= 1ULL << y;
     if (!(roamDue & rows)) continue;
     if ((int32_t)(millis() - t0) + 2 > left) return;

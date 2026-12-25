@@ -2,7 +2,7 @@
 // To wear: a nightcap while it sleepwalks, headphones on a cloudy stretch (every other time, else it whistles), rubber
 // boots under the umbrella. To play with: a basketball and a balloon on sunny stretches, in snow a snowball that grows as
 // it rolls (every other time, else the sled), in the rain a rubber duck on a string (every other time). To do: December
-// evenings a string of Christmas lights trails behind it, on Christmas Eve a sleigh crosses the sky, warm clear nights
+// evenings a string of Christmas lights trails behind it, on Christmas Eve Santa crosses the sky in his sleigh, warm clear nights
 // have fireflies, and on the evenings of July 4th and New Year it holds a sparkler (on New Year's Eve it stays up).
 static uint16_t wmLights, wmFlies; static bool wmEve;   // one bit per hour; is Christmas Eve's night among them
 static void wmPlan() {                             // before the toys: which evening is it?
@@ -102,10 +102,10 @@ static void wmBehind(int x, int y) {               // behind the buddy
     }
   }
   if (wmEve && !wwPass && ww.n > 60 && ww.n < 230) {   // the sleigh, one pass over the evening
-    static const char *const S = "...................n.n." "...................nnn." "rr........r........nknr" "rr.......rr..gggg..nnn." "rrrwwrrrrrr.g..nnnnnn.." ".rrrrrrrrr.....nnnnnn.." "..g.....g......n.n.n.n." "ggggggggggg....n.n.n.n.";
-    const int X = lroundf(-24 + (ww.n - 60) * 0.95f), Y = 13 + lroundf(1.6f * sinf(ww.n * 0.09f));
-    for (int i = 0; S[i]; i++) if (S[i] != '.') wwDot(X + i % 23, Y + i / 23, wpColor(S[i]));
-    for (int i = 0; i < 12; i++) if ((i * 7 + ww.n / 2) % 4) wwDot(X - 2 - i * 2, Y + 5 + (i * 5 + ww.n / 3) % 4 - 1, i < 5 ? 0xFFF0A0 : 0x967832);
+    static const char *const S = "..........rrr..................." "........rrrrrr.................." ".......rrrrrrrr................." ".....wwwwwwwwww..............n.n" ".NNN.ww..sssks...............nnn" "NnnnN...wwsssss.............nknr" "NnnnnN..wwwwwww..y..........nnn." "NnnnnnNrrwwwwwr..yggg..nnnnnn..." "NnnnnnNrrrwwwrrssy....nnnnnnn..." "yyyyyyyyyyyyyyyyyy...n.nnnnnn..." "RrrrrrrrrrrrrrrrR......n.n.n.n.." ".RRRRRRRRRRRRRRR.......n.n.n.n.." "...g.....g....g..g.............." "gggggggggggggggggg..............";
+    const int X = lroundf(-33 + (ww.n - 60) * 0.95f), Y = 14 + lroundf(1.6f * sinf(ww.n * 0.09f));
+    for (int i = 0; S[i]; i++) if (S[i] != '.') wwDot(X + i % 32, Y + i / 32, wpColor(S[i]));
+    for (int i = 0; i < 12; i++) if ((i * 7 + ww.n / 2) % 4) wwDot(X - 2 - i * 2, Y + 11 + (i * 5 + ww.n / 3) % 4 - 1, i < 5 ? 0xFFF0A0 : 0x967832);
   }
   if (ww.toyOn == WT_BALLOON && ww.toyV > 0.05f) {
     const float t = ww.n * 0.05f, v = budSmooth(ww.toyV); const int hx = x + 20, hy = y + 3;
