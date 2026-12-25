@@ -22,15 +22,8 @@ files, such as WiFi), and pass on the result. The source you must offer then doe
 | ESP32 HUB75 LED MATRIX PANEL DMA Display, Adafruit BusIO | Arduino libraries | MIT |
 | Adafruit GFX | Arduino library | BSD |
 | AnimatedGIF, JPEGDEC, bb_spi_lcd | Arduino libraries | Apache 2.0 |
+| Spoken prompts (Waveshare only), made with the [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) voice "af_heart" by `tools/make-voice.py` | `firmware/pocket_jumbotron/voice_clips.h` | Apache 2.0 (the voice model; the model itself isn't in here) |
 | Map shores, borders and cities | `docs/map/` | Natural Earth, public domain |
-
-## Not under the GPL: the Waveshare's spoken prompts
-
-`firmware/pocket_jumbotron/voice_clips.h` was made with the Piper voice "lessac". Its recordings are licensed for research only,
-which rules out commercial use of the speech made with it
-([Piper's licensing notes](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/LICENSING.md)). We can't give you more rights
-to that file than that. It is only built into the Waveshare version. To use that version for more than private tinkering, make the
-clips again with a freely licensed voice (`tools/make-voice.py`). The HD-WF2 version doesn't contain it.
 
 ## Not in here
 

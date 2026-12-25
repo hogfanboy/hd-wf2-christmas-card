@@ -1,19 +1,23 @@
-# Makes the Waveshare's spoken prompts (firmware/pocket_jumbotron/voice_clips.h) with the Piper TTS voice "lessac".
-# Setup: pip install piper-tts; voice from github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-lessac-medium.tar.gz
-# Usage: python tools/make-voice.py <path to en-us-lessac-medium.onnx>
-# Clips are 16 kHz mono, spoken a bit slowly (Hog: 0.95 was too fast), silence trimmed with generous margins so soft
+# Makes the Waveshare's spoken prompts (firmware/pocket_jumbotron/voice_clips.h) with the Kokoro voice "af_heart"
+# (Apache 2.0, free for any use; Hog picked it by ear, 2026-12-24).
+# Setup: pip install numpy sherpa-onnx==1.12.40 (2.x can't run this model), then unpack from
+#   github.com/k2-fsa/sherpa-onnx/releases: tts-models/kokoro-multi-lang-v1_0.tar.bz2, asr-models/sherpa-onnx-whisper-base.en.tar.bz2
+# Usage: python tools/make-voice.py <kokoro folder> <whisper folder>
+# Every clip is played to the Whisper speech recognizer; one it doesn't understand is spoken again a little slower or faster.
+# Clips are 16 kHz mono, spoken a bit slowly (Hog: normal speed was too fast), silence trimmed with generous margins so soft
 # first/last sounds ("T", "s") are kept, 10 ms fades at both ends, peak-normalized, stored as 8-bit mu-law (the sound task
 # expands and plays them).
-import subprocess, sys, wave, os, array, tempfile
+import sys, os, re
+import numpy as np, sherpa_onnx as so
 
 PHRASES = [  # (enum name, words): order = enum order in the header
   ("SAY_TIMER_SET", "Timer set for five minutes."),
-  ("SAY_CANCELED", "Timer | canceled."),
-  ("SAY_PAUSED", "Timer | paused."),
-  ("SAY_RESUMED", "Timer | resumed."),
+  ("SAY_CANCELED", "Timer canceled."),
+  ("SAY_PAUSED", "Timer paused."),
+  ("SAY_RESUMED", "Timer resumed."),
   ("SAY_TIMES_UP", "Time's up!"),
-  ("SAY_SOUND_OFF", "Sound | off."),
-  ("SAY_SOUND_ON", "Sound | on."),
+  ("SAY_SOUND_OFF", "Sound off."),
+  ("SAY_SOUND_ON", "Sound on."),
   ("SAY_HOLDING", "Holding this one."),
   ("SAY_BACK_TO_SHOW", "Back to the show."),
   ("SAY_WEATHER", "Here's the weather."),
@@ -31,32 +35,55 @@ def mulaw(s):  # 16-bit sample -> G.711 mu-law byte
   mant = (s >> (exp + 3)) & 0x0F
   return ~(sign | (exp << 4) | mant) & 0xFF
 
-def clip(model, text):  # "a | b": each part spoken on its own, joined by a short gap (Hog: "Sound | on" is clearer)
-  parts = [p.strip() for p in text.split("|")]
-  if len(parts) > 1:
-    gap = bytes([mulaw(0)]) * 640                       # +40 ms: with the clip margins ~270 ms between the words
-    return gap.join(clip(model, p) for p in parts)
-  with tempfile.TemporaryDirectory() as d:
-    f = os.path.join(d, "c.wav")
-    subprocess.run([sys.executable, "-m", "piper", "-m", model, "-f", f, "--length-scale", "1.2"], input=text.encode(), check=True, capture_output=True)
-    w = wave.open(f); assert w.getframerate() == 16000 and w.getnchannels() == 1
-    a = array.array("h", w.readframes(w.getnframes()))
-  thr = 150
-  i = next(k for k, v in enumerate(a) if abs(v) > thr); j = len(a) - next(k for k, v in enumerate(reversed(a)) if abs(v) > thr)
-  a = list(a[max(0, i - 1280):min(len(a), j + 2400)])  # keep 80 ms before, 150 ms after: no clipped "T" or "s"
-  f = 160                                              # 10 ms fade in and out: no click at either end
-  for k in range(min(f, len(a))): a[k] = a[k] * k // f; a[-1 - k] = a[-1 - k] * k // f
-  g = 30000 / max(abs(v) for v in a)
-  return bytes(mulaw(int(v * g)) for v in a)
+kokoro, whisper = sys.argv[1], sys.argv[2]
+VOICE = 3                                              # af_heart
+SPEEDS = [0.9, 0.85, 0.95, 0.8, 1.0]
+tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(num_threads=4, kokoro=so.OfflineTtsKokoroModelConfig(
+  model=kokoro + "/model.onnx", voices=kokoro + "/voices.bin", tokens=kokoro + "/tokens.txt",
+  data_dir=kokoro + "/espeak-ng-data", dict_dir=kokoro + "/dict", lexicon=kokoro + "/lexicon-us-en.txt"))))
+asr = so.OfflineRecognizer.from_whisper(whisper + "/base.en-encoder.int8.onnx", whisper + "/base.en-decoder.int8.onnx",
+                                        whisper + "/base.en-tokens.txt", num_threads=4)
 
-model = sys.argv[1]
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "- - twenty thirty forty fifty sixty".split()
+def words(n): return ONES[n] if n < 20 else TENS[n // 10] + (" " + ONES[n % 10] if n % 10 else "")
+def plain(t):  # for comparing what was heard with what was said
+  t = re.sub(r"\d+", lambda m: words(int(m[0])) if int(m[0]) < 70 else m[0], t.lower().replace("cancelled", "canceled"))
+  return " ".join(re.sub(r"[^a-z ]", "", t.replace("-", " ")).split())
+
+def to16k(x, rate):  # resample by cutting the spectrum at 8 kHz
+  n = int(len(x) * 16000 / rate)
+  return np.fft.irfft(np.fft.rfft(x)[:n // 2 + 1], n) * n / len(x)
+
+def speak(text, speed):
+  a = tts.generate(text, sid=VOICE, speed=speed)
+  x = to16k(np.array(a.samples), a.sample_rate) * 32768
+  loud = np.flatnonzero(np.abs(x) > 150)
+  x = x[max(0, loud[0] - 1280):loud[-1] + 2401].copy()  # keep 80 ms before, 150 ms after: no clipped "T" or "s"
+  f = np.arange(160) / 160                             # 10 ms fade in and out: no click at either end
+  x[:160] *= f; x[-160:] *= f[::-1]
+  return x * 30000 / np.abs(x).max()
+
+def heard(x):
+  quiet = np.zeros(8000)
+  s = asr.create_stream(); s.accept_waveform(16000, (np.concatenate([quiet, x, quiet]) / 32768).astype(np.float32))
+  asr.decode_stream(s)
+  return s.result.text.strip()
+
+def clip(text):
+  tried = []
+  for speed in SPEEDS:
+    x = speak(text, speed); h = heard(x); tried.append(h)
+    if plain(h) == plain(text): return bytes(mulaw(int(v)) for v in x), speed
+  sys.exit(f"never understood: {text} -> {tried}")
+
 out = os.path.join(os.path.dirname(__file__), "..", "firmware", "pocket_jumbotron", "voice_clips.h")
 data, offs = bytearray(), []
 for name, text in PHRASES:
-  b = clip(model, text); text = text.replace(" | ", " "); offs.append((name, len(data), len(b), text)); data += b
-  print(f"{name:16s} {len(b)/16000:.2f} s  {text}")
+  b, speed = clip(text); offs.append((name, len(data), len(b), text)); data += b
+  print(f"{name:16s} {len(b)/16000:.2f} s  speed {speed}  {text}", flush=True)
 with open(out, "w", newline="\n") as f:
-  f.write("// Spoken prompts for HAS_SENSORS boards (Waveshare). Generated by tools/make-voice.py (Piper TTS, voice lessac).\n")
+  f.write("// Spoken prompts for HAS_SENSORS boards (Waveshare). Generated by tools/make-voice.py (Kokoro TTS, voice af_heart, Apache 2.0: THIRD-PARTY.md).\n")
   f.write("// 16 kHz mono 8-bit mu-law. Do not edit: change PHRASES in the script and run it again.\n#pragma once\n")
   f.write("enum VoiceClip : uint8_t { " + ", ".join(n for n, *_ in offs) + ", SAY_COUNT };\n")
   f.write("static const uint32_t voiceClipAt[SAY_COUNT][2] = {   // byte offset, length\n")
