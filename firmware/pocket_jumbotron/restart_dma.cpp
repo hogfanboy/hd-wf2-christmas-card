@@ -9,17 +9,30 @@
 // goes through esp_restart_noos. First the DMA is asked to stop and gets the time to finish the piece it is reading (at most
 // 4 KB, ~150 us), so that no read of the PSRAM is cut off half way. Then DMA and SD card stay held in reset, so nothing on
 // either core can start them again; the system's code lets go of them after it has stopped that core and reset the bus.
+// Before all that the panel goes dark: the DMA stops at any point of a picture, and if that is while a row is lit, the row
+// stays on at full power until the next start sets the panel up again. A white panel at full power takes ~4 A, two of them
+// more than a USB plug gives (spare board, 2026-12-24: bright lines, a start as after a power cut). So the OE pin is taken
+// away from the LCD unit and held high (= dark); pins keep their state through a software restart.
 // Boards without PSRAM don't need it: their panel is fed from the chip's own RAM, which is not on that bus.
 #ifdef SPIRAM_DMA_BUFFER
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <esp_attr.h>
 #include <esp_rom_sys.h>
 #include <soc/gdma_struct.h>
+#include <soc/gpio_sig_map.h>
+#include <soc/gpio_struct.h>
 #include <soc/soc.h>
 #include <soc/system_reg.h>
+#include "board.h"
+static constexpr HUB75_I2S_CFG::i2s_pins RP = HUB75_PINS;
+static_assert(RP.oe >= 0 && RP.oe < 32, "OE pin: use out1_w1ts for GPIO 32 and up");
 extern "C" void __real_esp_restart_noos(void) __attribute__((noreturn));
 extern "C" void __wrap_esp_restart_noos(void) __attribute__((noreturn));
 // IRAM: a panic may come here with the flash cache off (so no gdma_ll functions, they could end up in flash).
 extern "C" IRAM_ATTR void __wrap_esp_restart_noos(void) {
+  GPIO.out_w1ts = 1u << RP.oe;
+  GPIO.enable_w1ts = 1u << RP.oe;
+  GPIO.func_out_sel_cfg[RP.oe].val = SIG_GPIO_OUT_IDX | (1u << 10);   // bit 10: on/off from the GPIO unit too
   for (int i = 0; i < 5; i++) { GDMA.channel[i].out.link.stop = 1; GDMA.channel[i].in.link.stop = 1; }
   esp_rom_delay_us(400);
   SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN1_REG, SYSTEM_DMA_RST | SYSTEM_SDIO_HOST_RST);

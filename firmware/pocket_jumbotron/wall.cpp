@@ -13,6 +13,8 @@
 
 WallCfg wall;
 bool wallNative = false, wallDirect = false;
+uint8_t wallSide = 0;
+int8_t wallOnly = -1;
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
 // ---------- Layout ----------
@@ -23,6 +25,11 @@ int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
 bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
 bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols == 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
+bool wallTwo(int pw, int ph) {
+  const int w = KIND_W[wall.kind] * wall.cols, h = KIND_H[wall.kind] * wall.rows;
+  return ((w == 2 * PIC_W && h == PIC_H) || (w == PIC_W && h == 2 * PIC_H)) && (!pw || (pw == w && ph == h));
+}
+int wallHalf() { return KIND_H[wall.kind] / 2; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
   if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 1 || c.turn > 1) return false;
@@ -41,13 +48,23 @@ void wallLoad(bool crashed) {
     Serial.println("Panel layout crashed the card: back to one 128x64 panel");
     p.remove("wall"); p.putUChar("walltry", 0); ok = false;
   } else if (ok && t == 1) p.putUChar("walltry", 2);
+  wallSide = p.getUChar("wallside", 0); if (wallSide > 2) wallSide = 0;
   p.end();
+#ifdef TWO_PANEL_TEST                                // test file: starts with two P2.5 next to each other, the clock on the left one
+  if (!ok) { c = WallCfg(); c.cols = 2; ok = true; wallSide = 1; }
+#endif
   wall = ok ? c : WallCfg();
 }
 void wallSave(const WallCfg &c) {
   Preferences p;
   if (!p.begin("pj", false)) return;
   p.putBytes("wall", &c, sizeof(c)); p.putUChar("walltry", 1);
+  p.end();
+}
+void wallSideSave(uint8_t side) {                 // its own key: a bigger WallCfg would forget the layouts saved so far
+  Preferences p;
+  if (!p.begin("pj", false)) return;
+  p.putUChar("wallside", side);
   p.end();
 }
 void wallStable() {
@@ -121,7 +138,12 @@ bool wallBegin() {
 
 // ---------- Drawing straight on the panel ----------
 WallPanel::WallPanel(const HUB75_I2S_CFG &c) : MatrixPanel_I2S_DMA(c) { wallControlNew = true; if (!wallStd()) { _width = PIC_W; _height = PIC_H; } }
-void WallPanel::setBrightness8(uint8_t b) { MatrixPanel_I2S_DMA::setBrightness8(b); wallControlNew = true; }
+void WallPanel::setBrightness8(uint8_t b) {
+#ifdef PANEL_LEVEL_CAP                             // test files for a weak supply: nothing gets brighter, setup and QR screens neither
+  if (b > PANEL_LEVEL_CAP) b = PANEL_LEVEL_CAP;
+#endif
+  MatrixPanel_I2S_DMA::setBrightness8(b); wallControlNew = true;
+}
 void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixelRGB888(x, y, r, g, b); return; }
   if (wallDirect) {
@@ -134,9 +156,10 @@ void WallPanel::drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint
   if (!zoom) { if ((x | y) & 1) return; x /= 2; y /= 2; }   // half size: every second pixel (QR codes with 2 LEDs per module still work, small text does not)
   int z = zoom ? zoom : 1, sh = zoom ? PIC_H : PIC_H / 2, cx, cy;
   for (int Y = top + y * z; Y + z <= wh - top; Y += sh * z)
-    for (int X = left + x * z; X + z <= ww - left; X += srcW * z)
+    for (int X = left + x * z; X + z <= ww - left; X += srcW * z) if (wallOnly < 0 || (X >= PIC_W || Y >= PIC_H) == (wallOnly == 1))
       for (int j = 0; j < z; j++) for (int i = 0; i < z; i++) { wallToChain(X + i, Y + j, cx, cy); updateMatrixDMABuffer(cx, cy, r, g, b); }
 }
+void WallPanel::clearScreen() { if (wallOnly < 0) MatrixPanel_I2S_DMA::clearScreen(); else fillRect(0, 0, PIC_W, PIC_H, 0); }
 void WallPanel::drawPixel(int16_t x, int16_t y, uint16_t color) {
   if (wallStd()) { MatrixPanel_I2S_DMA::drawPixel(x, y, color); return; }
   uint8_t r, g, b; color565to888(color, r, g, b); drawPixelRGB888(x, y, r, g, b);
@@ -161,14 +184,15 @@ extern const uint8_t BAYER[4][4];                 // panel_rows.cpp
 const uint64_t *panelSpread(bool raw);
 
 bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB) {
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part, bool whole) {
   const uint64_t *spread = panelSpread(false), *spreadRaw = panelSpread(true);
   frameStruct *f = panel ? panel->*get(WallFbTag()) : nullptr;
   if (!f || !segs || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
   if (!changed) return true;
   const uint8_t *src = rgb;
-  const bool native = wallNative && wallSmall();     // rows and columns 1:1
-  const int stride = native ? PIC_W : srcW;
+  if (whole && !wallTwo()) return false;
+  const bool native = whole || (wallNative && wallSmall());   // rows and columns 1:1
+  const int stride = whole ? ww : native ? PIC_W : srcW;
   if (!zoom && !native) {                          // half size: the average of each 2x2 block
     for (int y = 0; y < PIC_H / 2; y++) {
       if (!(changed >> (2 * y) & 3)) continue;
@@ -184,14 +208,17 @@ bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uin
   const int n = wallChain();
   for (int r = 0; r < half; r++) {
     if (changed != ~0ULL) {                        // (all rows: the empty borders too)
-      uint64_t need = rowNeeds[r];
-      if (native) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
+      if (whole && !(changed >> r & 1)) continue;
+      uint64_t need = whole ? ~0ULL : rowNeeds[r];
+      if (native && !whole) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
       if (!(need & changed)) continue;
     }
     uint16_t *dma = f->rowBits[r]->getDataPtr(0), *row = dma;
-    if (rowBuf) { memcpy(rowBuf, dma, cw * 8 * sizeof(uint16_t)); row = rowBuf; }
+    if (rowBuf) { if (part < 0) memcpy(rowBuf, dma, cw * 8 * sizeof(uint16_t)); row = rowBuf; }
     for (int s = 0; s < n; s++) {
       const Seg &g = segs[r * n + s];
+      if (part >= 0 && (g.x >= PIC_W || g.yTop >= PIC_H) != (part == 1)) continue;   // the other picture's panel (wallTwo: a panel never shows both)
+      if (rowBuf && part >= 0) for (int d = 0; d < 8; d++) memcpy(rowBuf + d * cw + s * pw, dma + d * cw + s * pw, pw * sizeof(uint16_t));   // only its own LEDs
       const int yt = native ? g.yTop : rowSrc[g.yTop], yb = native ? g.yBot : rowSrc[g.yBot];
       const uint8_t *rowT = yt < 0 ? nullptr : src + yt * stride * 3, *rowB = yb < 0 ? nullptr : src + yb * stride * 3;
       uint16_t *out = row + s * pw;
@@ -214,8 +241,12 @@ bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uin
         uint16_t *p = out;
         for (int d = 0; d < 8; d++, p += cw, v >>= 8) *p = (*p & 0xFFC0) | (uint16_t)(v & 0x3F);
       }
+      if (rowBuf && part >= 0) for (int d = 0; d < 8; d++) {
+        const int o = d * cw + s * pw;
+        memcpy(dma + o, rowBuf + o, pw * sizeof(uint16_t)); dmaFlush(dma + o, pw * sizeof(uint16_t));
+      }
     }
-    if (rowBuf) { memcpy(dma, rowBuf, cw * 8 * sizeof(uint16_t)); dmaFlush(dma, cw * 8 * sizeof(uint16_t)); }
+    if (rowBuf && part < 0) { memcpy(dma, rowBuf, cw * 8 * sizeof(uint16_t)); dmaFlush(dma, cw * 8 * sizeof(uint16_t)); }
   }
   return true;
 }

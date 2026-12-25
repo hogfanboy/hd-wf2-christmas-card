@@ -28,6 +28,7 @@ class WallPanel : public MatrixPanel_I2S_DMA {
   void rawPixel(int x, int y, uint8_t r, uint8_t g, uint8_t b) { updateMatrixDMABuffer(x, y, r, g, b); }   // chain coordinates
   void drawPixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b);
   void setBrightness8(uint8_t b);                  // hides the library's: the control bits change
+  void clearScreen();                              // hides the library's: only one panel while wallOnly says so
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override;
   void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override;
@@ -38,10 +39,15 @@ extern WallPanel *panel;
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
 extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
+extern int8_t wallOnly;                          // straight drawing goes to the first (0) or second (1) of two pictures only; -1 = everywhere (SideKeep, xside.ino)
 bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board: full detail (fine.h)
 struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
+extern uint8_t wallSide;                         // two pictures next to each other or stacked: 0 the same on both, 1 the clock on the left / top one, 2 on the other
+bool wallTwo(int w = 0, int h = 0);              // room for exactly two whole pictures at 1x (two 128x64 panels, or 4x2 / 2x4 P5); w, h: and this is its size
+int wallHalf();                                  // chain rows
+void wallSideSave(uint8_t side);
 int wallH();                                     // rows of LEDs
 bool wallStd();                                  // one 128x64 panel, not turned: the original code path
 bool wallValid(const WallCfg &c);                // known panel, and small enough for this board
@@ -54,5 +60,5 @@ void wallStable();                               // running fine for a while: ke
 bool wallBegin();                                // builds the lookup tables; false = no memory
 uint64_t rowsChanged(const uint8_t *rgb);        // panel_rows.cpp: the rows (bit y) that differ from the last call
 bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB);   // changed = rows to draw, all bits = everything; false = draw it pixel by pixel
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part = -1, bool whole = false);   // changed = rows to draw, all bits = everything; part = only the first (0) or second (1) of two pictures; whole = the picture is as big as a wallTwo() wall, and changed = rows of the chain (wallHalf()); false = draw it pixel by pixel
 void wallTest();                                 // panel test screen: number, arrow and colors on every panel

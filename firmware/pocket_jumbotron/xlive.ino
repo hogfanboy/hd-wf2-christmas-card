@@ -271,7 +271,7 @@ static void hlFrameC(const HlIn &s) {
     wxMiniDN(s.kind, s.day, 111, 11, hl.n);
     setFont(9); const String t = String(s.temp) + "\x7f"; const int w = textWidth(t); printAt(t, std::min(113 - w / 2, W - w), top + SLIM_CAP - 1, tempColor(s.temp));
   } else { wgSmall(MONTH3[s.mon], 111, 6, s.dim); setFont(10); const String d(s.date); printAt(d, 111 - textWidth(d) / 2, top + SLIM_CAP, s.ink); }
-  const int full = (s.sec + 1) * W / 60;           // fills up with the seconds
+  const int full = s.fill >= 0 ? s.fill : (s.sec + 1) * W / 60;   // fills up with the seconds (fill: LED by LED, xside.ino)
   for (int x = 0; x < W; x++) px(x, 44, x < full ? s.acc : 0x282C38);
   const int x = W - 1 - hlLineW(s.line);
   String d = s.wx ? String(WX_DOW[s.dow]) + " " + MONTH3[s.mon] + " " + String(s.date) : String(DAY7[s.dow]);

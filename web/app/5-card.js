@@ -223,7 +223,11 @@ async function cardPicture(name) {       // a picture on the screen: from the br
   let b = await r.blob();
   const full = +r.headers.get('X-Full-Size') || 0;
   if (full) {
-    if (new Uint8Array(await b.slice(0, 4).arrayBuffer())[3] === 0x34) { const f = new File([b], name); f.fullSize = full; return f; }   // PJV4: the start is enough
+    const h = new Uint8Array(await b.slice(0, 32).arrayBuffer()), first = h[24] | h[25] << 8 | h[26] << 16;   // PJV4: where the video itself starts
+    if (h[3] === 0x34 && first > PJV4_HDR && first < 65536) {   // made for two panels: a bigger still
+      r = await fetch('/api/file?name=' + encodeURIComponent(name) + '&max=' + first); if (!r.ok) throw httpError('picture ' + name, r.status); b = await r.blob();
+    }
+    if (h[3] === 0x34) { const f = new File([b], name); f.fullSize = full; return f; }   // PJV4: the start is enough
     r = await fetch('/api/file?name=' + encodeURIComponent(name)); if (!r.ok) throw httpError('picture ' + name, r.status); b = await r.blob();
   }
   const f = new File([b], name);

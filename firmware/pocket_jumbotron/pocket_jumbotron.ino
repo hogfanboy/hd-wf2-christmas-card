@@ -17,6 +17,8 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xside.ino     two panels: the clock stays on one, the show plays on the other
+//   xstrip.ino    two panels: the show goes on over a strip that says how far a new show has come in
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -52,6 +54,7 @@
 #include <esp_private/system_internal.h>          // esp_restart_noos (hangCheck)
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <esp_sleep.h>
 #include <WiFi.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
@@ -113,6 +116,8 @@ volatile ButtonAction buttonAction = BTN_NONE;
 bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
+bool recvShow = false;                         // ... but what needs no files goes on over a strip that says how far it is (two panels, xstrip.ino)
+bool breakItem = false;                        // the show was replaced: end the item that plays
 bool playing = false;                          // a GIF file is open
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
@@ -169,6 +174,7 @@ bool inWeather = false;                                // a weather item is play
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
+struct SideKeep { SideKeep(); ~SideKeep(); };          // two panels: while one exists, drawing straight on the panel leaves the clock's one alone (xside.ino)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
 bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
@@ -249,7 +255,7 @@ enum { LK_PLAIN, LK_MIX, LK_BUDDY, LK_SKY, LK_CLEAN };
 struct HlIn {
   String line; uint32_t lineC = 0, ink = 0, acc = 0, dim = 0;   // what matters next; the digits' color, accent, dim
   bool wx = false, day = true, sleep = false, party = false;    // is there a forecast; the buddy sleeps, celebrates
-  int temp = 0, dow = 0, date = 1, mon = 0, sec = 0; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
+  int temp = 0, dow = 0, date = 1, mon = 0, sec = 0, fill = -1; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
   uint8_t kind = 0, clothes = 0; int8_t outfit = -1;            // the sky (WX_*), what the buddy wears (HC_*, HO_*)
 };
 struct HlSay { String s; uint32_t c; };
@@ -422,6 +428,25 @@ void healthService() {                         // loop(), between items
   if (lt.tm_hour == 4) quietRestart(BOOT_NIGHTLY);
 }
 
+// The panel can't start, most likely because its memory (PSRAM) didn't answer: the system then starts without it. That can
+// come from a restart that caught it at work, and waiting doesn't help. So: noted (/api/info lifeCrashes, lastCrash), and
+// another start after a second. With PSRAM that second is a deep sleep that takes its power away, like pulling the plug.
+static void panelNoStart() {
+  const bool mem = !HAS_PSRAM || psramFound();
+  Serial.printf("Panel init FAILED%s\n", mem ? "" : ": no PSRAM");
+  Preferences life;
+  if (life.begin("pjlife", false)) {
+    life.putUInt("crashes", life.getUInt("crashes", 0) + 1);
+    life.putString("last", String(mem ? "panel didn't start, " : "no PSRAM at the start, ") + FW_VERSION); life.end();
+  }
+  delay(1000);
+#if HAS_PSRAM
+  esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_OFF);
+  esp_deep_sleep(1000000);
+#else
+  delay(9000); ESP.restart();
+#endif
+}
 void setup() {
   Serial.begin(115200);
   delay(300);
@@ -463,7 +488,7 @@ void setup() {
   wallLoad(rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
   bool panelOk = wallBegin() && fineBegin() && (startPanel(USE_DOUBLE_BUFFER) || startPanel(false));
   if (!panelOk && !wallStd()) { Serial.println("Panel layout doesn't fit in memory: one 128x64 panel for now"); wall = WallCfg(); wallBegin(); fineEnd(); panelOk = startPanel(false); }
-  if (!panelOk) { Serial.println("Panel init FAILED"); for (;;) delay(1000); }
+  if (!panelOk) panelNoStart();
   settingsLoad();
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();
@@ -522,6 +547,7 @@ void pollButton() {
     if (longFired) armed = false;
   }
 }
+bool holdStop() { return holdPlayback && !recvShow; }   // nothing of the show plays now
 // Waits up to ms while serving the network and watching the button.
 // Returns true if something should interrupt the current picture. Always serves at least once, so a GIF whose
 // frames take longer to draw than their delay can't starve the web page and the button.
@@ -533,7 +559,9 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdStop() || breakItem || addrUntil || tuneUntil) return true;
+    recvTick();                                      // two panels: the strip under the show while a new one comes in (xstrip.ino)
+    sideService((int32_t)(end - millis()));          // two panels: the clock on the other one, in the time that is left too (xside.ino)
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
@@ -545,6 +573,8 @@ void loop() {
   pollButton();
   netService();
   filePump(millis() + 10);
+  breakItem = false;
+  if (buttonAction == BTN_LONG && putBusy()) buttonAction = BTN_NONE;   // a file is coming in on the other core: not now, as with one that keeps the loop busy
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
   if (portalActive) { buttonAction = BTN_NONE; delay(2); return; }
   if (buttonAction == BTN_ADDR) { buttonAction = BTN_NONE; if (!addrUntil) showAddress(10000); }   // front double tap
@@ -578,9 +608,9 @@ void loop() {
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); markAppValid(); }   // a new panel layout or a fresh update has run fine: keep it
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
-  if (wxStuck()) quietRestart(BOOT_NET);
+  if (!putBusy() && wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
-  if (holdPlayback) { delay(5); return; }
+  if (holdStop()) { sideHold(); delay(5); return; }
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
@@ -601,14 +631,14 @@ void loop() {
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
-  if (playlist.empty()) { delay(5); return; }
+  if (playlist.empty()) { sideBack(); sideService(20); delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)
   geoService(&playlist[playOrder[playIdx]]);         // once per start: where am I (in the background)
   static size_t skipped = 0;                         // items in a row that didn't show anything: off schedule, or nothing to show
   static bool broken = false;                        // one of them should have
   const ShowItem &it = playlist[playOrder[playIdx++]];
-  const bool off = !itemActive(it), left = !off && itemSkipped(it);
+  const bool off = !itemActive(it) || sideHas(it), left = !off && itemSkipped(it);
   if (off || left) {
     broken |= left;
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
@@ -623,7 +653,7 @@ void loop() {
   playItem(it);
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
-  else if (!holdPlayback && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
+  else if (!holdStop() && !breakItem && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }

@@ -113,9 +113,9 @@ static void handleInfo() {
            (unsigned)appSize, (unsigned)appMax, (unsigned)lifeBoots,
            (unsigned)lifeCrashes, lifeLast, BOARD_ARGS);
   { size_t n = strlen(buf);                       // rawUp: the app may use the fast /api/put; lastUp: timing of the previous upload (every board)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"side\":%d,\"both\":%s,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
-                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
+                                             wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, HAS_SIDE ? wallSide : -1, JB(HAS_SIDE && wallTwo()), (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
@@ -136,10 +136,10 @@ static void handleInfo() {
                                              (unsigned)vsTotalBytes(), (unsigned)vsUsedBytes());
     n = strlen(buf);                              // vid: the last video played (H.264 test numbers)
     if (vidStats.fmt && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"vid\":{\"name\":\"%s\",\"fmt\":\"%s\",\"bytes\":%u,\"frames\":%u,\"ms\":%u,\"late\":%u,"
-      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u}}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
+      "\"decAvgUs\":%u,\"decMaxUs\":%u,\"cpuPm\":%u,\"decInt\":%u,\"decPs\":%u,\"errs\":%u,\"noPic\":%u,\"cpuMHz\":%u,\"heapInt\":%u,\"heapPs\":%u},\"stack\":%u}", jsonEsc(vidStats.name).c_str(), vidStats.fmt, (unsigned)vidStats.bytes,
       (unsigned)vidStats.frames, (unsigned)vidStats.ms, (unsigned)vidStats.late, (unsigned)vidStats.decAvgUs, (unsigned)vidStats.decMaxUs, (unsigned)vidStats.cpuPm,
       (unsigned)vidStats.decInt, (unsigned)vidStats.decPs, (unsigned)vidStats.errs, (unsigned)vidStats.noPic, (unsigned)getCpuFrequencyMhz(),
-      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM)); }
+      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)uxTaskGetStackHighWaterMark(nullptr)); }   // stack: the least that was ever left
 #endif
   web->send_P(200, "application/json", buf);       // (send would copy it once more)
   free(buf);
@@ -151,7 +151,7 @@ static void handleInfo() {
 // the ones kept, so the phone sends only new pictures. Older cards ignore keep and the phone sends everything.
 static void handleClear() {
   if (!touch()) return;
-  holdPlayback = true;
+  holdPlayback = true; recvShow = false;
   if (playing) { web->send(503, "text/plain", "busy"); return; }
   if (LittleFS.exists("/show.txt")) LittleFS.rename("/show.txt", "/show.old");   // first of all: it comes back if the new show never does (showRestore)
   std::vector<String> names;
@@ -188,10 +188,11 @@ static void handleClear() {
   }
   LittleFS.mkdir("/gifs");
   stoChanged();
-  playlist.clear();
-  playOrder.clear();
   upCount = 0;
   Serial.printf("Cleared %u pictures, %u KB used\n", (unsigned)names.size(), (unsigned)(LittleFS.usedBytes() / 1024));
+  if (recvBegin()) { sendJson("{\"ok\":true,\"kept\":[" + kept + "]}"); return; }   // two panels: the show goes on (xstrip.ino)
+  playlist.clear(); playOrder.clear();
+  const SideKeep keepClock;                        // two panels: the clock stays on its own
   if (wallSmall()) smNote("RECEIVING", SM_GREEN, "PICTURES", SM_GREEN, "", 0, true);
   else { panel->clearScreen(); text(28, "Receiving pictures", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
@@ -208,6 +209,8 @@ static char upTitle[24];
 // one: the percent is drawn with a black text background over the old number (it only grows within one file), and the
 // bar only grows. Plain panel drawing, no canvas, so it never touches the player's buffers.
 static void upTitleScreen() {
+  if (recvShow) { recvSay(upTitle, upTotal ? 0 : -1); return; }
+  const SideKeep keepClock;
   if (wallSmall()) { smNote("RECEIVING", SM_GREEN, strchr(upTitle, '#') ? strchr(upTitle, '#') : "", SM_WHITE, "", 0, false); if (upTotal) smBar(0); return; }
   panel->clearScreen();
   text(upTotal ? 22 : 28, upTitle, C(78, 224, 138));
@@ -215,16 +218,21 @@ static void upTitleScreen() {
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void savedScreen() {
+  if (recvShow) { recvSay(nullptr, 100); return; }
+  const SideKeep keepClock;
   if (wallSmall()) smNote("SAVED", SM_GREEN, "", 0, "", 0, false);
   else { panel->clearScreen(); text(28, "Saved", C(78, 224, 138)); }
   if (doubleBuffered) panel->flipDMABuffer();
 }
 static void upProgress(uint32_t got) {
+  if (recvShow) { if (upTotal) recvSay(nullptr, (int)std::min<uint64_t>(99, got * 100ULL / upTotal)); if (!putBusy()) recvTick(); return; }
+  sideHold();                                              // the clock goes on
   if (!upTotal || millis() - upDrawn < 250) return;
   upDrawn = millis();
   if (got >= upTotal) return;                              // never draw the final 100%: the next screen replaces this one at once
   int pc = constrain((int)(got * 100ULL / upTotal), 0, 99);   // always inside the frame
   if (wallSmall()) { smBar(pc); return; }
+  const SideKeep keepClock;
   char b[8]; snprintf(b, sizeof(b), "%d%% ", pc);          // trailing space: opaque blank after the number
   dmaWriteBackBegin();                                      // PSRAM panel: one flush at the end
   panel->setTextColor(C(255, 255, 255), 0); panel->setCursor(1, 36); panel->print(b);
@@ -277,6 +285,7 @@ static void handleUploadData() {
   }
 }
 static void handleUploadDone() {
+  if (putBusy()) return;                             // the rest of it is still on its way: putService answers
   if (!touch()) return;
   if (upError.length()) web->send(500, "text/plain", upError);
   else sendJson("{\"ok\":true}");
@@ -373,6 +382,8 @@ static void handlePutData() {
     if (!putAppend) snprintf(upTitle, sizeof(upTitle), "Receiving #%d", ++upCount);   // the pieces of one long video keep its title
     upDrawn = 0; upT0 = millis(); upWrite = 0;
     upTitleScreen();
+    if (recvShow) putRxStart();                      // the show goes on meanwhile
+  } else if (putBusy()) {                            // (the server is done with it, putRxTask is not)
   } else if (raw.status == RAW_WRITE) {
     if (!putActive || upError.length()) return;
     if (putWriterFailed) { upError = "write failed"; return; }
@@ -384,25 +395,83 @@ static void handlePutData() {
     xQueueSend(putFull, &c, portMAX_DELAY);
     upProgress(raw.totalSize);
   } else if (raw.status == RAW_END || raw.status == RAW_ABORTED) {
-    putStop();
-    if (putWriterFailed && !upError.length()) upError = "write failed";
-    const bool cutOff = raw.status == RAW_ABORTED && putResume && upOnSd && !upError.length();
-    if (raw.status == RAW_ABORTED) upError = "upload interrupted";
-    if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
-    else {
-      if (upFile) upFile.close();
-      if (upError.length() && upPath.length() && !cutOff) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
-    }
-    if (!upError.length() && upTotal) savedScreen();
-    if (upError.length()) holdIdleMs = cutOff ? 60000 : 10000;   // cut off: time for the phone's WiFi to come back
-    upPath = "";
-    stoChanged();
-    uint32_t ms = millis() - upT0;
-    lastUpBytes = raw.totalSize; lastUpMs = ms; lastUpWriteMs = putWriteMs;
-    Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing, %u erasing) %s\n", upOnSd ? "SD" : "flash", (unsigned)raw.totalSize, (unsigned)ms,
-                  (unsigned)(raw.totalSize / (ms ? ms : 1)), (unsigned)putWriteMs, (unsigned)vsEraseMs, upError.c_str());
+    putEnd(raw.status == RAW_ABORTED, raw.totalSize);
   }
 }
+static void putEnd(bool aborted, uint32_t got) {     // all of it came, or it was cut off
+  putStop();
+  if (putWriterFailed && !upError.length()) upError = "write failed";
+  const bool cutOff = aborted && putResume && upOnSd && !upError.length();
+  if (aborted) upError = "upload interrupted";
+  if (putOnVs) { if (vsWPos != upTotal) upError = upError.length() ? upError : "size mismatch"; vsClose(!upError.length()); putOnVs = false; }
+  else {
+    if (upFile) upFile.close();
+    if (upError.length() && upPath.length() && !cutOff) { if (upOnSd) SD_FS.remove(upPath); else LittleFS.remove(upPath); }
+  }
+  if (!upError.length() && upTotal) savedScreen();
+  if (upError.length()) holdIdleMs = cutOff ? 60000 : 10000;   // cut off: time for the phone's WiFi to come back
+  upPath = "";
+  stoChanged();
+  uint32_t ms = millis() - upT0;
+  lastUpBytes = got; lastUpMs = ms; lastUpWriteMs = putWriteMs;
+  Serial.printf("Fast upload -> %s: %u bytes in %u ms (%u KB/s, %u ms of it writing, %u erasing) %s\n", upOnSd ? "SD" : "flash", (unsigned)got, (unsigned)ms,
+                (unsigned)(got / (ms ? ms : 1)), (unsigned)putWriteMs, (unsigned)vsEraseMs, upError.c_str());
+}
+#endif
+#if HAS_FAST_UPLOAD && HAS_SIDE
+// The show goes on while a file comes in (recvShow): a task on the other core takes the connection over from the web server
+// and reads it straight into the writer's buffers. The loop only looks how far it is, and answers the phone at the end.
+static struct { NetworkClient from; uint32_t want = 0; volatile uint32_t got = 0; volatile bool busy = false, over = false, cut = false, full = false; } putRx;
+bool putBusy() { return putRx.busy; }
+static void putRxTask(void *) {
+  bool dry = false;                                  // the web server's own small buffer is empty: from then on without it
+  const int fd = putRx.from.fd();
+  while (putRx.got < putRx.want && !putRx.cut) {
+    PutChunk c; uint8_t idx;
+    xQueueReceive(putFree, &idx, portMAX_DELAY);
+    const uint32_t need = std::min<uint32_t>(PUT_BUFLEN, putRx.want - putRx.got);
+    uint32_t have = 0;
+    if (!dry) { const int n = putRx.from.read(putBuf[idx], need); if (n > 0) have = n; dry = have < need; }
+    while (have < need) {
+      const int n = recv(fd, putBuf[idx] + have, need - have, 0);   // waits, 5 s at most (SO_RCVTIMEO)
+      if (n <= 0) { putRx.cut = true; break; }
+      have += n;
+    }
+    if (putRx.got + have + PUT_BUFLEN > upFree) putRx.full = true;
+    putRx.got = putRx.got + have;
+    if (!have || putRx.full || putWriterFailed) { xQueueSend(putFree, &idx, portMAX_DELAY); continue; }   // (the phone listens only when it has sent it all)
+    c.idx = idx; c.len = have;
+    xQueueSend(putFull, &c, portMAX_DELAY);
+  }
+  putStop();
+  putRx.over = true;
+  vTaskDelete(nullptr);
+}
+static void putRxStart() {
+  putRx.want = web->clientContentLength(); putRx.got = 0; putRx.over = putRx.cut = putRx.full = false;
+  putRx.busy = true;
+  putRx.from = web->take();
+  struct timeval tv = {5, 0};
+  putRx.from.setSocketOption(SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  if (xTaskCreatePinnedToCore(putRxTask, "putrx", 4096, nullptr, 3, nullptr, 0) == pdPASS) return;
+  putRx.cut = putRx.over = true;                     // no memory: the phone gets an error and can try again
+}
+void putService() {                                  // from netService
+  if (!putRx.busy) return;
+  lastActivity = millis();
+  if (!putRx.over) { upProgress(putRx.got); return; }
+  if (putRx.full) upError = "screen is full";
+  putEnd(putRx.cut, putRx.got);
+  const String body = upError.length() ? upError : String("{\"ok\":true}");
+  putRx.from.printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s", upError.length() ? "500 Internal Server Error" : "200 OK",
+                    upError.length() ? "text/plain" : "application/json", (unsigned)body.length(), body.c_str());
+  putRx.from = NetworkClient();                      // (the last one to hold it: closed)
+  putRx.busy = false;
+}
+#else
+bool putBusy() { return false; }
+static void putRxStart() {}
+void putService() {}
 #endif
 
 static void handlePlay() {
@@ -411,9 +480,11 @@ static void handlePlay() {
   itemsForgive();
   loadPlaylist();
   playIdx = 0;
-  holdPlayback = false;
-  panel->clearScreen();
-  if (doubleBuffered) panel->flipDMABuffer();
+  holdPlayback = false; breakItem = true;
+  if (!recvShow) {                                 // (else the strip goes down over the new show)
+    const SideKeep keepClock; panel->clearScreen();
+    if (doubleBuffered) panel->flipDMABuffer();
+  }
   stoCount();                                      // now, before the show moves: the app asks right after this
   sendJson("{\"ok\":true}");
 }
@@ -593,6 +664,7 @@ static void handleWall() {
   c.first = web->arg("first").toInt(); c.snake = web->arg("snake").toInt(); c.turn = web->arg("turn").toInt();
   if (!wallValid(c)) { web->send(400, "text/plain", "this card can't drive that many panels"); return; }
   wallSave(c);
+  if (web->hasArg("side")) wallSideSave(web->arg("side").toInt());
   sendJson("{\"ok\":true}");
   restartRequested = true;
 }
@@ -656,6 +728,7 @@ static void handleBrightness() {
 #define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
 static void handleUpdateData() {
   hangBeat();
+  panelWatch();                                    // (the loop is busy with this for half a minute)
   lastActivity = millis();
   HTTPUpload &up = web->upload();
   if (up.status == UPLOAD_FILE_START) {
@@ -665,7 +738,7 @@ static void handleUpdateData() {
     // The page's "Update" buttons send the website's (WF2) build: other boards only take a file named for them.
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
-    holdPlayback = true;
+    holdPlayback = true; recvShow = false;
     markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
     Serial.printf("Firmware update: %s (%u bytes sent, slot %u)\n", up.filename.c_str(), (unsigned)web->clientContentLength(), (unsigned)ESP.getFreeSketchSpace());
     // The request is the file plus a few hundred bytes of form fields: more than 1 KB over the slot can't fit.
@@ -753,7 +826,7 @@ static void handleFavicon() { web->sendHeader("Cache-Control", "max-age=604800")
 static void handleShell() { if (!touch()) return; web->sendHeader("Cache-Control", "no-store"); web->send_P(200, "text/html", SHELL_HTML); }
 
 static void startHomeWeb() {
-  web = new WebServer(80);
+  web = new PjWeb(80);
   web->on("/", HTTP_GET, handleShell);
 #if HAS_LOCAL_APP
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)

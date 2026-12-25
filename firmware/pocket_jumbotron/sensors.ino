@@ -436,8 +436,8 @@ static void imuTask(void *) {
 void gestureService() {
   uint8_t e = __atomic_exchange_n(&gestureEv, 0, __ATOMIC_SEQ_CST);
   if (!e && !tapEv) return;
-  if (e & GE_DOWN) { motionAsleep = true; buttonAction = BTN_NEXT; applyBrightness(); }
-  if (e & GE_UP) { motionAsleep = false; applyBrightness(); }
+  if (e & GE_DOWN && !portalActive) { motionAsleep = true; buttonAction = BTN_NEXT; applyBrightness(); }   // the WiFi setup screen stays on: on a workbench the panel lies flat
+  if (e & GE_UP && motionAsleep) { motionAsleep = false; applyBrightness(); }
   if (e & GE_SIDE) { motionSideways = sideDir; helloUntil = 0; buttonAction = BTN_NEXT; }
   if (e & GE_LEVEL) { motionSideways = 0; buttonAction = BTN_NEXT; }
   if (motionAsleep || portalActive || tuneUntil) return;

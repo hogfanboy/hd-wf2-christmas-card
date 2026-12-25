@@ -13,8 +13,8 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 - **Lean weather wall** (waiting until January 2027, Hog): 5x4 or 5x5 P5 at one LED per pixel, only clock, weather and countdown; no photos, video or sound. Leading option: a Raspberry Pi with a Colorlight receiver card instead of the Waveshare. Try it on the 8 spare P5 before buying parts.
 - **Installer: choose the panel and layout** (the app has it now: Settings > Panels), so a new card can start on P5 panels.
 - **Small walls, next steps** (one P5 or two stacked): the snow globe and the Waveshare's hello/tall clock in their own 64-wide layouts; app previews drawn at 64x32 / 64x64.
-- **Walls, next steps**: 2x videos at full 256x128 on a doubled wall; two different items side by side on wide walls (4x2 P5); 5x5 and 6x4 P5 (raise `WALL_MAX_LEDS`, picture 2x with black sides).
-- **Two P2.5 panels on the WF2** (6-bit colour, little RAM left) or its 2nd HUB75 port as a second output.
+- **Walls, next steps**: 2x videos at full 256x128 on a doubled wall; 5x5 and 6x4 P5 (raise `WALL_MAX_LEDS`, picture 2x with black sides).
+- **Two different pictures on a WF2** (two P2.5, one on each connector; a chain of two needs ~63 KB more RAM than there is): 75EX2's six colour lines take the place of C, D, E and two spare bits in the 16-bit panel bus, so the buffer stays 64 KB, and C, D, E come from three MCPWM generators that toggle on the falling edge of the line before (B, C, D). Supported by the chip's headers, never tried; needs a probe on card 1 and a watch for miscounted rows.
 - **Waveshare option in the USB installer** (today it needs tools/build-waveshare.sh).
 - **WF2: USB flash drive** on the card's USB port (ESP32-S3 USB host/OTG) for video storage, like the Waveshare SD card. Check port wiring, 5V power and flash cost.
 

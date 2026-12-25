@@ -19,7 +19,7 @@ async function rebuild(it, change) {
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
   it.made = it.format;
-  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq, it.hq ? 0.5 : keepAt(it)), delay: s.delay }));
+  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq, it.hq ? 0.5 : keepAt(it), picDims(it)), delay: s.delay }));
   it.fi = -1; it.next = 0;
   let full, raw = false;
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
@@ -29,10 +29,10 @@ async function build(it) {
     raw = true; it.h264 = true; it.h264Why = ''; it.format = 'h264';
     it.blob = it.longBlob; it.frames = frames;
   } else {
-    const rawOk = card.raw;                          // raw video needs PSRAM (Waveshare); the WF2 plays H.264 (1x) only
+    const rawOk = card.raw && !it.both;              // raw video needs PSRAM (Waveshare) and is 128x64 only; the WF2 plays H.264 (1x) only
     raw = rawOk && (it.format === 'raw' || it.format === 'h264' || (it.format === 'auto' && it.hq));
     it.h264 = false; it.h264Why = '';
-    let r = it.format === 'h264' || (it.format === 'auto' && it.hq && card.h264) ? await (card.pjv4 ? encodePjv4(frames, it.audio, it) : encodeH264(frames, it.audio, it)) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't: raw (Waveshare) or GIF / full color (WF2)
+    let r = it.format === 'h264' || ((it.format === 'auto' || (it.format === 'raw' && it.both)) && it.hq && card.h264) ? await (card.pjv4 ? encodePjv4(frames, it.audio, it) : encodeH264(frames, it.audio, it)) : null;   // H.264 (about 3x smaller, the default where the card plays it); null = this browser can't: raw (Waveshare) or GIF / full color (WF2)
     if (r) { it.h264 = true; raw = true; }
     full = !raw && (it.format === 'full' || (it.format === 'auto' && !gifFits(frames)));
     if (!r) r = raw ? encodePjv(frames, it.audio) : full ? await encodePjm(frames) : encodeGif(frames);
@@ -283,7 +283,7 @@ function pickRow(it, vr, st) {
   const still = document.createElement('canvas'), at = () => keep.value / 100;
   box.pickFor = it; it.pick = { t: -1 };
   it.pickDraw = () => {                            // the picture, what Fill cuts off darkened, a frame around the rest
-    const vw = still.width, vh = still.height, tall = vw < vh * 2, w = tall ? vw : vh * 2, h = tall ? vw / 2 : vh, cut = tall ? 1 - h / vh : 1 - w / vw;
+    const vw = still.width, vh = still.height, [pw, ph] = picDims(it), ar = pw / ph, tall = vw < vh * ar, w = tall ? vw : vh * ar, h = tall ? vw / ar : vh, cut = tall ? 1 - h / vh : 1 - w / vw;
     const on = it.fit === 'fill' && it.pick.t >= 0 && it.pick.ok && cut > 0.04;
     kl.hidden = !on; kl.firstElementChild.textContent = tall ? 'Top' : 'Left'; kl.lastElementChild.textContent = tall ? 'Bottom' : 'Right';
     if (!it.pick.ok) return;
@@ -319,26 +319,39 @@ function pickRow(it, vr, st) {
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
   const video = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
   const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && video,
-    noSound: !card.sound, h264x2: card.x2 };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
+    noSound: !card.sound, h264x2: card.x2, fromCard };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
   it.longOk = it.hq && !!card.pjv4 && !!card.h264;   // the card streams long videos (from its SD card)
   if (set.clip) it.vLen = 1e6;                       // a pack's video clip (cut by the pack builder): all of it
+  const both = bothPanels();
+  if (both && !fromCard && !set.fit && !set.clip && fullLast()) { it.both = both; it.fit = 'fill'; }
   if (file.fullSize) it.fullSize = file.fullSize;           // only the start of a long video was read back from the screen
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
-  row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill the screen</button><button class="chip" data-fit="fit">Whole picture</button></span></div>
+  row.innerHTML = `${both ? `<div class="lrow"><span class="lbl">Show on</span><span class="seg"><button class="chip" data-both="0">One panel</button><button class="chip" data-both="1">Full screen</button></span></div>` : ''}
+    <div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill the screen</button><button class="chip" data-fit="fit">Whole picture</button></span></div>
     <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">Standard</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
   row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(() => {
     const change = () => { it.fit = b.dataset.fit; };
     return it.file && (it.hq || it.reading) ? readVideo(it, change) : rebuild(it, change); }, it));   // the video is fitted while it is read
+  row.querySelectorAll('[data-both]').forEach(b => b.onclick = () => {   // both of two panels, cropped to fill them; the clock is away while it plays
+    const on = b.dataset.both === '1';
+    if (stub() || on === !!it.both) return;
+    if (on && fromCard) { alert('This one was made for one panel. To fill both panels, add the photo or video again and pick Full screen.'); return; }
+    try { localStorage.setItem('pjFull', on ? '1' : ''); } catch {}
+    return prepWork(() => {
+      const change = () => { it.both = on ? both : null; it.fit = on ? 'fill' : 'auto'; if (!it.hq && it.fit === 'auto') { const c = it.src?.[0].canvas; it.fit = c && c.width / c.height < 1.6 ? 'fit' : 'fill'; } };
+      return it.file && (it.hq || it.reading) ? readVideo(it, change) : rebuild(it, change); }, it);
+  });
   row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(() => rebuild(it, () => { it.format = b.dataset.fmt; }), it));
   if (video) { it.from = it.file = file; await prepWork(() => readVideo(it), it); return it; }
   await prepWork(async () => { try {
     it.from = file; it.src = await decode(file, it);
-    const r = it.src[0].canvas.width / it.src[0].canvas.height;
-    it.fit = set.fit || (fromCard || r >= 1.6 ? 'fill' : 'fit');
+    const { width: cw, height: ch } = it.src[0].canvas, r = cw / ch;
+    if (fromCard && bothDims(cw, ch)) it.both = [cw, ch];   // made for both panels
+    it.fit = set.fit || (fromCard || it.both || r >= 1.6 ? 'fill' : 'fit');
     if (it.src[0].pjv4) it.pjv4 = it.src[0].pjv4;   // a long video read back: its length for the label
     if (fromCard) {                                // a .pjv read back from the screen: "PJV3"/"PJV4" = H.264 (smaller), else raw
       const m = /\.pjv$/i.test(file.name) ? new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] : 0, pjv3 = m === 0x33 || m === 0x34;
@@ -354,10 +367,14 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   } }, it);
   return it;
 }
+const bothPanels = () => !card.wall?.both ? null : card.wall.rows * WALL_KIND[card.wall.kind].h > 64 ? [128, 128] : [256, 64];   // the size of a picture for both of two panels; null: other panels, or older software
+const fullLast = () => { try { return !!localStorage.getItem('pjFull'); } catch { return false; } };   // the last choice is kept for the next picture
 function marks(it) {
+  it.el.querySelectorAll('[data-both]').forEach(b => b.classList.toggle('on', (b.dataset.both === '1') === !!it.both));
+  const raw = it.el.querySelector('[data-fmt="raw"]'); if (raw) raw.hidden = !!it.both;
   if (it.pickDraw) it.pickDraw();
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
-  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
+  it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' || (it.format === 'raw' && it.both) ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
 
 // Message / clock / countdown items with their own little editor.
