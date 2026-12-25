@@ -14,6 +14,7 @@
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
 //   screens.ino   text, clock and countdown items
 //   sensors.ino   HAS_SENSORS boards: sound (ES8311 codec, I2S) and shake detection (QMI8658 IMU)
+//   timer.ino     HAS_SENSORS boards: the kitchen timer (rings by itself, goes on after a power cut)
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
@@ -152,18 +153,21 @@ void soundStopPcm();
 void soundTinkle();
 void soundNudge();                                     // rain or snow is close (xrain.ino): three soft falling notes
 void soundAlarm();                                     // kitchen timer alarm (rings even when muted)
-// Motion controls (sensors.ino, HAS_SENSORS): tap = mute/unmute, double tap = next item, laid down flat = screen off
+// Motion controls (sensors.ino, HAS_SENSORS): double taps, then single ones for 10 s; laid down flat = screen off
 // until it stands up again. gestureService() runs from pollButton(), so every screen and player reacts.
 void gestureService();
-bool soundMuted = false;                               // tap toggles it (NVS "mute"); every sound but the mute blips is silent
+bool soundMuted = false;                               // three taps on top toggle it (NVS "mute"); every sound but the mute blips is silent
 bool motionAsleep = false;                             // laid down: screen dark, nothing plays (applyBrightness, loop)
-uint32_t kTimerEnd = 0;                                 // kitchen timer (triple tap): millis() when it rings; 0 = none
+uint32_t kTimerEnd = 0;                                 // kitchen timer (timer.ino): millis() when it rings; 0 = none
 int8_t motionSideways = 0;                             // turned on its side: 1 / -1 (which way), 0 = normal; tall clock
 uint32_t helloUntil = 0;                               // picked up: the little character says hi until then
-bool kTimerRinging = false;
-uint32_t kTimerPaused = 0;                             // timer paused: ms that were left (kTimerEnd is kept moving)
-bool holdItem = false;                                 // front tap: keep playing this item (left/right still move)
-bool weatherPeek = false;                              // front tap: show the show's weather now, then carry on
+bool kTimerRinging = false;                            // time's up: DONE is on the screen until a tap
+uint32_t kTimerPaused = 0;                             // timer paused: ms that were left (kTimerEnd means nothing then, but isn't 0)
+uint32_t kTimerTotal = 0;                              // the full bar: ms
+uint32_t kTimerRangAt = 0, kTimerDoneAt = 0;           // millis() when the ringing began, and when the time was up (earlier after a restart)
+uint32_t tapsAt = 0;                                   // the last tap that counted (0 = none): single taps on the sides work for 10 s after it
+bool holdItem = false;                                 // three front taps: keep playing this item (left/right still move)
+bool weatherPeek = false;                              // front double tap: show the show's weather now, then carry on
 bool noBuddy = false;                                 // no cartoon buddy anywhere: the same screens with nobody in them (settings nobud, NVS "nobud")
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
 int8_t wxNav = 0;                                      // +1 / -1: the tap's step (weather.ino playWeather)
@@ -302,6 +306,9 @@ bool quietBoot = false;                        // this start was a quiet restart
 static uint32_t lifeBoots = 0, lifeCrashes = 0;
 static char lifeLast[48] = "";
 
+static bool timerOn() { return HAS_SENSORS && (kTimerEnd || kTimerRinging); }
+static void tapsOpen() { tapsAt = millis() | 1; }
+static bool tapsAwake() { return tapsAt && (int32_t)(millis() - tapsAt) < 10000; }
 static uint32_t upSec() { return (uint32_t)(esp_timer_get_time() / 1000000); }
 static void quietArm(uint8_t why) {             // the next software restart is a quiet one
   rtcQuiet = QUIET_MAGIC; rtcWhy = why; rtcTime = timeValid() ? (uint32_t)time(nullptr) : 0; rtcQuietN++;
@@ -414,7 +421,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
 }
 void healthService() {                         // loop(), between items
   uint32_t up = upSec();
-  if (netWantsRestart() && !kTimerEnd && !kTimerRinging) quietRestart(BOOT_NET);   // netwatch.ino
+  if (netWantsRestart() && !timerOn()) quietRestart(BOOT_NET);   // netwatch.ino
   if (up > 600 && ESP.getMaxAllocHeap() < LOWMEM_BLOCK) quietRestart(BOOT_LOWMEM);
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
@@ -559,8 +566,8 @@ void loop() {
   if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
     buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
   }
-  if (buttonAction == BTN_SHORT && (kTimerEnd || kTimerRinging)) {   // press during the kitchen timer: stop it
-    buttonAction = BTN_NONE; kTimerEnd = 0; kTimerRinging = false;
+  if (buttonAction == BTN_SHORT && timerOn()) {   // press during the kitchen timer: stop it
+    buttonAction = BTN_NONE; timerClear();
   }
   if (buttonAction == BTN_SHORT) {                   // press: show the address; press again: back to the show
     buttonAction = BTN_NONE;
@@ -582,13 +589,13 @@ void loop() {
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
   if (holdPlayback) { delay(5); return; }
 #if HAS_SENSORS
-  if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
+  if (timerOn()) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
   if (motionAsleep) { delay(5); return; }
 #if HAS_SENSORS
   if (motionSideways) { playTallClock(); return; }   // on its side: tall clock (screens.ino)
   if (helloUntil) { playHello(); return; }           // just picked up: hi!
-  if (weatherPeek) {                                 // front tap: the first weather item of the show, now
+  if (weatherPeek) {                                 // front double tap: the first weather item of the show, now
     weatherPeek = false;
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
@@ -627,6 +634,6 @@ void loop() {
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }
-  if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // front-tap hold: play it again
+  if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // held: play it again
   if (type != 'w') alertsBetweenItems();
 }

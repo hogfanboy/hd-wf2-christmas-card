@@ -706,7 +706,7 @@ static void handleSensors() {
   if (web->hasArg("tap")) sensorsSetTap(web->arg("tap").toFloat());
   if (web->hasArg("top")) sensorsSetTop(web->arg("top").toFloat());
   if (web->arg("flip") == "1") sensorsFlip();      // swap left / right taps (testing, not saved)
-  char b[600]; sensorsJson(b, sizeof(b)); sendJson(b);
+  char b[700]; sensorsJson(b, sizeof(b)); sendJson(b);
 }
 static void handleSoundTest() {
   if (!touch()) return;

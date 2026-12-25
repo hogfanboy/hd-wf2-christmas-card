@@ -73,38 +73,38 @@ static void playClock(const ShowItem &item) {
 
 #if HAS_SENSORS
 // ---------- Kitchen timer (double tap on top, sensors.ino gestureService) ----------
-// Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap, the button or
-// 2 minutes. While it runs (sensors.ino gestureService): right/left tap = +-1 minute each, front = pause, double tap on top or front = cancel.
+// Big minutes:seconds and a bar that empties; then DONE flashes with a chime every 2 s until a tap or the button;
+// after 2 minutes it goes quiet, DONE stays for 15 more. While it runs (sensors.ino gestureService): double tap right/left = +-1 minute, then every tap for
+// 10 s ("-1" and "+1" show while that is so); double tap front = pause, top = cancel.
 static void playTimer() {
   SmallView sv;
   ShowItem it; it.font = 12; it.type = 't';
-  uint32_t total = 0, lastChime = 0, rangAt = 0, frame = 0, hintFrom = millis();
+  uint32_t total = kTimerTotal, frame = 0, hintFrom = millis();
   pjLabels = true;
   shownValid = false;
-  while (kTimerEnd || kTimerRinging) {
+  while (timerOn()) {                              // timer.ino counts, rings and ends it
     uint32_t t0 = millis();
-    if (kTimerPaused) kTimerEnd = t0 + kTimerPaused;   // paused: the end moves along with the clock
-    if (kTimerEnd && (int32_t)(kTimerEnd - t0) <= 0) { kTimerEnd = 0; kTimerRinging = true; }
     paintBackground(it, frame);
     if (kTimerRinging) {
-      if (!rangAt) rangAt = t0;
-      if (t0 - rangAt > 120000) { kTimerRinging = false; break; }
-      if (!lastChime || t0 - lastChime >= 2000) { soundAlarm(); lastChime = t0; }
       // First the chef buddy cheers in a burst of confetti (buddy.ino partyDraw), then DONE flashes under the falling confetti.
-      float pt = (t0 - rangAt) / 1000.0f;
+      const uint32_t rang = t0 - kTimerRangAt, ago = (t0 - kTimerDoneAt) / 60000;
+      float pt = rang / 1000.0f;
       if (pt >= PARTY_LEN / 1000.0f) {
-        bool on = (t0 - rangAt - PARTY_LEN) % 1000 < 600;
-        if (smOn()) smTimer("DONE", on, -1, "TAP TO STOP", th().acc);   // xsmall.ino
+        bool on = (rang - PARTY_LEN) % 1000 < 600;
+        // Nobody came at once: how long ago takes turns with how to stop it.
+        const String word = ago && t0 / 3000 % 2 ? String((unsigned)ago) + " MIN AGO" : String("TAP TO STOP");
+        if (smOn()) smTimer("DONE", on, -1, word, th().acc);   // xsmall.ino
         else {
         fitBig(12, "DONE", W - 4, 0);
         if (on) printAt("DONE", (W - textWidth("DONE")) / 2, textBaseline(curFont, 6, 36), th().acc);
-        labelC("TAP TO STOP", W / 2, 50, th().main);
+        labelC(word, W / 2, 50, th().main);
         }
       }
       partyDraw(BS_CHEF, BS_CHEF_CHEER, pt);
     } else {
-      uint32_t left = (kTimerEnd - t0 + 999) / 1000;  // whole seconds, rounded up (shows 5:00 right after starting)
-      if (left * 1000 > total) { total = left * 1000; hintFrom = t0; }   // started or time added: bar full again, hint
+      const uint32_t leftMs = timerLeft();
+      uint32_t left = (leftMs + 999) / 1000;          // whole seconds, rounded up (shows 5:00 right after starting)
+      if (kTimerTotal != total) { total = kTimerTotal; hintFrom = t0; }   // time added: bar full again, hint
       char mmss[12];
       if (left >= 3600) snprintf(mmss, sizeof(mmss), "%u:%02u:%02u", (unsigned)(left / 3600), (unsigned)(left / 60 % 60), (unsigned)(left % 60));
       else snprintf(mmss, sizeof(mmss), "%u:%02u", (unsigned)(left / 60), (unsigned)(left % 60));
@@ -112,16 +112,17 @@ static void playTimer() {
       // How to stop it (Hog): for 4 s at the start, then 3 s every minute.
       uint32_t since = t0 - hintFrom;
       bool hint = since < 4000 || (since > 60000 && since % 60000 < 3000);
-      if (smOn()) smTimer(mmss, lit, total ? (int)((uint64_t)1000 * (kTimerEnd - t0) / total) : 0, kTimerPaused ? "PAUSED" : hint ? "2 TAPS: STOP" : "TIMER", hint ? th().main : th().acc);
+      if (smOn()) smTimer(mmss, lit, total ? (int)std::min<uint64_t>(1000, (uint64_t)1000 * leftMs / total) : 0, kTimerPaused ? "PAUSED" : hint ? "2 TAPS: STOP" : tapsAwake() ? "-1 MIN +1" : "TIMER", hint ? th().main : th().acc);
       else {
       fitBig(12, mmss, W - 4, 0);
       int base = textBaseline(curFont, 4, 38);
       if (lit) printAt(mmss, (W - textWidth(mmss)) / 2, base, th().main);
-      int bw = total ? (int)((uint64_t)(W - 16) * (kTimerEnd - t0) / total) : 0;   // bar 8..W-8, rows 46-47
+      int bw = total ? (int)std::min<uint64_t>(W - 16, (uint64_t)(W - 16) * leftMs / total) : 0;   // bar 8..W-8, rows 46-47
       for (int x = 8; x < W - 8; x++) { uint32_t c = x - 8 < bw ? th().acc : 0x202020; px(x, 46, c); px(x, 47, c); }
-      // Hint must fit the 128-wide panel (Hog: "DOUBLE TAP TOP: CANCEL" ran off the edges); top or front double tap both stop it.
+      // Hint must fit the 128-wide panel (Hog: "DOUBLE TAP TOP: CANCEL" ran off the edges); a double tap on top stops it.
       const char *hintTxt = labelW("DOUBLE TAP: STOP") <= W - 2 ? "DOUBLE TAP: STOP" : "TAP TAP: STOP";
       labelC(kTimerPaused ? "PAUSED" : hint ? hintTxt : "TIMER", W / 2, 52, hint ? th().main : th().acc);
+      if (tapsAwake()) { label("-1", 2, 52, th().main); label("+1", W - 2 - labelW("+1"), 52, th().main); }   // a single tap on this side works now
       }
     }
     pushCanvas();
