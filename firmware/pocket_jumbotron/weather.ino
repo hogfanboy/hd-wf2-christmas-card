@@ -618,7 +618,7 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
-    http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
+    http.setUserAgent("PocketJumbotron/1.0 (" PJ_REPO ")");   // weather.gov asks for one
     http.setReuse(false);                          // the server hangs up after its answer: else its ~50 KB stay taken for 4 more seconds
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");

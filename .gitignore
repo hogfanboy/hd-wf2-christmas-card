@@ -39,3 +39,6 @@ docs/feeds/
 # Soak test logs (tools/soak-log.ps1)
 soak/
 __pycache__/
+
+# Where this copy lives (tools/site.mjs, written by tools/build-web.mjs): never committed, so a copy never points at another one
+firmware/pocket_jumbotron/site_url.h

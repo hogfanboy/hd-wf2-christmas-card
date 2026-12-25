@@ -732,7 +732,7 @@ static const char SHELL_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta
 <meta name=viewport content="width=device-width,initial-scale=1"><title>Pocket Jumbotron</title><link rel=icon href=/favicon.ico></head>
 <body style="background:#0b0d12;color:#9aa;font:16px system-ui,sans-serif;padding:20px"><p>Loading...</p><script>
 (async()=>{
- const APP='https://hogfanboy.github.io/hd-wf2-christmas-card/app/index.html';
+ const APP=')HTML" PJ_SITE R"HTML(app/index.html';
  let h=null,ls=null,old=null;try{ls=localStorage;old=ls.getItem('pjApp')}catch(e){}
  try{const c=new AbortController();setTimeout(()=>c.abort(),old?5000:20000);
   const r=await fetch(APP,{cache:'no-cache',signal:c.signal});

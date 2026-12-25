@@ -4,6 +4,7 @@
 // Arduino core, so the four functions used are declared here.
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 extern "C" {
 struct qrcodegen_Segment { int mode; int numChars; uint8_t *data; int bitLength; };
 qrcodegen_Segment qrcodegen_makeBytes(const uint8_t data[], size_t len, uint8_t buf[]);
@@ -16,7 +17,7 @@ bool qrcodegen_encodeSegmentsAdvanced(const qrcodegen_Segment segs[], size_t len
 // esp_qrcode_handle_t. false = too long.
 bool qrMixed(const char *caps, const char *text, size_t textLen, const char *digits, uint8_t out[107]) {
   uint8_t a[48], b[48], c[16], tmp[107];
-  if (textLen > sizeof(b)) return false;
+  if (textLen > sizeof(b) || strlen(caps) > 64) return false;     // (64 capitals = 44 bytes)
   const qrcodegen_Segment s[3] = {qrcodegen_makeAlphanumeric(caps, a), qrcodegen_makeBytes((const uint8_t *)text, textLen, b), qrcodegen_makeNumeric(digits, c)};
   return qrcodegen_encodeSegmentsAdvanced(s, 3, 0, 1, 3, -1, true, tmp, out);
 }

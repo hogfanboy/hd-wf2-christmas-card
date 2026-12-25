@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make your own Pocket Jumbotron</title>
+<meta name="description" content="Make your own copy of the Pocket Jumbotron project: your website, your app, your updates.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#0b0b12; --bg2:#13131d; --line:#262636; --text:#ecebf5; --muted:#a3a2b8; --gold:#ffbe3c; --cyan:#5ac8ff; --radius:14px; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 Inter,system-ui,sans-serif; }
+  a { color:var(--cyan); }
+  .wrap { max-width:760px; margin:0 auto; padding:0 16px; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:18px 0; }
+  .logo { font-family:Silkscreen,monospace; font-size:20px; color:var(--gold); text-decoration:none; text-shadow:0 0 12px rgba(255,190,60,.45); }
+  .logo span { color:var(--cyan); text-shadow:0 0 12px rgba(90,200,255,.45); }
+  header > a:last-child { color:var(--muted); text-decoration:none; font-size:15px; }
+  h1 { font-size:clamp(28px,5vw,42px); line-height:1.1; margin:18px 0 10px; letter-spacing:-.5px; }
+  h2 { font-size:21px; margin:0 0 8px; }
+  .lede { color:var(--muted); margin:0 0 24px; }
+  .box { background:var(--bg2); border:1px solid var(--line); border-radius:var(--radius); padding:20px 22px; margin-bottom:14px; }
+  .warn { border-color:rgba(255,190,60,.4); background:rgba(255,190,60,.07); }
+  ol.steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+  ol.steps > li { counter-increment:s; position:relative; padding:0 0 20px 48px; }
+  ol.steps > li:last-child { padding-bottom:0; }
+  ol.steps > li::before { content:counter(s); position:absolute; left:0; top:-2px; width:34px; height:34px; border-radius:50%; background:#24243a; border:1px solid var(--line);
+    display:grid; place-items:center; font-weight:800; color:var(--gold); }
+  .hint { color:var(--muted); font-size:15px; }
+  ul { margin:0; padding-left:20px; } li { margin-bottom:6px; }
+  input { width:100%; font:17px Inter,system-ui,sans-serif; padding:11px 12px; border-radius:10px; border:1px solid var(--line); background:#0a0a10; color:var(--text); margin-top:8px; }
+  code { background:#0a0a10; border-radius:6px; padding:1px 6px; font-size:15px; overflow-wrap:anywhere; }
+  footer { border-top:1px solid var(--line); margin-top:30px; padding:24px 0 40px; color:var(--muted); font-size:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><a class="logo" href="./">Pocket <span>Jumbotron</span></a><a href="./">Home</a></header>
+
+  <h1>Make your own copy</h1>
+  <p class="lede">You get your own website, installer, phone app and updates, all from your own free GitHub account. Your screens never depend on ours,
+    and nothing you change can reach anyone else's.</p>
+
+  <div class="box">
+    <h2>What you need</h2>
+    <ul>
+      <li>A Huidu <b>HD-WF2</b> LED controller card and one 128x64 HUB75 panel. <span class="hint">Tested most with P2.5, 320x160 mm, 1/32 scan.</span></li>
+      <li>The 5 V power supply for the panel, and a USB-A to USB-A data cable for the card.</li>
+      <li>A computer with Chrome or Edge, and a free <a href="https://github.com/signup">GitHub account</a>.</li>
+    </ul>
+  </div>
+
+  <div class="box warn"><b>No way back to the Huidu software from here.</b> The install erases it, and we can't give you a copy. If you may want it again,
+    save the card's whole 8 MB flash with <a href="https://docs.espressif.com/projects/esptool/">esptool</a> before you start.</div>
+
+  <div class="box">
+    <ol class="steps">
+      <li><b>Copy the project.</b> Signed in to GitHub, <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/fork" target="_blank" rel="noopener">open the fork page</a> and click <b>Create fork</b>.
+        <div class="hint">You can give it another name. Leave it public: free accounts only get a website for public projects.</div></li>
+      <li><b>Turn on your website.</b> In your copy, open <b>Settings</b>, then <b>Pages</b> in the list on the left. Under <b>Build and deployment</b>, set <b>Source</b> to <b>GitHub Actions</b>.</li>
+      <li><b>Build it.</b> Open the <b>Actions</b> tab and click <b>I understand my workflows, go ahead and enable them</b>. On the left pick <b>Build firmware and publish site</b>,
+        click <b>Enable workflow</b> if it's there, then <b>Run workflow</b> twice (the menu and the green button).
+        <div class="hint">It's done when the run gets a green check mark, after several minutes. Your address is filled in everywhere by itself.</div></li>
+      <li><b>Install it on your card</b> from your own website. Your GitHub name:
+        <input id="who" aria-label="Your GitHub name" placeholder="your-github-name" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <input id="repo" aria-label="The name of your copy" value="hd-wf2-christmas-card" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <div id="mine" style="margin-top:10px" hidden>Your installer: <a id="link" target="_blank" rel="noopener" style="overflow-wrap:anywhere"></a></div></li>
+    </ol>
+  </div>
+
+  <div class="box">
+    <h2>After that</h2>
+    <ul>
+      <li><b>Your changes:</b> raise <code>FW_VERSION</code> in <code>firmware/pocket_jumbotron/pocket_jumbotron.ino</code> and push to <code>main</code>. Your cards install it by themselves in the night.
+        <b>Without a higher number they stay as they are.</b></li>
+      <li><b>Our changes:</b> nothing comes over by itself. Click <b>Sync fork</b> on your copy when you want them.</li>
+      <li><b>Stock prices</b> are refreshed by the hourly build. GitHub pauses it after 60 days without a change in your copy; switch it on again in the Actions tab.</li>
+      <li><b>Your picture packs:</b> one folder of pictures per pack in <code>content/</code>. They are public, so only use pictures you may share.</li>
+      <li><b>Building on your computer:</b> clone <i>your copy</i>, not ours: the build reads the website address from it. Commands are in
+        <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/blob/main/CLAUDE.md">CLAUDE.md</a>, pins and hardware facts in
+        <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/blob/main/PROJECT-NOTES.md">PROJECT-NOTES.md</a>.</li>
+      <li><b>Waveshare ESP32-S3-RGB-Matrix:</b> the installer is for the HD-WF2 only. In the Actions tab run <b>Test build (Waveshare)</b>, download the result, and write
+        the <code>.merged.bin</code> file to address <code>0x0</code> with esptool. It doesn't update itself.</li>
+      <li><b>Optional settings</b> (Settings, Secrets and variables, Actions, Variables): <code>PJ_SITE</code> = a web address of your own (its certificate must come from Let's Encrypt);
+        <code>CHECKIN_URL</code> = your own Google Sheet for the daily health report (<code>tools/card-log</code>). Without it your cards report to nobody.</li>
+    </ul>
+  </div>
+
+  <footer>A hobby project, shared as it is, without support or any warranty. License: <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/blob/main/LICENSE">GPL 3</a>:
+    use it and change it as you like, and if you pass it on, share your code too. <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/blob/main/THIRD-PARTY.md">Parts by others and exceptions</a>.</footer>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const upd = () => {
+    const who = $('who').value.trim().replace(/^@/, '').toLowerCase(), repo = $('repo').value.trim();
+    const ok = /^[a-z0-9-]+$/.test(who) && /^[\w.-]+$/.test(repo);
+    $('mine').hidden = !ok;
+    if (ok) $('link').textContent = $('link').href = `https://${who}.github.io/${repo.toLowerCase() === who + '.github.io' ? '' : repo + '/'}install.html`;
+  };
+  $('who').oninput = $('repo').oninput = upd;
+</script>
+</body>
+</html>
