@@ -42,6 +42,7 @@ static const ShowItem *sideClock() { for (const ShowItem &c : playlist) if (c.ty
 // Leave this item of the show out: a clock, and there is something else to play.
 bool sideHas(const ShowItem &it) {
   if (it.type != 'c' || !sideOn()) return false;
+  if (wallOne) { for (const ShowItem &c : playlist) if (c.type == 'w' && itemActive(c) && !itemSkipped(c)) return true; return false; }   // (it plays the weather, xone.ino)
   for (const ShowItem &c : playlist) if (c.type != 'c' && itemActive(c) && !itemSkipped(c)) return true;
   return false;
 }
@@ -49,6 +50,7 @@ static void sideWeather() {                        // a show without weather: th
   for (const ShowItem &c : playlist) if (c.type == 'w') return;
   if (!geoOk || wxBusy()) return;
   const String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
+  if (wallOne) { wxAsk(here, wxDue(here, 0) & (WJ_FC | WJ_AIR), 0); return; }   // (its clock item plays both, xone.ino)
   if (!wx.ok || millis() - wx.at > WX_OK) wxAsk(here, wxDue(here, 0) & WJ_FC, 0);
 }
 static uint32_t sideSumOf(int y) {
@@ -67,6 +69,7 @@ static int sideFill() {                            // how far the seconds line i
 // The next LED of the seconds line, without drawing the rest again (about a millisecond).
 static void sideBar(int32_t left) {
   static uint32_t due = 0;                         // waiting for a free moment since then
+  if (wallOne) return;                             // no seconds there
   const int full = sideFill();
   if (full == sideFull) return;
   const uint32_t now = millis();
@@ -101,7 +104,7 @@ static void sideDraw() {
   else if (!hl.mv && strcmp(d, hl.cur)) { hlGo(d, HM_STAMP); sideMinAt = now; }
   if (hl.mv) hl.j = (now - sideMinAt) / 40;        // by the clock, not by the frame: there may be time for few
   hl.n = now / 40 % 90000;
-  hlFrameC(sideIn);
+  if (wallOne) oneFrame(sideIn); else hlFrameC(sideIn);
   sideHl = hl; hl = keep; canvas = cv; wxAlpha = alpha; textEdge = edge; pjLabels = labels; setFont(font);
   uint64_t fresh = 0;
   for (int y = 0; y < H; y++) {

@@ -514,6 +514,7 @@ static bool playRadar(const ShowItem &it, float lat, float lon, uint8_t fake) {
       const uint32_t ago = (s.t[s.n - 1] - s.t[k] - (s.t[k + 1] - s.t[k]) * t / 256 + 150) / 300 * 5;
       char label[16]; snprintf(label, sizeof(label), ago ? "%u MIN AGO" : "NOW", (unsigned)ago);
       rdCompose(map, a, b, s.v[k], t, s.z, lat, miles, label, !ago, at * vW / run, 0);
+      if (oneOn() && wallH() == PIC_H) rdBox(0, 0, 2, H, 0);   // next to the time: a dark edge
       pushCanvas();
       const int32_t wait = 50 - (int32_t)(millis() - start - ms);
       stop = waitMs(wait > 0 ? wait : 1);

@@ -14,6 +14,7 @@
 WallCfg wall;
 bool wallNative = false, wallDirect = false;
 uint8_t wallSide = 0;
+bool wallOne = false;
 int8_t wallOnly = -1;
 void dmaFlush(const void *addr, uint32_t size);   // dma_writeback.cpp (PSRAM panel buffers)
 
@@ -48,10 +49,10 @@ void wallLoad(bool crashed) {
     Serial.println("Panel layout crashed the card: back to one 128x64 panel");
     p.remove("wall"); p.putUChar("walltry", 0); ok = false;
   } else if (ok && t == 1) p.putUChar("walltry", 2);
-  wallSide = p.getUChar("wallside", 0); if (wallSide > 2) wallSide = 0;
+  wallSide = p.getUChar("wallside", 0); wallOne = wallSide == 3; wallSide = wallOne ? 1 : wallSide > 2 ? 0 : wallSide;
   p.end();
-#ifdef TWO_PANEL_TEST                                // test file: starts with two P2.5 next to each other, the clock on the left one
-  if (!ok) { c = WallCfg(); c.cols = 2; ok = true; wallSide = 1; }
+#ifdef TWO_PANEL_TEST                                // test file: starts with two P2.5 next to each other, as one picture
+  if (!ok) { c = WallCfg(); c.cols = 2; ok = true; wallSide = 1; wallOne = true; }
 #endif
   wall = ok ? c : WallCfg();
 }

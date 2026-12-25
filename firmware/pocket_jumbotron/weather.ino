@@ -805,6 +805,7 @@ static void playWeather(const ShowItem &item) {
     return;
   }
   if (!wxBusy() && wxRadarDue(it, it.extra)) wxAskRadar(it.extra, it.rzoom);   // loads while the first screens play
+  if (oneOn()) { oneWeather(it); return; }         // two panels as one picture (xone.ino)
   bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched
   effectInit(it); FxGuard fxg;

@@ -17,6 +17,7 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xone.ino      two panels as one picture: time and weather stay, the other panel takes turns
 //   xside.ino     two panels: the clock stays on one, the show plays on the other
 //   xroam.ino     two panels: the weather buddy visits both
 //   xstrip.ino    two panels: the show goes on over a strip that says how far a new show has come in
