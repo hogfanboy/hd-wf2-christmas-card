@@ -60,5 +60,5 @@ void wallStable();                               // running fine for a while: ke
 bool wallBegin();                                // builds the lookup tables; false = no memory
 uint64_t rowsChanged(const uint8_t *rgb);        // panel_rows.cpp: the rows (bit y) that differ from the last call
 bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uint8_t *lg, const uint8_t *lb,
-              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part = -1, bool whole = false);   // changed = rows to draw, all bits = everything; part = only the first (0) or second (1) of two pictures; whole = the picture is as big as a wallTwo() wall; false = draw it pixel by pixel
+              const uint16_t *linR, const uint16_t *linG, const uint16_t *linB, int part = -1, bool whole = false);   // changed = rows to draw, all bits = everything; part = only the first (0) or second (1) of two pictures; whole = the picture is as big as a wallTwo() wall, and changed = rows of the chain (wallHalf()); false = draw it pixel by pixel
 void wallTest();                                 // panel test screen: number, arrow and colors on every panel

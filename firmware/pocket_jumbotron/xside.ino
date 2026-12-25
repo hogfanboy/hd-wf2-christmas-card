@@ -57,6 +57,7 @@ static uint32_t sideSumOf(int y) {
   return a;
 }
 static bool sidePush(uint64_t rows) {
+  if (recvBusy()) { recvTouch(); return true; }    // the next squeezed picture has it (xstrip.ino)
   return wallPush((const uint8_t *)sideCanvas, rows, gammaLutR, gammaLutG, gammaLutB, nullptr, nullptr, nullptr, wallSide == 1 ? 0 : 1);
 }
 static int sideFill() {                            // how far the seconds line is now, 1 to W

@@ -190,7 +190,7 @@ bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uin
   if (!f || !segs || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
   if (!changed) return true;
   const uint8_t *src = rgb;
-  if (whole && (!wallTwo() || changed != ~0ULL)) return false;
+  if (whole && !wallTwo()) return false;
   const bool native = whole || (wallNative && wallSmall());   // rows and columns 1:1
   const int stride = whole ? ww : native ? PIC_W : srcW;
   if (!zoom && !native) {                          // half size: the average of each 2x2 block
@@ -208,8 +208,9 @@ bool wallPush(const uint8_t *rgb, uint64_t changed, const uint8_t *lr, const uin
   const int n = wallChain();
   for (int r = 0; r < half; r++) {
     if (changed != ~0ULL) {                        // (all rows: the empty borders too)
-      uint64_t need = rowNeeds[r];
-      if (native) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
+      if (whole && !(changed >> r & 1)) continue;
+      uint64_t need = whole ? ~0ULL : rowNeeds[r];
+      if (native && !whole) { need = 0; for (int s = 0; s < n; s++) need |= 1ULL << segs[r * n + s].yTop | 1ULL << segs[r * n + s].yBot; }
       if (!(need & changed)) continue;
     }
     uint16_t *dma = f->rowBits[r]->getDataPtr(0), *row = dma;

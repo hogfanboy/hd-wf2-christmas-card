@@ -117,7 +117,8 @@ void pushCanvas() {
 #if HAS_FINE
   if (fineOn()) { finePushCanvas((const uint8_t *)canvas, !shownValid, fineLut()); shownValid = true; return; }   // 256x128 wall
 #endif
-  const uint8_t *rgb = part >= 0 ? recvOver() : (const uint8_t *)canvas;   // a new show is coming in: a strip under this one (xstrip.ino)
+  if (part >= 0 && recvPush()) return;                    // a new show is coming in: both panels squeezed, with a strip at the bottom (xstrip.ino)
+  const uint8_t *rgb = (const uint8_t *)canvas;
   uint64_t changed = rowsChanged(rgb);
   if (doubleBuffered || !shownValid) changed = ~0ULL;     // draw everything
   shownValid = true;
