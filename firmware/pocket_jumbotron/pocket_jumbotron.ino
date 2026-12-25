@@ -88,7 +88,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.4.0";
+static const char *FW_VERSION = "1.5.0";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -221,7 +221,7 @@ struct ShowItem {
 };
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
-extern volatile bool rdLoading;                 // radar.ino
+extern volatile bool rdLoading, rdShowing;      // radar.ino
 // Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
 static const uint8_t RD_NF = 7;                 // pictures in the loop: the last hour
 struct RdSet { float lat = 0, lon = 0; uint8_t z = 0, n = 0; bool whole = false; uint32_t t[RD_NF] = {}, used = 0; int8_t v[RD_NF - 1][2] = {}; };   // v = how the rain moves to the next one
@@ -431,6 +431,7 @@ void setup() {
   }
   vsBegin();                       // raw video store (vstore.ino; nothing on boards without one)
   Serial.printf("LittleFS %u / %u KB used\n", (unsigned)(LittleFS.usedBytes() / 1024), (unsigned)(LittleFS.totalBytes() / 1024));
+  budBegin();                      // another weather buddy, if one was picked (buddy.ino)
   playerAlloc();
   loadPlaylist();
   Serial.printf("%u GIFs in playlist\n", (unsigned)playlist.size());

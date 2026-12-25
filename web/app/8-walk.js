@@ -205,7 +205,7 @@ function wwPut(x, y, c, buddy, light) {           // pass 0: a black edge around
 }
 const wwArt = {};                                 // unpacked pieces: { w, h, ax, ay, c: a color or -1 per LED }
 function wwPieceArt(id) {
-  return wwArt[id] ??= (([w, h, ax, ay, b]) => ({ w, h, ax, ay, c: [...atob(b)].map(ch => { const k = ch.charCodeAt(0); return k ? parseInt(BUDW.pal.substr(k * 6 - 6, 6), 16) : -1; }) }))(BUDW.spr[id]);
+  return bpArt?.spr[id] || (wwArt[id] ??= (([w, h, ax, ay, b]) => ({ w, h, ax, ay, c: [...atob(b)].map(ch => { const k = ch.charCodeAt(0); return k ? parseInt(BUDW.pal.substr(k * 6 - 6, 6), 16) : -1; }) }))(BUDW.spr[id]));   // (bpArt: another buddy, 9-buddy.js)
 }
 function wwPiece(s, id, x, y, cols = 99) {
   const a = wwPieceArt(id);
@@ -224,11 +224,13 @@ function wwBuddyDraw(s, x, y) {
   const step = walk ? tr((s.x + 16) / 4) & 1 : 0;
   for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
     const kick = f && s.kicked && !air, fx = kick ? 15 : walk ? (f ? (step ? 13 : 10) : (step ? 3 : 6)) : (f ? 12 : 4), up = kick || (walk && (f === 0) === (step === 1));
-    for (let r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r === (up ? 1 : 2) ? 0xBE5A00 : 0xFF9614, true, s.light);
+    for (let r = 0; r < (up ? 2 : 3); r++) wwPut(x + fx + i, y + 18 + r, r === (up ? 1 : 2) ? bpColor(1, 0xBE5A00) : bpColor(0, 0xFF9614), true, s.light);
   }
   if (walk && tr((s.x + 16) / 2) & 1) y--;
   const P = (id, dy = 0, cols) => wwPiece(s, id, x, y + dy, cols);
-  P('BODY'); P(cold && k !== K_SNOW ? 'CHEEKS_COLD' : hot ? 'CHEEKS_HOT' : 'CHEEKS');
+  P('BODY');
+  if (v[C_HAT] < 0.4 && (v[C_HOL] < 0.4 || WW_HATS[s.hat] === 'FATHERS')) P('TOP');   // what a hat would hide
+  P(cold && k !== K_SNOW ? 'CHEEKS_COLD' : hot ? 'CHEEKS_HOT' : 'CHEEKS');
   let eyes = walk || ride ? 'EYES_RIGHT' : 'EYES', mouth = 'SMILE';
   if (wwAsleep(s)) { eyes = 'EYES_BLINK'; mouth = s.nap % 50 < 25 ? 'SMILE' : 'OH'; }
   else if (s.len && (wwF.soon || s.cj * 2 < s.len)) {
@@ -445,7 +447,7 @@ function wwScene(s) {
     return;
   }
   if (s.val[C_SCARF] > 0.9 && k !== K_SNOW) {     // breath in the cold
-    const q = t * 0.8 % 1, X = bx + 11 + tr(6 * q), Y = WW_FLOOR - 9 - tr(4 * q);
+    const q = t * 0.8 % 1, X = bx + 11 + bpReach() + tr(6 * q), Y = WW_FLOOR - 9 - tr(4 * q);
     if (q < 0.6) { wwDot(X, Y, 0xD2E6FF); wwDot(X + 1, Y, 0x8296BE); wwDot(X, Y - 1, 0x8296BE); }
   }
   if (s.val[C_BAND] > 0.9) { const q = t * 0.9 % 1, Y = WW_FLOOR - 16 + tr(11 * q * q); wwDot(bx - 12, Y, 0x3C96FF); wwDot(bx - 12, Y - 1, 0x8CD2FF); }   // sweat

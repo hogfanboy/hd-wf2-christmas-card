@@ -3,8 +3,11 @@
 # buddies look round and still stay sharp on the panel. Writes firmware/pocket_jumbotron/bud_sprites.h (palette +
 # run-length coded poses); buddy.ino moves the poses by whole LEDs and draws the live bits (rain, flakes, breath,
 # sweat, sparkles). Usage: python3 tools/make-buddy.py [preview.png]
-import base64, os, sys
+# This file is the golden buddy, which is part of the firmware. Every other buddy is a file in tools/buddies/ that changes
+# only what is different about it; it becomes docs/buddies/<name>.bud (bud_pack.h), which the app sends to a card.
+import base64, glob, importlib.util, os, struct, sys, zlib
 import numpy as np
+sys.dont_write_bytecode = True   # (buddies/*.py)
 
 # materials: base, dark (away from the light), shine colour, shine strength
 MAT = {
@@ -556,7 +559,9 @@ WALK_POSES = [
                              (["bbbbbbbb", "........", "bbbbbbbb"], 6, 12))),
  ('LAMP',      lambda: piece((["....k", "...k.", "..k..", ".k...", "k....", "k....", "k....", "k....", "k...."], 18, 11), (["..R..", ".RRR.", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR", "RRRRR"], 19, 12, 'cylh'),
                              (["ywy", "www", "wow", "yoy"], 20, 15), W_HAND)),
-] + [('HOL_' + n, f) for n, f in WALK_HOLIDAY]
+] + [('HOL_' + n, f) for n, f in WALK_HOLIDAY] + [
+ ('TOP',       lambda: piece()),   # what a hat would hide (ears, hair...): nothing on the golden buddy
+]
 for _n, _f in WALK_POSES:
     _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
 
@@ -579,6 +584,77 @@ def merge_colours(count, limit, keep):
         d[j, :] = d[:, j] = np.inf
         di = ((v - v[i]) ** 2).sum(-1); di[~alive] = np.inf; di[i] = np.inf; d[i, :] = d[:, i] = di
     return {c: tuple(int(round(x)) for x in v[owner[c]]) for c in cs}
+
+# What another buddy can change besides the poses (tools/buddies/*.py):
+COLORS = [(255, 150, 20), (190, 90, 0), (255, 200, 30), (220, 140, 10)]   # foot, its sole, hand, its shade (for the toys, xplay.ino)
+REACH = (0, 0)                # LEDs further out that it holds its toys (a beak in the way): walking, walking on one P5
+INKS = {}                     # one P5: letters of the small pictures with another color than swInk's (xsmallwalk.ino)
+SMALL = {}                    # one P5: small pictures by name (swKey), each (dx, dy, rows) from where the golden one goes
+SMALL_NAMES = ('BODY TOP EYES EYES_UP BLINK HAPPY SHUT SMILE GRIN OH WAVY WHISTLE SHADES BAND HAT MUFFS SCARF TAIL TAIL_UP UMB UMB_HALF UMB_SHUT '
+               'MASK LAMP HAND XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
+
+def key(name):                # = bpKey() in bud_pack.h
+    h = 2166136261
+    for ch in name.encode(): h = (h ^ ch) * 16777619 & 0xffffffff
+    return (h ^ h >> 16) & 0xffff
+def bounds(p):                # the lit part of a pose: x0, y0, x1, y1
+    ys = [y for y in range(p.h) if any(p.c[y])]; xs = [x for x in range(p.w) if any(p.c[y][x] for y in range(p.h))]
+    return (xs[0], ys[0], xs[-1] + 1, ys[-1] + 1) if ys else (0, 0, 0, 0)
+def anchor(name, p): return (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
+def runs(flat):               # run-length coded: byte n < 128 = n+1 palette indices follow, n >= 128 = n-127 see-through pixels
+    bs = []; i = 0; n = len(flat)
+    while i < n:
+        j = i
+        if flat[i] == 0:
+            while j < n and flat[j] == 0 and j - i < 128: j += 1
+            bs.append(127 + (j - i))
+        else:
+            while j < n and flat[j] != 0 and j - i < 128: j += 1
+            bs.append(j - i - 1); bs += flat[i:j]
+        i = j
+    return bs
+
+def pack(buddy, name, own, path):
+    """Writes another buddy's file (the layout is in bud_pack.h): the pieces that differ from the golden buddy's (own)."""
+    poses = [(n, p) for n, p in ((n, fn()) for n, fn in buddy.POSES) if p.c != own[n].c or p.shift != own[n].shift]
+    count = {}
+    for _, p in poses:
+        for row in p.c:
+            for c in row:
+                if c: count[c] = count.get(c, 0) + 1
+    cmap = merge_colours(count, 255, set(buddy.FLAT.values())); cols = sorted(set(cmap.values())); index = {c: i + 1 for i, c in enumerate(cols)}
+    assert len({key(n) for n, _ in buddy.POSES}) == len(buddy.POSES) and len({key(n) for n in SMALL_NAMES}) == len(SMALL_NAMES)
+    assert all(n in SMALL_NAMES for n in buddy.SMALL), 'unknown small picture'
+    inks = [('*', c) for c in buddy.COLORS] + list(buddy.INKS.items())
+    at = 40 + 4 * len(inks) + 3 * len(cols) + 10 * len(poses) + 8 * len(buddy.SMALL); core = b''; rest = b''; recs = []; small = []
+    for n, p in poses:
+        x0, y0, x1, y1 = bounds(p); a = anchor(n, p); assert (x1 - x0) * (y1 - y0) <= 1600, n
+        d = bytes(runs([index[cmap[p.c[y][x]]] if p.c[y][x] else 0 for y in range(y0, y1) for x in range(x0, x1)]))
+        walk = n.startswith('WALK_'); assert walk or len(d) <= 900, n
+        recs.append((key(n), x1 - x0, y1 - y0, a[0] - x0, a[1] - y0, len(d), walk, len(core if walk else rest)))
+        if walk: core += d
+        else: rest += d
+    for n, (dx, dy, art) in buddy.SMALL.items():
+        assert len({len(row) for row in art}) == 1, 'small ' + n + ' has rows of different widths'
+        small.append((key(n), len(art[0]), dx, dy, 0, at + len(core))); core += ''.join(art).encode() + b'\0'
+    end = at + len(core); assert end <= 12000 and end + len(rest) <= 60000, name + ' is too big'
+    body = b''.join(struct.pack('<c3B', ch.encode(), *c) for ch, c in inks) + b''.join(bytes(c) for c in cols)
+    body += b''.join(struct.pack('<HBBbbHH', k, w, h, ax, ay, n, (at if walk else end) + o) for k, w, h, ax, ay, n, walk, o in recs)
+    body += b''.join(struct.pack('<HBbbBH', *s) for s in small) + core + rest
+    tail = name.encode().ljust(16, b'\0') + body; assert len(name) < 16
+    data = struct.pack('<4s7BxIII', b'PJBD', 1, len(recs), len(small), len(inks), len(cols), *buddy.REACH, 24 + len(tail), end, zlib.crc32(tail)) + tail
+    assert len(data) == end + len(rest)
+    open(path, 'wb').write(data)
+    print('wrote', path, len(data), 'bytes,', end, 'kept in memory;', len(recs), 'poses,', len(small), 'small pictures,', len(cols), 'colours')
+
+def buddies(own):             # every tools/buddies/*.py, each on a fresh copy of this file
+    here = os.path.dirname(os.path.abspath(__file__))
+    def load(path, name):
+        s = importlib.util.spec_from_file_location(name, path); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+    for f in sorted(glob.glob(os.path.join(here, 'buddies', '*.py'))):
+        name = os.path.basename(f)[:-3]; m = load(os.path.abspath(__file__), 'golden_for_' + name)
+        load(f, 'buddy_' + name).setup(m)
+        pack(m, name, own, os.path.join(here, '..', 'docs', 'buddies', name + '.bud'))
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -607,24 +683,13 @@ def main():
     walk = 0
     for name, p in poses:
         if name.startswith('WALK_') and not walk: walk = 1; before = total
-        ys = [y for y in range(p.h) if any(p.c[y])]
-        xs = [x for x in range(p.w) if any(p.c[y][x] for y in range(p.h))]
-        y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
+        x0, y0, x1, y1 = bounds(p)
         assert (x1 - x0) * (y1 - y0) <= 1600, name + ' is too big for budPix in buddy.ino'
         flat = [index[cmap[p.c[y][x]]] if p.c[y][x] else 0 for y in range(y0, y1) for x in range(x0, x1)]
-        bs = []; i = 0; n = len(flat)
-        while i < n:
-            j = i
-            if flat[i] == 0:
-                while j < n and flat[j] == 0 and j - i < 128: j += 1
-                bs.append(127 + (j - i))
-            else:
-                while j < n and flat[j] != 0 and j - i < 128: j += 1
-                bs.append(j - i - 1); bs += flat[i:j]
-            i = j
+        bs = runs(flat) or [0]
         total += len(bs) + 8
         lines.append('static const uint8_t BUD_%s_D[] PROGMEM = {%s};' % (name, ','.join(map(str, bs))))
-        a = (WX0, WY0) if name.startswith('WALK_') else (ANCHOR[0] + p.shift, ANCHOR[1])
+        a = anchor(name, p)
         spr.append((name, x1 - x0, y1 - y0, a[0] - x0, a[1] - y0))
     lines.append('struct BudSprite { uint8_t w, h; int8_t ax, ay; const uint8_t *d; };')
     names = ['BS_' + s[0] for s in spr]; n0 = next(i for i, s in enumerate(spr) if s[0].startswith('WALK_'))
@@ -632,7 +697,7 @@ def main():
     lines.append('static const BudSprite BUD_SPR[] = {')
     for name, w, h, ax, ay in spr:
         lines.append('  {%d, %d, %d, %d, BUD_%s_D},' % (w, h, ax, ay, name))
-    lines += ['};']
+    lines += ['};', '// Each name as a number: how another buddy\'s file names its pieces (bud_pack.h).', 'static const uint16_t BUD_KEY[] = {%s};' % ','.join(str(key(n)) for n in (s[0] for s in spr))]
     open(out, 'w').write('\n'.join(lines) + '\n')
     # the same pieces for the app's preview (web/app/8-walk.js; only in the website copy of the app)
     used = sorted({i for name, p in poses if name.startswith('WALK_') for row in p.c for c in row if c for i in [index[cmap[c]]]})
@@ -644,6 +709,7 @@ def main():
     open(os.path.join(here, '..', 'web', 'budwalk.js'), 'w').write('// Generated by tools/make-buddy.py - do not edit. The walking weather buddy\'s pieces for the page preview (same as the card).\n'
         "window.BUDW = { pal: '%s', spr: {\n%s } };\n" % (''.join('%02x%02x%02x' % cols[i - 1] for i in used), ',\n'.join(js)))
     print('wrote', out, 'about', total, 'bytes of flash for', len(spr), 'poses,', len(cols), 'colours;', total - before, 'of it for the walking buddy')
+    buddies(dict(poses))
     if len(sys.argv) > 1:   # contact sheet, 8x, on black
         from PIL import Image
         S = 8; im = Image.new('RGB', (len(poses) * 34 * S, 38 * S))

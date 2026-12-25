@@ -69,7 +69,7 @@ static uint32_t wpColor(char c) {
   switch (c) {
     case 'r': return 0xFF2828; case 'R': return 0xAA0F14; case 'y': return 0xFFDC32; case 'o': return 0xFF9614;
     case 'w': return 0xFFFFFF; case 'g': return 0xAAB4C8; case 'b': return 0x28A0FF; case 'B': return 0x1450C8;
-    case 'h': return 0xFFC81E; case 'H': return 0xDC8C0A; case 'n': return 0xC87832; case 'N': return 0x7D411E;
+    case 'h': return bpColor(BP_HAND, 0xFFC81E); case 'H': return bpColor(BP_HAND2, 0xDC8C0A); case 'n': return 0xC87832; case 'N': return 0x7D411E;
     case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E;
   }
   return 0;
@@ -83,7 +83,7 @@ static void wpHand(int x, int y) {
   static const char *const ICE = "...ppp..." "..pwppp.." "..ppppP.." "..ppppP.." ".wwwwwwg." ".wwwwwwg." ".wwwwwgg." "..nNnNn.." "..NnNnN.." "...nNn..." ".hhNnN..." ".Hhhn...." "..HHn....";
   static const char *const WAND = "..ttt." ".t...t" ".t...t" ".t...t" "..ttt." "...g.." "...g.." ".hhg.." ".Hhh.." "..Hg..";
   float q = 1 - ww.toyV;
-  int dx = -lroundf(24 * q), dy = lroundf(18 * q * q - 11 * sinf(PI * std::min(1.f, q * 1.15f)));   // (like wwToss)
+  int dx = bpReach() - lroundf(24 * q), dy = lroundf(18 * q * q - 11 * sinf(PI * std::min(1.f, q * 1.15f)));   // (like wwToss)
   if (ww.toyV < 0.03f) return;
   if (ww.toyOn == WT_COFFEE) {
     int s = wpSips() ? std::min(5, std::min(ww.n % 44 - 25, 44 - ww.n % 44)) : 0;   // to the mouth and back
@@ -132,11 +132,11 @@ static void wpBehind(int x, int y) {               // behind the buddy: the shoo
 static void wpExtras(int bx, int y) {              // around it: steam, bubbles, splashes, snow from the sled
   int n = ww.n;
   if (wpHas(WT_COFFEE) && !wpSips()) for (int i = 0; i < 2; i++) for (int r = 0; r < 5; r++) {
-    int q = (n / 3 + r) % 7; if (q < 5) wwDot(bx + 11 + i * 3 + ((r + n / 6 + i) / 2 & 1), y + 7 - r, r > 2 ? 0x6E7896 : 0xC8D2E6);
+    int q = (n / 3 + r) % 7; if (q < 5) wwDot(bx + 11 + bpReach() + i * 3 + ((r + n / 6 + i) / 2 & 1), y + 7 - r, r > 2 ? 0x6E7896 : 0xC8D2E6);
   }
   if (ww.toyOn == WT_BUBBLES && ww.toyV > 0.9f) for (int i = 0; i < 5; i++) {
     int q = (n + i * 24) % 120, r = 1 + (i * 2 + n / 120) % 3; if (n < q || q > 70) continue;   // two or three at a time, each its own size
-    float X = bx + 13 + q * 0.75f + 2 * sinf(q * 0.12f + i), Y = y + 6 - q * 0.17f + 2 * sinf(q * 0.17f + i * 2);
+    float X = bx + 13 + bpReach() + q * 0.75f + 2 * sinf(q * 0.12f + i), Y = y + 6 - q * 0.17f + 2 * sinf(q * 0.17f + i * 2);
     if (q > 66) { for (int k = 0; k < 6; k++) wwDot(lroundf(X + (r + 2) * cosf(k * PI / 3)), lroundf(Y + (r + 2) * sinf(k * PI / 3)), 0xBEF0FF); continue; }   // pop
     static const uint32_t RIM[] = {0x5AC8FF, 0xFF8CDC, 0x8CFFC8, 0xFFE678};
     for (int b = -r - 1; b <= r + 1; b++) for (int a = -r - 1; a <= r + 1; a++) {
@@ -144,7 +144,7 @@ static void wpExtras(int bx, int y) {              // around it: steam, bubbles,
       if (d <= o && d > r * r - r) wwDot(lroundf(X) + a, lroundf(Y) + b, a < 0 && b < 0 ? 0xFFFFFF : RIM[(a > 0) + 2 * (b > 0)]);
     }
   }
-  if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 14) wwDot(bx + 15, y + 9 + q * q / 16, 0xFF6EAA); }   // it drips
+  if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 14) wwDot(bx + 15 + bpReach(), y + 9 + q * q / 16, 0xFF6EAA); }   // it drips
   if (wpHas(WT_SLED) && ww.hop < 11) for (int i = 0; i < 7; i++) { int q = (n * 2 + i * 5) % 16; wwDot(bx - 12 - q, WW_FLOOR - 1 - (int)(q * (0.3f + i * 0.09f) * (1 - q / 22.0f)), i & 1 ? 0xFFFFFF : 0xB4C8F0); }
   if (ww.sky == WX_RAIN) wsSplash();
 }

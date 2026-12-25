@@ -92,6 +92,8 @@ static void handleInfo() {
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"rawUp\":%s,\"lastUp\":{\"bytes\":%u,\"ms\":%u,\"writeMs\":%u,\"eraseMs\":%u},\"updTooBig\":\"%s\",\"wall\":{\"kind\":%u,\"cols\":%u,\"rows\":%u,\"first\":%u,\"snake\":%u,\"turn\":%u,\"max\":%u,\"fine\":%s,\"pushUs\":%u},\"radar\":{\"z\":%u,\"got\":%u,\"loadMs\":%u,\"waitMs\":%u,\"gapMs\":%u}}",
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
                                              wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
+  { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\"}", (unsigned)panelStops, panelStopInfo); }
 #ifdef SPIRAM_DMA_BUFFER
@@ -456,6 +458,43 @@ static void handleShowPost() {
   saveText("/show.txt", 16000);
 }
 
+// Another buddy (bud_pack.h): the app sends its file, about 20 KB, as a form post; a form field own=1 without a file =
+// back to the golden one (as ?own=1 it never arrives: a post with no form is taken as raw data here). Kept apart from the show, so Send and Clear leave it alone. The show goes on while it comes in: it goes to
+// a second file first, and only a whole, unharmed one takes the old one's place.
+static const char *const BP_NEW = "/buddy.new";
+static File budFile;
+static String budError = "no file";
+static void handleBuddyData() {
+  hangBeat();
+  HTTPUpload &up = web->upload();
+  if (up.status == UPLOAD_FILE_START) {
+    budError = "";
+    if (!fromOwnPage()) { budError = "refused"; return; }
+    if (LittleFS.totalBytes() - LittleFS.usedBytes() < BP_MOST + 16384) { budError = "screen is full"; return; }
+    budFile = LittleFS.open(BP_NEW, "w");
+    if (!budFile) budError = "can't create file";
+  } else if (up.status == UPLOAD_FILE_WRITE && budFile) {
+    if (up.totalSize + up.currentSize > BP_MOST) { budError = "file too big"; budFile.close(); }
+    else if (budFile.write(up.buf, up.currentSize) != up.currentSize) { budError = "write failed"; budFile.close(); }
+  } else if (up.status == UPLOAD_FILE_END || up.status == UPLOAD_FILE_ABORTED) {
+    if (budFile) budFile.close();
+    if (up.status == UPLOAD_FILE_ABORTED) { budError = "no file"; LittleFS.remove(BP_NEW); }
+  }
+}
+static void handleBuddyDone() {
+  if (!touch()) return;
+  String err = budError; budError = "no file";
+  if (web->hasArg("own")) { bpFree(); LittleFS.remove(BP_FILE); sendJson("{\"ok\":true,\"buddy\":\"\"}"); return; }
+  if (!err.length() && !bpLoad(BP_NEW, false)) err = "this buddy doesn't fit this screen's software";
+  if (!err.length()) {
+    bpFree();
+    if (!LittleFS.rename(BP_NEW, BP_FILE)) err = "write failed";
+    if (!bpLoad(BP_FILE, true) && !err.length()) err = "out of memory, try again";
+  }
+  if (err.length()) { if (err != "no file") LittleFS.remove(BP_NEW); web->send(500, "text/plain", err); return; }
+  sendJson(String("{\"ok\":true,\"buddy\":\"") + jsonEsc(bpHead->id) + "\"}");
+}
+
 // Time zone (POSIX TZ string from the page) and night mode hours.
 static void handleSettings() {
   if (!touch()) return;
@@ -682,6 +721,7 @@ static void startHomeWeb() {
   });
 #endif
   web->on("/api/buddy", HTTP_POST, []() { if (!touch()) return; budTest(web->arg("k").toInt()); sendJson("{\"ok\":true}"); });   // weather buddy test
+  web->on("/api/buddy-art", HTTP_POST, handleBuddyDone, handleBuddyData);   // another buddy (bud_pack.h)
   web->on("/api/update", HTTP_POST, handleUpdateDone, handleUpdateData);
 #if HAS_WEB_UPDATES
   web->on("/api/update-site", HTTP_POST, []() { if (!touch()) return; updateNow = true; sendJson("{\"ok\":true}"); });   // card fetches it itself

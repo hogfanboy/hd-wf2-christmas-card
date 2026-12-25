@@ -33,6 +33,7 @@ static RdSet rdSets[3];                         // what is on the flash: a town 
 static RdTown rdTowns[3];                       // what the show's weather items ask for
 RdStat rdStat;                                  // for /api/info
 volatile bool rdLoading = false;                // rdLoad() is at work
+volatile bool rdShowing = false;                // the radar screen has its pictures in memory (wxfetch.ino)
 
 static inline uint8_t rdAt(const uint8_t *f, int i) { return (f[i >> 1] >> ((~i & 1) * 4)) & 15; }
 static inline void rdPut(uint8_t *f, int i, uint8_t v) { const int s = (~i & 1) * 4; f[i >> 1] = (f[i >> 1] & ~(15 << s)) | v << s; }
@@ -476,7 +477,7 @@ static bool playRadar(const ShowItem &it, float lat, float lon, uint8_t fake) {
     const uint8_t z = it.rzoom ? it.rzoom : town.want ? town.want : 6;
     uint8_t *map = nullptr; bool asked = false, stop = false, shows = false;
     const RdSet *r;
-    while (!(r = rdReady(town)) && millis() - start < 40000) {
+    while ((!(r = rdReady(town)) || wxSecure()) && millis() - start < 40000) {   // (an HTTPS download needs the memory first, a second or two)
       if (!wxBusy()) {
         if (wxTakeRadar()) continue;
         if (asked || !rdDue(lat, lon, it.rzoom) || !wxAskRadar(it.extra, it.rzoom)) break;
@@ -494,6 +495,7 @@ static bool playRadar(const ShowItem &it, float lat, float lon, uint8_t fake) {
     s = *r;
     for (auto &q : rdSets) if (&q == r) q.used = millis() | 1;
   }
+  rdShowing = true;
   uint8_t *map = rdLoadMap(lat, lon, s.z), *a = (uint8_t *)malloc(RD_FRAME), *b = (uint8_t *)malloc(RD_FRAME);
   bool stop = false;
   if (a && b) {
@@ -517,6 +519,7 @@ static bool playRadar(const ShowItem &it, float lat, float lon, uint8_t fake) {
     }
   }
   free(a); free(b); free(map);
+  rdShowing = false;
   return stop;
 }
 // Trying it out: POST /api/buddy?k=70 the real radar now, rain or not; 71 made-up storms, 72 light rain, 73 snow (buttons on

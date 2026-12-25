@@ -4,6 +4,7 @@
 // breath, sweat, sparkles) are single LEDs too. On the weather screen it slides in from the right edge beside the
 // temperature; on the clock and stocks it bobs up from the bottom right corner. Which mood and when: budPick (weather.ino).
 #include "bud_sprites.h"
+#include "bud_pack.h"                         // another buddy, sent by the app
 enum { BUD_NONE, BUD_COLD, BUD_RAIN, BUD_SNOW, BUD_HOT, BUD_SUN, BUD_CLOUD, BUD_DEMO, BUD_HOL_DEMO };
 // Holiday buddy: on a holiday, birthday or countdown day it wears the day's outfit instead (cameo BUD_HOL + outfit).
 // Outfit order = HOLIDAY_POSES in tools/make-buddy.py (two poses each: main, happy).
@@ -28,12 +29,17 @@ static void budPx(int x, int y, uint32_t c, float a = 1) {
   p[1] = (uint8_t)(p[1] * (1 - a) + ((c >> 8) & 255) * a);
   p[2] = (uint8_t)(p[2] * (1 - a) + (c & 255) * a);
 }
+void budBegin() { if (bpLoad(BP_FILE, true)) Serial.printf("Buddy: %s\n", bpHead->id); }
 // Unpacks pose id into budPix (one palette index per LED, row by row; 0 = see-through).
 static uint8_t budPix[40 * 40];
+static BudSprite budSpr;                         // the pose in budPix, and its colors
+static const uint8_t *budPal;
 static void budUnpack(int id) {   // (no BudSprite in signatures: Arduino lists them before the include)
-  const BudSprite &s = BUD_SPR[id];
+  const uint8_t *end; budSpr = bpSprite(id, end, budPal);
+  const BudSprite &s = budSpr;
   const uint8_t *p = s.d; int run = 0; bool lit = false;
   for (int i = 0; i < s.w * s.h; i++) {
+    if (end && p >= end) { budPix[i] = 0; continue; }   // (the rest is see-through)
     if (!run) { uint8_t n = pgm_read_byte(p++); lit = n < 128; run = lit ? n + 1 : n - 127; }
     run--;
     budPix[i] = lit ? pgm_read_byte(p++) : 0;
@@ -41,17 +47,17 @@ static void budUnpack(int id) {   // (no BudSprite in signatures: Arduino lists 
 }
 // Draws pose id with the body's bottom centre at (ax, ay); rows at or below clipY are left out.
 static void budSprite(int id, int ax, int ay, int clipY) {
-  budUnpack(id); const BudSprite &s = BUD_SPR[id];
+  budUnpack(id); const BudSprite &s = budSpr;
   for (int r = 0; r < s.h; r++)
     for (int c = 0; c < s.w; c++) {
       uint8_t ix = budPix[r * s.w + c]; int x = ax - s.ax + c, y = ay - s.ay + r;
       if (!ix || (unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H || y >= clipY) continue;
-      for (int k = 0; k < 3; k++) canvas[y][x][k] = pgm_read_byte(&BUD_PAL[ix][k]);
+      for (int k = 0; k < 3; k++) canvas[y][x][k] = budPal[ix * 3 + k];
     }
 }
-// The top edge of pose id drawn at (ax, ay), in screen column x (99 = nothing there).
-static int budTop(int id, int ax, int ay, int x) {
-  const BudSprite &s = BUD_SPR[id]; int c = x - (ax - s.ax);
+// The top edge of the pose in budPix drawn at (ax, ay), in screen column x (99 = nothing there).
+static int budTop(int ax, int ay, int x) {
+  const BudSprite &s = budSpr; int c = x - (ax - s.ax);
   if (c < 0 || c >= s.w) return 99;
   for (int r = 0; r < s.h; r++) if (budPix[r * s.w + c]) return ay - s.ay + r;
   return 99;
@@ -109,7 +115,7 @@ static void budCameo(uint8_t k, float t) {
     for (int i = 0; i < 9; i++) {
       int x = bx - 13 + i * 3 + (i & 1), sp = 34 + (i % 3) * 7;
       int y = by - 30 + (int)fmodf((t + i * 0.29f) * sp, 34);
-      int tp = budTop(pose, bx, by, x);
+      int tp = budTop(bx, by, x);
       if (y >= tp) {                             // hit the umbrella: a two-dot splash for a moment
         if (y - tp < 3) { budPx(x - 1, tp - 1, 0xC8E6FF, 0.9f); budPx(x + 1, tp - 1, 0xC8E6FF, 0.9f); }
         continue;
@@ -125,7 +131,8 @@ static void budCameo(uint8_t k, float t) {
       for (int i = 0; i < 2; i++) {              // two breath puffs drift off to the left
         float q = (t - 1.65f - 0.22f * i) / 0.8f;
         if (q <= 0 || q >= 1) continue;
-        int px = bx - 10 - (int)(6 * q) - i, py = by - 7 - (int)(2 * q), st = q < 0.2f ? 0 : q < 0.5f ? 1 : 2;
+        bool up = bpReach();                     // (a beak on the other side: up from its tip)
+        int px = up ? bx + 8 + i : bx - 10 - (int)(6 * q) - i, py = up ? by - 10 - (int)(8 * q) : by - 7 - (int)(2 * q), st = q < 0.2f ? 0 : q < 0.5f ? 1 : 2;
         float a = q < 0.5f ? 0.95f : 0.95f * (1 - (q - 0.5f) / 0.5f);
         budPx(px, py, 0xD2E6FF, a);
         if (st >= 1) { budPx(px - 1, py, 0xD2E6FF, a); budPx(px + 1, py, 0xD2E6FF, a * 0.7f); budPx(px, py - 1, 0xD2E6FF, a); budPx(px, py + 1, 0xD2E6FF, a * 0.7f); }
