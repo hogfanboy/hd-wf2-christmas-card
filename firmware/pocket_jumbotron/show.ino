@@ -38,7 +38,7 @@
 //   Without /show.txt every file in /gifs plays in name order (the old behavior).
 // Picture files: .gif (AnimatedGIF) or .pjm = full-color JPEG frames:
 //   "PJM1", then per frame: u32 jpeg length, u16 delay ms, u16 0, the JPEG (128x64 baseline).
-// Time (for clock/countdown/night mode) comes from NTP once home WiFi is up; the time zone is a POSIX TZ
+// Time (for clock/countdown/night mode) comes from NTP once home WiFi is up, before that from the clock chip; the time zone is a POSIX TZ
 // string saved by the web page.
 
 bool timeValid() { return time(nullptr) > 1700000000; }

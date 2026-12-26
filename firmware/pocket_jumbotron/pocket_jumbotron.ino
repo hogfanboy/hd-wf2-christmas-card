@@ -5,6 +5,7 @@
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
+//   clockchip.ino the board's clock chip: the time after a power cut and without WiFi
 //   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
@@ -269,6 +270,7 @@ const char *const FX_NAMES[] = {"none", "snow", "sparkle", "hearts", "confetti",
 enum { FX_NONE, FX_SNOW, FX_SPARKLE, FX_HEARTS, FX_CONFETTI, FX_FIREWORKS, FX_STARS, FX_FIRE, FX_MATRIX,
        FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_SNOWGLOBE, FX_COUNT };
 // ---------- Settings: time zone + night mode (NVS, see net.ino settingsLoad) ----------
+static Preferences prefs;
 String tzString = "UTC0";
 String geoTz;                                  // the time zone that goes with the card's location (online.ino)
 bool tzAuto = true;                           // no time zone from the page yet: guessed from the location (online.ino)
@@ -469,6 +471,7 @@ void setup() {
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();
   healthBoot();
+  clockChipBegin();                // the time, before the WiFi is up or without it
   if (quietBoot) forceNightCheck();           // the clock came along: dark at once if it is night
   panel->clearScreen();
   Serial.printf("Panel ok, %d-bit color, double buffer: %s, free heap %u\n", PIXEL_COLOR_DEPTH_BITS,
@@ -544,6 +547,7 @@ bool waitMs(uint32_t ms) {
 void loop() {
   hangItem = 0;
   pollButton();
+  clockChipService();
   netService();
   filePump(millis() + 10);
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }

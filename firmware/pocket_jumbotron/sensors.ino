@@ -1,6 +1,6 @@
 // HAS_SENSORS boards (Waveshare): sound (ES8311 codec over I2S, amp enable GPIO 11) and motion (QMI8658 IMU), both on I2C 47/48.
 // Chips and addresses from Waveshare's board page and a working ESPHome config: IMU QMI8658 @0x6B (0x6A on some
-// builds), codec ES8311 @0x18, RTC PCF85063 (unused). Other boards get the do-nothing stand-ins at the end.
+// builds), codec ES8311 @0x18, clock PCF85063 @0x51 (clockchip.ino). Other boards get the do-nothing stand-ins at the end.
 // Test API: POST /api/sound-test (chime), GET /api/sensors (accel, shake count), POST /api/sensors?chime=1|0
 // (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning),
 // ?top=0.6 (top-tap threshold in g, not saved).
