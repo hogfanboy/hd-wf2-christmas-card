@@ -662,8 +662,8 @@ static void handleUpdateData() {
   if (up.status == UPLOAD_FILE_START) {
     upError = "";
     if (!fromOwnPage()) { upError = "refused"; return; }
-#if !HAS_WEB_UPDATES
-    // The page's "Update" buttons send the website's (WF2) build: other boards only take a file named for them.
+#if UPDATE_NAMED
+    // The website has a build for each board: this one only takes a file named for it.
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
     holdPlayback = true;

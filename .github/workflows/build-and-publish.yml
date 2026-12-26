@@ -32,8 +32,10 @@ jobs:
         id: fw
         uses: actions/cache@v4
         with:
-          path: firmware/build/pocket_jumbotron/*.bin
-          key: fw-esp32-3.3.13-${{ hashFiles('firmware/pocket_jumbotron/**', 'firmware/libraries/**', 'web/**', 'tools/*.mjs', 'tools/package-lock.json', '.github/workflows/build-and-publish.yml') }}
+          path: |
+            firmware/build/pocket_jumbotron/*.bin
+            firmware/build/waveshare/pocket_jumbotron.ino.bin
+          key: fw-esp32-3.3.13-${{ hashFiles('firmware/pocket_jumbotron/**', 'firmware/libraries/**', 'firmware/partitions_waveshare_32mb.csv', 'tools/build-waveshare.sh', 'web/**', 'tools/*.mjs', 'tools/package-lock.json', '.github/workflows/build-and-publish.yml') }}
 
       - uses: actions/setup-node@v4
         with:
@@ -87,6 +89,13 @@ jobs:
         env:
           PJ_REUSE_BUILD: ${{ steps.fw.outputs.cache-hit == 'true' && '1' || '' }}
         run: node tools/build-install.mjs private-content
+
+      # After the install image: it wrote web_index.h, which this build uses too. A failure here publishes nothing.
+      - name: Waveshare build for its own updates
+        if: steps.fw.outputs.cache-hit != 'true'
+        run: bash tools/build-waveshare.sh arduino-cli
+      - name: Waveshare update files
+        run: node tools/publish-waveshare.mjs
 
       - name: Market feeds (the cards read these over HTTPS)
         run: node tools/build-feeds.mjs
