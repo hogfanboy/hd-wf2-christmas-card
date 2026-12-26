@@ -125,9 +125,11 @@ static void handleInfo() {
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
                                              netSilent, netRejoins, selfFails, itemsSkipped()); }
+#if HAS_CLOCK_CHIP
   { size_t n = strlen(buf); char c[64];           // the clock chip (clockchip.ino)
     clockChipJson(c, sizeof(c));
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"clock\":%s}", c); }
+#endif
 #ifdef SPIRAM_DMA_BUFFER
   { size_t n = strlen(buf);                       // the last load test (POST /api/panel-load)
     if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }

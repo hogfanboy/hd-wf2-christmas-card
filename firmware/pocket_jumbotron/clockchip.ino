@@ -1,16 +1,13 @@
 // The clock chip on the board keeps the time while the card has no power, so the clock, the countdowns and items with
-// hours also work without WiFi. HD-WF2: BM8563 on its own two pins, with a battery on the board. Waveshare: PCF85063 on
-// the sensors' I2C bus; its battery is an extra (plug on the board). Both: address 0x51, the same seven time registers
-// (from CLOCK_REG on, board.h), and the top bit of the seconds says "I stopped once: don't trust me".
+// hours also work without WiFi. HD-WF2: a BM8563 on its own two pins, with a battery on the board. The top bit of its
+// seconds says "I stopped once: don't trust me". Boards without HAS_CLOCK_CHIP get the do-nothing stand-ins at the end.
 //   Every answer from the internet's clock sets the chip (UTC), and every start without a time reads it.
 //   Huidu's firmware sets the WF2's chip to its own local time, so a time only counts once we have set it ("clk" in NVS).
 //   Test: GET /api/info "clock": chip none / new (never set by us) / stopped (battery) / ok; saved = set since this
 //   start; off = how many seconds the chip was wrong at the first answer from the internet (null = not known yet).
+#if HAS_CLOCK_CHIP
 #include <esp_sntp.h>
-#if CLOCK_WIRE
-#include <Wire.h>
-#endif
-static const uint8_t CLK_ADDR = 0x51;
+static const uint8_t CLK_ADDR = 0x51, CLK_TIME = 2;   // the chip's address, its first time register
 static const char *clkState = "none";
 static bool clkThere = false, clkSaved = false;
 static time_t clkAt = 0;                         // the chip's time at this start (0 = none), and when it was read
@@ -18,19 +15,6 @@ static int64_t clkUs = 0;
 static int32_t clkOff = INT32_MIN;
 static volatile bool clkSynced = false;          // set by the network task
 
-#if CLOCK_WIRE
-static void clkBus() { Wire.begin(CLOCK_SDA, CLOCK_SCL, 400000); }   // sensorsBegin() begins it again: does nothing then
-static bool clkPut(uint8_t reg, const uint8_t *b, int n) {
-  Wire.beginTransmission(CLK_ADDR); Wire.write(reg); Wire.write(b, n);
-  return Wire.endTransmission() == 0;
-}
-static bool clkGet(uint8_t reg, uint8_t *b, int n) {   // only before the motion task runs: they share the receive buffer
-  Wire.beginTransmission(CLK_ADDR); Wire.write(reg);
-  if (Wire.endTransmission() != 0 || Wire.requestFrom((int)CLK_ADDR, n) != n) return false;
-  for (int i = 0; i < n; i++) b[i] = Wire.read();
-  return true;
-}
-#else
 // I2C by hand, ~80 kHz: the real driver takes 22 KB of the WF2's program space (noi2c.cpp). ~1.5 ms for a whole time.
 static void clkSda(bool v) { gpio_set_level((gpio_num_t)CLOCK_SDA, v); delayMicroseconds(5); }
 static void clkScl(bool v) { gpio_set_level((gpio_num_t)CLOCK_SCL, v); delayMicroseconds(5); }
@@ -69,7 +53,6 @@ static bool clkGet(uint8_t reg, uint8_t *b, int n) {
   clkStop();
   return ok;
 }
-#endif
 
 // The seven registers: seconds, minutes, hours, day, weekday, month, year (2000 = 0), two decimal digits each.
 static void clkPack(time_t t, uint8_t *b) {
@@ -92,11 +75,11 @@ static time_t clkUnpack(const uint8_t *b) {      // 0 = no time a clock could sh
 }
 
 static void clkOnSync(struct timeval *) { clkSynced = true; }
-void clockChipBegin() {                          // setup(): after healthBoot (needs the settings), before sensorsBegin
+void clockChipBegin() {                          // setup(): after healthBoot (needs the settings)
   sntp_set_time_sync_notification_cb(clkOnSync);
   clkBus();
   uint8_t b[7];
-  if ((clkThere = clkGet(CLOCK_REG, b, 7))) {
+  if ((clkThere = clkGet(CLK_TIME, b, 7))) {
     const time_t t = clkUnpack(b);
     clkState = !prefs.getBool("clk", false) ? "new" : (b[0] & 0x80) || t <= 1700000000 ? "stopped" : "ok";
     if (!strcmp(clkState, "ok")) { clkAt = t; clkUs = esp_timer_get_time(); }
@@ -112,9 +95,9 @@ void clockChipService() {                        // loop(): the internet's time 
   const time_t now = time(nullptr);
   if (clkAt && clkOff == INT32_MIN) clkOff = (int32_t)(clkAt + (esp_timer_get_time() - clkUs) / 1000000 - now);
   if (!clkThere) return;
-  const uint8_t run[2] = {CLOCK_CTRL, 0};        // running, 24 hours, no alarms
+  const uint8_t run[2] = {0, 0};        // running, 24 hours, no alarms
   uint8_t b[7]; clkPack(now, b);
-  clkSaved = clkPut(0, run, 2) && clkPut(CLOCK_REG, b, 7);
+  clkSaved = clkPut(0, run, 2) && clkPut(CLK_TIME, b, 7);
   if (clkSaved && !prefs.getBool("clk", false)) prefs.putBool("clk", true);
 }
 void clockChipJson(char *b, size_t n) {
@@ -122,3 +105,7 @@ void clockChipJson(char *b, size_t n) {
   if (clkOff != INT32_MIN) snprintf(off, sizeof(off), "%d", (int)clkOff);
   snprintf(b, n, "{\"chip\":\"%s\",\"saved\":%s,\"off\":%s}", clkState, clkSaved ? "true" : "false", off);
 }
+#else
+void clockChipBegin() {}
+void clockChipService() {}
+#endif
