@@ -350,13 +350,13 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
   shownValid = false;
   return false;
 }
-// Reads info.json; installs a newer app if there is one. Returns the website's version ("" if unreachable).
+// Reads the board's info file (UPDATE_INFO, board.h); installs a newer app if there is one. Returns the website's version ("" if unreachable).
 String updateCheck(bool install) {
 #if !HAS_WEB_UPDATES
-  return "";                                     // the website only has WF2 builds: never fetch one on this board
+  return "";                                     // no builds for this board on the website
 #endif
   String body;
-  if (!siteGet("firmware/info.json", body, 2000)) return "";
+  if (!siteGet(UPDATE_INFO, body, 2000)) return "";
   String ver = jsonStr(body, "version");
   int app = body.indexOf("\"app\"");
   if (!ver.length() || app < 0) return "";
@@ -389,6 +389,7 @@ static bool updMissed(int day) {
 void updateService() {
   static int doneDay = -1;
   if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
+  if (kTimerEnd || kTimerRinging) return;        // the kitchen timer goes first (Waveshare)
   if (!autoUpdate || holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);

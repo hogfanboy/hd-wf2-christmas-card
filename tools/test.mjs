@@ -82,6 +82,14 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
   check('color themes match (firmware THEMES vs page THEMES)', c.length > 0 && c === p);
 }
 
+// Each board's update file: the card, the page and the publisher use the same name, and the file carries the board's name
+// (a Waveshare refuses any other, a WF2 has no room for it).
+{
+  const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs');
+  check('update files per board', bh.includes('UPDATE_INFO "firmware/info.json"') && bh.includes('UPDATE_INFO "firmware/info-waveshare.json"')
+    && pub.includes("'info-waveshare.json'") && pub.includes("'pocket-jumbotron-waveshare.bin'") && appJs.includes("'firmware/info-' + card.board + '.json'"));
+}
+
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
 const h = path.join(root, 'firmware/pocket_jumbotron/web_index.h');
 // web/app/*.js become one script: a second top-level "function x" silently replaces the first (beta20: the

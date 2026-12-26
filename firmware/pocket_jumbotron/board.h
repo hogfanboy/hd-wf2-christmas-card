@@ -14,7 +14,9 @@
 #define HAS_SENSORS 1          // sensors.ino: speaker (video sound, chimes) and motion sensor (snow globe)
 #define HAS_VSTORE 1           // vstore.ino: raw "video" flash partition (partitions_waveshare_32mb.csv)
 #define HAS_FAST_UPLOAD 1      // POST /api/put (raw body, 16 KB reads: -DHTTP_RAW_BUFLEN) and WiFi modem sleep off
-#define HAS_WEB_UPDATES 0      // the website only has WF2 builds: never fetch them
+#define HAS_WEB_UPDATES 1      // nightly update check + "Update" button fetch the website's build for this board
+#define UPDATE_INFO "firmware/info-waveshare.json"   // its own list (tools/publish-waveshare.mjs)
+#define UPDATE_NAMED 1         // an uploaded file must have the board's name in it: a WF2 build would fit the slot
 #define HAS_75EX2 0            // second panel header: none (those GPIOs are address, colour and I2S lines here)
 #define WALL_MAX_LEDS 32768    // wall.h: 4 panels of 128x64 or 16 of 64x32 in one chain (panel buffers in PSRAM)
 #define HAS_FINE 1             // fine.h: walls of 256x128 LEDs in full detail (needs PSRAM)
@@ -32,6 +34,8 @@
 #define HAS_VSTORE 0
 #define HAS_FAST_UPLOAD 0
 #define HAS_WEB_UPDATES 1      // nightly update check + "Update" button fetch the website's build
+#define UPDATE_INFO "firmware/info.json"
+#define UPDATE_NAMED 0         // (a Waveshare build is too big for the slot)
 #define HAS_75EX2 1            // colour data mirrored to 75EX2 (R1/G1/B1 4/8/12, R2/G2/B2 5/9/13; verified card 1)
 #define WALL_MAX_LEDS 8192     // wall.h: 1 panel of 128x64 or 4 of 64x32: the same LEDs, so the same memory
 #define HAS_FINE 0
