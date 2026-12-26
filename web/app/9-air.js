@@ -85,6 +85,7 @@ function xaButterfly(s) {
   for (wwPass = 0; wwPass < 2; wwPass++) for (let i = 0; i < 35; i++) if (a[i] !== '.') wwPut(x + i % 7, y + tr(i / 7), a[i] === 'a' ? 0xFF8C1E : 0xFFFFFF, false, 1);
 }
 function xaBreath(s, bx) {
+  if (noBud()) return;
   if (s.sniff && s.sniff < 20) for (let i = 0; i < 3; i++) {   // fresh air streams in
     const q = (s.sniff + i * 3) % 10, x = bx + 22 - q - i, y = WW_FLOOR - 12 + tr((i - 1) * (10 - q) / 2);
     for (let k = 0; k < 3; k++) wwDot(x + k, y, k ? 0x3CA0E6 : 0xBEF0FF);

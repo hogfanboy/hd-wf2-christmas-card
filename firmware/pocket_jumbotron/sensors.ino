@@ -226,10 +226,13 @@ static void soundTask(void *) {
       mixLeftover();
     } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
       int16_t out[128 * 4];
+      uint32_t owed = 0;                           // samples the silence stood for: left out once there is sound again, so it stays with the picture
       while (!pcmStop) {
         ampFollow();
-        uint32_t have = pcmWr - pcmRd, k = have < 128 ? have : 128;
-        if (!k) { for (int j = 0; j < 128 * 2; j++) out[2 * j] = out[2 * j + 1] = mixOne(0); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
+        uint32_t have = pcmWr - pcmRd;
+        if (have && owed) { const uint32_t cut = have < owed ? have : owed; pcmRd += cut; owed -= cut; continue; }
+        const uint32_t k = have < 128 ? have : 128;
+        if (!k) { owed += 128; for (int j = 0; j < 128 * 2; j++) out[2 * j] = out[2 * j + 1] = mixOne(0); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
         for (uint32_t j = 0; j < k; j++) {
           uint32_t i = pcmRd + j;
           int16_t a = pcmRing[i % pcmRingN], b = j + 1 < k ? pcmRing[(i + 1) % pcmRingN] : a, m = (int16_t)(((int)a + b) / 2);
@@ -438,7 +441,7 @@ void gestureService() {
   if (e & GE_SIDE) { motionSideways = sideDir; helloUntil = 0; buttonAction = BTN_NEXT; }
   if (e & GE_LEVEL) { motionSideways = 0; buttonAction = BTN_NEXT; }
   if (motionAsleep || portalActive || tuneUntil) return;
-  if ((e & GE_PICKUP) && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
+  if ((e & GE_PICKUP) && !noBuddy && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   uint8_t t = __atomic_exchange_n(&tapEv, 0, __ATOMIC_SEQ_CST);
   if (!t) return;
   uint8_t face = t & 7, n = t >> 4;

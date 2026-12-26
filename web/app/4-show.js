@@ -7,6 +7,7 @@ function dropSource(it) {
   it.src.forEach(s => { s.canvas.width = s.canvas.height = 0; }); it.src = null;
 }
 async function rebuild(it, change) {
+  if (it.reading) { change(); marks(it); await it.reading; if (it.failed || it.format === it.made) return; }   // a video being read now: made with the new choice when it is done
   if (!it.src) {
     const was = it.metaEl.innerHTML; it.metaEl.textContent = 'Reading the picture…';
     try { it.src = await decode(it.from, it); }
@@ -17,7 +18,8 @@ async function rebuild(it, change) {
 }
 // Decoding and encoding pictures: web/convert.js (shared with the pack builder, tools/pack-builder.mjs).
 async function build(it) {
-  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq), delay: s.delay }));
+  it.made = it.format;
+  const frames = it.src.map(s => ({ img: scale(s.canvas, it.fit, it.hq, it.hq ? 0.5 : keepAt(it)), delay: s.delay }));
   it.fi = -1; it.next = 0;
   let full, raw = false;
   if (it.cardFile) {                     // straight from the screen and unchanged: keep its own bytes (no re-encoding, and Send can skip it)
@@ -41,8 +43,9 @@ async function build(it) {
   const vidTag = (it.h264 ? 'Smaller video' : 'Best video') + snd + (it.h264Why ? ' (can’t make a smaller one: ' + esc(it.h264Why) + ')' : '');
   const long = it.longBlob && !it.cardFile ? it.longSecs : it.pjv4 ? it.pjv4.frames * it.pjv4.frameUs / 1e6 : 0;
   const jerky = it.longBlob && !it.cardFile && it.longMissed > it.longFrames / 200 ? ` · <span class="err">${it.longMissed} pictures were missed while reading, so it will stutter: keep the page on screen and read it again</span>` : '';
-  const what = (long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : `${it.frames.length} frame${it.frames.length > 1 ? 's' : ''}`) + jerky;
-  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}<span class="tag">${raw ? vidTag : (full ? 'Full color' : 'GIF') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '')}</span>`;
+  const what = (long ? `${Math.floor(long / 60)}:${String(Math.round(long % 60)).padStart(2, '0')} long` : it.frames.length > 1 ? `Animation, ${it.frames.length} pictures` : 'Picture') + jerky;
+  const tag = raw ? vidTag : (full ? 'Full color' : '') + (it.h264Why ? ' (can’t make a smaller video: ' + esc(it.h264Why) + ')' : '');
+  it.metaEl.innerHTML = `${what} · ${kb(it.fullSize || it.blob.size)}${tag && `<span class="tag">${tag}</span>`}`;
   updateSpace();
 }
 
@@ -66,6 +69,8 @@ function move(it, d) {
   const box = $('items'); items.forEach(x => box.appendChild(x.el));
 }
 function remove(it) {
+  if (pickIt === it) pickClose();
+  if (!sending) stopRead(it);                    // (a long video being sent while it is read goes on)
   items.splice(items.indexOf(it), 1); it.el.remove();
   if (selected === it) { selected = null; items[0] ? select(items[0]) : blank(); }
   updateSpace();
@@ -88,7 +93,7 @@ function baseEl(it) {
   secs.value = it.secs || ''; secs.oninput = () => { it.secs = Math.max(0, Math.min(600, +secs.value || 0)); wxRoundNote(it); };
   it.thumb.onclick = () => select(it);
   el.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => move(it, +b.dataset.mv));
-  el.querySelector('.del').onclick = () => remove(it);
+  el.querySelector('.del').onclick = () => takeOut(it);
   el.querySelector('.editBtn').onclick = (e) => { e.stopPropagation(); setMini(it, true); };
   el.addEventListener('click', (e) => { if (el.classList.contains('mini') && !e.target.closest('.del')) openItem(it); });
   whenPanel(it, el);
@@ -103,12 +108,13 @@ function baseEl(it) {
 let loadingShow = false;
 function setMini(it, mini) {
   it.el.classList.toggle('mini', mini);
+  if (mini && pickIt === it) pickClose();
   if (mini) it.el.querySelector('.edit.when').hidden = true;
 }
 function openItem(it) { items.forEach(x => setMini(x, x !== it)); select(it); }
 
 // ---------- When an item plays (the screen checks it: dates every year, weekdays, hours) ----------
-const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'], DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
 const mmdd = (v) => v ? v.slice(5, 7) + v.slice(8, 10) : '';                 // "2026-12-01" -> "1201"
 const dateVal = (m) => m ? new Date().getFullYear() + '-' + m.slice(0, 2) + '-' + m.slice(2, 4) : '';
@@ -116,7 +122,7 @@ const md = (m) => new Date(2000, +m.slice(0, 2) - 1, +m.slice(2, 4)).toLocaleDat
 function whenSummary(it) {
   const w = it.when, parts = [];
   if (w.from && w.to) parts.push(md(w.from) + '–' + md(w.to));
-  if (w.days.length < 7) parts.push(w.days === '12345' ? 'weekdays' : w.days === '06' ? 'weekends' : w.days.split('').map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(' '));
+  if (w.days.length < 7) parts.push(w.days === '12345' ? 'weekdays' : w.days === '06' ? 'weekends' : w.days.split('').map(d => DAY_NAMES[d]).join(' '));
   if (w.h1 !== '' && w.h2 !== '' && w.h1 !== w.h2) parts.push(hourName(+w.h1) + '–' + hourName(+w.h2));
   if (it.kind === 'countdown' && it.lead !== '' && it.lead != null) parts.push(`only the last ${it.lead} days`);
   return parts.join(' · ');
@@ -126,8 +132,9 @@ function whenPanel(it, el) {
   const hours = '<option value="">any time</option>' + Array.from({ length: 24 }, (_, h) => `<option value="${h}">${hourName(h)}</option>`).join('');
   const wp = document.createElement('div'); wp.className = 'edit when'; wp.hidden = true;
   wp.innerHTML = `<label>Only from <input type="date" data-w="from"> to <input type="date" data-w="to"></label>
-    <label>On ${DAY_LETTERS.map((d, i) => `<button class="chip" data-d="${i}">${d}</button>`).join('')}</label>
+    <div class="lrow">On ${DAY_LETTERS.map((d, i) => `<button class="chip" data-d="${i}" aria-label="${DAY_NAMES[i]}">${d}</button>`).join('')}</div>
     <label>From <select data-w="h1">${hours}</select> to <select data-w="h2">${hours}</select></label>
+    <div class="err whenHalf" style="font-size:13px" hidden></div>
     <div class="muted" style="font-size:12px">Dates repeat every year. Leave blank to always show. Needs the screen's clock (internet).</div>`;
   el.querySelector('.plays').after(wp);
   const sum = document.createElement('div'); sum.className = 'meta whenSum'; sum.style.color = 'var(--cyan)';
@@ -138,6 +145,11 @@ function whenPanel(it, el) {
     wp.querySelector('[data-w=h1]').value = it.when.h1;
     wp.querySelector('[data-w=h2]').value = it.when.h2;
     wp.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', it.when.days.includes(b.dataset.d)));
+    const w = it.when, half = [];                  // only one end picked: the screen can't use it, so say so
+    if (!w.from !== !w.to) half.push('Pick both dates, or it plays all year.');
+    if ((w.h1 === '') !== (w.h2 === '')) half.push('Pick both times, or it plays all day.');
+    else if (w.h1 !== '' && w.h1 === w.h2) half.push('Pick two different times, or it plays all day.');
+    const hf = wp.querySelector('.whenHalf'); hf.hidden = !half.length; hf.textContent = half.join(' ');
     const t = whenSummary(it); sum.textContent = t ? '⏰ ' + t : ''; el.querySelector('.whenBtn').classList.toggle('on', !!t);
   };
   wp.querySelectorAll('[data-w]').forEach(inp => inp.oninput = () => {
@@ -162,6 +174,7 @@ function optsField(it) {
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.rainsoon && it.nudge === false) o.push('nonudge');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
+  if (it.kind === 'clock' && it.look) o.push('look=' + it.look);   // the big clocks (the card's xlive.ino); none = the plain clock
   if (it.kind === 'clock' && it.big) o.push('big');   // 256x128 walls (the card's xfull.ino)
   return '@' + o.join(' ');
 }
@@ -181,6 +194,7 @@ function parseOpts(field) {
     if (k === 'nonudge') o.nudge = false;
     if (k === 'big') o.big = true;
     if (k === 'rzoom') o.rzoom = v;
+    if (k === 'look') o.look = v;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
   return o;
@@ -192,16 +206,119 @@ function parseOpts(field) {
 let working = 0, sending = false;
 async function prepWork(fn, it = null) {
   while (sending) { if (it && it.metaEl) it.metaEl.textContent = 'Waiting for Send to finish…'; await new Promise(r => setTimeout(r, 300)); }
-  working++; if (it) it.busy = true; updateSpace();
-  try { return await fn(); } finally { working--; if (it) it.busy = false; updateSpace(); }
+  working++; if (it) it.busy = (it.busy || 0) + 1; updateSpace();
+  try { return await fn(); } finally { working--; if (it) it.busy--; updateSpace(); }
+}
+// A video is read again for another part or shape. Only the last choice counts: a read still under way for this item is
+// stopped first (two at once took twice as long, and the one that ended last won).
+const stopRead = (it) => { it.readRun = (it.readRun || 0) + 1; if (it.stop) it.stop(); return it.readRun; };
+function readVideo(it, change) {
+  const run = stopRead(it), before = it.reading, gone = () => it.readRun !== run;
+  if (change) { change(); it.cardFile = null; marks(it); it.metaEl.textContent = 'Reading the video…'; }
+  const p = it.reading = (async () => {
+    await before;
+    if (gone()) return;
+    try {
+      const src = await decode(it.file, it);
+      if (gone()) return;
+      it.src = src; it.failed = false;
+      if (!it.hq && it.fit === 'auto') it.fit = src[0].canvas.width / src[0].canvas.height >= 1.6 ? 'fill' : 'fit';
+      partRow(it);
+      do await build(it); while (!gone() && it.format !== it.made && !it.longBlob);
+    } catch (err) {
+      if (gone()) return;
+      console.warn(err);
+      it.metaEl.innerHTML = '<span class="err">Couldn’t read this video (try a shorter MP4)</span>';
+      it.failed = !it.blob;
+    } finally { if (it.reading === p) it.reading = null; }
+    if (gone()) return;
+    marks(it);
+    if (items.includes(it) && (change || !selected)) select(it);
+  })();
+  return p;
+}
+// Which part of the video to show: Start at, Length, Whole video.
+function partRow(it) {
+  if (it.vr) return;
+  const max = it.longOk ? Math.ceil(it.vDur) : it.hq ? HQ_MAX_S : VIDEO_MAX_S;
+  const vr = it.vr = document.createElement('div'); vr.className = 'edit';
+  vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
+    <label>Length <input class="secs" type="number" min="0.5" max="${max}" step="0.5" data-v="vLen" value="${+Math.min(it.vLen || 10, it.vDur, max).toFixed(1)}"> s</label>${it.longOk ? ' <button class="chip" data-whole>Whole video</button>' : ''}
+    <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s it is read in the background, a few minutes for a film: keep this page open. You can press Send while it reads)`
+      : `of ${it.vDur.toFixed(1)} s (up to ${max} s${it.hq ? '' : '; longer clips get fewer frames a second'})`}</span>`;
+  it.el.insertBefore(vr, it.el.querySelector('.foot'));
+  const st = vr.querySelector('[data-v="vStart"]'), ln = vr.querySelector('[data-v="vLen"]'), whole = vr.querySelector('[data-whole]');
+  if (whole) whole.onclick = () => {             // the rest of the video from Start at (fills Length, then reads as if typed)
+    ln.value = Math.max(0.5, Math.floor((it.vDur - (+st.value || 0)) * 2) / 2); ln.onchange();
+  };
+  pickRow(it, vr, st);
+  st.onchange = ln.onchange = () => {
+    if (+ln.value > max) ln.value = max;
+    it.pickAt(+st.value || 0);
+    return prepWork(() => readVideo(it, () => { it.vStart = Math.max(0, +st.value || 0); it.vLen = Math.max(0, +ln.value || 0); }), it);
+  };
 }
 $('files').addEventListener('change', async (e) => {
   const files = [...e.target.files]; e.target.value = '';
   await prepWork(async () => { for (const file of files) await addFile(file); });
 });
 // set (picture packs): { fit, format } chosen in the pack builder, so the phone converts it the same way.
+// Picking by eye: the whole picture of the video at Start, with a gold frame around what the screen shows, and two sliders:
+// where the clip starts, and (Fill) which part of the picture stays. The video is read again when a slider is let go.
+// One hidden <video> for the page, handed to the item being looked at. A browser that can't play the file shows no
+// picture and only the first slider.
+let pickIt = null, pickVid = null, pickWant = -1;
+function pickClose() {
+  if (pickVid) { URL.revokeObjectURL(pickVid.src); pickVid.removeAttribute('src'); pickVid.load(); }
+  pickIt = pickVid = null; pickWant = -1;
+}
+const onPick = new IntersectionObserver((l) => l.forEach(e => { if (e.isIntersecting && e.target.pickFor.pick.t < 0) e.target.pickFor.pickAt(e.target.pickFor.vStart || 0); }));
+function pickRow(it, vr, st) {
+  const box = document.createElement('div'); box.className = 'pick';
+  box.innerHTML = `<canvas width="2" height="1"></canvas>
+    <label><span>Start</span><input type="range" min="0" step="${it.vDur > 120 ? 0.5 : 0.1}" max="${Math.max(0.1, it.vDur - 0.5).toFixed(1)}" value="${it.vStart || 0}" data-p="start" aria-label="Where the clip starts"></label>
+    <label data-keep><span></span><input type="range" min="0" max="100" value="${keepAt(it) * 100}" data-p="keep" aria-label="Which part to keep"><b></b></label>`;
+  vr.prepend(box); st.parentNode.remove(); box.querySelector('label').append(st, 's');   // the exact number sits beside its slider
+  const cv = box.querySelector('canvas'), go = box.querySelector('[data-p="start"]'), keep = box.querySelector('[data-p="keep"]'), kl = box.querySelector('[data-keep]');
+  const still = document.createElement('canvas'), at = () => keep.value / 100;
+  box.pickFor = it; it.pick = { t: -1 };
+  it.pickDraw = () => {                            // the picture, what Fill cuts off darkened, a frame around the rest
+    const vw = still.width, vh = still.height, tall = vw < vh * 2, w = tall ? vw : vh * 2, h = tall ? vw / 2 : vh, cut = tall ? 1 - h / vh : 1 - w / vw;
+    const on = it.fit === 'fill' && it.pick.t >= 0 && it.pick.ok && cut > 0.04;
+    kl.hidden = !on; kl.firstElementChild.textContent = tall ? 'Top' : 'Left'; kl.lastElementChild.textContent = tall ? 'Bottom' : 'Right';
+    if (!it.pick.ok) return;
+    if (cv.width !== vw || cv.height !== vh) { cv.width = vw; cv.height = vh; }
+    const g = cv.getContext('2d'), x = (vw - w) * at(), y = (vh - h) * at();
+    g.drawImage(still, 0, 0);
+    if (!on) return;
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, vw, vh); g.drawImage(still, x, y, w, h, x, y, w, h);
+    const b = Math.max(2, Math.round(Math.max(vw, vh) / 120)); g.strokeStyle = '#ffbe3c'; g.lineWidth = b; g.strokeRect(x + b / 2, y + b / 2, w - b, h - b);
+  };
+  const grab = () => {
+    const v = pickVid, k = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+    still.width = Math.max(1, Math.round(v.videoWidth * k)); still.height = Math.max(1, Math.round(v.videoHeight * k));
+    still.getContext('2d').drawImage(v, 0, 0, still.width, still.height); it.pick.ok = true; box.classList.add('on'); it.pickDraw();
+  };
+  const seek = () => { if (pickVid.readyState && !pickVid.seeking && pickWant >= 0) { const t = pickWant; pickWant = -1; pickVid.currentTime = t + SEEK_IN; } };
+  it.pickAt = (t) => {                             // show the video at t (only the newest wish while it is still looking for one)
+    t = Math.min(t, +go.max); it.pick.t = t; go.value = t;
+    if (pickIt !== it) {
+      pickClose(); pickIt = it;
+      const v = pickVid = document.createElement('video'); v.muted = v.playsInline = true; v.preload = 'auto';
+      v.onloadeddata = seek; v.onseeked = () => { if (pickVid !== v) return; grab(); seek(); };
+      v.src = URL.createObjectURL(it.file);
+    }
+    pickWant = t; seek();
+  };
+  go.oninput = () => { st.value = +go.value; it.pickAt(+go.value); };
+  go.onchange = () => st.onchange();
+  keep.oninput = () => it.pickDraw();
+  keep.onchange = () => prepWork(() => { const change = () => { it.cropAt = at(); }; return it.hq || it.reading ? readVideo(it, change) : rebuild(it, change); }, it);
+  it.pickDraw(); onPick.observe(box);
+}
 async function addFile(file, secs = 0, fromCard = false, set = {}) {
-  const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && (/^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name)),
+  const video = /^video\//.test(file.type) || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+  const it = { kind: 'pic', name: file.name, fit: set.fit || 'auto', format: set.format || 'auto', frames: [], blob: null, secs, hq: (card.raw || card.h264) && video,
     noSound: !card.sound, h264x2: card.x2 };   // WF2: no speaker, H.264 at 1x (no RAM for 2x)
   it.longOk = it.hq && !!card.pjv4 && !!card.h264;   // the card streams long videos (from its SD card)
   if (set.clip) it.vLen = 1e6;                       // a pack's video clip (cut by the pack builder): all of it
@@ -209,40 +326,19 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
   const el = baseEl(it);
   it.metaEl.textContent = 'Converting…';
   const row = document.createElement('div'); row.className = 'edit';
-  row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill</button><button class="chip" data-fit="fit">Fit</button></span></div>
-    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">GIF</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
+  row.innerHTML = `<div class="lrow"><span class="lbl">Shape</span><span class="seg"><button class="chip" data-fit="fill">Fill the screen</button><button class="chip" data-fit="fit">Whole picture</button></span></div>
+    <div class="lrow"><span class="lbl">Colors</span><span class="seg"><button class="chip" data-fmt="gif">Standard</button><button class="chip" data-fmt="full">Full color</button>${it.hq ? (card.raw ? '<button class="chip" data-fmt="raw">Best video</button>' : '') + (card.h264 ? '<button class="chip" data-fmt="h264">Smaller video</button>' : '') : ''}</span></div>`;
   el.insertBefore(row, el.querySelector('.foot'));
   const stub = () => it.fullSize && !alert('This long video is on the screen as it is. To change it, add the video file again.');   // only its start was read back
-  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(async () => {
-    if (!(it.hq && it.file)) return rebuild(it, () => { it.fit = b.dataset.fit; });
-    it.fit = b.dataset.fit; it.cardFile = null; marks(it);
-    it.metaEl.textContent = 'Reading the video…'; it.src = await decode(it.file, it);   // the video is fitted while it is read
-    await build(it); select(it); }, it));
+  row.querySelectorAll('[data-fit]').forEach(b => b.onclick = () => stub() || prepWork(() => {
+    const change = () => { it.fit = b.dataset.fit; };
+    return it.file && (it.hq || it.reading) ? readVideo(it, change) : rebuild(it, change); }, it));   // the video is fitted while it is read
   row.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => stub() || prepWork(() => rebuild(it, () => { it.format = b.dataset.fmt; }), it));
+  if (video) { it.from = it.file = file; await prepWork(() => readVideo(it), it); return it; }
   await prepWork(async () => { try {
     it.from = file; it.src = await decode(file, it);
-    if (it.vDur) {                                 // a video: pick which part to show
-      it.file = file;
-      const vr = document.createElement('div'); vr.className = 'edit';
-      vr.innerHTML = `<label>Start at <input class="secs" type="number" min="0" step="0.5" data-v="vStart" value="0"> s</label>
-        <label>Length <input class="secs" type="number" min="0.5" max="${it.longOk ? Math.ceil(it.vDur) : VIDEO_MAX_S}" step="0.5" data-v="vLen" value="${+Math.min(it.vLen || 10, it.vDur, it.longOk ? it.vDur : it.hq ? HQ_MAX_S : VIDEO_MAX_S).toFixed(1)}"> s</label>${it.longOk ? ' <button class="chip" data-whole>Whole video</button>' : ''}
-        <span class="muted" style="font-size:12px">${it.longOk ? `of ${it.vDur.toFixed(1)} s (${it.vDur >= 60 ? Math.round(it.vDur / 60) + ' min; ' : ''}up to the whole video. Over ${HQ_MAX_S} s it is read in the background, a few minutes for a film: keep this page open. You can press Send while it reads)`
-          : `of ${it.vDur.toFixed(1)} s (up to ${VIDEO_MAX_S} s; longer clips get fewer frames a second)`}</span>`;
-      el.insertBefore(vr, el.querySelector('.foot'));
-      const whole = vr.querySelector('[data-whole]');
-      if (whole) whole.onclick = () => {           // the rest of the video from Start at (fills Length, then reads as if typed)
-        const st = vr.querySelector('[data-v="vStart"]'), ln = vr.querySelector('[data-v="vLen"]');
-        ln.value = Math.max(0.5, Math.floor((it.vDur - (+st.value || 0)) * 2) / 2); ln.onchange();
-      };
-      vr.querySelectorAll('[data-v]').forEach(inp => inp.onchange = () => prepWork(async () => {
-        it[inp.dataset.v] = Math.max(0, +inp.value || 0);
-        it.metaEl.textContent = 'Reading the video…';
-        try { it.src = await decode(it.file, it); await build(it); select(it); }
-        catch (err) { console.warn(err); it.metaEl.innerHTML = '<span class="err">Couldn’t read this video</span>'; }
-      }, it));
-    }
     const r = it.src[0].canvas.width / it.src[0].canvas.height;
-    it.fit = set.fit || (it.hq && it.vDur ? it.fit : fromCard || r >= 1.6 ? 'fill' : 'fit');
+    it.fit = set.fit || (fromCard || r >= 1.6 ? 'fill' : 'fit');
     if (it.src[0].pjv4) it.pjv4 = it.src[0].pjv4;   // a long video read back: its length for the label
     if (fromCard) {                                // a .pjv read back from the screen: "PJV3"/"PJV4" = H.264 (smaller), else raw
       const m = /\.pjv$/i.test(file.name) ? new Uint8Array(await file.slice(0, 4).arrayBuffer())[3] : 0, pjv3 = m === 0x33 || m === 0x34;
@@ -253,30 +349,33 @@ async function addFile(file, secs = 0, fromCard = false, set = {}) {
     if (!selected && items.includes(it)) select(it);
   } catch (err) {
     console.warn(err);
-    it.metaEl.innerHTML = '<span class="err">Couldn\'t read this ' + (/^video\//.test(file.type) ? 'video (try a shorter MP4)' : 'picture') + '</span>';
+    it.metaEl.innerHTML = '<span class="err">Couldn\'t read this picture</span>';
     it.failed = true; updateSpace();
   } }, it);
   return it;
 }
 function marks(it) {
+  if (it.pickDraw) it.pickDraw();
   it.el.querySelectorAll('[data-fit]').forEach(b => b.classList.toggle('on', b.dataset.fit === it.fit));
   it.el.querySelectorAll('[data-fmt]').forEach(b => b.classList.toggle('on', b.dataset.fmt === (it.format === 'auto' ? (it.ext === 'pjv' ? (it.h264 ? 'h264' : 'raw') : it.ext === 'pjm' ? 'full' : 'gif') : it.format)));
 }
 
 // Message / clock / countdown items with their own little editor.
 const COLORS = { fg: '#ffbe3c', bg: '#000000' };
-const META = { text: 'Message', clock: 'Shows the time (needs internet)', countdown: 'Counts the days (needs internet). With "days before" it only shows near the date, with fireworks on the day',
+const META = { text: 'Type your message below', clock: 'Shows the time (needs internet)', countdown: 'Counts the days (needs internet). With "days before" it only shows near the date, with fireworks on the day',
   dates: 'Birthdays and other dates, every year. Plays only when one is coming up (needs internet)',
   fx: 'Drawn by the screen itself: takes no space', weather: '⚠ Pick a town below. Weather without a town is not sent to the screen.',
   stocks: 'Market prices and today\'s change (needs internet, updated every hour, may be delayed)' };
 const usesF = () => /^en-(US|LR|MM)$/i.test(navigator.language) || /-(US)$/i.test(navigator.language);
 const SIZE_NAME = { 8: 'Jumbo thin', 9: 'Jumbo small', 10: 'Jumbo medium', 11: 'Jumbo big', 12: 'Jumbo huge',
   1: 'Pixel', 2: 'Classic small', 3: 'Classic medium', 4: 'Classic big' };
+// How a clock looks (show.txt option look=), on screens that have the big clocks. Plain = as it always was.
+const CLOCK_LOOKS = [['mix', 'A different one each time'], ['buddy', 'The buddy runs the clock'], ['sky', 'The sky in the numbers'], ['clean', 'Clean and simple'], ['', 'Plain (the time and the date)']];
 function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
     font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
     text: kind === 'text' ? 'Happy Birthday!' : kind === 'countdown' ? 'Christmas' : '', date: kind === 'countdown' ? 'next' : '12-25',
-    unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
+    look: kind === 'clock' && card.looks && !loadingShow ? 'mix' : '', unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
     h24: !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 }, o);
   const el = baseEl(it);
   it.metaEl.textContent = META[kind]; it.metaEl.classList.add('desc');
@@ -308,6 +407,8 @@ function addDrawn(kind, o = {}) {
       <div class="flex"><button class="chip dsave">💾 Save to a file</button><label class="chip">📂 Load from a file<input type="file" class="dloadFile" accept=".txt,.csv,text/plain,text/csv" hidden></label></div>
       <div class="muted dnote" style="font-size:13px">With a year, the screen counts it: "Kevin turns 41". Tap a name to change it.</div>
       <label>Start showing <input class="s" type="number" min="0" max="60" data-k="lead" placeholder="7" style="width:70px"> days before (each date gets its own screen; fireworks on the day)</label>` : ''}
+    ${kind === 'clock' && (card.looks || it.look) ? `<label>Look <select data-k="look">${CLOCK_LOOKS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+      <div class="muted looknote" style="font-size:13px"></div>` : ''}
     ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>${card.wall?.fine || it.big ? '<label><input type="checkbox" data-k="big"> Only the time, as big as it fits (no weather)</label>' : ''}` : ''}
     ${kind === 'stocks' ? '<div class="row syms">Loading…</div>' : ''}
     ${kind === 'weather' ? `<div class="flex"><input type="text" class="wq" placeholder="Your town" style="flex:1;min-width:0"><button class="chip wfind">Find</button></div>
@@ -323,6 +424,11 @@ function addDrawn(kind, o = {}) {
     <label>Size <select data-k="font">${sizes}</select></label>
     <label>Effect <select data-k="effect">${fxOptions(kind)}</select></label>`;
   el.insertBefore(ed, el.querySelector('.foot'));
+  const msg = kind === 'text' && ed.querySelector('[data-k=text]');
+  if (msg) {                                      // typing replaces the example; Enter puts the keyboard away
+    msg.enterKeyHint = 'done'; msg.onkeydown = (e) => { if (e.key === 'Enter') msg.blur(); };
+    if (!loadingShow) msg.onfocus = () => { if (msg.value === 'Happy Birthday!') setTimeout(() => msg.select(), 0); msg.onfocus = null; };
+  }
   ed.querySelectorAll('[data-k]').forEach(inp => {
     const k = inp.dataset.k;
     if (inp.type === 'checkbox') inp.checked = !!it[k];
@@ -332,6 +438,7 @@ function addDrawn(kind, o = {}) {
       it[k] = inp.type === 'checkbox' ? inp.checked : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : inp.value;
       if (k === 'fg') { it.useTheme = false; const c = ed.querySelector('[data-k=useTheme]'); if (c) c.checked = false; }
       if (k === 'useTheme' && it.useTheme) { it.fg = TH().main; const c = ed.querySelector('[data-k=fg]'); if (c) c.value = it.fg; }
+      if (k === 'look') lookRows();
       if (k === 'lead') { it.whenRefresh(); it.drawDates?.(); }
       el.querySelector('.name').textContent = label(it);
       if (k === 'unit') wxFetch(it);
@@ -353,6 +460,12 @@ function addDrawn(kind, o = {}) {
       it.t0 = performance.now(); updateSpace();
     };
   });
+  function lookRows() {                           // the big clocks have their own background, size and weather
+    const note = ed.querySelector('.looknote'); if (!note) return;
+    for (const k of ['bg', 'font', 'effect']) ed.querySelector(`[data-k=${k}]`).closest('label').style.display = it.look ? 'none' : '';
+    note.textContent = !it.look ? '' : (it.look === 'mix' ? (card.nobuddy ? 'Takes turns: clean, and the sky in the numbers. ' : 'Takes turns: the buddy, and the sky in the numbers. ') : it.look === 'buddy' && card.nobuddy ? 'The buddy is turned off, so this shows the clean one. ' : '') + 'With the weather and what comes next: rain, birthdays, holidays, tomorrow.';
+  }
+  lookRows();
   wxRoundNote(it);
   const hs = ed.querySelector('.hol');
   if (hs) {                                        // holiday picker: moving dates (Thanksgiving, Easter...) are worked out by the screen
@@ -606,7 +719,7 @@ function updateSpace() {
   const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil((i.fullSize || i.blob.size) / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
   const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + (i.fullSize || i.blob.size) + 4096, 0) + vneed;
-  const cap = Math.max(1, card.total - 64 * 1024);
+  const cap = Math.max(1, card.total - (card.buddy ? 88 : 64) * 1024);   // (a picked weather buddy's file stays on the screen: 20 KB)
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
   $('bar').classList.toggle('over', need > cap || vBad);

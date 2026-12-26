@@ -29,7 +29,10 @@ static void budPx(int x, int y, uint32_t c, float a = 1) {
   p[1] = (uint8_t)(p[1] * (1 - a) + ((c >> 8) & 255) * a);
   p[2] = (uint8_t)(p[2] * (1 - a) + (c & 255) * a);
 }
-void budBegin() { if (bpLoad(BP_FILE, true)) Serial.printf("Buddy: %s\n", bpHead->id); }
+void budBegin() {
+  if (LittleFS.exists(BP_NEW)) LittleFS.remove(BP_NEW);   // the power went off while one came in
+  if (bpLoad(BP_FILE, true)) Serial.printf("Buddy: %s\n", bpHead->id);
+}
 // Unpacks pose id into budPix (one palette index per LED, row by row; 0 = see-through).
 static uint8_t budPix[40 * 40];
 static BudSprite budSpr;                         // the pose in budPix, and its colors
@@ -291,10 +294,11 @@ static void partyConfetti(float t) {
     }
   }
 }
-// One frame of the celebration at t seconds: the buddy in pose0 (arriving) / pose1 (cheering), then the confetti on top.
+// One frame of the celebration at t seconds: the buddy in pose0 (arriving) / pose1 (cheering), then the confetti on top
+// (noBuddy: only the confetti).
 void partyDraw(int pose0, int pose1, float t) {
   if (t >= PARTY_FALL / 1000.0f) return;
-  if (t < PARTY_LEN / 1000.0f) {
+  if (t < PARTY_LEN / 1000.0f && !noBuddy) {
     float in = budSpring((t - 0.05f) * 0.8f), out = t > 2.35f ? budSmooth((t - 2.35f) / 0.4f) : 0;
     int dy = 0;
     for (float b0 : {0.95f, 1.35f, 1.75f}) if (t >= b0 && t < b0 + 0.3f) dy = -(int)lroundf(3 * sinf(PI * (t - b0) / 0.3f));

@@ -13,7 +13,8 @@ struct __attribute__((packed)) BpInk { char c; uint8_t rgb[3]; };
 struct __attribute__((packed)) BpSprite { uint16_t key; uint8_t w, h; int8_t ax, ay; uint16_t len, at; };
 struct __attribute__((packed)) BpSmall { uint16_t key; uint8_t w; int8_t dx, dy; uint8_t pad; uint16_t at; };
 static const uint8_t BP_VERSION = 1;
-static const char *const BP_FILE = "/buddy.bud";
+static const char *const BP_FILE = "/buddy.bud", *const BP_NEW = "/buddy.new";   // the second: one that is still coming in (web.ino)
+static bool bpNoMem = false;                     // the last bpLoad failed for want of memory: the file itself is fine
 static const uint32_t BP_MOST = 60000, BP_CORE = 12000;   // the largest file, and the most of it kept in RAM
 static const uint16_t BP_POSE = 900;             // the longest pose read from flash
 static const int BP_IDS = sizeof(BUD_SPR) / sizeof(BUD_SPR[0]);
@@ -34,6 +35,7 @@ static uint32_t bpCrc(uint32_t c, const uint8_t *p, size_t n) {
 static void bpFree() { free(bpMem); bpMem = nullptr; }
 // Reads and checks a buddy file. use = false: only checks it.
 static bool bpLoad(const char *path, bool use) {
+  bpNoMem = false;
   if (use) bpFree();
   if (!LittleFS.exists(path)) return false;      // (open would log an error at every start)
   File f = LittleFS.open(path, "r");
@@ -48,7 +50,7 @@ static bool bpLoad(const char *path, bool use) {
     while ((n = f.read(b, sizeof(b))) > 0 && n <= sizeof(b)) c = bpCrc(c, b, n);
     ok = ~c == h.crc;
   }
-  if (ok) { m = (uint8_t *)(HAS_PSRAM ? ps_malloc(h.core + 2 * BP_POSE) : malloc(h.core + 2 * BP_POSE)); ok = m && f.seek(0) && f.read(m, h.core) == h.core; }
+  if (ok) { m = (uint8_t *)(HAS_PSRAM ? ps_malloc(h.core + 2 * BP_POSE) : malloc(h.core + 2 * BP_POSE)); bpNoMem = !m; ok = m && f.seek(0) && f.read(m, h.core) == h.core; }
   f.close();
   if (ok) {                                      // every picture inside the file, so drawing needn't look
     const BpSprite *s = (const BpSprite *)(m + lists - h.smalls * sizeof(BpSmall) - h.sprites * sizeof(BpSprite));

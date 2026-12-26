@@ -510,6 +510,18 @@ WALK_WITCH = [
  ".....VVVVVVVVVV.....",
  "....VVVVVVVVVVVV....",
 ]
+NIGHTCAP = [                  # striped, its end hangs down behind
+ "...........BBBBBBB........",
+ "........BBBBBBBBBBBB......",
+ ".....BBBBBBBBBBBBBBBB.....",
+ "...CCCCCCCCCCCCCCCCCCC....",
+ "..CCCC.CCCCCCCCCCCCCCCC...",
+ "..BBB...BBBBBBBBBBBBBBBB..",
+ ".BBB....BBBBBBBBBBBBBBBB..",
+ ".CCC...CCCCCCCCCCCCCCCCCC.",
+ ".CC.......................",
+ ".BB.......................",
+]
 WALK_HEART = ["RR.RR", "RRRRR", "RRRRR", ".RRR.", "..R.."]
 def party(a, b, top): return piece((stripes([4, 4, 6, 6, 8, 8, 10, 12], a, b), 0, -4, 'cylh'), ([top * 2] * 2, 9, -6))
 WALK_HOLIDAY = [
@@ -561,6 +573,9 @@ WALK_POSES = [
                              (["ywy", "www", "wow", "yoy"], 20, 15), W_HAND)),
 ] + [('HOL_' + n, f) for n, f in WALK_HOLIDAY] + [
  ('TOP',       lambda: piece()),   # what a hat would hide (ears, hair...): nothing on the golden buddy
+ ('CAP',       lambda: piece((NIGHTCAP, -6, -5, 'dome', (5, 0, 26, 12)), (["LLL", "LLL", "LLL"], -7, 5, 'sphere'), (rows([20, 20], 'C'), 0, 3, 'cylh'))),
+ ('PHONES',    lambda: piece(([r.replace('T', 'K') for r in earmuff_band()], -2, -2, 'sphere', (0, -4, 24, 20)),
+                             ([".RR", "RRR", "RRR", "RRR", "RRR", ".RR"], -2, 6, 'sphere'), (["RR.", "RRR", "RRR", "RRR", "RRR", "RR."], 19, 6, 'sphere'))),
 ]
 for _n, _f in WALK_POSES:
     _p = _f; POSES.append(('WALK_' + _n, _p)); EXTRA_POSES.append(('WALK_' + _n, _p))
@@ -591,7 +606,7 @@ REACH = (0, 0)                # LEDs further out that it holds its toys (a beak 
 INKS = {}                     # one P5: letters of the small pictures with another color than swInk's (xsmallwalk.ino)
 SMALL = {}                    # one P5: small pictures by name (swKey), each (dx, dy, rows) from where the golden one goes
 SMALL_NAMES = ('BODY TOP EYES EYES_UP BLINK HAPPY SHUT SMILE GRIN OH WAVY WHISTLE SHADES BAND HAT MUFFS SCARF TAIL TAIL_UP UMB UMB_HALF UMB_SHUT '
-               'MASK LAMP HAND XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
+               'MASK LAMP HAND CAP PHONES XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
 
 def key(name):                # = bpKey() in bud_pack.h
     h = 2166136261

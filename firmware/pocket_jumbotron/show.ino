@@ -31,6 +31,8 @@
 //     alerts           weather: US weather alerts for the town (weather.gov) before it; warnings also every 3rd item
 //                      (fw 1.0.0-beta10; alerts=demo shows a made-up warning and watch, for testing)
 //     big              clock on a wall of 256x128 LEDs: only the time, no weather beside it
+//     look=mix|buddy|sky|clean   clock on one 128x64 picture: a big clock with the weather and what matters next
+//                      (xlive.ino); mix = another one each time. Without it, or on other panels, the plain clock
 //   Items with a time rule are skipped until the clock is set. Older firmware ignores the field except as
 //   the last text of a line.
 //   Without /show.txt every file in /gifs plays in name order (the old behavior).
@@ -87,6 +89,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "nonudge") it.wxPages |= WXP_NONUDGE;
     else if (k == "rzoom") it.rzoom = v == "auto" ? 0 : constrain((int)v.toInt(), 4, 7);
     else if (k == "big") it.wxPages |= 1;          // a clock on a 256x128 wall: only the time, no weather
+    else if (k == "look") it.look = v == "mix" ? LK_MIX : v == "buddy" ? LK_BUDDY : v == "sky" ? LK_SKY : v == "clean" ? LK_CLEAN : LK_PLAIN;
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }
 }
@@ -125,6 +128,29 @@ void shuffleOrder() {
   if (playOrder[0] == last) std::swap(playOrder[0], playOrder[1 + esp_random() % (n - 1)]);
 }
 
+// While a new show comes in, the old list waits in /show.old (web.ino handleClear). If the new one never gets here (the phone
+// left, the power went), the old list comes back: the clock, weather and texts play on, and the pictures still there.
+void showRestore() {
+  if (!LittleFS.exists("/show.old")) return;
+  if (!LittleFS.exists("/show.txt")) {
+    File a = LittleFS.open("/show.old", "r"), b = LittleFS.open("/show.txt.new", "w");
+    bool ok = a && b;
+    while (ok && a.available()) {
+      const String line = a.readStringUntil('\n');
+      const int t = line.indexOf('\t', 4);          // pic <sec> <file>
+      String name = line.substring(t + 1); name = name.substring(0, name.indexOf('\t') < 0 ? name.length() : name.indexOf('\t'));
+      if (line.startsWith("pic\t") && (t < 0 || !pictureExists("/gifs/" + name))) continue;   // already cleared
+      ok = b.print(line) == line.length() && b.print('\n') == 1;
+    }
+    if (a) a.close();
+    if (b) b.close();
+    if (!ok) LittleFS.remove("/show.txt.new");     // no room: then with the lines of pictures that are gone, they are skipped
+    if (!LittleFS.rename(ok ? "/show.txt.new" : "/show.old", "/show.txt")) { stoChanged(); return; }
+    Serial.println("Show: the new one never came, back to the old list");
+  }
+  if (LittleFS.exists("/show.old")) LittleFS.remove("/show.old");
+  stoChanged();
+}
 void loadPlaylist() {
   playlist.clear();
   playOrder.clear();
@@ -132,7 +158,9 @@ void loadPlaylist() {
   File sf = LittleFS.open("/show.txt", "r");
   if (sf) {
     while (sf.available()) {
-      if (!HAS_PSRAM && ESP.getFreeHeap() < (webStarted ? 20000u : 70000u)) {   // (before WiFi starts: it still needs its part)
+      const uint32_t keep = webStarted ? 20000 : 70000;   // (before WiFi starts: it still needs its part)
+      if (!HAS_PSRAM && ESP.getFreeHeap() < keep) for (uint32_t t = millis(); wxSecure() && millis() - t < 25000; delay(20)) hangBeat();   // an HTTPS download has the memory, for a few seconds
+      if (!HAS_PSRAM && ESP.getFreeHeap() < keep) {
         Serial.printf("Show: too long for the memory, %u items\n", (unsigned)playlist.size());
         break;                                     // running out would restart the card, again and again
       }
@@ -183,6 +211,7 @@ void loadPlaylist() {
   shuffleOrder();
 }
 
+void showStart() { showNew = false; loadPlaylist(); playIdx = 0; }   // the saved show, from its first item
 void playItem(const ShowItem &item) {
   ShowItem it = item;
   if (it.themed) it.fg = th().main;

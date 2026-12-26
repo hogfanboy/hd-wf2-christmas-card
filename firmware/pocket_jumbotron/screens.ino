@@ -33,6 +33,7 @@ static void playText(const ShowItem &item) {
 
 static void playClock(const ShowItem &item) {
   if (!timeValid()) return;
+  if (item.look && playBig(item, false)) return;   // one of the big clocks (xlive.ino)
   SmallView sv;
   ShowItem it = item;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather" (weather.ino)

@@ -23,14 +23,45 @@ const httpError = (msg, status) => Object.assign(new Error(msg), { status });
 const netError = () => Object.assign(new Error('the screen stopped answering'), { net: true });
 // A picture or video, sent again (from its start) when the WiFi drops out for a moment.
 async function sendFile(blob, name, onp) {
+  if (canResume(name)) return sendRest(blob, name, 0, onp);
   for (let n = 1; ; n++) try { return await uploadFile(blob, name, onp); } catch (err) { if (!err.net || n >= 3) throw err; await wait(1500); }
+}
+// A video for the SD card goes on where the WiFi cut it off (putResume cards keep what came). `before`: how much of the
+// file is there already (a long video goes in pieces). Gives up when nothing more arrives for RESUME_TRIES tries.
+const RESUME_TRIES = 5;
+const canResume = (name) => !!(card && card.rawUp && card.putResume && card.sd === 'ok' && /\.pjv$/i.test(name));
+async function sendRest(blob, name, before, onp) {
+  for (let got = 0, tries = 0; ;) {
+    try { return await uploadFile(got ? blob.slice(got) : blob, name, (a) => onp(got + a, blob.size), before + got > 0); }
+    catch (err) { if (!err.net || ++tries > RESUME_TRIES) throw err; }
+    const there = await sizeOnCard(name) - before;
+    if (there < 0 || there > blob.size) throw new Error('the screen lost the start of the video');
+    if (there === blob.size) return;             // all of it had come, only the answer was lost
+    if (there > got) tries = 0;
+    got = there;
+  }
+}
+// How much of a file the screen has (0: none). Waits up to about a minute for the WiFi to come back.
+async function sizeOnCard(name) {
+  for (const t0 = performance.now(); ;) {
+    await wait(2000);
+    try {
+      const stop = new AbortController(), t = setTimeout(() => stop.abort(), 10000);
+      try {
+        const r = await fetch('/api/file?max=1&name=' + encodeURIComponent(name), { signal: stop.signal, cache: 'no-store' });
+        if (r.status === 404) return 0;
+        if (r.ok) return +r.headers.get('X-Full-Size') || (await r.arrayBuffer()).byteLength;
+      } finally { clearTimeout(t); }
+    } catch {}
+    if (performance.now() - t0 > 50000) throw netError();
+  }
 }
 // Upload one picture/video with progress (fetch can't report upload progress): onp(sent, total).
 const STALL_MS = 90000;                    // nothing sent and no answer for this long: the screen is gone (making room for a big video takes a while)
 function uploadFile(blob, name, onp, append = false) {
   return new Promise((ok, bad) => {
     const x = new XMLHttpRequest(), fast = card && card.rawUp;   // rawUp: the card takes the file as the plain body (much faster than a form post)
-    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); if (append) x.setRequestHeader('X-Append', '1'); }   // X-Append: add to the end of the file (putAppend cards, SD only)   // name and size ride in headers: the card reads URL arguments only after the body
+    if (fast) { x.open('POST', '/api/put'); x.setRequestHeader('Content-Type', 'application/octet-stream'); x.setRequestHeader('X-Name', name); x.setRequestHeader('X-Size', blob.size); if (append) x.setRequestHeader('X-Append', '1'); if (canResume(name)) x.setRequestHeader('X-Resume', '1'); }   // X-Append: add to the end of the file (putAppend cards, SD only)   // name and size ride in headers: the card reads URL arguments only after the body
     else x.open('POST', '/api/upload?size=' + blob.size);   // size: the screen shows a progress bar too
     let stall; const alive = () => { clearTimeout(stall); stall = setTimeout(() => x.abort(), STALL_MS); };
     x.onloadend = () => clearTimeout(stall);
@@ -57,7 +88,7 @@ function retryInfo() { clearTimeout(infoTimer); infoTimer = setTimeout(() => doc
 async function reloadWhenBack() {
   await wait(20000);
   for (let n = 0; n < 40; n++) { try { await api('/api/info', { ms: 4000 }); break; } catch { await wait(2000); } }
-  location.reload();
+  leaving = true; location.reload();
 }
 async function loadInfo() {
   try {
@@ -73,7 +104,7 @@ async function loadInfo() {
       ['Software', card.fw], ['App', location.pathname === '/local' ? 'built-in' : APP_BUILD], ['Space used', card.total ? kb(card.used) + ' of ' + kb(card.total) : '']]
       .filter(r => r[1]).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
     $('bright').value = card.brightness;
-    $('brightLabel').textContent = card.brightness + '%';
+    brightNote(card.brightness);
     if (card.theme !== undefined) themeIx = card.theme;
     drawThemes();
     showTime();
@@ -153,7 +184,8 @@ async function uploadStream(it, name, onp) {
     if (s.failed) throw new Error(`Reading “${it.name}” failed: add the video file again`);
     if (i >= s.parts.length) return sent;
     const piece = new Blob(s.parts.slice(i)); i = s.parts.length;
-    await uploadFile(piece, name, (a) => onp(sent + a, s), sent > 0);
+    const onPiece = (a) => onp(sent + a, s);
+    await (canResume(name) ? sendRest(piece, name, sent, onPiece) : uploadFile(piece, name, onPiece, sent > 0));   // (older screens: a piece can't be sent twice)
     sent += piece.size;
   }
 }
@@ -219,7 +251,8 @@ async function loadShow(auto) {
     setShuffle(!!ord && ord.split('\t')[1] === 'shuffle');
     const lines = all.filter(l => l !== ord);
     if (!auto) items.slice().forEach(remove);
-    if (!lines.length) { showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
+    noUndo();
+    if (!lines.length) { onScreenNow([]); showState = 'ok'; st.textContent = 'The screen is empty. Add something below, then Send.'; return; }
     loadingShow = true;
     let lost = 0;                          // pictures the screen has but couldn't hand over
     // Fetch the pictures one after another in the background while the page decodes the previous one
@@ -239,7 +272,7 @@ async function loadShow(auto) {
       } else {
         const o = { lead: op.lead, alerts: op.alerts, dog: !!op.dog, nudge: op.nudge !== false, rzoom: op.rzoom || '6', radarAlways: !!op.radarAlways, ...Object.fromEntries(WX_KEYS.map((k) => [k, !!op[k]])), secs, fg: f[2] === 'rainbow' ? '#ffffff' : f[2] === 'theme' ? TH().main : '#' + f[2], useTheme: f[2] === 'theme', rainbow: f[2] === 'rainbow', bg: '#' + f[3], font: +f[4] >= 8 && +f[4] <= 12 ? +f[4] : +f[4] >= 5 && +f[4] <= 7 ? +f[4] - 3 : Math.max(1, Math.min(4, +f[4] || 3)), effect: FX[f[5]] ? f[5] : 'none' };
         if (f[0] === 'text') added = addDrawn('text', { ...o, text: f[6] });
-        if (f[0] === 'clock') added = addDrawn('clock', { ...o, h24: f[6] === '24', big: !!op.big });
+        if (f[0] === 'clock') added = addDrawn('clock', { ...o, h24: f[6] === '24', big: !!op.big, look: op.look || '' });
         if (f[0] === 'countdown') added = addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
         if (f[0] === 'fx' && o.effect !== 'none') added = addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = added = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
@@ -256,9 +289,11 @@ async function loadShow(auto) {
       if (added) { Object.assign(added.when, op.when); added.whenRefresh(); }
     }
     loadingShow = false;
+    onScreenNow(items.filter(it => !mine.includes(it)));
+    if (!mine.length && items.length) select(items[0]);
     mine.filter(it => items.includes(it)).forEach(it => { items.splice(items.indexOf(it), 1); items.push(it); $('items').appendChild(it.el); });
     showState = 'ok';
-    st.className = 'status ok'; st.textContent = `✓ Your screen's ${lines.length} item${lines.length > 1 ? 's are' : ' is'} below. Add or change things, then Send.`;
+    st.className = 'status ok'; st.textContent = `✓ Your screen plays ${lines.length > 1 ? `these ${lines.length} items` : 'this item'}. Tap one to change it, then Send.`;
     if (lost) { showState = 'failed'; st.className = 'status err'; st.textContent = `${lost} picture${lost > 1 ? 's' : ''} on the screen couldn't be read, so Send would erase ${lost > 1 ? 'them' : 'it'}. Tap Reload to try again.`; }
     items.forEach(i => { const s = i.el.querySelector('.secs'); s.value = i.secs || ''; });
   } catch (err) { if (old()) return; loadRun++; showState = 'failed'; st.className = 'status err'; st.textContent = 'Couldn\'t read what\'s on the screen (' + err.message + '). Tap Reload.'; }
@@ -290,7 +325,8 @@ $('send').onclick = async () => {
   if (showState === 'failed' && !confirm('This page couldn\'t read what the screen is playing, so Send will erase it. Send anyway?')) return;
   const noTown = items.filter(i => i.kind === 'weather' && !i.lat).length;
   if (noTown && !confirm(`${noTown === 1 ? 'A weather item has' : noTown + ' weather items have'} no town and won't be sent. Send the rest?`)) return;
-  if (!confirm(`Replace everything on the screen with these ${list.length} item${list.length > 1 ? 's' : ''}?`)) return;
+  const gone = showState === 'ok' ? takenOut() : [];   // ask only when something on the screen would go away
+  if (gone.length && !confirm(`Send takes ${gone.slice(0, 3).map(label).join(', ')}${gone.length > 3 ? ` and ${gone.length - 3} more` : ''} off the screen. Go on?`)) return;
   const st = $('sendStatus'); st.className = 'status';
   sending = true; $('send').disabled = true; $('send').textContent = 'Sending…';
   try {
@@ -301,7 +337,8 @@ $('send').onclick = async () => {
       mine.forEach(dl.addDate); dl.unread = false; dl.drawDates(); dl.relabel();
       if (dl.dates.length && !list.includes(dl)) list = ready();
     }
-    const pics = list.filter(i => i.kind === 'pic');
+    const sig = showSig(list), pics = list.filter(i => i.kind === 'pic');
+    const sigIds = new Map(pics.map(i => [i, blobIds.get(i.blob)]));
     for (const it of pics) await picName(it);
     const streaming = pics.filter(i => i.busy && canStream(i));   // long videos still being read: sent as they grow
     const sizes = new Map(pics.map(i => [i.picName, streaming.includes(i) ? -1 : i.fullSize || i.blob.size]));     // a picture used twice goes over once (-1: never kept)
@@ -329,8 +366,10 @@ $('send').onclick = async () => {
         bar.max = 100; bar.value = 0; bar.style.cssText = 'display:block;width:100%;margin-top:6px';
         const label = `Sending picture ${n} of ${toSend}…`;
         if (streaming.includes(it)) {
+          const id = sigIds.get(it);
           await uploadStream(it, name, (a, s) => { st.firstChild.nodeValue = `${label} ${kb(a)} sent, the rest as it’s read${s.done ? '' : '…'}`; bar.removeAttribute('value'); });
           while (it.busy) await wait(300);   // the page finishes the item (its preview) right after reading
+          if (id) blobIds.set(it.blob, id);  // the finished film is the one that was sent, not a change (showSig)
         } else {
           await sendFile(it.blob, name, (a, t) => { bar.value = a * 100 / t; st.firstChild.nodeValue = `${label} ${Math.round(a * 100 / t)}% (${kb(a)} of ${kb(t)})`; });
           if (it.blob.size < 64 * 1048576) cachePut(name, it.blob);   // not long films: the browser would hold a second copy
@@ -360,11 +399,14 @@ $('send').onclick = async () => {
     }
     await api('/api/show', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lines.join('\n') + '\n', tries: 3 });
     await api('/api/play', { method: 'POST', tries: 3 });
+    onScreenNow(list, sig);
+    if (showState === 'failed') { showState = 'ok'; $('showStatus').className = 'status ok'; $('showStatus').textContent = '✓ Your screen plays the list below.'; }
     st.className = 'status ok'; st.textContent = `Done! ${list.length} item${list.length > 1 ? 's are' : ' is'} now playing.`
       + (already ? ` ${already} picture${already > 1 ? 's were' : ' was'} already on the screen, so ${already > 1 ? 'they weren’t' : 'it wasn’t'} sent again.` : '');
     if (card.fw && !newer(card.fw, '1.1.0') && list.some(i => i.kind === 'countdown' && isBaby(i.date)))   // older screens skip it
       st.textContent += ' The baby countdown needs the newest screen software: update the screen to see it.';
   } catch (err) {
+    sentSig = null;                              // (the old show may be gone already)
     st.className = 'status err'; st.textContent = 'Something went wrong: ' + err.message + '. Try again.';
   }
   sending = false; updateSpace();
@@ -453,10 +495,14 @@ $('updBtn').onclick = async () => {
 
 // ---------- Brightness, time zone, night mode ----------
 let brightTimer;
+function brightNote(v) {
+  $('brightLabel').textContent = v + '%. ' + (!card.night ? 'The screen changes right away.' : card.nightLevel ? 'Night mode is dimming the screen right now.' : 'Night mode keeps the screen dark right now.');
+}
 $('bright').oninput = (e) => {
-  $('brightLabel').textContent = e.target.value + '%';
+  brightNote(e.target.value);
   clearTimeout(brightTimer);
-  brightTimer = setTimeout(() => api('/api/brightness?v=' + e.target.value, { method: 'POST' }).catch(() => {}), 250);
+  brightTimer = setTimeout(() => api('/api/brightness?v=' + e.target.value, { method: 'POST', ms: 15000, tries: 2 })
+    .catch(() => { $('brightLabel').textContent = 'The screen didn\'t answer, so this isn\'t set. Try again in a moment.'; }), 250);
 };
 for (const id of ['nf', 'nt']) $(id).innerHTML = '<option value="-1">—</option>' +
   Array.from({ length: 24 }, (_, h) => `<option value="${h}">${new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`).join('');
@@ -465,26 +511,36 @@ $('au').onchange = async () => {
   try { await api('/api/settings?au=' + ($('au').checked ? 1 : 0), { method: 'POST' }); st.className = 'status ok'; st.textContent = 'Saved.'; }
   catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
 };
+$('ck').onchange = async () => {
+  const st = $('ckStatus'); st.className = 'status';
+  try { await api('/api/settings?ck=' + ($('ck').checked ? 1 : 0), { method: 'POST' }); card.checkin = $('ck').checked; st.className = 'status ok'; st.textContent = 'Saved.'; }
+  catch (err) { $('ck').checked = !$('ck').checked; st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
+};
 function showTime() {
   if (typeof tuneLoad === 'function') tuneLoad();
   if (typeof wallLoad === 'function') wallLoad();
   if (typeof budLoad === 'function') budLoad();
   if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
+  if (card.checkin !== undefined) { $('ckBox').hidden = false; $('ck').checked = card.checkin; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }
   $('timeInfo').textContent = card.time ? 'The screen\'s clock is set' + (card.night ? ' (night mode is on now).' : '.') : 'The screen hasn\'t got the time yet (needs internet).';
 }
 $('saveTime').onclick = async () => {
-  const st = $('timeStatus'); st.className = 'status';
+  const st = $('timeStatus'), nf = +$('nf').value, nt = +$('nt').value, nl = +$('nl').value; st.className = 'status';
+  if ((nf < 0) !== (nt < 0) || (nf >= 0 && nf === nt)) {      // the screen would take it as off
+    st.className = 'status err'; st.textContent = nf === nt ? 'Pick two different hours.' : 'Pick both hours, or — for both to turn night mode off.'; return;
+  }
   try {
-    await api(`/api/settings?${card.tzAuto === false ? 'tz=auto&' : ''}nf=${$('nf').value}&nt=${$('nt').value}&nl=${$('nl').value}`, { method: 'POST' });
-    st.className = 'status ok'; st.textContent = 'Saved.';
+    await api(`/api/settings?${card.tzAuto === false ? 'tz=auto&' : ''}nf=${nf}&nt=${nt}&nl=${nl}`, { method: 'POST' });
+    st.className = 'status ok'; st.textContent = nf < 0 ? 'Saved. Night mode is off.' : `Saved. The screen ${nl ? 'dims to ' + nl + '%' : 'goes dark'} from ${hourName(nf)} to ${hourName(nt)}.`;
     setTimeout(loadInfo, 3000);
   } catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
 };
 
 $('forget').onclick = async () => {
   if (!confirm('Make the screen forget this WiFi?')) return;
+  leaving = true;
   try { await api('/api/forget-wifi', { method: 'POST' }); } catch {}
   document.querySelector('main').innerHTML = '<h1>Pocket <span>Jumbotron</span></h1><div class="box">Done. The screen is restarting. Hold its button for 2 seconds to connect it to a WiFi network.</div>';
 };

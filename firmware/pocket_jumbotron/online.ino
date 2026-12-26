@@ -79,6 +79,7 @@ static String field(const String &line, int n) {           // n-th TAB field
 String geoCity, geoCountry;
 float geoLat = 0, geoLon = 0;
 bool geoOk = false;
+static bool geoAnswered = false;                 // looked up since the start (geoOk is also true for the town of last time)
 static uint32_t geoTry = 0;
 static uint8_t geoTries = 0;
 static String jsonText(const String &s, const char *key) {   // "key":"value" -> value
@@ -116,9 +117,22 @@ static String posixFor(const String &z, long offset) {
 }
 // One small http request per start (retried after 1 min, from the 4th try on every 10 min, until it works).
 bool geoDue() {
-  return !geoOk && WiFi.status() == WL_CONNECTED && !(geoTry && millis() - geoTry < (geoTries < 4 ? 1UL : 10UL) * 60 * 1000);
+  return !geoAnswered && WiFi.status() == WL_CONNECTED && !(geoTry && millis() - geoTry < (geoTries < 4 ? 1UL : 10UL) * 60 * 1000);
 }
 void geoAsked() { geoTry = millis() | 1; if (geoTries < 4) geoTries++; }
+// The town is kept (NVS), so with the lookup service down a restart doesn't turn "weather here" into the weather of
+// Naperville, IL (wxTown). The lookup still runs at every start: the card may have moved.
+void geoLoad(const String &s) {                  // "lat,lon,US,Town"
+  const int a = s.indexOf(','), b = s.indexOf(',', a + 1), c = s.indexOf(',', b + 1);
+  if (a < 1 || b < 0 || c < 0) return;
+  geoLat = s.substring(0, a).toFloat(); geoLon = s.substring(a + 1, b).toFloat();
+  geoCountry = s.substring(b + 1, c); geoCity = s.substring(c + 1);
+  geoOk = true;
+}
+static void geoSave() {
+  const String s = String(geoLat, 3) + "," + String(geoLon, 3) + "," + geoCountry + "," + geoCity;
+  if (s != prefs.getString("geo", "")) prefs.putString("geo", s);
+}
 static String geoNew;                            // the task's answer, until the loop takes it over
 void geoGet() {                                  // runs in the task
   geoNew = "";
@@ -138,7 +152,8 @@ void geoTake() {                                 // drawing loop
   if (la < 0 || lo < 0) return;
   geoLat = b.substring(la + 6).toFloat(); geoLon = b.substring(lo + 6).toFloat();
   geoCity = jsonText(b, "\"city\":\""); geoCountry = jsonText(b, "\"countryCode\":\"");
-  geoOk = true;
+  geoOk = geoAnswered = true;
+  geoSave();
   String zone = jsonText(b, "\"timezone\":\"");
   Serial.printf("Location: %s, %s (%.2f, %.2f) %s\n", geoCity.c_str(), geoCountry.c_str(), geoLat, geoLon, zone.c_str());
   if (zone.isEmpty()) return;
@@ -227,7 +242,7 @@ static void playStocks(const ShowItem &it) {
 }
 
 // ---------- Automatic updates ----------
-// Once a day at 3:xx in the morning (minute picked from the card's MAC so cards don't all ask at once) the card
+// Once a day at 3:xx in the morning (or in the daytime after a week without: updMissed; minute picked from the card's MAC so cards don't all ask at once) the card
 // reads firmware/info.json from the website. A newer version is downloaded over HTTPS straight into the other app
 // slot, checked against the SHA-256 in info.json, then the card restarts into it. A new version that fails to
 // start goes back to the old one by itself (rollback.cpp). Off with the page's "Automatic updates" switch.
@@ -273,9 +288,14 @@ void showTooBig() {
   shownValid = false;
   holdPlayback = true; lastActivity = millis(); holdIdleMs = 20000;   // keep it up 20 s, then the show goes on
 }
+static bool updFailed = false;                   // the last try to install didn't work: updateService tries again
+// How often a version was installed by itself. One that crashes in its first minute is thrown out again (markAppValid), and
+// without a limit the card would install it again every night. "Update now" on the page always tries.
+static int updTries(const String &ver) { return prefs.getString("updver", "") == ver ? prefs.getUChar("updn", 0) : 0; }
 static bool otaFromSite(const String &ver, const String &file, int size, const String &sha) {
   Serial.printf("Update: %s -> %s (%d bytes)\n", FW_VERSION, ver.c_str(), size);
   playerFree();
+  markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
   updateScreen(ver, 0);
   bool ok = false;
   String err;
@@ -319,7 +339,12 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
     } else err = "no connection";
   }
   Serial.printf("Update: %s in %u s %s\n", ok ? "installed" : "FAILED", (unsigned)((millis() - t0) / 1000), err.c_str());
-  if (ok) { delay(300); ESP.restart(); }
+  if (ok) {
+    const int n = updTries(ver) + 1;
+    prefs.putString("updver", ver); prefs.putUChar("updn", std::min(n, 200));
+    delay(300); ESP.restart();
+  }
+  updFailed = true;
   panel->clearScreen();
   if (!playerAlloc()) { delay(200); ESP.restart(); }
   shownValid = false;
@@ -345,18 +370,35 @@ String updateCheck(bool install) {
       Serial.printf("Update: %s is %d bytes, slot %u: too big for WiFi\n", ver.c_str(), size, (unsigned)ESP.getFreeSketchSpace());
       updTooBig = ver;
       if (updateManual) showTooBig();            // the nightly check stays quiet (3 am); the app tells the user
-    } else otaFromSite(ver, file, size, sha);
+    } else if (!updateManual && updTries(ver) >= 3) Serial.println("Update: this version didn't start here three times, leaving it out");
+    else otaFromSite(ver, file, size, sha);
   }
   return ver;
 }
 bool updateNow = false;                          // the page's "Update now" (web.ino): install from the website next turn
+// A card that is switched off every night (a timer plug, a light switch) never sees 3 am. After a week without a finished
+// check it looks 10 minutes after a start, whatever the time. NVS "updday" = the day (since 1970) of the last one.
+static const int UPD_MISSED = 7;
+static int updDay = 0;
+static void updChecked(int day) { if (day != updDay) { updDay = day; prefs.putInt("updday", day); } }
+static bool updMissed(int day) {
+  if (!updDay) updDay = prefs.getInt("updday", 0);
+  if (!updDay || updDay > day) updChecked(day);    // counts from the first day with this software
+  return day - updDay >= UPD_MISSED && upSec() > 600 && millis() - lastActivity > 120000;   // (not while someone uses the app)
+}
 void updateService() {
   static int doneDay = -1;
   if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
-  if (!autoUpdate || WiFi.status() != WL_CONNECTED || !timeValid()) return;
+  if (!autoUpdate || holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);
-  if (lt.tm_hour != 3 || lt.tm_min < mac[5] % 50 || lt.tm_yday == doneDay) return;
-  doneDay = lt.tm_yday;
-  updateCheck(true);
+  const int day = t / 86400;
+  if (lt.tm_yday == doneDay || (!updMissed(day) && (lt.tm_hour != 3 || lt.tm_min < mac[5] % 50))) return;
+  // The website or the WiFi may be away right then: three tries, 3 minutes apart, instead of waiting for the next night.
+  static uint32_t at = 0; static uint8_t tries = 0;
+  if (tries && millis() - at < 180000) return;
+  at = millis(); updFailed = false;
+  const bool ok = updateCheck(true).length() && !updFailed;
+  if (ok) updChecked(day);
+  if (ok || ++tries >= 3) { doneDay = lt.tm_yday; tries = 0; }
 }

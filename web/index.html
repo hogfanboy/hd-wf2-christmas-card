@@ -12,6 +12,7 @@
   main { max-width:560px; margin:0 auto; padding:16px 16px 40px; }
   h1 { font-size:22px; margin:4px 0 2px; color:var(--gold); letter-spacing:.3px; }
   h1 span { color:var(--cyan); }
+  a { color:var(--cyan); }
   h2 { font-size:17px; margin:0 0 10px; }
   .muted { color:var(--muted); font-size:14px; }
   .box { background:var(--bg2); border:1px solid var(--line); border-radius:14px; padding:16px; margin-top:14px; }
@@ -22,6 +23,7 @@
   input[type=file] { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; }
   .row2 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
   .row2 button { padding:10px 6px; font-size:14px; }
+  .addTo { font-weight:600; font-size:15px; margin-top:18px !important; }
   .items { display:grid; gap:10px; margin-top:12px; }
   [hidden] { display:none !important; }
   .item { position:relative; display:grid; grid-template-columns:128px minmax(0,1fr); gap:12px; align-items:start; background:#101019; border:1px solid var(--line); border-radius:12px; padding:8px; }
@@ -42,6 +44,12 @@
   .item .row { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; align-items:center; }
   .item .edit { grid-column:1 / -1; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
   .item .edit label { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; }
+  .item .edit .pick { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; justify-items:center; }
+  .item .edit .pick canvas { display:none; width:auto; height:auto; image-rendering:auto; cursor:default; max-width:100%; max-height:220px; border-radius:8px; }   /* the whole video picture, once this browser shows one */
+  .item .edit .pick.on canvas { display:block; }
+  .item .edit .pick label { width:100%; flex-wrap:nowrap; }
+  .item .edit .pick label[hidden] { display:none; }
+  .item .edit .pick label span { flex:0 0 34px; } .item .edit .pick label b { flex:0 0 46px; font-weight:400; text-align:right; } .item .edit .pick input[type=range] { min-width:0; }
   .item .edit .lrow { font-size:13px; color:var(--muted); display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .item .edit label.nw { display:inline-flex; gap:5px; flex-wrap:nowrap; }
   .item .seg { display:inline-flex; gap:4px; }
@@ -56,14 +64,16 @@
   .item .edit .wpages label { display:block; padding-left:24px; text-indent:-24px; }   /* text wraps under itself, not under the box */
   .item .edit .wpages label input[type=checkbox] { margin:0 8px 0 0; width:16px; vertical-align:-3px; }
   .item .edit .wpages label select { text-indent:0; margin-top:4px; }
-  .item input[type=text], .item select, .item input[type=date], select.s, input.s { background:#1b1b28; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 8px; font:15px system-ui,sans-serif; }
+  .item input[type=text], .item select, .item input[type=date], select.s, input.s { background:#1b1b28; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 8px; font:16px system-ui,sans-serif; max-width:100%; }   /* 16px: with less, an iPhone zooms the page in on a tap */
   .item input[type=text] { width:100%; }
+  .item textarea { font:16px system-ui,sans-serif; }
   .item input[type=color] { width:36px; height:30px; border:0; background:none; padding:0; }
-  .chip { font:600 12px system-ui,sans-serif; padding:5px 10px; border-radius:999px; border:1px solid var(--line); background:none; color:var(--muted); width:auto; display:inline-block; }
+  .chip { font:600 12px system-ui,sans-serif; padding:5px 10px; border-radius:999px; border:1px solid var(--line); background:none; color:var(--muted); width:auto; display:inline-block; position:relative; }
   .chip.on { background:var(--cyan); color:#001520; border-color:var(--cyan); }
   .chip.del { color:var(--red); }
   .tag { font:700 11px system-ui,sans-serif; padding:2px 7px; border-radius:6px; background:#2b2440; color:#d6b8ff; margin-left:4px; }
-  .secs { width:64px; padding:4px 6px !important; font-size:13px !important; }
+  .secs { width:64px; padding:4px 6px !important; }
+  .chip::after { content:''; position:absolute; inset:-7px -2px; }   /* a finger's worth of room around the small buttons */
   .bar { height:10px; border-radius:999px; background:#22222f; overflow:hidden; margin:8px 0 4px; }
   .bar i { display:block; height:100%; width:0; background:var(--green); transition:width .2s; }
   .bar.over i { background:var(--red); }
@@ -79,6 +89,7 @@
   .ok { color:var(--green); } .err { color:var(--red); }
   .stack > * + * { margin-top:10px; }
   .flex { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  label.flex { flex-wrap:nowrap; } label.flex input { flex:none; }
   .tuneSl { display:grid; grid-template-columns:52px 1fr 36px; gap:8px; align-items:center; }
   .tuneLvB { width:auto; padding:8px 12px; }
   .tuneLvB.on { outline:2px solid var(--gold); }
@@ -88,12 +99,17 @@
   .brand { display:flex; align-items:center; gap:10px; min-width:0; }
   .brand svg { width:30px; height:30px; flex:none; }
   .brand h1 { margin:0; white-space:nowrap; }
+  @media (max-width:430px) { .top { gap:8px; } .brand { flex:none; gap:8px; } .brand h1 { font-size:18px; } .pill { font-size:12px; padding:5px 9px 5px 8px; } }
   .pill { display:flex; align-items:center; gap:7px; min-width:0; max-width:55%; padding:5px 11px 5px 9px; border:1px solid var(--line); border-radius:999px; background:var(--bg2); font-size:13px; font-weight:600; color:var(--muted); }
   .pill span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pill i { flex:none; width:8px; height:8px; border-radius:50%; background:#5a5a6e; }
   .pill.on i { background:var(--green); box-shadow:0 0 6px var(--green); }
   .pill.off { color:var(--red); border-color:#5a2430; } .pill.off i { background:var(--red); }
   .warn { border-color:#5a2430; }
+  .sendBar { position:fixed; left:0; right:0; bottom:0; z-index:5; background:var(--bg2); border-top:1px solid var(--gold); padding:10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  .sendBar > div { max-width:528px; min-height:46px; margin:0 auto; display:flex; align-items:center; gap:12px; font-size:14px; }
+  .sendBar span { flex:1; min-width:0; overflow-wrap:anywhere; } .sendBar button { width:auto; flex:none; }
+  body.hasBar main { padding-bottom:110px; }
   h2 { display:flex; align-items:center; gap:9px; }
   h2 .n { display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--gold); color:#1a1300; font-size:13px; flex:none; }
   .sect { font-size:12px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); margin:28px 4px -4px; }
@@ -137,17 +153,15 @@
 
   <div class="box stack">
     <h2><span class="n">1</span>Build your show</h2>
-    <div class="flex themes"><span class="muted">Theme</span><span id="themeRow" style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 4px"></span></div>
-    <div id="themeName" style="font-size:13px;margin-top:-4px"></div>
     <div class="flex showline"><span id="showStatus" class="status" style="margin:0;flex:1">Reading what's on the screen…</span><button class="chip" id="loadShow">↻ Reload</button></div>
-    <div class="flex"><span class="muted">Play order</span><button class="chip on" id="ordIn">In order</button><button class="chip" id="ordShuf">🔀 Shuffle</button></div>
-    <div class="muted"><span id="ordHelp">Items play top to bottom, then start over.</span> Photos, GIFs, WEBPs and short videos are resized on this phone. Tap an item to change it.</div>
+    <div class="items" id="items"></div>
+    <div class="addTo">Add to the list</div>
     <label class="btn secondary" for="files">+ Pictures or videos</label>
     <input id="files" type="file" accept="image/*,video/*" multiple>
     <div class="row2">
       <button class="secondary" id="addText">+ Message</button>
       <button class="secondary" id="addClock">+ Clock</button>
-      <button class="secondary" id="addCount">+ Countdown</button>
+      <button class="secondary" id="addCount" style="padding-left:2px;padding-right:2px">+&nbsp;Countdown</button>
       <button class="secondary" id="addDates">+ Birthdays &amp; dates</button>
       <button class="secondary" id="addFx">+ Effect</button>
       <button class="secondary" id="addWx">+ Weather</button>
@@ -156,7 +170,10 @@
     <button class="secondary" id="packBtn">★ Get the latest Pocket Jumbotron pictures</button>
     <div class="items" id="packs" hidden></div>
     <div class="status" id="packStatus"></div>
-    <div class="items" id="items"></div>
+    <div class="flex"><span class="muted">Play order</span><button class="chip on" id="ordIn">In order</button><button class="chip" id="ordShuf">🔀 Shuffle</button></div>
+    <div class="muted" id="ordHelp">Items play top to bottom, then start over.</div>
+    <div class="flex themes"><span class="muted">Theme</span><span id="themeRow" style="display:flex;gap:14px;flex-wrap:wrap;padding:6px 4px"></span></div>
+    <div id="themeName" style="font-size:13px;margin-top:-4px"></div>
     <div>
       <div class="bar" id="bar"><i></i></div>
       <div class="muted" id="space"></div>
@@ -165,7 +182,7 @@
 
   <div class="box stack">
     <h2><span class="n">2</span>Send to screen</h2>
-    <div class="muted">This <b>replaces everything</b> on the screen with the show above.</div>
+    <div class="muted">Your screen then plays the list above. Anything you took out of the list goes away.</div>
     <button class="primary" id="send" disabled>Send to screen</button>
     <div class="status" id="sendStatus"></div>
   </div>
@@ -182,7 +199,7 @@
       <div class="muted" id="timeInfo">The screen gets the time from the internet.</div>
       <div class="flex">
         <span class="muted">At night, from</span>
-        <select class="s" id="nf"></select><span class="muted">to</span><select class="s" id="nt"></select>
+        <select class="s" id="nf" aria-label="Night starts"></select><span class="muted">to</span><select class="s" id="nt" aria-label="Night ends"></select>
       </div>
       <div class="flex">
         <span class="muted">Night brightness</span>
@@ -262,6 +279,14 @@
       <label class="flex"><input type="checkbox" id="au" style="width:auto"> <span>Update by itself (checks the website at 3 am)</span></label>
       <div class="status" id="auStatus"></div>
     </div>
+    <div class="setting stack" id="ckBox" hidden>
+      <h3>Daily health report</h3>
+      <div class="muted">Once a day your screen sends a short health report, so we can spot problems and fix them: card type, software
+        version, panel layout, number of crashes and the screen's id. It never includes your name, WiFi, address, town, pictures or messages.</div>
+      <label class="flex"><input type="checkbox" id="ck" style="width:auto"> <span>Include this screen's id</span></label>
+      <div class="muted">Without the id, only the card type and software version are sent, and we can't tell which screen it was.</div>
+      <div class="status" id="ckStatus"></div>
+    </div>
   </div>
 
   <div class="sect">About this screen</div>
@@ -299,6 +324,7 @@
   </div>
   <footer>Pocket Jumbotron</footer>
 </main>
+<div class="sendBar" id="sendBar" hidden><div><span id="barText" role="status"></span><button class="primary" id="barSend">Send to screen</button></div></div>
 
 <!--VENDOR-->
 <script>window.APP_BUILD = '/*APP_BUILD*/';</script>

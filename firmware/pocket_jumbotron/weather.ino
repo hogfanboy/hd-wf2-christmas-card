@@ -13,7 +13,7 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32 };   // GEO, FEED: online.ino
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32, WJ_CHECKIN = 64 };   // GEO, FEED: online.ino, CHECKIN: checkin.ino
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
@@ -168,7 +168,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // grooves, glint, grin; cloudy or fog = peeks up from behind a cloud, looks around. POST /api/buddy?k=1..6 (cold, rain, snow, hot, sun,
 // cloudy) forces one for testing, k=7 = demo (every mood in turn, every screen), k=8 = holiday outfits demo, k=16..25 =
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
-// timer, to see its celebration. k=30..35 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
+// timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
 // 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
@@ -181,6 +181,7 @@ void budTest(int k) {
   if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
+  if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -216,6 +217,7 @@ static int budOutfit() {
 // On a holiday, birthday or countdown day the buddy wears the day's outfit instead of acting out the weather.
 uint8_t budPick(bool weatherItem) {
   budSlot = weatherItem;
+  if (noBuddy) return BUD_NONE;
   if (budForce == BUD_DEMO || budForce == BUD_HOL_DEMO) return budForce;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
   uint8_t k = budForce;
@@ -764,6 +766,7 @@ void alertsBetweenItems() {
 // round; while it matters (wxStrongWind, wxBadAir) wind or air plays every round, before the one whose turn it is.
 // The app's wxRound (3-weather.js) works out the same: change them together.
 static const uint32_t WX_LOOK_S = 6;
+static const uint32_t WX_TOO_OLD = 3UL * 3600 * 1000;   // a "now" from longer ago isn't one
 static bool wxStrongWind() { return !isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50); }   // mph, km/h
 static bool wxBadAir() { return aqiNow() > 100; }
 enum { S_NOW, S_RAINSOON, S_RADAR, S_HOURS, S_DAYS, S_WIND, S_HUMIDITY, S_DETAILS, S_AIR, S_SUN };   // in the order they play
@@ -792,7 +795,12 @@ static void playWeather(const ShowItem &item) {
   else if (wa.key != alertKey(it.extra)) wa = {};  // another town's alerts
   if (aq.key != it.extra.substring(it.extra.indexOf(',') + 1)) aq = {};
   if (it.alerts && !weatherQuick && alertsTop() && playAlerts(1, 4500)) return;   // first, so a warning is seen even without a forecast
-  if (!wx.ok || wx.key != it.extra) return;
+  // No numbers, or so old that they would be wrong: with the WiFi gone, say so (a new router or password is easy to miss
+  // otherwise). With the WiFi fine it is the weather service: leave the weather out until it is back.
+  if (!wx.ok || wx.key != it.extra || millis() - wx.at > WX_TOO_OLD) {
+    if (WiFi.status() != WL_CONNECTED) noWifiScreen(6000);
+    return;
+  }
   if (!wxBusy() && wxRadarDue(it, it.extra)) wxAskRadar(it.extra, it.rzoom);   // loads while the first screens play
   bool matchFx = it.effect == FX_AUTO;
   if (it.effect == FX_AUTO) it.effect = wxMatchFx();   // "match the weather": this town's, just fetched

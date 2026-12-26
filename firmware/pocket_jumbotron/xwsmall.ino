@@ -40,6 +40,7 @@ static void swSplash() {
   }
 }
 static void swDrops() {                            // like wsExtras: the first drop or flake, the one it catches, splashes
+  if (noBuddy) return;
   bool snow = wsFrom >= 0 && wwKind(wsFrom) == WX_SNOW; int j = ww.j, bx = lroundf(ww.x / 2), top = SW_FLOOR - 12;
   auto flake = [](int x, int y) { for (int i = 0; i < 9; i++) if (i % 2 == 0) swDot(x + i % 3 - 1, y + i / 3 - 1, 0xFFFFFF); };
   if (ww.phase == WW_DRIP) {
@@ -151,7 +152,7 @@ static void swWind(const ShowItem &, uint32_t, uint32_t ms0) {
   if (wnd.feel < 3 && !wnd.rain) ww.whistle = 0xFFFF;
   const int bx = lroundf(ww.x / 2);
   swStand();
-  if (wwWhistles()) swNotes(bx);
+  if (wwWhistles() && !noBuddy) swNotes(bx);
   if (wwBlown && ww.val[WC_SCARF] > 0.5f) for (int i = 0; i < 5 + std::min(3, (int)now / 12); i++) {   // the scarf's end flies
     int y = SW_FLOOR - 4 + lroundf(0.8f * sinf(i * 0.9f - t * 14)), x = bx + dir * (5 + i);
     swDot(x, y, i % 4 > 2 ? 0xE6FFFA : 0x14C8B4); swDot(x, y + 1, i % 4 > 2 ? 0xE6FFFA : 0x14C8B4);
@@ -184,7 +185,7 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   const int f = whFeel();
   const float from = std::max(5.f, spot - 18);
   const float go = from + t * 13.75f, here = whHere(t, (spot - from) / 13.75f);   // a few steps to its spot, and there it stays
-  const bool in = go < spot, tired = f >= WH_STICKY;
+  const bool in = go < spot, tired = f >= WH_STICKY && !noBuddy;
   wnDress(ms0, 2 * (in ? go : spot), in ? WW_WALK : WW_START);
   if (f == WH_COMFY && !in && here >= 0 && here < 1.4f) ww.wv = 1 + (int)(here * 25);
   if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
@@ -203,7 +204,7 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   if (up > 0) { ww.hop = 20; ww.by = lroundf(7 * up); }   // over the tumbleweed
   swStand();
   swBig(wnNum(wx.hum), "%", WORD[f], whColor(hum / 100), 64);
-  if (f == WH_DRY) for (int y = -3; y <= 3; y++) for (int X = -3; X <= 3; X++) {
+  if (f == WH_DRY && !noBuddy) for (int y = -3; y <= 3; y++) for (int X = -3; X <= 3; X++) {
     int r = X * X + y * y; if (r > 11) continue;
     float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
     if (r > 7 || fabsf(p) < 0.6f || fabsf(q) < 0.6f) swDot(lroundf(weed) + X, SW_FLOOR - 4 + y - abs((int)(2 * sinf(t * 6))), r > 7 ? 0xC88C46 : 0x8C5A28);
@@ -263,6 +264,7 @@ static void swAirWalk(const ShowItem &, uint32_t, uint32_t ms) {
   const float t = ww.n * 0.04f; const int bx = lroundf(swPos(ww.x));
   if (ww.fly > 0.02f) swTwice(FLY[ww.n / 3 & 1], bx + 8 + lroundf(2 * sinf(t * 1.7f)), lroundf(11 + 1.5f * sinf(t * 2.9f) - 12 * (1 - ww.fly)));
   swScene();
+  if (noBuddy) ww.sniff = ww.cough = 0;
   if (ww.sniff && ww.sniff < 20) for (int i = 0; i < 3; i++) {   // fresh air streams in
     int q = (ww.sniff + i * 3) % 8, x = bx + 13 - q, y = SW_FLOOR - 7 + (i - 1) * (8 - q) / 2;
     swDot(x, y, 0xBEF0FF); swDot(x + 1, y, 0x3CA0E6);

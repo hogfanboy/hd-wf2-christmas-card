@@ -4,26 +4,28 @@
 // a hot day an ice cream that melts away; in the rain it jumps into puddles; through snow it rides a sled; on a clear
 // evening a shooting star. What it holds or rides comes in over the shoulder or from behind and goes the same way back
 // (ww.toyV), like its clothes. With the dog option its hand is for the leash. Drawings: one letter per LED (wpColor).
-enum { WT_NONE, WT_COFFEE, WT_KITE, WT_BOARD, WT_BUBBLES, WT_ICE, WT_SLED };
+enum { WT_NONE, WT_COFFEE, WT_KITE, WT_BOARD, WT_BUBBLES, WT_ICE, WT_SLED, WT_BALL, WT_BALLOON, WT_ROLL, WT_DUCK, WT_SPARK };
 static bool wpRides() { return ww.toyOn == WT_BOARD || ww.toyOn == WT_SLED; }
 static bool wpHas(int toy) { return ww.toyOn == toy && ww.toyV > 0.95f; }
 static void wpPlan() {
+  wmPlan();
   auto hot = [](int h) { return wwF.t[h] >= (wxF() ? 85 : 29); };
   auto fair = [&](int h) { return h < 13 && wwF.day[h] && wwKind(h) <= WX_PARTLY && !ww.toy[h] && !(h < 12 && wwIsWet(wwKind(h + 1))); };   // (the umbrella needs the hand)
   for (int h = 0; h < 13; h++) {
     int k = wwKind(h), clock = (wx.hr0 + h) % 24;
     if (!wwDogOn && clock >= 6 && clock < 9 && wwF.day[h] && !wwIsWet(k) && !(h < 12 && wwIsWet(wwKind(h + 1)))) ww.toy[h] = WT_COFFEE;
-    if (k == WX_SNOW) ww.toy[h] = WT_SLED;
+    if (k == WX_SNOW) ww.toy[h] = wpTurn % 2 ? WT_ROLL : WT_SLED;
   }
   for (int h = 0, n; h < 13; h += std::max(1, n)) {   // sunny stretches of 3 hours or more
     int sun = 0;
     for (n = 0; fair(h + n) && hot(h + n) == hot(h); n++) sun += wwKind(h + n) == WX_SUN;
     if (n < 3 || wwDogOn || (!sun && wpTurn % 2)) continue;   // (half of the partly cloudy ones keep the leaf)
-    for (int i = 0; i < n; i++) ww.toy[h + i] = hot(h) ? WT_ICE : WT_KITE + wpTurn % 3;
+    for (int i = 0; i < n; i++) ww.toy[h + i] = hot(h) ? WT_ICE : wmSunny();
   }
   for (int h = 0, n; h < 13; h += std::max(1, n)) {   // puddles, one every 3 hours of rain
     for (n = 0; h + n < 13 && wwKind(h + n) == WX_RAIN; n++) if (n % 3 == 1 || (!n && (h == 12 || wwKind(h + 1) != WX_RAIN))) ww.jump |= 1 << (h + n);
   }
+  wmPlan2();
   for (int h = 0, n; h < 13; h += std::max(1, n)) {   // a trick in the middle of every ride, a star in the middle of a clear evening
     for (n = 1; h + n < 13 && ww.toy[h + n] == ww.toy[h]; n++);
     if ((ww.toy[h] == WT_BOARD || ww.toy[h] == WT_SLED) && n > 2) ww.jump |= 1 << (h + n / 2);
@@ -63,14 +65,15 @@ static void wpFace(int &eyes, int &mouth) {        // what its face does with it
   else if (wpHas(WT_ICE)) mouth = BS_WALK_GRIN;
   else if (wpHas(WT_KITE)) eyes = ww.n % 70 < 40 ? BS_WALK_EYES_UP : eyes;
   else if (wpHas(WT_BUBBLES)) mouth = ww.n % 48 < 24 ? BS_WALK_WHISTLE : BS_WALK_GRIN;
-  else if (wpRides()) mouth = BS_WALK_GRIN;
+  else if (wpRides() || (ww.toyV > 0.95f && ww.toyOn >= WT_BALL && ww.toyOn != WT_DUCK)) mouth = BS_WALK_GRIN;
 }
 static uint32_t wpColor(char c) {
   switch (c) {
+    case 'q': return 0xFF7814; case 'Q': return 0x7D2D08; case 'W': return 0xC8DCFF;
     case 'r': return 0xFF2828; case 'R': return 0xAA0F14; case 'y': return 0xFFDC32; case 'o': return 0xFF9614;
     case 'w': return 0xFFFFFF; case 'g': return 0xAAB4C8; case 'b': return 0x28A0FF; case 'B': return 0x1450C8;
     case 'h': return bpColor(BP_HAND, 0xFFC81E); case 'H': return bpColor(BP_HAND2, 0xDC8C0A); case 'n': return 0xC87832; case 'N': return 0x7D411E;
-    case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E;
+    case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E; case 's': return 0xFFB48C;
   }
   return 0;
 }
@@ -92,6 +95,7 @@ static void wpHand(int x, int y) {
     int gone = lroundf(wpGone() * 7), l = wpLicks() ? 3 : 0;
     wpArt(ICE, 9, x + 19 + dx - l, y + 1 + dy, gone);
   } else if (ww.toyOn == WT_BUBBLES) wpArt(WAND, 6, x + 18 + dx, y + 4 + dy);
+  else if (ww.toyOn >= WT_BALL) wmHand(x, y, dx, dy);
   else if (ww.toyOn == WT_KITE) wwPiece(BS_WALK_HAND, x, y + (ww.toyV < 0.4f ? 4 : 0));
 }
 // Under its feet, on the ground: x = the body's left, up = how high it jumps.
@@ -116,6 +120,7 @@ static void wpBehind(int x, int y) {               // behind the buddy: the shoo
       if (i < 2) for (int e = -1; e <= 1; e += 2) { wwDot(X + e, Y, 0xFFF0A0); wwDot(X, Y + e, 0xFFF0A0); }
     }
   }
+  wmBehind(x, y);
   if (ww.toyOn != WT_KITE || ww.toyV < 0.1f) return;
   static const char *const KITE = "....r...." "...rry..." "..rrryy.." ".rrrryyy." "rrrrryyyy" ".yyyyrrr." "..yyyrr.." "...yyr..." "....y....";
   float t = ww.n * 0.04f, v = budSmooth(ww.toyV);
@@ -146,5 +151,6 @@ static void wpExtras(int bx, int y) {              // around it: steam, bubbles,
   }
   if (wpHas(WT_ICE) && wpGone() < 0.8f) { int q = n % 40; if (q < 14) wwDot(bx + 15 + bpReach(), y + 9 + q * q / 16, 0xFF6EAA); }   // it drips
   if (wpHas(WT_SLED) && ww.hop < 11) for (int i = 0; i < 7; i++) { int q = (n * 2 + i * 5) % 16; wwDot(bx - 12 - q, WW_FLOOR - 1 - (int)(q * (0.3f + i * 0.09f) * (1 - q / 22.0f)), i & 1 ? 0xFFFFFF : 0xB4C8F0); }
+  wmExtras(bx, y);
   if (ww.sky == WX_RAIN) wsSplash();
 }

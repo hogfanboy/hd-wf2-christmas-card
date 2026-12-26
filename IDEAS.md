@@ -5,7 +5,7 @@ At the end of a session: promote what was built and verified to PROJECT-NOTES.md
 Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they don't come back.
 
 ## Character and moments
-- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen (eight toys built 2026-12-23: coffee, kite, skateboard, bubbles, ice cream, puddles, sled, shooting star), on the big panels and one P5. Each needs both sizes and the app preview.
+- **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen (eight toys built 2026-12-23: coffee, kite, skateboard, bubbles, ice cream, puddles, sled, shooting star; ten more 2026-12-24: basketball, balloon, snowball, duck and boots, headphones, nightcap, fireflies, Christmas lights, sleigh, sparkler), on the big panels and one P5. Each needs both sizes and the app preview.
 - **"Show what matters right now"**: Hog is still thinking about it.
 
 ## Panels and boards
