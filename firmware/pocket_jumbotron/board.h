@@ -9,6 +9,7 @@
 #define HUB75_PINS {/*R1*/ 4, /*G1*/ 5, /*B1*/ 6, /*R2*/ 7, /*G2*/ 15, /*B2*/ 16, \
                     /*A*/ 18, /*B*/ 8, /*C*/ 3, /*D*/ 42, /*E*/ 9, /*LAT*/ 40, /*OE*/ 2, /*CLK*/ 41}
 #define BUTTON_GPIO 0          // BOOT button, active LOW
+#define HAS_CLOCK_CHIP 0       // it has one (PCF85063), but no battery comes with the board: no use
 #define HAS_PSRAM 1            // videos load into PSRAM; H.264 decodes on core 0 (also 2x = 256x128) from IRAM
 #define HAS_SD 1               // microSD: videos are stored there when a card is in (setup() mounts it)
 #define HAS_SENSORS 1          // sensors.ino: speaker (video sound, chimes) and motion sensor (snow globe)
@@ -26,6 +27,9 @@
 #define HUB75_PINS {/*R1*/ 2, /*G1*/ 6, /*B1*/ 10, /*R2*/ 3, /*G2*/ 7, /*B2*/ 11, \
                     /*A*/ 39, /*B*/ 38, /*C*/ 37, /*D*/ 36, /*E*/ 21, /*LAT*/ 33, /*OE*/ 35, /*CLK*/ 34}
 #define BUTTON_GPIO 17         // S1, active LOW (found by pin scan)
+#define HAS_CLOCK_CHIP 1       // clockchip.ino: BM8563 with a battery, the time without WiFi
+#define CLOCK_SDA 41
+#define CLOCK_SCL 42
 #define HAS_PSRAM 0            // H.264 1x only, read frame by frame from flash, decoder runs from flash
 #define HAS_SD 0
 #define HAS_SENSORS 0

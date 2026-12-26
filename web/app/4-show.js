@@ -294,10 +294,13 @@ function pickRow(it, vr, st) {
     g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, vw, vh); g.drawImage(still, x, y, w, h, x, y, w, h);
     const b = Math.max(2, Math.round(Math.max(vw, vh) / 120)); g.strokeStyle = '#ffbe3c'; g.lineWidth = b; g.strokeRect(x + b / 2, y + b / 2, w - b, h - b);
   };
-  const grab = () => {
+  const grab = (tries = 0) => {
     const v = pickVid, k = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
     still.width = Math.max(1, Math.round(v.videoWidth * k)); still.height = Math.max(1, Math.round(v.videoHeight * k));
-    still.getContext('2d').drawImage(v, 0, 0, still.width, still.height); it.pick.ok = true; box.classList.add('on'); it.pickDraw();
+    const g = still.getContext('2d'); g.drawImage(v, 0, 0, still.width, still.height);
+    // Chrome sometimes says it is there before it has the picture, and then draws nothing at all: look again
+    if (tries < 20 && !g.getImageData(still.width >> 1, still.height >> 1, 1, 1).data[3]) { setTimeout(() => { if (pickVid === v && !v.seeking) grab(tries + 1); }, 50); return; }
+    it.pick.ok = true; box.classList.add('on'); it.pickDraw();
   };
   const seek = () => { if (pickVid.readyState && !pickVid.seeking && pickWant >= 0) { const t = pickWant; pickWant = -1; pickVid.currentTime = t + SEEK_IN; } };
   it.pickAt = (t) => {                             // show the video at t (only the newest wish while it is still looking for one)
