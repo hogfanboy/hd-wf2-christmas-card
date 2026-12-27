@@ -258,6 +258,8 @@ struct HlIn {
 struct StkQ {
   String name, price, chg, pct; float p = 0; bool up = true, closed = false; time_t at = 0;
   uint8_t part = 100, prev = 0, n = 0, v[60] = {};                // prev: the close before
+  bool more = false; float wk = 0, yt = 0, span[3] = {};          // the week and the year in %; span: how much of the price (in %) the 63 levels of the day's, week's, year's line are
+  uint8_t nw = 0, ny = 0, wv[40] = {}, yv[56] = {};
 };
 extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
 enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)

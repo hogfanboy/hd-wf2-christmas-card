@@ -14,6 +14,7 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 - **The week as a tennis match**: an up day is a point for the buddy, a down day one for the bear ("BUDDY 3, BEAR 2"). Needs daily prices in the feed.
 - **Five holes of golf**: Monday to Friday as a course, up days on the green, down days in the sand. Needs daily prices in the feed.
 - **The $100 jar**: "$100 a year ago is $118 today", coins fill a jar. Needs a year of prices in the feed.
+- **Overnight price** (Hog, 2026-12-26: hold on to it): a small overnight price next to the official close. Since 2026-12-06 Nasdaq and NYSE Arca trade 23 hours a day, Sunday 9 PM to Friday 8 PM ET (looked up, Sidley); the regular day and its closing price stay. Not checked: whether our price feed has overnight prices.
 - **Only speak up when it matters**: no stocks until one moves 3% or so, then the buddy runs in with that one.
 
 ## Panels and boards

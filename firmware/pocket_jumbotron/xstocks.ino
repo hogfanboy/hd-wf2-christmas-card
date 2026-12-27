@@ -4,18 +4,31 @@
 //               loss, all on one scale; the small buddy pushes the best one, a bear pulls the worst (2 or 3 of them: the price too)
 //   each one    name, price (its digits roll in), change, and today's prices as the ground of a scene that goes with the day
 //               (stkKind: up, great, down, bear, flat; an earlier day's price: in the dark, the buddy sleeps)
+//   week, year  after each one's scene, when the website sent them (stkCard): today, the week and the year in three rows. Once
+//               per round, for the first one, stkZoom instead: the camera pulls back from today to the week and the year
 // Every price says when it was made (stkAsOf): "AS OF 2:45 PM" while it trades, "TODAY'S CLOSE", "FRI CLOSE".
 // Option view=board|each (show.ino): only one of the two. One symbol has no board. Walls of 256x128 LEDs and "No buddy":
 // the same without the buddy, the hill gets its room.
 // An effect picked for the item is drawn in place of the chart. Small walls draw one symbol at a time (xsmall.ino smStock).
 // The quotes come from the website (online.ino marketGet, tools/build-feeds.mjs). POST /api/buddy?k=110 board, 111..117
-// one made-up day each: big day, up, down, bear, weekend, no change, up over 1 %. The app draws the same in web/app/9-stocks.js.
+// one made-up day each: big day, up, down, bear, weekend, no change, up over 1 %; 118 the week and the year, 119 pulling back. The app draws the same in web/app/9-stocks.js.
 static const uint32_t STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650;
-static const uint32_t STK_EACH = 5000, STK_BOARD = 5000;   // ms on the panel when the item has no time of its own
+static const uint32_t STK_EACH = 5000, STK_BOARD = 5000, STK_CARD = 4000, STK_ZOOM = 6600;   // ms on the panel when the item has no time of its own
 static const int STK_ROWS = 5;                    // symbols on one board
 static const int SKY0 = 27;                       // the scene's first row, under the price
 static uint32_t stkColor(const StkQ &q) { return q.up ? STK_UP : STK_DOWN; }
 
+static uint8_t stkLine(const String &s, uint8_t *v, unsigned room) {   // a line of the feed, '0'..'o' = 0-63
+  uint8_t n = 0; for (unsigned i = 0; i < s.length() && n < room; i++) v[n++] = constrain(s[i] - '0', 0, 63);
+  return n;
+}
+static void stkReadMore(const String &l, StkQ &q) {   // the week and the year (fields 10-14, all or none)
+  const String w = field(l, 10), y = field(l, 11), sp = field(l, 14); if (w.isEmpty() || y.isEmpty()) return;
+  q.wk = constrain(w.toFloat(), -100.f, 9999.f); q.yt = constrain(y.toFloat(), -100.f, 9999.f); q.more = true;
+  q.nw = stkLine(field(l, 12), q.wv, sizeof(q.wv)); q.ny = stkLine(field(l, 13), q.yv, sizeof(q.yv));
+  const int a = sp.indexOf(','), b = sp.indexOf(',', a + 1); if (a < 0 || b < 0) { q.nw = q.ny = 0; return; }   // no lines: no pulling back
+  q.span[0] = sp.substring(0, a).toFloat(); q.span[1] = sp.substring(a + 1, b).toFloat(); q.span[2] = sp.substring(b + 1).toFloat();
+}
 // One line of markets.txt. Without the fields 6-9 (an old copy) there is no time and the coarse line.
 static bool stkRead(const String &l, StkQ &q) {
   q = StkQ();
@@ -27,6 +40,7 @@ static bool stkRead(const String &l, StkQ &q) {
   q.chg = String(q.up ? "+" : "-") + withCommas(q.chg); q.pct = String(q.up ? "+" : "-") + q.pct + "%";
   q.at = field(l, 6).toInt(); q.closed = field(l, 7) == "c";
   if (q.at) q.part = constrain((int)field(l, 8).toInt(), 1, 100);
+  stkReadMore(l, q);
   const String s = field(l, 9);
   if (s.length() > 2) { q.prev = constrain(s[0] - '0', 0, 63); for (unsigned i = 1; i < s.length() && q.n < sizeof(q.v); i++) q.v[q.n++] = constrain(s[i] - '0', 0, 63); return true; }
   const String o = field(l, 5);
@@ -103,6 +117,10 @@ static void stkArt(const char *art, int w, int x, int y, bool flip = false) {
   for (wwPass = 0; wwPass < 2; wwPass++) for (int i = 0; art[i]; i++) if (art[i] != '.') wwPut(x + (flip ? w - 1 - i % w : i % w), y + i / w, stkInk(art[i]), true, 1);
   wwWhole = false;
 }
+static void stkCub(int x, int foot, bool step) {   // the small bear
+  stkArt("bb.....bb.." "bbbbbbbbb.." "bwkbbbwkb.." "bbbtttbbbbb" "bbttkttbbbb" ".bbtttbbbbb" "..bbbbbbbbb", 11, x, foot - 9);
+  stkArt(step ? "..bb.bb..bb" "..kk.kk..kk" : "..bb..bb.bb" "..kk..kk.kk", 11, x, foot - 2);
+}
 static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, int n, uint32_t f) {
   const StkQ *one = stkSameTime(q);
   label("STOCKS", 1, 0, th().acc);
@@ -139,7 +157,7 @@ static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, i
     else label(s.pct, W - 1 - labelW(s.pct), y + bh / 2 - 4 + !pjLabels, c);
     if (!one || !hlOn()) continue;
     if (i == best) { const bool walk = go < 0.97f && f < 34 + k * 3u; stkMini(b + 1, y + bh - 12 - (walk ? 0 : (int)(2.4f * fabsf(sinf(f * 0.2f)))), f, walk); }
-    if (i == worst) stkArt("bb.....bb.." "bbbbbbbbb.." "bwkbbbwkb.." "bbbtttbbbbb" "bbttkttbbbb" ".bbtttbbbbb" "..bbbbbbbbb", 11, a - 12, y + bh - 9), stkArt(f / 4 & 1 && go < 0.97f ? "..bb.bb..bb" "..kk.kk..kk" : "..bb..bb.bb" "..kk..kk.kk", 11, a - 12, y + bh - 2);
+    if (i == worst) stkCub(a - 12, y + bh, f / 4 & 1 && go < 0.97f);
   }
 }
 
@@ -374,6 +392,78 @@ static void stkOne(const ShowItem &it, const StkQ &q, uint32_t n) {
   stkPrice(it, q.price, n);
 }
 
+// ---------- The week and the year ----------
+static String stkPct(float f) { char b[12]; snprintf(b, sizeof(b), fabsf(f) < 99.95f ? "%+.1f%%" : "%+.0f%%", f); return b; }
+static String stkToday(const StkQ &q) {            // what the day's change is called: an earlier day has its name
+  if (!stkOld(q)) return "TODAY";
+  struct tm lt; const int d = stkDays(q, lt); return d > 6 ? "DAY" : WX_DOW[lt.tm_wday];
+}
+// Three rows: the day, the week, the year. The buddy cheers for a gain, a bear stands by a loss.
+static void stkCard(const ShowItem &it, const StkQ &q, uint32_t n) {
+  const float v[3] = {q.p, q.wk, q.yt}; const String name[3] = {stkToday(q), "WEEK", "YEAR"};
+  const int pw = hlLineW(q.price); const String nm = labelW(q.name) + pw + 44 > W ? stkShort(q.name) : q.name; const int nw = labelW(nm);
+  label(nm, 1, 0, th().acc);
+  { FineMask fm; hlLine(q.price, nw + 7, 1, it.fg); const String t = stkAsOf(q, W - 14 - nw - pw, hlLineW); hlLine(t, W - 1 - hlLineW(t), 1, th().dim); }
+  for (int k = 0; k < 3; k++) {
+    const int y = 11 + k * 18, bh = 17, X = lroundf((1 - budSpring(((int)n - 3 - k * 7) * 0.05f)) * W);
+    const bool down = k ? v[k] < 0 : !q.up; const uint32_t c = down ? STK_DOWN : STK_UP;
+    for (int x = std::max(0, X); x < W; x++) for (int r = 0; r < bh; r++) {
+      const int z = (down ? r : bh - r) + abs(x % 24 - 12) / 2 + 60 + (int)n / 3;   // arrows run up or down in it
+      px(x, y + r, mix(0, c, (0.07f + 0.17f * std::max(0.f, (x - 20) / 108.f)) * (z % 12 < 4 ? 1.45f : 1) * (r == 0 || r == bh - 1 ? 0.5f : 1)));
+    }
+    for (int r = 0; r < bh; r++) for (int j = 0; j < 2; j++) if (X + j >= 0 && X + j < W) px(X + j, y + r, c);
+    label(name[k], X + 5, y + 4, 0xE6EBFF);
+    const String s = k ? stkPct(v[k]) : q.pct; setFont(9); const int sw = textWidth(s); printAt(s, X + W - 2 - sw, y + 3 + pjf->cap, c);
+    const int bx = X + 50; if (bx > W - 12 || sw > W - 66) continue;
+    if (!stkWalks()) for (int r = 0; r < 5; r++) for (int i = -r; i <= r; i++) px(bx + 5 + i, down ? y + 10 - r : y + 6 + r, c);
+    else if (down) stkCub(bx, y + bh - 2, false);
+    else stkMini(bx, y + bh - 14 - (int)(2.6f * fabsf(sinf((n + k * 9) * 0.2f))), n, false);
+  }
+}
+// The camera pulls back: today's line shrinks into the week's, that into the year's, the percent counts along.
+static int stkYearDays(const StkQ &q) { struct tm lt; localtime_r(&q.at, &lt); return lt.tm_yday * 5 / 7 + 1; }   // trading days since New Year
+static bool stkCanZoom(const StkQ &q) { return q.more && q.at && q.n > 1 && q.nw > 2 && q.ny > 2 && stkYearDays(q) > 7; }
+static float stkAgo(const StkQ &q, float t, float days) {   // the price t trading days ago: how many % of today's it is away from it
+  const int s = t <= 1 ? 0 : t <= 5 ? 1 : 2, n = s == 0 ? q.n : s == 1 ? q.nw : q.ny; const uint8_t *v = s == 0 ? q.v : s == 1 ? q.wv : q.yv;
+  const float f = (1 - budClamp(t / (s == 0 ? 1 : s == 1 ? 5 : days))) * (n - 1); const int i = std::min(n - 2, (int)f);
+  return (v[i] + (v[i + 1] - v[i]) * (f - i) - v[n - 1]) * q.span[s] / 63;
+}
+static void stkZoom(const ShowItem &it, const StkQ &q, uint32_t n) {
+  const int STAY = 34, MOVE = 24, endX = 104, top = 35, low = 61; const float days = stkYearDays(q);
+  const float z1 = budSmooth(((int)n - STAY) / (float)MOVE), z2 = budSmooth(((int)n - STAY * 2 - MOVE) / (float)MOVE), win = expf(z1 * logf(5) + z2 * logf(days / 5));   // win: how many days are in view
+  const int part = z2 >= 0.5f ? 2 : z1 >= 0.5f ? 1 : 0; const bool still = (z1 <= 0 || z1 >= 1) && (z2 <= 0 || z2 >= 1);
+  float v[W]; const float base = stkAgo(q, win, days); float lo = base, hi = base;
+  for (int x = 0; x <= endX; x++) { v[x] = stkAgo(q, win * (endX - x) / endX, days); lo = std::min(lo, v[x]); hi = std::max(hi, v[x]); }
+  if (hi - lo < 0.01f) hi = lo + 0.01f;
+  const float pc = !still ? 100 / (1 + std::max(-99.f, base) / 100) - 100 : part == 2 ? q.yt : part ? q.wk : q.p;
+  const bool down = still && !part ? !q.up : pc < 0; const uint32_t c = down ? STK_DOWN : STK_UP;
+  if (it.effect == 0) for (int y = SKY0; y < H; y++) { const uint32_t b = mix(0, down ? 0x4B0F1E : 0x003C46, (y - SKY0) / 40.f); for (int x = 0; x < W; x++) px(x, y, b); }
+  for (int set = 0; set < 2; set++) {              // a line for every day, then one for every month: they close up
+    const float a = set ? z2 : z1 * (1 - z2), step = set ? 21 : 1; if (a <= 0) continue;
+    for (float t = step; t <= win && t < step * 13; t += step) for (int y = SKY0 + 2; y < H; y += 2) px(endX - lroundf(t / win * endX), y, mix(0x0A1E28, 0xA0C8E6, 0.55f * a));
+  }
+  auto Y = [&](float f) { return low - (int)lroundf((f - lo) / (hi - lo) * (low - top)); };
+  const int start = Y(base); int was = Y(v[0]);
+  for (int x = 0; x <= endX; x++) {
+    const int g = Y(v[x]); const uint32_t k = v[x] >= base ? STK_UP : STK_DOWN;
+    for (int y = std::max(g, was) + 1; y < H; y++) px(x, y, mix(0, k, 0.42f * (1 - (y - g) / 34.f)));
+    for (int y = std::min(g, was); y <= std::max(g, was); y++) px(x, y, k);
+    if (x % 5 < 2) px(x, start, 0xDCE6FF);
+    was = g;
+  }
+  if (!stkWalks()) { for (int k = -1; k <= 1; k++) { px(endX + k, was, 0xFFFFFF); px(endX, was + k, 0xFFFFFF); } }
+  else if (z1 < 0.9f) {
+    HlIn s; s.outfit = budOutfit(); s.day = true; hl.n = n; hl.walk = false;
+    hlBuddy(s, endX - 10, std::max(27, std::min(was, 58) - 21 - (int)(down ? 0 : 2 * fabsf(sinf(n * 0.17f)))), down ? BS_WALK_EYES : BS_WALK_EYES_HAPPY, down ? BS_WALK_WAVY : BS_WALK_GRIN, false, false);
+  } else stkMini(endX - 5, std::max(28, was - 12), n, false);
+  label(q.name, 1, 0, th().acc);
+  { FineMask fm; const String t = stkAsOf(q, W - 6 - labelW(q.name), hlLineW); hlLine(t, W - 1 - hlLineW(t), 1, th().dim); }
+  { FineMask fm; stkEdged(part == 2 ? "THIS YEAR" : part ? "THIS WEEK" : stkToday(q), 2, 30, 0xFFFFFF); }
+  setFont(9); const String s = still && !part ? q.pct : stkPct(pc); const int pw = textWidth(s); printAt(s, W - 1 - pw, 11 + pjf->cap, c);
+  setFont(isPJ(it.font) ? 10 : 2); if (textWidth(q.price) > W - 56) setFont(9);
+  stkPrice(it, q.price, n);
+}
+
 // ---------- The item ----------
 uint32_t stkMs = 0, stkSteps = 0; uint16_t stkWorst = 0;
 static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, bool each) {
@@ -382,19 +472,32 @@ static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, 
   effectInit(it); FxGuard fxg;
   const int N = q.size();
   if (N < 2 || smOn()) { board = false; each = true; }
-  const int pages = board ? (N + STK_ROWS - 1) / STK_ROWS : 0, all = pages + (each ? N : 0);
-  uint32_t frame = 0; const uint32_t own = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / all) : 0;
+  const int pages = board ? (N + STK_ROWS - 1) / STK_ROWS : 0;
+  // What plays: the pages of the board, then each one's scene and its week and year. An item with a time of its own that is too
+  // short for them goes without.
+  struct Step { char kind; int i; };
+  std::vector<Step> steps;
+  for (int more = each && !smOn(); ; more = 0) {
+    steps.clear();
+    for (int k = 0; k < pages; k++) steps.push_back({'b', k});
+    if (each) for (int k = 0; k < N; k++) { steps.push_back({'s', k}); if (more && q[k].more) steps.push_back({!k && stkCanZoom(q[0]) ? 'z' : 'c', k}); }
+    if (!more || !it.sec || it.sec * 1000UL / steps.size() >= 3000) break;
+  }
+  const int all = steps.size(); uint32_t frame = 0; const uint32_t own = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / all) : 0;
+  if (own && own < STK_ZOOM) for (auto &s : steps) if (s.kind == 'z') s.kind = 'c';
   const uint8_t bud = smOn() && smTall() ? budPick(false) : 0;   // two P5: the buddy looks in, once over the first ones
   const uint32_t first = millis();
   shownValid = false; stkMs = stkSteps = stkWorst = 0;
   for (int k = 0; k < all; k++) {
-    const uint32_t start = millis(), per = own ? own : k < pages ? STK_BOARD : STK_EACH;
+    const uint32_t start = millis(), per = own ? own : steps[k].kind == 'b' ? STK_BOARD : steps[k].kind == 'c' ? STK_CARD : steps[k].kind == 'z' ? STK_ZOOM : STK_EACH; const int i = steps[k].i;
     for (uint32_t n = 0; millis() - start < per || (k == all - 1 && wxHold(millis() - start - per)); n++) {
       const uint32_t t0 = millis();
       paintBackground(it, frame++);
-      if (smOn()) { smStock(it, q[k], t0 - start, per); if (smTall()) budDraw(bud, t0 - first); }
-      else if (k < pages) { const int from = k * N / pages; stkBoard(it, q, from, (k + 1) * N / pages - from, n); }
-      else stkOne(it, q[k - pages], n);
+      if (smOn()) { smStock(it, q[i], t0 - start, per); if (smTall()) budDraw(bud, t0 - first); }
+      else if (steps[k].kind == 'b') { const int from = i * N / pages; stkBoard(it, q, from, (i + 1) * N / pages - from, n); }
+      else if (steps[k].kind == 'c') stkCard(it, q[i], n);
+      else if (steps[k].kind == 'z') stkZoom(it, q[i], n);
+      else stkOne(it, q[i], n);
       pushCanvas();
       const uint32_t took = millis() - t0; stkMs += took; stkSteps++; stkWorst = std::max<uint32_t>(stkWorst, took);
       if (waitFrame(t0, 40)) return;
@@ -436,13 +539,15 @@ bool stkDemoPlay() {                               // loop(): true = it played o
     "S\tTESLA\t402.10\t-14.76\t-3.54\t\t%ld\to\t84\tolmjgeca^_]ZWXUROPMJHIFCA@=>;9853120",
     "S\tDOW\t48710\t-20\t-0.04\t\t%ld\tc\t100\tVXZ]`cfiklonlifdba^\\[YXVUTRQPONMLJEA",
     "S\tNASDAQ\t23593\t307\t1.32\t\t%ld\to\t100\t@A><=@CBEGFHKJLONQSRTVXWY[Z\\^]_abdcegfh"};
+  static const char *const WEEK = "\t-2.84\t17.70\t\t\t", *const BACK = "\t1.42\t17.51\t547041061035253688:=DGKPPX]ccio\tJCA;991420124359<BEMNU[Za[_`d_eceehfhjmgnnmoo\t0.7,2.1,24";
   std::vector<StkQ> q;
-  const int one = k == 116 ? 4 : k == 117 ? 5 : k - 111;   // 115 and 116: the same one, from an earlier day and from today
+  const int one = k == 116 ? 4 : k == 117 ? 5 : k == 118 ? 3 : k == 119 ? 1 : k - 111;   // 115 and 116: the same one, from an earlier day and from today
   for (int i = k == 110 ? 0 : one; i <= (k == 110 ? 4 : one); i++) {
-    char l[160]; snprintf(l, sizeof(l), DAY[i], (long)(time(nullptr) - 300 - (k == 115 ? 2 * 86400L : 0)));
+    char l[320]; snprintf(l, sizeof(l), DAY[i], (long)(time(nullptr) - 300 - (k == 115 ? 2 * 86400L : 0)));
+    if (k >= 118) strlcat(l, k == 118 ? WEEK : BACK, sizeof(l));
     StkQ s; if (stkRead(l, s)) { s.closed = k == 115; q.push_back(s); }
   }
-  ShowItem it; it.type = 's'; it.fg = th().main; it.font = 11; it.sec = 7;
+  ShowItem it; it.type = 's'; it.fg = th().main; it.font = 11; it.sec = k >= 118 ? 0 : 7;
   stkPlay(it, q, k == 110, k != 110);
   return true;
 }
