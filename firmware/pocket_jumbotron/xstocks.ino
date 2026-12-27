@@ -1,17 +1,19 @@
 // ---------- Stocks: all of them on one screen, then each one with the buddy walking its day ----------
 // A stocks item plays (128x64 picture):
-//   the board   up to five on a screen: name, today's line, change in percent (2 or 3 of them: the price too)
-//   each one    name, price, change, and today's prices as a hill: green above the close before, red below it (the dotted
-//               line). The weather buddy walks up to now: over +2 % confetti, over +1 % shades, up it hops, down it
-//               worries, below -2 % it rains on its umbrella; the price is from an earlier day (weekend) = it sleeps.
+//   the board   up to five on a screen, as a race: a green bar grows to the right with a gain, a red one to the left with a
+//               loss, all on one scale; the small buddy pushes the best one, it rains on the worst (2 or 3 of them: the price too)
+//   each one    name, price (its digits roll in), change, and today's prices as the ground of a scene that goes with the day
+//               (stkKind: up, great, down, storm, flat; an earlier day's price: by night, the buddy sleeps)
 // Every price says when it was made (stkAsOf): "AS OF 2:45 PM" while it trades, "TODAY'S CLOSE", "FRI CLOSE".
 // Option view=board|each (show.ino): only one of the two. One symbol has no board. Walls of 256x128 LEDs and "No buddy":
-// the same without the buddy, the hill gets its room. Small walls draw one symbol at a time (xsmall.ino smStock).
+// the same without the buddy, the hill gets its room.
+// An effect picked for the item is drawn in place of the sky. Small walls draw one symbol at a time (xsmall.ino smStock).
 // The quotes come from the website (online.ino marketGet, tools/build-feeds.mjs). POST /api/buddy?k=110 board, 111..115
 // one made-up day each: big day, up, down, stormy, weekend. The app draws the same in web/app/9-stocks.js.
 static const uint32_t STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650;
-static const uint32_t STK_EACH = 4500, STK_BOARD = 5000;   // ms on the panel when the item has no time of its own
+static const uint32_t STK_EACH = 5000, STK_BOARD = 5000;   // ms on the panel when the item has no time of its own
 static const int STK_ROWS = 5;                    // symbols on one board
+static const int SKY0 = 27;                       // the scene's first row, under the price
 static uint32_t stkColor(const StkQ &q) { return q.up ? STK_UP : STK_DOWN; }
 
 // One line of markets.txt. Without the fields 6-9 (an old copy) there is no time and the coarse line.
@@ -59,18 +61,6 @@ static String stkShort(const String &name) { const int e = name.indexOf(' '); re
 static bool stkOld(const StkQ &q) { struct tm lt; return q.at && q.closed && stkDays(q, lt) > 0; }
 
 // ---------- The board ----------
-static void stkSpark(const StkQ &q, int x0, int w, int top, int h, uint32_t c) {   // today's line, small
-  if (q.n < 2 || w < 8) return;
-  const uint32_t dim = mix(0, c, 0.22f);
-  int last = -1;
-  for (int x = 0; x < w; x++) {
-    const float f = x * (q.n - 1.f) / (w - 1); const int i = std::min<int>(q.n - 2, f);
-    const int y = top + h - 1 - lroundf((q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i)) * (h - 1) / 63);
-    for (int k = y + 1; k < top + h; k++) px(x0 + x, k, dim);
-    for (int k = last < 0 ? y : std::min(y, last); k <= (last < 0 ? y : std::max(y, last)); k++) px(x0 + x, k, c);
-    last = y;
-  }
-}
 // Do all of them have the same time? Prices of the same close, or of the same quarter of an hour, count as one.
 static const StkQ *stkSameTime(const std::vector<StkQ> &q) {
   const StkQ *old = &q[0]; time_t lo = q[0].at, hi = lo;
@@ -82,108 +72,277 @@ static const StkQ *stkSameTime(const std::vector<StkQ> &q) {
   struct tm a, b; localtime_r(&lo, &a); localtime_r(&hi, &b);
   return (q[0].closed ? a.tm_yday == b.tm_yday : hi - lo < 900) ? old : nullptr;
 }
-static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, int n) {
+// The small buddy (the one of the P5 panels) with its body's top left at x, y.
+static void stkMini(int x, int y, uint32_t n, bool walk) {
+  if (noBuddy) return;
+  const bool step = n / 4 & 1; const int by = y - (walk && step);
+  swAll = true; ww.light = 1; wwLean = 0;
+  for (wwPass = 0; wwPass < 2; wwPass++) {
+    for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {
+      const int fx = walk ? (f ? (step ? 7 : 5) : (step ? 1 : 3)) : (f ? 6 : 2); const bool up = walk && !f == step;
+      for (int r = 0; r < (up ? 1 : 2); r++) swPut(x + fx + i, y + 10 + r, swInk(r == (up ? 0 : 1) ? 'd' : 'D'), true, 1);
+    }
+    swArt(SW_BODY, x, by); swArt(SW_TOP_, x, by);
+    if (walk) swArt(SW_EYES, x, by + 2); else swArt(SW_HAPPY, x + 1, by + 2);   // it looks at the bar it pushes
+    swArt(SW_GRIN, x + (walk ? 2 : 3), by + 6);
+  }
+  swAll = false;
+}
+// The board is a race: a green bar grows to the right with every gain, a red one to the left with every loss, all on one
+// scale. The small buddy pushes the best one's, over the worst one's it rains.
+static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, int n, uint32_t f) {
   const StkQ *one = stkSameTime(q);
   label("STOCKS", 1, 0, th().acc);
   if (one) { const String t = stkAsOf(*one, 80, hlLineW); FineMask fm; hlLine(t, W - 1 - hlLineW(t), 1, th().dim); }
   const bool two = n < 3, tall = n < 4;            // tall: room for the price under the name; two: and for bigger names
-  const int rh = two ? 26 : tall ? 18 : n == 4 ? 13 : 11, y0 = 65 - n * rh, mid = tall ? 8 : 3;   // mid: the row of a line's middle
-  auto wide = [&](const String &t) { return two ? labelW(t) : hlLineW(t); };
-  int nameW = 0, pctW = 0;
+  const int rh = two ? 26 : tall ? 18 : n == 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n == 4 ? 11 : 9;   // bh: a bar's height
+  int nameW = 0, pctW = 0, best = -1, worst = -1; float most = 0.5f;
   for (int i = from; i < from + n; i++) {
-    nameW = std::max(nameW, std::max(wide(two ? q[i].name : stkShort(q[i].name)), tall ? hlLineW(q[i].price) : 0));
+    nameW = std::max(nameW, std::max(two ? labelW(q[i].name) : hlLineW(stkShort(q[i].name)), tall ? hlLineW(q[i].price) : 0));
     if (tall) setFont(9); else labelFont();
     pctW = std::max(pctW, textWidth(q[i].pct));
+    most = std::max(most, fabsf(q[i].p));
+    if (q[i].p > 0.05f && (best < 0 || q[i].p > q[best].p)) best = i;
+    if (q[i].p < -0.05f && (worst < 0 || q[i].p < q[worst].p)) worst = i;
   }
-  const int sx = nameW + 5, sw = W - 1 - pctW - 4 - sx;
+  const int right = W - pctW - 4, room = std::max(4, right - nameW - 18);   // the bars end here; what one can grow by
   for (int i = from; i < from + n; i++) {
-    const StkQ &s = q[i]; const int y = y0 + (i - from) * rh + (two ? 4 : n == 4 ? 2 : 0); const uint32_t c = stkColor(s);
-    const uint32_t ink = it.rainbow ? hsv((millis() / 4 + i * 240) % 1536) : it.fg;
-    if (two) label(s.name, 1, y - 1, ink); else { FineMask fm; hlLine(stkShort(s.name), 1, y, ink); }
-    if (tall) { FineMask fm; hlLine(s.price, 1, y + 9 + two, th().dim); }
-    if (one || !s.at) stkSpark(s, sx + std::max(0, sw - 40), std::min(sw, 40), y + mid - (tall ? 7 : 4), tall ? 14 : 8, c);
-    else { const String t = stkAsOf(s, sw, hlLineW); FineMask fm; hlLine(t, sx + sw - hlLineW(t), y + mid - 3, th().dim); }   // not all from the same time: each says its own
-    if (tall) { setFont(9); printAt(s.pct, W - 1 - textWidth(s.pct), y + mid - 5 + pjf->cap, c); }
-    else label(s.pct, W - 1 - labelW(s.pct), y - 1 + !pjLabels, c);
+    const StkQ &s = q[i]; const int k = i - from, y = y0 + k * rh; const uint32_t c = stkColor(s);
+    const float go = budSpring(((int)f - 4 - k * 3) * 0.028f); const int len = std::max(0, (int)lroundf((2 + (room - 2) * fabsf(s.p) / most) * go));
+    const int a = s.up ? 0 : right - len, b = s.up ? nameW + 4 + len : right;
+    for (int x = std::max(0, a); x < b; x++) {
+      const float v = b > a + 1 ? (x - a) / (b - a - 1.f) : 1, e = s.up ? v : 1 - v;   // e: 1 at the end that moves
+      for (int r = 0; r < bh; r++) {
+        const int z = (s.up ? x - (int)f / 2 : x + (int)f / 2) + 1200 + (s.up ? 1 : -1) * abs(r - bh / 2);   // arrows run along it
+        px(x, y + r, mix(0, c, (0.16f + 0.42f * e * e) * (z % 14 < 4 ? 1.5f : 1) * (r == bh - 1 ? 0.6f : 1)));
+      }
+    }
+    if (b > a) for (int r = 0; r < bh; r++) for (int j = 0; j < 2; j++) px(s.up ? b - 1 - j : a + j, y + r, j ? c : mix(c, 0xFFFFFF, 0.55f));
+    const uint32_t ink = it.rainbow ? hsv((f * 10 + i * 240) % 1536) : it.fg;
+    if (two) label(s.name, 2, y + 2, ink); else { FineMask fm; hlLine(stkShort(s.name), 2, y + 1 + (n == 4), ink); }
+    if (tall) { FineMask fm; hlLine(s.price, 2, y + 9 + two * 4, 0xDCE1F0); }
+    if (!one && s.at) { const String t = stkAsOf(s, room + 12, hlLineW); FineMask fm; hlLine(t, right - 2 - hlLineW(t), y + bh / 2 - 3, th().dim); }   // not all from the same time: each says its own
+    if (tall) { setFont(9); printAt(s.pct, W - 1 - textWidth(s.pct), y + bh / 2 - 5 + pjf->cap, c); }
+    else label(s.pct, W - 1 - labelW(s.pct), y + bh / 2 - 4 + !pjLabels, c);
+    if (!one || !hlOn()) continue;
+    if (i == best) { const bool walk = go < 0.97f && f < 34 + k * 3u; stkMini(b + 1, y + bh - 12 - (walk ? 0 : (int)(2.4f * fabsf(sinf(f * 0.2f)))), f, walk); }
+    if (i == worst && f > 26) {
+      const int cx = a - 13, cy = y - 1;
+      for (int r = 0; r < 5; r++) for (int x = 0; x < 11; x++) if ("...www........wwwwww...wwwwwwwww.gwwwwwwwwwg.ggggggggg."[r * 11 + x] != '.') px(cx + x, cy + r, r > 3 ? 0x5A6E96 : 0xA0B4DC);
+      for (int j = 0; j < 4; j++) { const int d = (f / 2 + j * 5) % 9; if (d < bh - 5) { px(cx + 1 + j * 3, cy + 6 + d, 0x50AAFF); } }
+    }
   }
 }
 
 // ---------- One of them ----------
+// Every kind of day has its own scene around the line (stkKind). An earlier day's price: the same by night, the buddy asleep.
+//   up       a blue morning, the sun comes up behind green hills; the buddy climbs the line and plants its flag
+//   great    from +2 %: among the stars, on a rocket, fireworks when it arrives
+//   down     the sun sets over red rocks; down the line on the sled
+//   storm    from -2 %: clouds, lightning, rain on its umbrella
+//   flat     nothing happened: the line is the sea, it goes sailing
+enum { SS_UP, SS_GREAT, SS_DOWN, SS_STORM, SS_FLAT };
 static bool stkWalks() { return hlOn() && !noBuddy; }   // the buddy is there
-static void stkHill(const StkQ &q, uint8_t *ground, int &endX, uint32_t n) {
-  const int last = std::max(14, 127 * q.part / 100), amp = !stkWalks() ? 28 : last < 45 ? 6 : 11, old = 62 - lroundf(q.prev * amp / 63.f);
+static int stkKind(const StkQ &q) { return fabsf(q.p) < 0.1f ? SS_FLAT : q.p >= 2 ? SS_GREAT : q.p <= -2 ? SS_STORM : q.up ? SS_UP : SS_DOWN; }
+static int stkHash(int i) { i = i * 7919 + 1301; return (i ^ i >> 7) & 1023; }
+static void stkDisc(float cx, float cy, float r, uint32_t c, int below) {
+  for (int y = std::max(below, (int)(cy - r)); y <= cy + r && y < H; y++) for (int x = std::max(0, (int)(cx - r)); x <= cx + r && x < W; x++)
+    if ((x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r) px(x, y, c);
+}
+static void stkCloud(float cx, int y, int r, uint32_t c, uint32_t shade) {
+  for (int p = 0; p < 2; p++) for (int i = -1; i <= 1; i++) stkDisc(cx + i * r, y + abs(i) * r / 3 + !p, r - abs(i) * r / 4.f, p ? c : shade, SKY0);
+}
+static void stkSky(int kind, bool night, uint32_t n, int endX) {
+  static const uint32_t SKY[6][3] = {{0x00148C, 0x0064E6, 0x64D2FF}, {0x0A0032, 0x280A78, 0x7814A0}, {0x3C0A5A, 0xC8143C, 0xFF7814}, {0x0A0F1E, 0x1E2846, 0x3C5078}, {0x003C64, 0x00A0AA, 0xB4F0C8}, {0x050A32, 0x0A1464, 0x283CA0}};
+  const uint32_t *s = SKY[night && kind != SS_STORM ? 5 : kind];
+  const int zap = n % 58, at = n / 58; const bool flash = kind == SS_STORM && !night && zap > 24 && zap < 27;
+  const float sx = endX > 70 ? 36 : 98, up = budSmooth(n / 45.f);
+  const float sy = night ? 42 : kind == SS_DOWN ? 40 + 13 * budSmooth(n / 100.f) : 68 - 25 * up, R = night ? 7 : kind == SS_DOWN ? 13 : 10;
+  for (int y = SKY0; y < H; y++) {
+    const int g = (y - SKY0) / 3 * 3;              // in stripes of three rows
+    const uint32_t c = g < 6 ? mix(0, s[0], (g + 2) / 8.f) : g < 18 ? mix(s[0], s[1], (g - 6) / 12.f) : mix(s[1], s[2], std::min(1.f, (g - 18) / 12.f));
+    for (int x = 0; x < W; x++) px(x, y, flash ? mix(c, 0xC8DCFF, 0.45f) : c);
+  }
+  if (night || kind == SS_GREAT) for (int i = 0; i < 34; i++) {   // stars; they fly past the rocket
+    const int h = stkHash(i), v = 1 + h % 3; const int x = night ? h % W : (h + 4096 - (int)(n * v * 0.8f) % 1024) % 160 - 10, y = SKY0 + 2 + stkHash(i + 50) % 32;
+    const uint32_t c = mix(0, 0xFFFFFF, night ? 0.25f + 0.6f * sin8(n * 3 + i * 47) / 255.f : 0.3f + v * 0.2f);
+    for (int k = 0; k < (night ? 1 : v * 2); k++) px(x + k, y, mix(c, 0, k * 0.16f));
+  }
+  if (kind == SS_UP && !night) for (int y = SKY0 + 3; y < 56; y++) for (int x = 0; x < W; x++) {   // the sun's rays turn
+    const float a = atan2f(y - sy, x - sx) * (16 / (2 * PI)) + n * 0.02f + 32;
+    if ((int)a & 1) { const uint8_t *p = canvas[y][x]; px(x, y, mix(p[0] << 16 | p[1] << 8 | p[2], 0x96F0FF, 0.36f * up * std::min(1.f, (y - SKY0) / 14.f))); }
+  }
+  if (kind == SS_UP || kind == SS_DOWN || kind == SS_FLAT || night) {
+    if (night) for (int y = sy - R; y <= sy + R; y++) for (int x = sx - R; x <= sx + R; x++) {   // the moon
+      if ((x - sx) * (x - sx) + (y - sy) * (y - sy) < R * R && (x - sx - 4) * (x - sx - 4) + (y - sy + 2) * (y - sy + 2) >= R * R) px(x, y, 0xFFF5C8);
+    }
+    else if (kind == SS_DOWN) {
+      for (int y = std::max(SKY0, (int)(sy - R)); y < sy + R && y < H; y++) {
+        const float v = (y - sy + R) / (2 * R); if (v > 0.4f && (int)(y - sy + 40) % 4 >= 4 - (int)(v * 3)) continue;   // the sky shows through it
+        const int w = sqrtf(R * R - (y - sy) * (y - sy)); for (int x = sx - w; x <= sx + w; x++) px(x, y, mix(0xFFE63C, 0xFF3264, v));
+      }
+    } else { stkDisc(sx, sy, R + 2, 0xFFA01E, SKY0); stkDisc(sx, sy, R, 0xFFF064, SKY0); }
+  }
+  if ((kind == SS_UP || kind == SS_FLAT) && !night) for (int i = 0; i < 3; i++) stkCloud(fmodf(i * 61 + 30 + n * (0.12f + i * 0.05f), 170) - 20, 36 + i * 5 % 9, 4 + (i == 1), 0xFFFFFF, 0x96BEEB);
+  if (kind == SS_STORM) {
+    if (flash) {                                   // the lightning
+      int x = 20 + stkHash(at + 3) % 60, y = 34;
+      for (int k = 0; y < 58; k++) { const int d = k & 1 ? 3 : -4; for (int j = 0; j < 6; j++, y++) { const int X = x + d * j / 6; px(X, y, 0xFFFFFF); px(X + 1, y, 0xFFF08C); } x += d; }
+    }
+    for (int i = 0; i < 11; i++) stkCloud(fmodf(i * 15 + n * 0.25f, 165) - 18, 30 + stkHash(i) % 4, 5 + i % 3, flash ? 0xB4C3E6 : 0x46557D, flash ? 0x6E7DA5 : 0x232D4B);
+  }
+  if (kind == SS_FLAT) return;
+  static const uint32_t FAR[4] = {0x0F6E50, 0x3C1482, 0x6E1446, 0x141E32};
+  const uint32_t c = night ? 0x0A1446 : FAR[kind];   // hills far away, with trees or cactuses on them
+  for (int x = 0; x < W; x++) {
+    const int X = x + n / 8, h = 9 + (sin8(X * 3) * 5 + sin8(X * 7 + 40) * 3) / 255, m = X % 11, id = X / 11, big = stkHash(id) % 4;
+    int t = h;
+    if (kind == SS_UP || kind == SS_STORM) t += big ? std::max(0, 3 + big - abs(m - 5) * 2) : 0;
+    else if (kind == SS_GREAT) t += big && m > 1 ? big * 2 + (m / 5) * 2 : 0;   // (a city)
+    for (int y = H - t; y < H; y++) px(x, y, kind == SS_GREAT && y < H - h && (x + n / 8) % 2 && y % 2 && stkHash(id * 31 + m * 7 + y) % 3 == 0 ? 0xFFC83C : c);
+    if (kind == SS_DOWN && X % 37 == 9) for (int k = 0; k < 9; k++) { px(x, H - h - k, c); if (k > 2 && k < 6) px(x + 2, H - h - k - 1, c); if (k > 3 && k < 7) px(x - 2, H - h - k, c); if (k == 3) { px(x + 1, H - h - k, c); px(x - 1, H - h - k - 1, c); } }
+  }
+}
+// The day's line as the ground: green above the close before, red below it (the dotted line).
+static void stkHill(const StkQ &q, int kind, bool night, uint8_t *ground, int &endX, uint32_t n) {
+  const int tall = bpMem || budOutfit() >= 0 ? 4 : 0;   // ears, a hat: they stay below the percent
+  const int last = std::max(14, 127 * q.part / 100), amp = kind == SS_FLAT ? 4 : !stkWalks() ? 24 : last < 45 ? (kind == SS_GREAT ? 4 : 8) : kind == SS_GREAT ? 9 - tall : kind == SS_UP ? 14 - tall : 11, low = kind == SS_FLAT ? 57 : 61, old = low - lroundf(q.prev * amp / 63.f);
+  const float dim = night ? 0.5f : 1;
   endX = last;
   int was = -1;
   for (int x = 0; x < W; x++) {
     ground[x] = 63;
-    if (x <= last && q.n > 1) {
-      const float f = x * (q.n - 1.f) / last; const int i = std::min<int>(q.n - 2, f);
-      const float v = q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i);
-      const int y = 62 - lroundf(v * amp / 63); const uint32_t c = v >= q.prev ? STK_UP : STK_DOWN;
+    if (kind == SS_FLAT || (x <= last && q.n > 1)) {
+      const float f = std::min(x, last) * (q.n - 1.f) / last; const int i = constrain((int)f, 0, std::max(0, q.n - 2));
+      const float v = q.n > 1 ? q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i) : q.prev;
+      int y = low - lroundf(v * amp / 63); const bool sea = kind == SS_FLAT;
+      if (sea) y += lroundf(1.3f * sinf(x * 0.16f - n * 0.13f));
+      const uint32_t c = sea ? 0xB4F0FF : v >= q.prev ? STK_UP : STK_DOWN;
       const int top = was < 0 ? y : std::min(y, was + 1);   // steep parts stay one line
-      for (int k = y; k < H; k++) px(x, k, k < y + 2 ? c : mix(0, c, k < old ? 0.38f : 0.17f));
-      for (int k = top; k < y; k++) px(x, k, c);
-      if (was >= 0 && y < was - 1) for (int k = y; k < was; k++) px(x, k, c);
+      for (int k = y; k < H; k++) {
+        const int d = k - y; uint32_t b;
+        if (sea) b = (x + (int)(k * 9 + n / 3)) % 17 < 4 && k % 3 == 0 ? 0x50C8FF : mix(0x0A6EDC, 0x052878, d / 8.f);
+        else if (v >= q.prev) b = stkHash(x * 5 + k * 131) % 41 == 0 ? (x & 1 ? 0xFFE650 : 0xFF82B4) : mix((x + k * 2) / 7 & 1 ? 0x148C32 : 0x0A6428, 0x04280F, std::min(1.f, d / 16.f));   // grass, with flowers
+        else b = mix(k % 5 < 2 ? 0xB43C1E : k % 5 < 4 ? 0x821E14 : 0x500F14, 0x280508, std::min(1.f, d / 18.f));   // red rock
+        px(x, k, mix(0, d < 2 ? c : b, dim));
+      }
+      for (int k = top; k < y; k++) px(x, k, mix(0, c, dim));
+      if (was >= 0 && y < was - 1) for (int k = y; k < was; k++) px(x, k, mix(0, c, dim));
       ground[x] = std::min(y, top); was = y;
     }
-    if (x % 5 < 2) px(x, old, ground[x] <= old && x <= last ? 0xC8DCD2 : 0x6E7382);   // the close before
+    if (kind != SS_FLAT && x % 5 < 2) px(x, old, mix(0, 0xFFFFFF, night ? 0.4f : 0.8f));   // the close before
   }
-  if (!q.closed) {                                 // now
+  if (!q.closed && was > 0) {                      // now
     const float g = 0.55f + 0.45f * sin8(n * 9) / 255.f; const uint32_t c = mix(0, 0xFFFFFF, g);
     for (int k = -1; k <= 1; k++) { px(std::min(W - 2, last) + k, was, c); px(std::min(W - 2, last), was + k, c); }
   }
 }
+static void stkFireworks(int k, const uint8_t *ground) {
+  for (int b = 0; k > 0 && b < 4; b++) {
+    const int j = k - b * 8, t = j % 36, id = b * 7 + j / 36; if (j < 0 || t > 25) continue;
+    const float cx = 12 + stkHash(id) % 78, cy = 36 + stkHash(id + 9) % 9, r = 13 * (1 - expf(-t * 0.16f)); const uint32_t c = hsv(stkHash(id + 5) * 3 / 2);
+    for (int i = 0; i < 16; i++) for (int e = 0; e < 5; e++) {
+      if (t > 14 && stkHash(i * 3 + e + t) % 12 < t - 14) continue;   // it goes out in sparks
+      const float a = i * (2 * PI / 16) + id, q = std::max(0.f, r - e * 1.1f); const int x = cx + cosf(a) * q, y = cy + sinf(a) * q * 0.8f + t * t * 0.007f;
+      if (y >= SKY0 && x >= 0 && x < W && y < ground[x]) px(x, y, mix(t < 4 || !e ? 0xFFFFFF : c, 0, e * 0.12f));
+    }
+  }
+}
 static float stkTo(int endX) { return constrain(endX - 19, 0, W - 21); }   // where the buddy stops
-static void stkBuddy(const StkQ &q, const uint8_t *ground, int endX, uint32_t n, float way, int clear) {   // way: how far it walks; clear: no weather over the first columns
+// The buddy on its way over the line; returns the column it is at.
+static int stkBuddy(const StkQ &q, int kind, bool night, const uint8_t *ground, int endX, uint32_t n) {
+  static const char *const ROCKET = "rr.........................." "rrr..wwwwwwwwwwwwwwwww......" "rrrrwwwwwwwwwwwwwwwwwwrrr..." ".rrgwwbbwwwbbwwwbbwwwwrrrrr." ".rrgwwbBwwwbBwwwbBwwwwrrrrrr" "..ggWWWWWWWWWWWWWWWWWWRRRRR." "RRRRWWWWWWWWWWWWWWWWWWRRR..." "RRR...ggggggggggggggg......." "RR..........................";
+  static const char *const BOAT = "n..........................nn" "nnnnnnnnnnnnnnnnnnnnnnnnnnnnn" ".wwwwwwwwwwwwwwwwwwwwwwwwwww." "..rrrrrrrrrrrrrrrrrrrrrrrrr.." "...RRRRRRRRRRRRRRRRRRRRRRR...";
   static float by = 0;
   HlIn s; s.outfit = budOutfit(); s.day = true;
-  const float pace = 1.5f, to = stkTo(endX), x = std::min(to, to - way + n * pace);
-  const bool walk = x < to; const int bx = lroundf(x), k = walk ? 0 : n - (int)(way / pace);   // k: steps since it got there
-  const bool storm = q.p <= -2, flat = fabsf(q.p) < 0.05f;
+  const bool rocket = kind == SS_GREAT, sled = kind == SS_DOWN, boat = kind == SS_FLAT, storm = kind == SS_STORM, ride = rocket || sled || boat;
+  const float to = stkTo(endX), from = ride ? -34 : -22, all = std::max(18.f, (to - from) / (ride ? 2.2f : 1.9f)), t = n / all;   // all: steps on the way
+  const float x = from + (to - from) * (ride ? 1 - (1 - budClamp(t)) * (1 - budClamp(t)) : budClamp(t));
+  const bool there = t >= 1, walk = !there && !ride; const int bx = lroundf(x), k = there ? n - (int)all : 0;   // k: steps since it got there
   if (storm) s.clothes = HC_UMB; else if (q.p >= 1) s.clothes = HC_SHADES;
   int g = 63;
-  for (int i = 4; i < 16; i++) if (bx + i >= 0 && bx + i < W) g = std::min<int>(g, ground[bx + i]);
-  by = n ? by + (g - 21 - by) * 0.5f : g - 21;
-  float y = by; int eyes = walk ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, mouth = q.up && !flat ? BS_WALK_GRIN : BS_WALK_SMILE; bool air = false;
+  for (int i = ride ? 0 : 4; i < (ride ? 22 : 16); i++) if (bx + i >= 0 && bx + i < W) g = std::min<int>(g, ground[bx + i]);
+  if (rocket) g -= 1 + sin8(n * 5) / 100;
+  by = n ? by + (g - by) * 0.4f : g;
+  const int foot = lroundf(by); float y = foot - 21 - (rocket ? 6 : sled ? 3 : boat ? 1 : 0);
+  int eyes = walk ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, mouth = kind == SS_UP || rocket ? BS_WALK_GRIN : BS_WALK_SMILE; bool air = false;
   if (storm) for (int i = 0; i < W; i += 2) {      // rain, down to the hill or the umbrella
-    if (i < clear) continue;
-    const int seed = (i * i * 7 + i * 31 + 5) % 23, r = 28 + (int)fmodf(n * 0.04f * (40 + seed) + seed * 7.7f, 40);
+    const int seed = (i * i * 7 + i * 31 + 5) % 23, r = 34 + (int)fmodf(n * 0.04f * (50 + seed) + seed * 7.7f, 34);
     const int top = i >= bx - 3 && i < bx + 23 ? (int)y - 6 + abs(i - bx - 10) / 3 : ground[i];
-    if (r < top) { px(i, r, 0x82C8FF); if (r > 28) px(i, r - 1, 0x2A64D2); } else if (r < top + 4 && top > 28) { px(i - 1, top - 1, 0xB4DCFF); px(i + 1, top - 1, 0xB4DCFF); }
+    if (r < top) { px(i, r, 0x82C8FF); if (r > 34) px(i, r - 1, 0x2A64D2); } else if (r < top + 4 && top > 34) { px(i - 1, top - 1, 0xB4DCFF); px(i + 1, top - 1, 0xB4DCFF); }
   }
-  if (!walk && k > 2) {
-    if (stkOld(q)) s.sleep = k > 8;
+  if (rocket && !night) stkFireworks(k, ground);
+  if (there && k > 2) {
+    if (night) s.sleep = k > 5;
     else if (storm) { mouth = k % 60 < 30 ? BS_WALK_WAVY : BS_WALK_OH; eyes = k % 70 > 55 ? BS_WALK_EYES_SHUT : k % 70 > 30 ? BS_WALK_EYES_UP : BS_WALK_EYES; }
-    else if (flat) { mouth = BS_WALK_WHISTLE; if (k % 60 < 4) eyes = BS_WALK_EYES_BLINK; else if (k % 60 > 34) eyes = BS_WALK_EYES_RIGHT; }
-    else if (q.up) { const float j = fabsf(sinf(k * 0.17f)); y -= (s.outfit >= 0 ? 2 : q.p >= 2 ? 6 : 4) * j; air = j > 0.5f; eyes = BS_WALK_EYES_HAPPY; }
+    else if (boat) { mouth = BS_WALK_WHISTLE; if (k % 60 < 4) eyes = BS_WALK_EYES_BLINK; else if (k % 60 > 34) eyes = BS_WALK_EYES_RIGHT; }
+    else if (rocket) eyes = BS_WALK_EYES_HAPPY;
+    else if (kind == SS_UP) { const float j = fabsf(sinf(k * 0.17f)); y -= (s.outfit >= 0 ? 2 : 4) * j; air = j > 0.5f; eyes = BS_WALK_EYES_HAPPY; }
     else { mouth = BS_WALK_WAVY; eyes = k % 50 < 4 ? BS_WALK_EYES_BLINK : k % 50 > 28 ? BS_WALK_EYES_UP : BS_WALK_EYES; }
-  }
+  } else if (sled) mouth = BS_WALK_OH;
   if (s.sleep) { eyes = BS_WALK_EYES_BLINK; mouth = n % 50 < 25 ? BS_WALK_SMILE : BS_WALK_OH; }
-  if (q.p >= 2 && !stkOld(q) && k > 2) for (int i = 0; i < 30; i++) {   // confetti
-    const int f = k + i * 23 % 64, cx = i * 37 % W + ((f / 6 + i) & 1), cy = 28 + (k * (5 + i % 3) / 8 - i * 11 % 40);
-    if (cy < 28 || cx < clear || cy >= ground[constrain(cx, 0, W - 1)]) continue;
-    const uint32_t c = WW_PARTY[1][i % 3]; px(cx, cy, c); if ((f / 4 + i) & 1) px(cx + 1, cy, c); else px(cx, cy + 1, c);
+  auto dot = [&](int X, int Y, uint32_t c) { if (X >= 0 && X < W && Y >= SKY0 && Y < ground[X]) px(X, Y, c); };
+  if (rocket && !(night && there)) {               // its smoke and flame
+    for (int i = 5; i >= 0; i--) { const int X = bx - 14 - i * 7 - (n * 2) % 7; if (X > -4 && X < W) stkDisc(X, std::min(foot, (int)ground[std::max(0, X)]) - 5 + stkHash(i + n / 4) % 3, 3.4f - i * 0.4f, mix(0xC8C8E6, 0x28145A, i / 6.f), SKY0); }
+    const int f = 9 + stkHash(n / 2) % 5;
+    for (int i = 0; i < f; i++) { const int w = (f - i) * 3 / f; for (int j = -w; j <= w; j++) dot(bx - 5 - i, foot - 5 + j, i < 3 ? 0xFFFFC8 : i < f * 2 / 3 ? (abs(j) == w ? 0xFF8C14 : 0xFFDC32) : 0xFF4614); }
+  }
+  if (sled && !there) for (int i = 0; i < 9; i++) { const int d = (n * 2 + i * 5) % 18; dot(bx - 1 - d, foot - 1 - (int)(d * (0.2f + i * 0.08f) * (1 - d / 26.f)), i & 1 ? 0xFFB478 : 0xC85A32); }   // dust
+  const int fx = bx > 8 ? bx - 4 : bx + 24;
+  if (kind == SS_UP && !night && k > 3 && fx < W) {   // its flag
+    const int h = lroundf(17 * budSpring((k - 3) * 0.05f)), base = ground[fx];
+    for (int r = 0; r < h; r++) for (int i = -1; i <= 1; i++) px(fx + i, base - r, i ? 0 : 0xE6EBFF);
+    if (h > 8) for (int i = 1; i < 12; i++) { const int o = lroundf(1.2f * sinf(i * 0.7f + n * 0.35f) * i / 11), X = fx > bx ? fx + i : fx - i, w = 7 - i / 3; for (int r = -1; r <= w; r++) if (X >= 0 && X < W) px(X, base - h + 1 + r + o + i / 6, r < 0 || r == w ? 0 : i > 3 && i < 7 ? 0xFFFFFF : 0x1EDC5A); }
+  }
+  if (night && !ride && k > 0 && fx < W) {         // its campfire
+    const int base = ground[fx], f = 5 + stkHash(n / 3) % 3;
+    for (int r = 0; r < f; r++) { const int w = r < 2 ? 2 : r < 4 ? 1 : 0, o = r > 2 ? (int)(n / 4 + r) % 3 - 1 : 0; for (int i = -w; i <= w; i++) px(fx + i + o, base - 2 - r, r < 2 && !i ? 0xFFFFB4 : r < 3 ? 0xFFC828 : 0xFF5014); }
+    for (int i = -3; i <= 3; i++) px(fx + i, base - 1, 0x8C4B1E);
+    const int e = n % 24; px(fx + (e / 5 & 1), base - 8 - e / 2, e < 16 ? 0xFF7814 : 0x5A1E0A);
   }
   hl.n = n; hl.walk = walk;
+  ww.light = night ? 0.7f : 1;
+  wwWhole = true;
+  if (boat) for (wwPass = 0; wwPass < 2; wwPass++) {   // the sail
+    for (int r = 0; r < 26; r++) wwPut(bx - 2, foot - 4 - r, 0xC87832, true, ww.light);
+    for (int r = 0; r < 19; r++) for (int i = 0; i <= r * 12 / 18; i++) wwPut(bx - 4 - i, foot - 28 + r, (r / 4) & 1 ? 0xFF5A28 : 0xFFFFFF, true, ww.light);
+  }
   hlBuddy(s, bx, lroundf(y), eyes, mouth, walk, air);
-  if (!q.up && !flat && !storm && !s.sleep && !noBuddy && k > 14) {   // a drop of sweat
-    const int d = k % 34; if (d < 16) { const int dx = bx - 2, dy = lroundf(y) + 3 + d / 3; px(dx, dy, 0x82C8FF); px(dx, dy + 1, 0xDCF0FF); px(dx, dy + 2, 0x82C8FF); }
+  wwWhole = true; ww.light = night ? 0.7f : 1;
+  if (ride) for (wwPass = 0; wwPass < 2; wwPass++) wpArt(rocket ? ROCKET : sled ? WP_SLED : BOAT, rocket ? 28 : sled ? 24 : 29, bx - (rocket ? 4 : sled ? 1 : 4), foot - (rocket ? 9 : sled ? 5 : 3));
+  wwWhole = false;
+  if (sled && !night && k > 14) { const int d = k % 34; if (d < 16) { const int dx = bx - 2, dy = lroundf(y) + 3 + d / 3; px(dx, dy, 0x82C8FF); px(dx, dy + 1, 0xDCF0FF); px(dx, dy + 2, 0x82C8FF); } }   // a drop of sweat
+  return bx;
+}
+static void stkEdged(const String &t, int x, int y, uint32_t c) {   // small text over the scene
+  for (int i = 0; i < 9; i++) if (i != 4) hlLine(t, x + i % 3 - 1, y + i / 3 - 1, 0);
+  hlLine(t, x, y, c);
+}
+static void stkPrice(const ShowItem &it, const String &p, uint32_t n) {   // its digits roll in, the last one stops last
+  const int y = textBaseline(curFont, 11, 17), len = p.length();
+  if (!pjf || (int)n > 8 + len * 3) { drawText(p, 1, y, it, millis()); return; }
+  for (int i = 0; i < len; i++) {
+    const int left = 8 + i * 3 - (int)n; char c = p[i];
+    if (left > 0 && isdigit((uint8_t)c)) c = '0' + (c - '0' + left) % 10;
+    drawText(String(c), 1 + (i ? textWidth(p.substring(0, i)) : 0), y - std::max(0, std::min(3, left / 3)), it, millis());
   }
 }
 static void stkOne(const ShowItem &it, const StkQ &q, uint32_t n) {
-  const uint32_t c = stkColor(q);
-  uint8_t ground[W]; int endX;
-  stkHill(q, ground, endX, n);
+  const uint32_t c = stkColor(q); const int kind = stkKind(q); const bool night = stkOld(q);
+  uint8_t ground[W]; int endX = std::max(14, 127 * q.part / 100);
+  if (it.effect == 0) stkSky(kind, night, n, endX);
+  stkHill(q, kind, night, ground, endX, n);
+  const int at = stkWalks() ? stkBuddy(q, kind, night, ground, endX, n) : W;
+  if (!stkWalks() && kind == SS_GREAT && !night) stkFireworks(n - 18, ground);
   label(q.name, 1, 0, th().acc);
   { const String t = stkAsOf(q, W - 6 - labelW(q.name), hlLineW); FineMask fm; hlLine(t, W - 1 - hlLineW(t), 1, th().dim); }
   setFont(9); const int pw = textWidth(q.pct);
-  printAt(q.pct, W - 1 - pw, 11 + pjf->cap, c);
-  const int cw = hlLineW(q.chg); const float way = stkTo(endX) - cw - 6; const bool under = stkWalks() && way > 20;   // the change is under the price, unless the buddy needs the place
-  { FineMask fm; hlLine(q.chg, under ? 1 : W - 1 - cw, under ? 31 : 24, c); }
+  printAt(q.pct, W - 1 - pw + lroundf(50 * (1 - budSpring(n * 0.045f))), 11 + pjf->cap, c);
+  const int cw = hlLineW(q.chg); const bool under = stkTo(endX) - cw - 8 > 8;   // the change is under the price, unless the buddy ends there
+  if (!under || at > cw + (kind == SS_FLAT ? 18 : 6)) { FineMask fm; stkEdged(q.chg, under ? 2 : W - 2 - cw, under ? 31 : 25, mix(c, 0xFFFFFF, 0.35f)); }   // (once it is past)
   setFont(isPJ(it.font) ? 10 : 2);
   if (textWidth(q.price) > W - 6 - pw) setFont(9);
-  drawText(q.price, 1, textBaseline(curFont, 11, 17), it, millis());
-  if (stkWalks()) stkBuddy(q, ground, endX, n, under ? std::min(63.f, way) : 63, under ? cw + 3 : 0);
+  stkPrice(it, q.price, n);
 }
 
 // ---------- The item ----------
@@ -204,7 +363,7 @@ static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, 
       const uint32_t t0 = millis();
       paintBackground(it, frame++);
       if (smOn()) { smStock(it, q[k], t0 - start, per); if (smTall()) budDraw(bud, t0 - first); }
-      else if (k < pages) { const int from = k * N / pages; stkBoard(it, q, from, (k + 1) * N / pages - from); }
+      else if (k < pages) { const int from = k * N / pages; stkBoard(it, q, from, (k + 1) * N / pages - from, n); }
       else stkOne(it, q[k - pages], n);
       pushCanvas();
       if (waitFrame(t0, 40)) return;
