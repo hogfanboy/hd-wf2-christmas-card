@@ -127,7 +127,7 @@ function hlBuddy(o, s, x, y, eyes, mouth, walk, air) {
     if (on.shades) P(o.n % 70 < 7 ? 'SHADES_GLINT' : 'SHADES');
     if (on.umb) P('UMB');
     if (s.sleep) for (let i = 0; i < 3; i++) {
-      const q = (o.n + i * 20) % 60, zx = x - 6 - tr(q * 3 / 10), zy = 14 - tr(q / 5), n = 4 + tr(q / 24);
+      const q = (o.n + i * 20) % 60, zx = x - 6 - tr(q * 3 / 10), zy = y + 5 - tr(q / 5), n = 4 + tr(q / 24);
       for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (!r || r === n - 1 || c === n - 1 - r) wwPut(zx + c, zy + r, 0xB4C8FF, false, 1);
     }
   }

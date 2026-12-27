@@ -100,14 +100,14 @@ static void wpHand(int x, int y) {
 }
 // Under its feet, on the ground: x = the body's left, up = how high it jumps.
 static int wpLift() { return wpRides() ? lroundf(ww.toyV * (ww.toyOn == WT_BOARD ? 4 : 3)) : 0; }
+static const char *const WP_SLED = "....................rr.." "rrrrrrrrrrrrrrrrrrrr..r." "nnnnnnnnnnnnnnnnnnnnn.r." "..g....g.....g....g..g.." "ggggggggggggggggggggg...";
 static void wpRide(int x, int up) {
   static const char *const BOARD[] = {"t..................t" "bttttttttttttttttttb" ".BBBBBBBBBBBBBBBBBB." "...ywy........ywy..." "...yyy........yyy...",
                                       "t..................t" "bttttttttttttttttttb" ".BBBBBBBBBBBBBBBBBB." "...yyy........yyy..." "...yyw........yyw..."};
-  static const char *const SLED = "....................rr.." "rrrrrrrrrrrrrrrrrrrr..r." "nnnnnnnnnnnnnnnnnnnnn.r." "..g....g.....g....g..g.." "ggggggggggggggggggggg...";
   if (!wpRides()) return;
   int back = -lroundf((1 - ww.toyV) * 44);         // comes rolling from behind
   if (ww.toyOn == WT_BOARD) wpArt(BOARD[ww.n / 3 & 1], 20, x + back, WW_FLOOR - 5 - up);
-  else wpArt(SLED, 24, x - 1 + back, WW_FLOOR - 5 - up);
+  else wpArt(WP_SLED, 24, x - 1 + back, WW_FLOOR - 5 - up);
 }
 static void wpBehind(int x, int y) {               // behind the buddy: the shooting star, the kite on its string
   int bx = x + 10;
