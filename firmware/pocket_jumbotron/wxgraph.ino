@@ -185,12 +185,62 @@ static void wgFindHolidays() {                     // the same days as budOutfit
 // will rain"); 30-49% stays gray, from 50% it is blue, like the sky picture that turns to rain there.
 static String wgChance(int pop) { return pop < 30 ? String("") : pop < 100 ? String(pop) + "%" : String("100"); }
 static uint32_t wgChanceColor(int pop) { return pop < 50 ? 0x788CAA : pop < 90 ? 0x46AAFF : 0x96E1FF; }
+// The sky of day k, rows 13-35 around column cx, in motion (Hog: the still icons looked plain): the suns come up one after
+// the other and turn, one wind moves all clouds (so neighbors keep their distance), rain falls down to the low, snow piles up.
+static int wgWind(uint32_t ms) { return ((int)sin8(192 + ms / 31) - 128) / 28; }   // -4..4 LEDs and back in 8 s, from the left
+static int wgRise(uint32_t ms, int k, int depth) {  // how far the sun of day k is still below its place
+  const int q = 900 + k * 120 - (int)std::min<uint32_t>(ms, 2000);
+  return q <= 0 ? 0 : q >= 900 ? depth : depth * q / 900 * q / 900;
+}
+static void wgFall(bool snow, int cx, int k, uint32_t ms) {   // rows 24-35 under the cloud: 3-LED streaks, or flakes large and small
+  static const uint8_t AT[7] = {0, 7, 3, 10, 5, 1, 8};
+  const uint32_t f = ms / 40 + k * 7;
+  for (int i = 0; i < 7; i++) {
+    const int y = (f / (snow ? 4 : 1) + AT[i]) % 12, x = cx - 7 + i * 5 / 2;
+    if (!snow) { for (int j = 0; j < 3; j++) if (y >= j) wxPx(x - (y - j) / 4, 24 + y - j, j < 2 ? 0x46AAFF : 0x2A6EB4); continue; }
+    const int sx = x - 1 + ((int)sin8(f * 3 + i * 50) - 128) / 64;
+    wxPx(sx, 24 + y, 0xFFFFFF);
+    if (i % 3 == 0) { wxPx(sx - 1, 24 + y, 0xFFFFFF); wxPx(sx + 1, 24 + y, 0xFFFFFF); wxPx(sx, 23 + y, 0xFFFFFF); if (y < 11) wxPx(sx, 25 + y, 0xFFFFFF); }
+  }
+}
+static void wgDaySky(int kind, int cx, int k, uint32_t ms) {
+  const uint32_t f = ms / 40 + k * 7;
+  const int wind = wgWind(ms), sun = WXS_SUNM0 + f / 5 % 6, front = std::min(cx + 1 + wind, W - 10);   // the last cloud stays on the panel
+  wxClipY = 36;
+  switch (kind) {
+    case WX_SUN: wxSprite(sun, cx, 24 + wgRise(ms, k, 22)); break;
+    case WX_PARTLY:
+      wxSprite(sun, cx - 1, 23 + wgRise(ms, k, 22));
+      wxSprite(WXS_MINI5, front, 33);
+      break;
+    case WX_CLOUD:
+      wxSprite(WXS_MINI3, cx - wind / 2, 24);
+      wxSprite(WXS_MINI5, front, 32);
+      break;
+    case WX_FOG:
+      wxSprite(WXS_MINI3, cx + wind / 2, 23);
+      for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 8 + (i == 1 ? -wind : wind) / 2, 28 + i * 3, 16, 0); }
+      break;
+    case WX_SNOW:
+      for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
+      wgFall(true, cx, k, ms);
+      wxSprite(WXS_MINI5, cx + 1 + wind / 2, 22);
+      break;
+    default: {                                     // rain, storm
+      const bool storm = kind == WX_STORM, flash = storm && f / 4 % 12 < 2;
+      wgFall(false, cx, k, ms);
+      if (flash) { FineMask fm; cg.rgb(0xFFF07A); for (int d = 0; d < 2; d++) { cg.drawLine(cx + 2 + d, 24, cx - 2 + d, 29, 0); cg.drawLine(cx - 2 + d, 29, cx + 2 + d, 29, 0); cg.drawLine(cx + 2 + d, 29, cx - 2 + d, 35, 0); } }
+      wxSprite(flash ? WXS_MINI5 : storm ? WXS_MINI6 : WXS_MINI4, cx + 1 + wind / 2, 22);
+    }
+  }
+  wxClipY = H;
+}
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   if (!ms) wgFindHolidays();
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
-    wxMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, 22, frame + k * 7);
+    wgDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, k, ms);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
     bool snow, hol = wgHol[k] >= 0; String s = wgAmount(k, &snow);

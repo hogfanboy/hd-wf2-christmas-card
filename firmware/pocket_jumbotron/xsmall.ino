@@ -365,16 +365,35 @@ static const char *const SM_HOL[HO_COUNT] = {
   "..R.O.R..""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN.""..Y...Y..",   // turkey
   "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BWBBB..""..BBBWB..""...BBB...",   // tie
 };
-// The same as drawDaysGraph (wxgraph.ino): high, sky, low, day. When rain or snow matters the cloud gets lower and the
-// chance ("60%") or the amount (3") stands under it. A holiday's picture takes turns with that day's sky.
-static void smDaySky(int kind, const String &note, uint32_t c, int cx, uint32_t frame) {
-  if (!note.length()) { smMini(kind, true, cx, 9, frame); return; }
-  static const SmArt PARTLY = {11, "o..yyy..o..""..yyyyy....""..yy######.""###########"}, CLOUD = {11, "..gggg.....""gggg####...""ggg######g.""###########"},
-    WET = {11, "...####...."".#######.#.""###########""###########"};
-  const SmArt &a = kind == WX_SUN || kind == WX_PARTLY ? PARTLY : kind == WX_CLOUD ? CLOUD : WET;
-  uint32_t lit = kind == WX_RAIN ? 0x8C96AA : kind == WX_STORM ? 0x5F647D : 0xE6EBF5;
-  for (int i = 0; i < 44; i++) if (a.d[i] != '.') px(cx - 5 + i % 11, 8 + i / 11, a.d[i] == '#' ? lit : a.d[i] == 'g' ? 0x5F697D : a.d[i] == 'y' ? 0xFFC828 : 0xFFA000);
-  if (kind == WX_STORM) for (int k = 0; k < 4; k++) { static const int8_t B[4] = {1, 0, 1, 0}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, 8 + k, 0xFFE628); }
+// The same as drawDaysGraph (wxgraph.ino): high, sky, low, day, and the sky moves the same way: the suns come up and
+// twinkle, one wind moves the clouds. When rain or snow matters the cloud gets lower and the chance ("60%") or the amount
+// (3") stands under it. A holiday's picture takes turns with that day's sky.
+static void smArt(const SmArt &a, int left, int top, int end, uint32_t lit, bool turn) {   // rows from end down stay dark
+  for (int i = 0; a.d[i]; i++) {
+    const char c = a.d[i];
+    const int y = top + i / a.w;
+    if (c != '.' && y < end) px(left + i % a.w, y, c == '#' ? lit : c == '-' ? mix(0, lit, 0.45f) : c == 'g' ? 0x5F697D : c == 'y' ? 0xFFC828 : (c == 'O') == turn ? 0xFFA000 : 0x8C5000);
+  }
+}
+static void smDaySky(int kind, const String &note, uint32_t c, int cx, int k, uint32_t ms) {
+  static const SmArt SUN = {9, "....o...." ".O.yyy.O." "..yyyyy.." "o.yyyyy.o" "..yyyyy.." ".O.yyy.O." "....o...."},
+    PUFF = {9, "...###..." ".#######." "#########" "#########" ".-------."}, BACK = {8, "..ggg..." ".gggggg." "gggggggg" "gggggggg"},
+    HALF = {9, "O..yyy..O" "..yyyyy.." "o.yyyyy.o" "..yyyyy.."}, FLAT = {9, "...###..." ".#######." "#########"}, WET = {10, "...####..." ".#######.." "##########" "##########"};
+  const uint32_t f = ms / 40 + k * 7;
+  const int wind = wgWind(ms) / 2;                 // -2..2: a column has room for that (the lower cloud goes to 1, or it touches the next day's "60%")
+  const bool turn = f / 16 & 1, some = kind == WX_SUN || kind == WX_PARTLY, flash = kind == WX_STORM && f / 4 % 14 < 4;
+  if (!note.length()) {
+    if (kind == WX_FOG) { smMini(kind, true, cx, 9, f); return; }
+    if (kind == WX_SUN) { smArt(SUN, cx - 4, 9 + wgRise(ms, k, 8), 17, 0, turn); return; }
+    if (some) smArt(SUN, cx - 4, 8 + wgRise(ms, k, 9), 17, 0, turn); else smArt(BACK, cx - 4 - wind, 9, 17, 0, turn);
+    smArt(PUFF, cx - 4 + std::min(wind, 1), 12, 17, 0xE6EBF5, turn);
+    return;
+  }
+  const uint32_t lit = kind == WX_RAIN ? 0x8C96AA : kind == WX_STORM && !flash ? 0x5F647D : 0xE6EBF5;
+  if (some) { smArt(HALF, cx - 4, 8 + wgRise(ms, k, 4), 12, 0, turn); smArt(FLAT, cx - 4 + wind, 9, 12, lit, turn); }
+  else if (kind == WX_CLOUD) { smArt(BACK, cx - 4 - wind, 8, 12, 0, turn); smArt(FLAT, cx - 4 + wind, 9, 12, lit, turn); }
+  else smArt(WET, cx - 5 + (wind + 2) / 2, 8, 12, lit, turn);
+  if (kind == WX_STORM) for (int j = 0; j < 4; j++) { static const int8_t B[4] = {1, 0, 1, 0}; for (int d = 0; d < 2; d++) px(cx + B[j] + d, 8 + j, 0xFFE628); }
   smNarrow(note, cx, 13, c, true);
 }
 static void smDays5(const ShowItem &, uint32_t frame, uint32_t ms) {
@@ -391,7 +410,7 @@ static void smDays5(const ShowItem &, uint32_t frame, uint32_t ms) {
       bool snow; String s = wgAmount(k, &snow);
       uint32_t c = snow ? 0xFFFFFF : wgChanceColor(pop);
       if (s.length()) { if (wxF()) s += '"'; } else s = wgChance(pop);
-      smDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), s, c, cx, frame + k * 7);
+      smDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), s, c, cx, k, ms);
     }
     smNarrow(String(WX_DOW[(today + k) % 7]).substring(0, 2), cx, 27, SM_LABEL, true);
   }

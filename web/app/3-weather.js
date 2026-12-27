@@ -277,12 +277,45 @@ function drawHoursGraph(w, f = 0, ms = f * 40) {
 }
 // No bars for the days: the chance of rain or snow is a number, from 30% on, gray under 50% (like the card's wgChance).
 const wgChance = (pop) => pop < 30 ? '' : pop < 100 ? pop + '%' : '100', wgChanceColor = (pop) => pop < 50 ? '#788caa' : pop < 90 ? '#46aaff' : '#96e1ff';
-function drawDaysGraph(w, fr = 0) {
+// The sky of day k in motion, rows 13-35 (copy of the card's wgDaySky): suns come up and turn, one wind moves the clouds.
+const wgWind = (ms) => tr((sin8(192 + tr(ms / 31)) - 128) / 28);
+const wgRise = (ms, k, depth) => { const q = 900 + k * 120 - tr(ms); return q <= 0 ? 0 : q >= 900 ? depth : tr(tr(depth * q / 900) * q / 900); };
+function wgFall(snow, cx, k, ms) {
+  const f = tr(ms / 40) + k * 7;
+  [0, 7, 3, 10, 5, 1, 8].forEach((at, i) => {
+    const y = (tr(f / (snow ? 4 : 1)) + at) % 12, x = cx - 7 + tr(i * 5 / 2);
+    if (!snow) { for (let j = 0; j < 3; j++) if (y >= j) P(x - tr((y - j) / 4), 24 + y - j, j < 2 ? '#46aaff' : '#2a6eb4'); return; }
+    const sx = x - 1 + tr((sin8(f * 3 + i * 50) - 128) / 64);
+    P(sx, 24 + y, '#fff');
+    if (i % 3 === 0) { P(sx - 1, 24 + y, '#fff'); P(sx + 1, 24 + y, '#fff'); P(sx, 23 + y, '#fff'); if (y < 11) P(sx, 25 + y, '#fff'); }
+  });
+}
+function wgDaySky(kind, cx, k, ms) {
+  const f = tr(ms / 40) + k * 7, wind = wgWind(ms), half = tr(wind / 2), sun = 'SUNM' + tr(f / 5) % 6, front = Math.min(cx + 1 + wind, W - 10);
+  tctx.save(); tctx.beginPath(); tctx.rect(0, 0, W, 36); tctx.clip();
+  if (kind === 'sun') wxSpr(sun, cx, 24 + wgRise(ms, k, 22));
+  else if (kind === 'partly') { wxSpr(sun, cx - 1, 23 + wgRise(ms, k, 22)); wxSpr('MINI5', front, 33); }
+  else if (kind === 'cloud') { wxSpr('MINI3', cx - half, 24); wxSpr('MINI5', front, 32); }
+  else if (kind === 'fog') {
+    wxSpr('MINI3', cx + half, 23);
+    for (let i = 0; i < 3; i++) { tctx.fillStyle = i === 1 ? '#a0a8b8' : '#8c94a4'; tctx.fillRect(cx - 8 + (i === 1 ? -half : half), 28 + i * 3, 16, 1); }
+  } else if (kind === 'snow') {
+    for (let x = -9; x <= 9; x++) for (let j = 0; j < Math.min(tr((90 - x * x) / 28), tr(ms / 1200)); j++) P(cx + x, 35 - j, j ? '#ffffff' : '#a0bee6');
+    wgFall(true, cx, k, ms); wxSpr('MINI5', cx + 1 + half, 22);
+  } else {
+    const storm = kind === 'storm', flash = storm && tr(f / 4) % 12 < 2;
+    wgFall(false, cx, k, ms);
+    if (flash) for (let d = 0; d < 2; d++) { line(cx + 2 + d, 24, cx - 2 + d, 29, '#fff07a'); line(cx - 2 + d, 29, cx + 2 + d, 29, '#fff07a'); line(cx + 2 + d, 29, cx - 2 + d, 35, '#fff07a'); }
+    wxSpr(flash ? 'MINI5' : storm ? 'MINI6' : 'MINI4', cx + 1 + half, 22);
+  }
+  tctx.restore();
+}
+function drawDaysGraph(w, fr = 0, ms = fr * 40) {
   const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
   const hol = wgHolidays();
   d.forEach(([code, high, low, rain], k) => {
     const cx = wgX(k), pop = tr(rain || 0), kind = wgKind(code, high, w.F, pop);
-    wxMini(kind, cx, 22, fr + k * 7);
+    wgDaySky(kind, cx, k, ms);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
     // a snow day or a very wet one: how much, instead of the chance; a holiday's picture is centered when it is alone
@@ -522,7 +555,7 @@ function wxSay(w, pj) {
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, wind: () => true, humidity: () => true, air: (w) => w.aqi >= 0, sun: () => true };
 const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms) : drawRainSoon(it, w, ms), radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
-  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
+  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f, ms) : drawForecast(it, w, t, ms),
   details: (it, w, ms) => buddyOn() ? drawWindHumidity(it, w, ms) : drawDetails(it, w), wind: (it, w, ms) => wnShow(it, w, ms, 0), humidity: (it, w, ms) => wnShow(it, w, ms, 1), air: (it, w, ms) => airWalkOn(w) ? drawAirWalk(it, w, ms) : drawAir(it, w),
   sun: (it, w, ms, f) => sunWalkOn(w) ? drawSunWalk(it, w, ms) : drawSun(it, w, ms, f) };
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).

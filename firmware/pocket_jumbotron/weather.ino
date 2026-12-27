@@ -263,6 +263,7 @@ static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
 static uint8_t wxAlpha = 255;                      // under 255: icons are drawn see-through (one sky melting into the next)
+static int wxClipY = H;                            // icons draw nothing from this row down (a sun coming up from behind it)
 static void wxPx(int x, int y, uint32_t c) {
   if (wxAlpha == 255) { px(x, y, c); return; }
   if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
@@ -283,7 +284,7 @@ static void fineBlend(int X, int Y, uint8_t r, uint8_t g, uint8_t b) {   // one 
 static void fineBlend(int X, int Y, uint32_t c) { fineBlend(X, Y, c >> 16, c >> 8, c); }
 static void fineSprite(const WxSprite2 &s2, int X, int Y) {   // X, Y = the sprite's center, in LEDs of a 256x128 wall
   const uint16_t *q = s2.px;
-  for (int j = 0; j < s2.h; j++) for (int i = 0; i < s2.w; i++, q++)
+  for (int j = 0; j < s2.h && Y + s2.oy + j < 2 * wxClipY; j++) for (int i = 0; i < s2.w; i++, q++)
     if (const uint16_t c = *q) fineBlend(X + s2.ox + i, Y + s2.oy + j, (c >> 11) << 3 | (c >> 13), ((c >> 5) & 63) << 2 | ((c >> 9) & 3), (c & 31) << 3 | ((c >> 2) & 7));
 }
 // The fall below with every LED (positions in LEDs): thin slanted streaks, small six-armed flakes.
@@ -304,7 +305,7 @@ static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
   int x0 = x + sp.ox, y0 = y + sp.oy;
-  for (int j = 0; j < sp.h; j++) for (int i = 0; i < sp.w; i++, p++) {
+  for (int j = 0; j < sp.h && y0 + j < wxClipY; j++) for (int i = 0; i < sp.w; i++, p++) {
     const uint8_t *e = WX_PAL + *p * 3;            // palette entry: alpha, RGB565 hi, lo
     uint8_t a = e[0] * wxAlpha / 255;
     int X = x0 + i, Y = y0 + j;
