@@ -65,8 +65,11 @@ function sun(S, cx, cy, r, rot, k = 1) {
 // Moon at phase p (0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter; seen from the north, waxing = lit on the
 // right). Lit part shaded with craters; the dark part is left off (black or effects show through). Only the new
 // moon gets a thin dim rim so it is still a round shape (a gray arc around the dark side looked odd on the panel).
+// The lit/dark line leans like in the real sky: an upright half moon behind a cloud read as a slab. Craters are shaded
+// bowls with a bright far edge, big enough to tell the moon from a plain disc across the room.
+const CRATERS = [[-0.4, -0.3, 0.26], [0.35, -0.1, 0.2], [-0.1, 0.45, 0.24], [0.15, -0.62, 0.14], [0.5, 0.45, 0.15], [-0.62, 0.25, 0.13]], LEAN = -0.42;
 function moon(S, cx, cy, r, p) {
-  const lit = hex(0xF4EED4), dark = hex(0xC8C0A0), rim = hex(0x50505C);
+  const rim = hex(0x50505C);
   // k = how far the lit/dark line bulges (as part of r). Snapped so the bulge is a whole number of pixels: half a
   // pixel more leaves a 2-pixel step sticking out in the middle of the line.
   const k0 = Math.cos(2 * Math.PI * p), k = Math.sign(k0) * Math.round(r * Math.abs(k0) * Z) / (r * Z);
@@ -75,12 +78,16 @@ function moon(S, cx, cy, r, p) {
   S.paint((x, y) => {
     const X = (Math.floor(x * Z) + 0.5) / Z, Y = (Math.floor(y * Z) + 0.5) / Z;
     const d = Math.hypot(X - cx, Y - cy); if (d > r) return null;
-    const nx = (X - cx) / r, ny = (Y - cy) / r, w = Math.sqrt(Math.max(0, 1 - ny * ny));
+    const ux = (X - cx) / r, uy = (Y - cy) / r, lean = p === 0 || p === 0.5 ? 0 : LEAN;
+    const nx = ux * Math.cos(lean) + uy * Math.sin(lean), ny = uy * Math.cos(lean) - ux * Math.sin(lean), w = Math.sqrt(Math.max(0, 1 - ny * ny));
     if (!(p <= 0.5 ? nx > w * k : nx < -w * k)) return p === 0 && d > r - 1.1 ? [...rim, 1] : null;
-    let c = mix(lit, dark, clamp01((Math.hypot(x - (cx - r * 0.4), y - (cy - r * 0.3)) / r) - 0.2));
-    if (Math.hypot(x - (cx - r * 0.45), y - (cy + r * 0.25)) < r * 0.2) c = mix(c, dark, 0.8);
-    if (Math.hypot(x - (cx + r * 0.35), y - (cy - r * 0.3)) < r * 0.16) c = mix(c, dark, 0.8);
-    if (Math.hypot(x - (cx - r * 0.1), y - (cy + r * 0.62)) < r * 0.14) c = mix(c, dark, 0.8);
+    const v = 1 - 0.28 * clamp01((ux + uy) * 0.5 + 0.3) - 0.12 * (ux * ux + uy * uy);
+    let c = [255 * v, 246 * v, 220 * v];
+    for (const [a, b, q] of CRATERS) {
+      const dx = ux - a, dy = uy - b, dd = Math.hypot(dx, dy) / q;
+      if (dd < 1) c = mix(hex(0xA0967D), hex(0x6E6450), 0.5 - (dx + dy) / q * 0.6);   // the bowl: its near side is in the shade
+      else if (dd < 1.35 && dx + dy > 0) c = [255, 255, 240];
+    }
     return [...c, 1];
   });
 }
@@ -148,7 +155,7 @@ const MINI = [
   (S) => { cloud(S, 10, 6, 0.5, 0xF8FAFF, 0xA8B2C6); },
   (S) => { cloud(S, 10, 6, 0.5, 0x8C92A4, 0x4A5064); },
   (S) => moon(S, 12, 9, 7, 0.5),                   // 7, 8: night hours (hourly screen): full moon when clear, moon behind a cloud
-  (S) => { moon(S, 7, 6, 5.5, 0.8); cloud(S, 11, 10, 0.5, 0xF8FAFF, 0xA8B2C6); },
+  (S) => { moon(S, 7, 6, 5.5, 0.5); cloud(S, 11, 10, 0.5, 0xF8FAFF, 0xA8B2C6); },
 ];
 MINI.forEach((d, i) => add(`MINI${i}`, 24, 18, d));
 // The sun of the 5 days, its rays turning (one column is 26 px wide).

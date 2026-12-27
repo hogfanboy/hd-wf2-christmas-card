@@ -350,7 +350,7 @@ function fxHoliday(s, frame, px, add, spr, behind) {
         const f = s.flakes[i]; f.y -= tr(f.spd / 4) + 1;
         if (f.y < -14 * 16) { f.y = H * 16 + rand(320); f.x = rand(W - 12) * 16; }
         const k = i % 3;
-        spr(k === 0 ? 'FEET' : k === 1 ? 'RATTLE' : 'HEART_S', tr(f.x / 16) + tr((sin8(frame * 2 + i * 45) - 128) / 50), tr(f.y / 16), false, hx(BABYC[(tr(i / 3) + k) & 3]));
+        spr(k === 2 ? 'HEART_S' : tr(i / 3) % 2 ? (k ? 'BOTTLE' : 'TEDDY') : (k ? 'PACIFIER' : 'BOTTLE'), tr(f.x / 16) + tr((sin8(frame * 2 + i * 45) - 128) / 50), tr(f.y / 16), false, hx(BABYC[(tr(i / 3) + k) & 3]));
       }
       if (s.sleighWait) { s.sleighWait--; return; }
       if ((s.sleighX += behind ? 10 : 12) > (W + 2) * 16) { s.sleighX = -36 * 16; s.sleighWait = 30 + rand(50); s.bundle++; return; }

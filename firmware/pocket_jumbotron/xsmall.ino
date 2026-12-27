@@ -143,6 +143,7 @@ static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint3
       else { smCloud(cx - 11 - drift, cy - 7, GREY, false); smCloud(cx - 6 + drift, cy - 2, WHITE, false); }
       break;
     case WX_FOG:
+      if (!low) { wgFog(cx, cy - 11, frame); break; }
       smCloud(cx - (low ? 6 : 8), cy - (low ? 7 : 9), GREY, low);
       for (int i = 0; i < 3; i++) for (int x = 0; x < (low ? 13 : 17); x++) px(cx - (low ? 8 : 10) + x + (frame / 8 + i * 3) % 5, cy + 3 + i * 3, i == 1 ? WHITE : GREY);
       break;
@@ -358,12 +359,12 @@ static const char *const SM_HOL[HO_COUNT] = {
   "....Y....""....B....""..WWWWW.."".WPWPWPW."".PPPPPPP."".YPYPYPY."".PPPPPPP.""WWWWWWWWW",   // birthday cake
   "....Y...."".R..Y..B.""..R...B..""YY..W..YY""..B...R.."".B..Y..R.""....Y...."".........",   // fireworks
   "SBWBRRRRR""SWBWWWWWW""SBWBRRRRR""SWWWWWWWW""SRRRRRRRR""SWWWWWWWW""SRRRRRRRR""S........",   // flag
-  "....GG...""..OOOOO.."".OOOOOOO.""OOYOOOYOO""OOOOOOOOO""OYOYOYOYO"".OYYYYYO.""..OOOOO..",   // pumpkin
+  "....GG...""..OoOoO.."".OOoOoOO.""OOKOOOKOO""OKKOOOKKO""OKOOOOOKO"".OKKKKKO.""..OOOOO..",   // pumpkin
   ".RR...RR.""RWWR.RRRR""RWRRRRRRR""RRRRRRRRR"".RRRRRRR.""..RRRRR..""...RRR...""....R....",   // heart
-  "...GGG...""...GGG..."".GG.G.GG.""GGGGGGGGG""GGGGGGGGG"".GG.G.GG.""....G....""....GG...",   // shamrock
+  "..GG.GG..""...GGG...""GG..G..GG""GGG.g.GGG"".GGGgGGG.""GG..g..GG""....g....""...gg....",   // shamrock
   "...PPP...""..YYYYY.."".PYPYPYP."".BBBBBBB.""BWBBWBBWB""PYPYPYPYP"".PPPPPPP.""..PPPPP..",   // egg
-  "..R.O.R..""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN.""..Y...Y..",   // turkey
-  "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BWBBB..""..BBBWB..""...BBB...",   // tie
+  ".RRR.....""ROOYR..T.""ROYNYRTKY""ROYNNNTR."".RNNNNNR.""..NNNNN..""...NNN...""..YY.YY..",   // turkey
+  "WW.....WW"".WWBBBWW.""..WBBBW..""...BBB...""..BYYBB..""..BBYYB..""...BBB...""....B....",   // tie
 };
 // The same as drawDaysGraph (wxgraph.ino): high, sky, low, day, and the sky moves the same way: the suns come up and
 // twinkle, one wind moves the clouds. When rain or snow matters the cloud gets lower and the chance ("60%") or the amount

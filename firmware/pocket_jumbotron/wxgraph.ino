@@ -141,27 +141,48 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   }
   wgSuns();
 }
-// A little picture (9 x 11 LEDs) for a holiday, birthday or countdown day among the 5 days, one per HO_* outfit.
-// Letters are colors (holColor); 1-3 are the tree's lights, which take turns.
+// A little picture (9 or 11 LEDs wide, 11 high) for a holiday, birthday or countdown day among the 5 days, one per HO_*
+// outfit. Letters are colors (holColor); 1-3 are the tree's lights, which take turns. The fireworks are drawn by holBurst.
 static const char *const HOL_ART[HO_COUNT] = {
   "....Y....""....G....""...GGG...""..GG1GG..""...GGG...""..G2GGG.."".GGGGG3G.""..GGGGG.."".GG1GGGG.""GGGGGG2GG""....N....",   // Christmas tree
   "....Y....""....O....""....B....""....B....""..WWWWW.."".WPWPWPW."".PPPPPPP."".PYPYPYP."".PPPPPPP."".PPPPPPP.""WWWWWWWWW",   // birthday cake
-  ".........""....Y....""R...Y...B"".R..Y..B.""..R...B..""YYY.W.YYY""..B...R.."".B..Y..R.""B...Y...R""....Y...."".........",  // fireworks
+  nullptr,                                         // fireworks
   "S........""SBWBRRRRR""SWBWWWWWW""SBWBRRRRR""SWWWWWWWW""SRRRRRRRR""SWWWWWWWW""SRRRRRRRR""S........""S........""S........",   // flag
-  ".....G...""....G....""..OOOOO.."".OOOOOOO.""OOYOOOYOO""OYYYOYYYO""OOOOOOOOO""OYOYOYOYO""OOYYYYYOO"".OOOOOOO.""..OOOOO..",   // pumpkin
+  ".....GG...." ".....G....." "..OOoOoOO.." ".OOoOOOoOO." "OOKOOOOOKOO" "OKKKOOOKKKO" "OOOOOKOOOOO" "OKOOOOOOOKO" "OKKOKKKOKKO" ".OKKKKKKKO." "..OOOOOOO..",   // jack-o'-lantern
   "........."".RR...RR.""RRRR.RRRR""RWWRRRRRR""RWRRRRRRR""RRRRRRRRR"".RRRRRRR.""..RRRRR..""...RRR...""....R...."".........",  // heart
-  "...G.G...""..GGGGG..""..GGGGG..""...GGG..."".GG.G.GG.""GGGGGGGGG""GGGGGGGGG"".GG.G.GG.""....G....""....GG...""......G..",   // shamrock
+  "..lG.lG..""..GGGGG..""...GGG...""lG..G..lG""GGGgGgGGG"".GGGgGGG.""GGG.g.GGG"".G..g..G.""....g....""...gg....""...g.....",   // shamrock
   "...PPP...""..PPPPP..""..YYYYY.."".PYPYPYP."".BBBBBBB.""BWBBWBBWB""BBBBBBBBB""PYPYPYPYP""PPPPPPPPP"".PPPPPPP.""..PPPPP..",   // egg
-  "..R.O.R..""O.ROYOR.O""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN."".NNNNNNN.""..NNNNN..""..Y...Y..",   // turkey
-  "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BBBBB..""..BWBBB..""..BBBWB..""..BBBBB..""...BBB...""....B....",   // tie
+  "..RRR......" ".ROOORR...." "ROYYYOOR.TT" "ROYNNYYORTK" "ROYNNNNYTTY" ".ROYNNNNTR." "..RNNNNNNR." "...NNNTNN.." "...NNNNNN.." ".....Y.Y..." "....YY.YY..",   // turkey, from the side: fan, neck, red wattle
+  "WW.....WW""WWW...WWW"".WWBBBWW.""..WBBBW..""...BBB...""...YBB...""..BYYBB..""..BBYYB..""..YBBYB..""...YBB...""....B....",   // collar and tie
 };
 static uint32_t holColor(char c, uint32_t frame) {
   if (c >= '1' && c <= '3') c = "RYB"[(c - '1' + frame / 15) % 3];
   switch (c) {
     case 'G': return 0x1EC846; case 'R': return 0xFF2828; case 'Y': return 0xFFD23C; case 'B': return 0x3C78FF;
     case 'O': return 0xFF7814; case 'W': return 0xFFFFFF; case 'P': return 0xFF6EB4; case 'N': return 0x96501E;
-    case 'S': return 0xA0A0AA; default: return 0;
+    case 'S': return 0xA0A0AA; case 'T': return 0xDC965A; case 'K': return 0x140500; case 'o': return 0xC84600; case 'l': return 0x78F082; case 'g': return 0x0A7828;
+    default: return 0;
   }
+}
+// Fireworks, 11 x 11: a rocket climbs, bursts into eight rays and fades, each time in another color.
+static void holBurst(int x, int y, uint32_t frame) {
+  static const uint32_t C[] = {0xFF2828, 0xFFD23C, 0x3C78FF, 0x1EC846, 0xFF6EB4};
+  const int t = frame % 50, cx = x + 5, cy = y + 4;
+  const uint32_t c = C[frame / 50 % 5], c2 = C[(frame / 50 + 1) % 5];
+  if (t < 9) { px(cx, y + 10 - t * 2 / 3, 0xFFF0C0); if (t) px(cx, y + 11 - t * 2 / 3, 0xFF7814); return; }
+  const int r = std::min(5, 1 + (t - 9) / 2), from = t < 34 ? 1 : 1 + (t - 34) / 3;   // the rays grow, then go out from the middle
+  if (t < 32) px(cx, cy, 0xFFFFFF);
+  for (int i = 0; i < 8; i++) {
+    static const int8_t D[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+    for (int k = from; k <= (i & 1 ? r * 4 / 5 : r); k++) px(cx + D[i][0] * k, cy + D[i][1] * k, k == r && t < 24 ? 0xFFFFFF : i & 1 ? c2 : c);
+  }
+  if (r == 5 && t < 42 && t / 3 % 2) for (int i = 0; i < 8; i++) { static const int8_t E[8][2] = {{2, -4}, {4, -2}, {4, 2}, {2, 4}, {-2, 4}, {-4, 2}, {-4, -2}, {-2, -4}}; px(cx + E[i][0], cy + E[i][1], 0xFFF0C0); }
+}
+static int holW(int h) { return h == HO_NEWYEAR ? 11 : strlen(HOL_ART[h]) / 11; }
+static void holDraw(int h, int x, int y, uint32_t frame) {
+  const char *a = HOL_ART[h]; const int w = holW(h);
+  if (!a) { holBurst(x, y, frame); return; }
+  for (int i = 0; a[i]; i++) if (a[i] != '.') px(x + i % w, y + i / w, holColor(a[i], frame));
 }
 static int8_t wgHol[5];                            // each day's picture (HO_*), -1 = none
 static void wgFindHolidays() {                     // the same days as budOutfit, the buddy's outfits
@@ -204,19 +225,20 @@ static void wgFall(bool snow, int cx, int k, uint32_t ms) {   // rows 24-35 unde
   }
 }
 // Fog: two fir trees, their feet lost in a gray bank whose top rolls along (Hog: a cloud with three lines looked odd).
-static void wgFog(int cx, uint32_t f) {
+static void wgFog(int cx, int y0, uint32_t f) {   // rows y0 to y0 + 22
   static const uint8_t HALF[] = {0, 0, 1, 1, 2, 1, 2, 2, 3, 3, 2, 3, 3, 4, 4, 3, 4, 4, 5, 5, 5, 5, 5};   // half a tree's width, from its tip down
   for (int x = -11; x <= 11; x++) {
     const int top = 25 + ((int)sin8(x * 18 + f * 2) - 128) / 50 + ((int)sin8(x * 11 - f + 90) - 128) / 90;
     for (int y = 13; y < 36; y++) {
       const bool left = y >= 15 && abs(x + 5) <= HALF[y - 15], right = abs(x - 5) <= HALF[y - 13];
       const uint32_t tree = right ? 0x2E9658 : left ? 0x1F6E40 : 0;
-      if (y < top) { if (tree) wxPx(cx + x, y, tree); continue; }
+      const int Y = y - 13 + y0;
+      if (y < top) { if (tree) wxPx(cx + x, Y, tree); continue; }
       int a = std::min(255, 90 + (y - top) * 40);  // thicker toward the ground, thin at the sides
       if (abs(x) > 7) a = a * (12 - abs(x)) / 5;
       const int g = 140 + ((int)sin8(x * 9 - f * 2 + y * 40) - 128) / 5;
       const int r = ((tree >> 16) * (255 - a) + g * a) / 255, gr = ((tree >> 8 & 255) * (255 - a) + (g + 8) * a) / 255, bl = ((tree & 255) * (255 - a) + (g + 22) * a) / 255;
-      wxPx(cx + x, y, r << 16 | gr << 8 | bl);
+      wxPx(cx + x, Y, r << 16 | gr << 8 | bl);
     }
   }
 }
@@ -234,7 +256,7 @@ static void wgDaySky(int kind, int cx, int k, uint32_t ms) {
       wxSprite(WXS_MINI3, cx - wind / 2, 24);
       wxSprite(WXS_MINI5, front, 32);
       break;
-    case WX_FOG: wgFog(cx, f); break;
+    case WX_FOG: wgFog(cx, 13, f); break;
     case WX_SNOW:
       for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
       wgFall(true, cx, k, ms);
@@ -261,9 +283,10 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
     bool snow, hol = wgHol[k] >= 0; String s = wgAmount(k, &snow);
     bool amt = s.length() > 0;                     // a snow day or a very wet one: how much, instead of the chance
     if (amt) s += wxF() ? "\"" : snow ? "CM" : ""; else s = wgChance(pop);
-    int x = cx - 4;                                // a holiday's picture is centered when it is alone
-    if (hol && s.length()) x = std::max(0, cx - 12 - (k == 4) * 4);
-    if (hol) for (int i = 0; i < 99; i++) if (HOL_ART[wgHol[k]][i] != '.') px(x + i % 9, 45 + i / 9, holColor(HOL_ART[wgHol[k]][i], frame));
+    if (hol) {                                     // a holiday's picture is centered when it is alone
+      const int w = holW(wgHol[k]);
+      holDraw(wgHol[k], s.length() ? std::max(0, cx - 3 - w - (k == 4) * 4) : cx - w / 2, 45, frame);
+    }
     if (s.length()) {
       static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
       bool flake = amt ? snow : wgKind(wx.fcCode[k], wx.fcHi[k], pop) == WX_SNOW;
