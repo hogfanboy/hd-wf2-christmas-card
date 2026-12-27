@@ -25,6 +25,7 @@ A family kitchen display that feels alive and proactive, not a voice assistant: 
 
 ## Housekeeping
 - **The card's own WiFi page (`web/wifi.html`), with the next firmware**: Enter/Go on the phone's keyboard does nothing (only the button works), and a password under 8 characters is sent and fails instead of being refused, as the installer now does.
+- **Stocks: type any symbol** (today a list of 21): the website's feed is the same file for every card, so it would need a longer list or a file per symbol.
 - **Waveshare: stop the panel's refresh before a restart**: it reads PSRAM while the chip shuts down, which may be the watchdog crash seen at restarts after a WiFi update. A guess; try after PR 79.
 
 ## Dropped (decided with Hog, don't re-propose)

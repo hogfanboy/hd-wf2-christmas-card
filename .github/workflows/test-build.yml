@@ -32,6 +32,9 @@ jobs:
         run: node tools/build-web.mjs
       - name: App tests
         run: node tools/test.mjs && node tools/test-app.mjs
+      # The quote service can't be reached from everywhere: the log shows what the cards would get now.
+      - name: Market feeds (only shown here)
+        run: node tools/build-feeds.mjs && cat docs/feeds/markets.txt && wc -c docs/feeds/markets.txt
       - name: Compile
         working-directory: firmware
         run: arduino-cli compile -b "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled" --build-property upload.maximum_size=1835008 --libraries libraries --output-dir build/pocket_jumbotron pocket_jumbotron
