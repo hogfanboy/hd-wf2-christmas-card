@@ -277,10 +277,10 @@ function drawHoursGraph(w, f = 0, ms = f * 40) {
 }
 // No bars for the days: the chance of rain or snow is a number, from 30% on, gray under 50% (like the card's wgChance).
 const wgChance = (pop) => pop < 30 ? '' : pop < 100 ? pop + '%' : '100', wgChanceColor = (pop) => pop < 50 ? '#788caa' : pop < 90 ? '#46aaff' : '#96e1ff';
-// How much of a day the sun is hidden, 0 sunny ... 4 gray, and the day's code put right (copy of the card's wxSky).
-function wxSky(code, sun, light) {
-  if (sun == null || light == null || light < 1800) return [code, 255];
-  const s = sun / light, sky = s >= 0.75 ? 0 : s >= 0.55 ? 1 : s >= 0.3 ? 2 : s >= 0.1 ? 3 : 4;
+// How cloudy a day is, 0 sunny ... 4 gray, and the day's code put right (copy of the card's wxSky).
+function wxSky(code, sun, light, cover) {
+  if (sun == null || light == null || cover == null || light < 1800) return [code, 255];
+  const x = (2 * Math.max(0, 1 - sun / light / 0.93) * 100 + cover) / 3, sky = [12.5, 37.5, 62.5, 87.5].filter(v => x >= v).length;
   return [code <= 3 || ((code === 45 || code === 48) && sky < 3) ? Math.min(sky, 3) : code, sky];
 }
 function wgSky5(w, k) {                           // the card's wgSky
@@ -700,13 +700,15 @@ async function wxFetch(it) {
   if (!it.lat || it.lat === 'auto') { it.wx = null; return; }
   const F = it.unit === 'F' || (it.unit === 'A' && usesF());
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset,sunshine_duration,daylight_duration&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    const ask = (sky) => fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset${sky}&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    let r = await ask(',sunshine_duration,daylight_duration,cloud_cover_mean');
+    if (r.status === 400) r = await ask('');       // the service dropped one of these: go without (like the card)
     const j = await r.json(), c = j.current, d = j.daily, h = j.hourly, m = j.minutely_15, rain = d.precipitation_probability_max || [];
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
     it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
       hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]), sunrise2: hm(d.sunrise?.[1]),
-      fc: d.weather_code.map((code, i) => { const [c, sky] = wxSky(code, d.sunshine_duration?.[i], d.daylight_duration?.[i]); return [c, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i], sky]; }),
+      fc: d.weather_code.map((code, i) => { const [c, sky] = wxSky(code, d.sunshine_duration?.[i], d.daylight_duration?.[i], d.cloud_cover_mean?.[i]); return [c, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i], sky]; }),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
