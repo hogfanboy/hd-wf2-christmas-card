@@ -17,11 +17,12 @@ static uint32_t swInk(char c) {
   }
   return 0;
 }
-static void swDot(int x, int y, uint32_t c) { if ((unsigned)x < 64u && y >= SW_TOP && y < SW_FLOOR) px(x, y, c); }
+static bool swAll = false;                        // anywhere on the picture, not only in the small walk's rows (xstocks.ino)
+static void swDot(int x, int y, uint32_t c) { if (swAll) { if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H) px(x, y, c); } else if ((unsigned)x < 64u && y >= SW_TOP && y < SW_FLOOR) px(x, y, c); }
 static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like wwPut: first a black edge, then the colors
   if (noBuddy) return;
   if (buddy && wwLean) x += (SW_FLOOR - y) * wwLean / 16;   // (the wind screen)
-  if ((unsigned)x >= 64u || y < SW_TOP || y >= SW_FLOOR) return;
+  if (swAll ? (unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H : (unsigned)x >= 64u || y < SW_TOP || y >= SW_FLOOR) return;
   if (wwPass) { px(x, y, mix(0, c, light)); return; }
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) swDot(x + i, y + j, 0);
   if (buddy && y < wwTopRow[x]) wwTopRow[x] = y;

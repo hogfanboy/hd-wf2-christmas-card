@@ -174,6 +174,7 @@ function optsField(it) {
   if (it.kind === 'weather' && it.hourly && it.dog) o.push('dog');
   if (it.kind === 'weather' && it.rainsoon && it.nudge === false) o.push('nonudge');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
+  if (it.kind === 'stocks' && it.view) o.push('view=' + it.view);   // none = all on one screen, then each one (the card's xstocks.ino)
   if (it.kind === 'clock' && it.look) o.push('look=' + it.look);   // the big clocks (the card's xlive.ino); none = the plain clock
   if (it.kind === 'clock' && it.big) o.push('big');   // 256x128 walls (the card's xfull.ino)
   return '@' + o.join(' ');
@@ -195,6 +196,7 @@ function parseOpts(field) {
     if (k === 'big') o.big = true;
     if (k === 'rzoom') o.rzoom = v;
     if (k === 'look') o.look = v;
+    if (k === 'view') o.view = v;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
   return o;
@@ -365,7 +367,7 @@ const COLORS = { fg: '#ffbe3c', bg: '#000000' };
 const META = { text: 'Type your message below', clock: 'Shows the time (needs internet)', countdown: 'Counts the days (needs internet). With "days before" it only shows near the date, with fireworks on the day',
   dates: 'Birthdays and other dates, every year. Plays only when one is coming up (needs internet)',
   fx: 'Drawn by the screen itself: takes no space', weather: '⚠ Pick a town below. Weather without a town is not sent to the screen.',
-  stocks: 'Market prices and today\'s change (needs internet, updated every hour, may be delayed)' };
+  stocks: 'Market prices and today\'s change (needs internet, new prices about every 20 minutes while the US market is open, may be delayed)' };
 const usesF = () => /^en-(US|LR|MM)$/i.test(navigator.language) || /-(US)$/i.test(navigator.language);
 const SIZE_NAME = { 8: 'Jumbo thin', 9: 'Jumbo small', 10: 'Jumbo medium', 11: 'Jumbo big', 12: 'Jumbo huge',
   1: 'Pixel', 2: 'Classic small', 3: 'Classic medium', 4: 'Classic big' };
@@ -373,7 +375,7 @@ const SIZE_NAME = { 8: 'Jumbo thin', 9: 'Jumbo small', 10: 'Jumbo medium', 11: '
 const CLOCK_LOOKS = [['mix', 'A different one each time'], ['buddy', 'The buddy runs the clock'], ['sky', 'The sky in the numbers'], ['clean', 'Clean and simple'], ['', 'Plain (the time and the date)']];
 function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
-    font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
+    font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', view: '', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
     text: kind === 'text' ? 'Happy Birthday!' : kind === 'countdown' ? 'Christmas' : '', date: kind === 'countdown' ? 'next' : '12-25',
     look: kind === 'clock' && card.looks && !loadingShow ? 'mix' : '', unit: usesF() ? 'F' : 'C', lat: '', lon: '', place: '', lead: '', fc: false, rainsoon: false, alerts: false, dog: false, nudge: true, rzoom: radarNew() ? 'auto' : '6',
     h24: !new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12 }, o);
@@ -386,7 +388,7 @@ function addDrawn(kind, o = {}) {
       <input type="color" data-k="fg" title="Your own color"><label class="nw"><input type="checkbox" data-k="rainbow"> Rainbow</label></div>
     <label>Background <input type="color" data-k="bg"></label>`;
   const opt = (l) => l.map(v => `<option value="${v}">${SIZE_NAME[v]}</option>`).join('');
-  const sizes = opt(kind === 'weather' ? [11, 12, 3, 4] : kind === 'stocks' ? [10, 11, 2, 3]
+  const sizes = opt(kind === 'weather' ? [11, 12, 3, 4] : kind === 'stocks' ? (card.stocks ? [it.font >= 8 ? it.font : 11, it.font < 8 ? it.font : 3] : [10, 11, 2, 3])
     : kind === 'text' ? [9, 10, 11, 12, 1, 2, 3, 4] : [10, 11, 12, 2, 3, 4]);
   const dateKinds = Object.entries(DATE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   ed.innerHTML = kind === 'fx'
@@ -411,6 +413,7 @@ function addDrawn(kind, o = {}) {
       <div class="muted looknote" style="font-size:13px"></div>` : ''}
     ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>${card.wall?.fine || it.big ? '<label><input type="checkbox" data-k="big"> Only the time, as big as it fits (no weather)</label>' : ''}` : ''}
     ${kind === 'stocks' ? '<div class="row syms">Loading…</div>' : ''}
+    ${kind === 'stocks' && card.looks !== false && (card.stocks || it.view) ? `<label>Show <select data-k="view"><option value="">All on one screen, then each one</option><option value="board">All on one screen</option><option value="each">One at a time</option></select></label>` : ''}
     ${kind === 'weather' ? `<div class="flex"><input type="text" class="wq" placeholder="Your town" style="flex:1;min-width:0"><button class="chip wfind">Find</button></div>
       <button class="chip wauto">📍 Where the screen is</button>
       <div class="row wres"></div>

@@ -8,7 +8,7 @@
 //   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
-//   online.ino    HTTPS from the website, stocks, automatic location + time zone
+//   online.ino    HTTPS from the website, the market quotes, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
 //   player.ino    GIF and full-color .pjm players, canvas push
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
@@ -27,6 +27,7 @@
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xstocks.ino   stocks: all of them on one screen, each one with the buddy walking its day
 //   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
@@ -91,7 +92,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.0";
+static const char *FW_VERSION = "1.6.1";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -222,7 +223,7 @@ struct ShowItem {
   int16_t lead = -1;
   uint16_t wxPages = 0;
   uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
-  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one
+  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one. stocks: SV_*
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
@@ -253,6 +254,13 @@ struct HlIn {
   int temp = 0, dow = 0, date = 1, mon = 0, sec = 0; float sun = -1;   // sun: from sunrise 0 to sunset 1, -1 = night
   uint8_t kind = 0, clothes = 0; int8_t outfit = -1;            // the sky (WX_*), what the buddy wears (HC_*, HO_*)
 };
+// One quote (xstocks.ino): the texts as shown, when the price was made, how much of the trading day is over, the day's line 0-63.
+struct StkQ {
+  String name, price, chg, pct; float p = 0; bool up = true, closed = false; time_t at = 0;
+  uint8_t part = 100, prev = 0, n = 0, v[60] = {};                // prev: the close before
+};
+extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
+enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)
 struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -599,6 +607,7 @@ void loop() {
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
   if (hlDemoPlay()) return;                          // trying out the big clocks (xlive.ino)
+  if (stkDemoPlay()) return;                         // trying out the stocks (xstocks.ino)
   if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
