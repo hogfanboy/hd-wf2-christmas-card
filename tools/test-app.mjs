@@ -106,12 +106,13 @@ const T={
   ok('removing a video stops its read',r.quick<250&&r.left===2&&!r.working,r);ok('Fit while the first read is going',r.fit==='fit'&&r.vr&&r.blob,r)},
  async 'pick by eye'(b){const [p,S]=await mk(b,NEW);await loaded(p);const r=await p.evaluate(async()=>{   // the made-up video is a recorded canvas: top red, bottom blue
    const c=document.createElement('canvas');c.width=90;c.height=160;const g=c.getContext('2d'),draw=()=>{g.fillStyle='#f00';g.fillRect(0,0,90,80);g.fillStyle='#00f';g.fillRect(0,80,90,80)};
+   draw();   // before the recording, or a slow machine's first picture is a black one
    const rec=new MediaRecorder(c.captureStream(20)),parts=[];rec.ondataavailable=e=>parts.push(e.data);const end=new Promise(r=>rec.onstop=r);rec.start();for(let i=0;i<20;i++){draw();await wait(50)}rec.stop();await end;
    const at=[];window.decode=async(f,it)=>{at.push([it.vStart||0,keepAt(it)]);it.vDur=9;it.fit=it.fit==='auto'?'fit':it.fit;const k=document.createElement('canvas');k.width=128;k.height=64;k.getContext('2d').fillRect(0,0,9,9);return [{canvas:k,delay:42},{canvas:k,delay:42}]};
    const it=await addFile(new File(parts,'x.webm',{type:'video/webm'}));openItem(it);const box=it.vr.querySelector('.pick'),keep=box.querySelector('[data-p="keep"]'),go=box.querySelector('[data-p="start"]'),cv=box.querySelector('canvas');
    for(let i=0;i<60&&!box.classList.contains('on');i++)await wait(50);
    const px=(x,y)=>[...cv.getContext('2d').getImageData(x,y,1,1).data],hid=keep.closest('label').hidden;it.el.querySelector('[data-fit="fill"]').onclick();await wait(100);const shown=!keep.closest('label').hidden;
-   keep.value=0;for(let i=0;i<60;i++){keep.oninput();if(px(45,20)[0]>200)break;await wait(50)}const top=[px(45,20),px(45,120)];keep.value=100;keep.oninput();const bot=[px(45,20),px(45,140)];keep.onchange();await wait(100);
+   keep.value=0;keep.oninput();const top=[px(45,20),px(45,120)];keep.value=100;keep.oninput();const bot=[px(45,20),px(45,140)];keep.onchange();await wait(100);
    go.value=3;go.oninput();go.onchange();await wait(100);const last=at.at(-1),num=it.vr.querySelector('[data-v="vStart"]').value;remove(it);return {on:cv.width,hid,shown,top,bot,last,num,closed:pickVid===null}});
   ok('pick by eye: frame follows the slider, the read gets both',r.on===90&&r.hid&&r.shown&&r.top[0][0]>200&&r.top[1][2]<130&&r.bot[0][0]<130&&r.bot[1][2]>200&&r.last[0]===3&&r.last[1]===1&&r.num==='3'&&r.closed,r);ok('pick by eye: no page errors',!S.err.length,S.err)},
  async 'nothing to send'(b){for(const i of [NEW,OLD]){const [p,S]=await mk(b,i);await loaded(p);await p.waitForTimeout(1200);const a=await p.evaluate(()=>unsent());await p.evaluate(()=>addDrawn('clock'));const c=await p.evaluate(()=>unsent());const r=await send(p);ok('knows what is not sent yet '+i.fw,!a&&c&&/Done/.test(r)&&!await p.evaluate(()=>unsent())&&!S.dialogs,[a,c,r,S.dialogs])}},
