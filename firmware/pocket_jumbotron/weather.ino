@@ -197,7 +197,7 @@ void budTest(int k) {
   if (k == 9) { kTimerEnd = millis() + 5000; kTimerPaused = 0; buttonAction = BTN_NEXT; return; }
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
-  if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
+  if (k >= 40 && k <= 47) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
