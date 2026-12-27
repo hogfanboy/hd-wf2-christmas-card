@@ -48,6 +48,15 @@ function stkMini(x, y, n, walk) {
   }
   wwWhole = false;
 }
+const STK_INK = { b: 0xB4642D, d: 0x78371E, t: 0xF0BE8C, k: 0x140A05, w: 0xFFFFFF, r: 0xE61E32, c: 0x28A0FF, C: 0x1450C8, a: 0xAAB4C8, n: 0xC87832, N: 0x7D411E };   // the rest: WP_C
+function stkArt(art, w, x, y, flip) {             // a picture, one letter per LED, with a black edge
+  wwWhole = true; wwLean = 0;
+  for (wwPass = 0; wwPass < 2; wwPass++) for (let i = 0; i < art.length; i++) if (art[i] !== '.') wwPut(x + (flip ? w - 1 - i % w : i % w), y + tr(i / w), STK_INK[art[i]] ?? WP_C[art[i]], true, 1);
+  wwWhole = false;
+}
+const STK_CUB = 'bb.....bb..bbbbbbbbb..bwkbbbwkb..bbbtttbbbbbbbttkttbbbb.bbtttbbbbb..bbbbbbbbb', STK_BEAR = '.............bbb.....bbb..............btbbbbbbbtb..............bbkkbbbkkbb.............bbbwkbbbwkbbb...bbbbbbb..bbbkkbbbkkbbb.bbbbbbbbbbbbbbttttttbbb.bbbbbbbbbbbbbbtttkkttttb.bbbbbbbbbbbbbbttttttttt..bbbbbbbbbbbbbbbtrrrrrt...bbbbbbbbbbbbbbbbwrrrw....dbbbbbbbbbbbbbbbbttt......dbbbbbbbbbbbbbbb........', STK_PAWS = ['bbbb..bbb....bbb..bbbb...bbb....bb....bb....bbb...ddd....dd....dd....ddd...', '..bbbb.......bbbbb..........bbbb......bbbb...........dddd......dddd........', '.bbbb.bbbb...bbbb.bbbb....bbbb.bbbb...bbbb.bbbb....dddd.dddd...dddd.dddd...'];
+const STK_CAR = 'ccc......................ccccCc......................cCccCcc....................ccCccccccccccccccccccccccccccccccyyyyyyyyyyyyyyyyyyyyyyyyyyccccccccccccccccccccccccccccc.CCCCCCCCCCCCCCCCCCCCCCCCCC....aka................aka......aaa................aaa...', STK_BED = 'nn........................nnnnwwwwwwwwwwwwwwwwwwwwwwwwnnnnccccccccccccccccccccccccnnnnccyccccccyccccccyccccccynnnnccccccccccccccccccccccccnnnncccccyccccccyccccccyccccnnnnCCCCCCCCCCCCCCCCCCCCCCCCnnNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN........................NN';
+const STK_RACKET = '..rrr....rwgwr..rwgwgwr.rgwgwgr.rwgwgwr..rwgwr....rrr......n.......nn.......n...', STK_ROCKET = 'rr..........................rrr..wwwwwwwwwwwwwwwww......rrrrwwwwwwwwwwwwwwwwwwrrr....rrgwwbbwwwbbwwwbbwwwwrrrrr..rrgwwbBwwwbBwwwbBwwwwrrrrrr..ggWWWWWWWWWWWWWWWWWWRRRRR.RRRRWWWWWWWWWWWWWWWWWWRRR...RRR...ggggggggggggggg.......RR..........................';
 function stkBoard(it, all, q, f, t) {             // a race: green bars grow to the right, red ones to the left
   const n = q.length, one = stkSameTime(all), two = n < 3, tall = n < 4, rh = two ? 26 : tall ? 18 : n === 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n === 4 ? 11 : 9, big = (s) => { setF(9); return M(s); };
   const nameW = Math.max(...q.map(s => Math.max(two ? LW(s.name) : hlLineW(stkShort(s.name)), tall ? hlLineW(s.price) : 0))), pctW = Math.max(...q.map(s => tall ? big(s.pct) : LW(s.pct)));
@@ -68,11 +77,7 @@ function stkBoard(it, all, q, f, t) {             // a race: green bars grow to 
     if (!one || noBud()) return;
     if (k === best) { const walk = go < 0.97 && f < 34 + k * 3; stkMini(b + 1, y + bh - 12 - (walk ? 0 : tr(2.4 * Math.abs(Math.sin(f * 0.2)))), f, walk); }
   });
-  if (one && worst >= 0 && f > 26) {
-    const { y, a } = bar[worst], cx = a - 13;
-    for (let r = 0; r < 5; r++) for (let x = 0; x < 11; x++) if ('...www........wwwwww...wwwwwwwww.gwwwwwwwwwg.ggggggggg.'[r * 11 + x] !== '.') wwPx(cx + x, y - 1 + r, r > 3 ? 0x5A6E96 : 0xA0B4DC);
-    for (let j = 0; j < 4; j++) { const d = (tr(f / 2) + j * 5) % 9; if (d < bh - 5) wwPx(cx + 1 + j * 3, y + 5 + d, 0x50AAFF); }
-  }
+  if (one && worst >= 0) { const { go, y, a } = bar[worst]; stkArt(STK_CUB, 11, a - 12, y + bh - 9); stkArt(tr(f / 4) & 1 && go < 0.97 ? '..bb.bb..bb..kk.kk..kk' : '..bb..bb.bb..kk..kk.kk', 11, a - 12, y + bh - 2); }
   wwShow();
   L('STOCKS', 1, 0, TH().acc);
   if (one) { const s = stkAsOf(one, 80); hlLine(s, W - 1 - hlLineW(s), 1, TH().dim); }
@@ -85,60 +90,67 @@ function stkBoard(it, all, q, f, t) {             // a race: green bars grow to 
   });
 }
 // ---------- One of them, in the scene of its day ----------
-const [SS_UP, SS_GREAT, SS_DOWN, SS_STORM, SS_FLAT] = [0, 1, 2, 3, 4];
+const [SS_UP, SS_GREAT, SS_DOWN, SS_BEAR, SS_FLAT] = [0, 1, 2, 3, 4];
 const stkTo = (endX) => wwClamp(endX - 19, 0, W - 21);
-const stkKind = (q) => Math.abs(q.p) < 0.1 ? SS_FLAT : q.p >= 2 ? SS_GREAT : q.p <= -2 ? SS_STORM : q.up ? SS_UP : SS_DOWN;
+const stkKind = (q) => Math.abs(q.p) < 0.1 ? SS_FLAT : q.p >= 2 ? SS_GREAT : q.p <= -2 ? SS_BEAR : q.up ? SS_UP : SS_DOWN;
 const stkHash = (i) => { i = i * 7919 + 1301 | 0; return (i ^ i >> 7) & 1023; };
 function stkDisc(cx, cy, r, c, below = SKY0) {
   for (let y = Math.max(below, tr(cy - r)); y <= cy + r && y < H; y++) for (let x = Math.max(0, tr(cx - r)); x <= cx + r && x < W; x++) if ((x - cx) ** 2 + (y - cy) ** 2 < r * r) wwPx(x, y, c);
 }
-const stkCloud = (cx, y, r, c, shade) => { for (let p = 0; p < 2; p++) for (let i = -1; i <= 1; i++) stkDisc(cx + i * r, y + tr(Math.abs(i) * r / 3) + !p, r - Math.abs(i) * r / 4, p ? c : shade); };
-const STK_SKY = [[0x00148C, 0x0064E6, 0x64D2FF], [0x0A0032, 0x280A78, 0x7814A0], [0x3C0A5A, 0xC8143C, 0xFF7814], [0x0A0F1E, 0x1E2846, 0x3C5078], [0x003C64, 0x00A0AA, 0xB4F0C8], [0x050A32, 0x0A1464, 0x283CA0]];
-function stkSky(kind, night, n, endX) {
-  const s = STK_SKY[night && kind !== SS_STORM ? 5 : kind], zap = n % 58, at = tr(n / 58), flash = kind === SS_STORM && !night && zap > 24 && zap < 27;
-  const sx = endX > 70 ? 36 : 98, up = budSmooth(n / 45), sy = night ? 42 : kind === SS_DOWN ? 40 + 13 * budSmooth(n / 100) : 68 - 25 * up, R = night ? 7 : kind === SS_DOWN ? 13 : 10;
+const STK_BACK = [[0x001414, 0x00322D, 0x005A46], [0x0A0032, 0x280A78, 0x7814A0], [0x190014, 0x3C0523, 0x640F28], [0x190A00, 0x3C1400, 0x642300], [0x050F1E, 0x0F1E37, 0x1E375A]];
+function stkBack(kind, night, n) {                // behind it: stars for the rocket, else the candles of a stock chart
+  const s = STK_BACK[kind], dim = night ? 0.45 : 1, row = [];
   for (let y = SKY0; y < H; y++) {
-    const g = tr((y - SKY0) / 3) * 3, c = g < 6 ? mixC(0, s[0], (g + 2) / 8) : g < 18 ? mixC(s[0], s[1], (g - 6) / 12) : mixC(s[1], s[2], Math.min(1, (g - 18) / 12)), d = flash ? mixC(c, 0xC8DCFF, 0.45) : c;
-    for (let x = 0; x < W; x++) wwPx(x, y, d);
+    const g = tr((y - SKY0) / 3) * 3;
+    row[y] = mixC(0, g < 6 ? mixC(0, s[0], (g + 2) / 8) : g < 18 ? mixC(s[0], s[1], (g - 6) / 12) : mixC(s[1], s[2], Math.min(1, (g - 18) / 12)), dim);
+    for (let x = 0; x < W; x++) wwPx(x, y, row[y]);
   }
-  if (night || kind === SS_GREAT) for (let i = 0; i < 34; i++) {
-    const h = stkHash(i), v = 1 + h % 3, x = night ? h % W : (h + 4096 - tr(n * v * 0.8) % 1024) % 160 - 10, y = SKY0 + 2 + stkHash(i + 50) % 32, c = mixC(0, 0xFFFFFF, night ? 0.25 + 0.6 * sin8(n * 3 + i * 47 & 255) / 255 : 0.3 + v * 0.2);
-    for (let k = 0; k < (night ? 1 : v * 2); k++) wwPx(x + k, y, mixC(c, 0, k * 0.16));
+  if (kind === SS_GREAT) {
+    for (let i = 0; i < 34; i++) {
+      const h = stkHash(i), v = 1 + h % 3, x = (h + 4096 - tr(n * v * 0.8) % 1024) % 160 - 10, y = SKY0 + 2 + stkHash(i + 50) % 32;
+      for (let k = 0; k < v * 2; k++) wwPx(x + k, y, mixC(mixC(0, 0xFFFFFF, (0.3 + v * 0.2) * dim), 0, k * 0.16));
+    }
+    return;
   }
-  if (kind === SS_UP && !night) for (let y = SKY0 + 3; y < 56; y++) for (let x = 0; x < W; x++)
-    if (tr(Math.atan2(y - sy, x - sx) * (8 / Math.PI) + n * 0.02 + 32) & 1) { const o = (y * W + x) * 4; wwPx(x, y, mixC(wwBuf[o] << 16 | wwBuf[o + 1] << 8 | wwBuf[o + 2], 0x96F0FF, 0.36 * up * Math.min(1, (y - SKY0) / 14))); }
-  if (night) { for (let y = sy - R; y <= sy + R; y++) for (let x = sx - R; x <= sx + R; x++) if ((x - sx) ** 2 + (y - sy) ** 2 < R * R && (x - sx - 4) ** 2 + (y - sy + 2) ** 2 >= R * R) wwPx(x, y, 0xFFF5C8); }
-  else if (kind === SS_DOWN) for (let y = Math.max(SKY0, tr(sy - R)); y < sy + R && y < H; y++) {
-    const v = (y - sy + R) / (2 * R); if (v > 0.4 && tr(y - sy + 40) % 4 >= 4 - tr(v * 3)) continue;
-    const w = tr(Math.sqrt(Math.max(0, R * R - (y - sy) ** 2))); for (let x = sx - w; x <= sx + w; x++) wwPx(x, y, mixC(0xFFE63C, 0xFF3264, wwClamp(v)));
-  } else if (kind === SS_UP || kind === SS_FLAT) { stkDisc(sx, sy, R + 2, 0xFFA01E); stkDisc(sx, sy, R, 0xFFF064); }
-  if ((kind === SS_UP || kind === SS_FLAT) && !night) for (let i = 0; i < 3; i++) stkCloud((i * 61 + 30 + n * (0.12 + i * 0.05)) % 170 - 20, 36 + i * 5 % 9, 4 + (i === 1), 0xFFFFFF, 0x96BEEB);
-  if (kind === SS_STORM) {
-    if (flash) { let x = 20 + stkHash(at + 3) % 60, y = 34; for (let k = 0; y < 58; k++) { const d = k & 1 ? 3 : -4; for (let j = 0; j < 6; j++, y++) { const X = x + tr(d * j / 6); wwPx(X, y, 0xFFFFFF); wwPx(X + 1, y, 0xFFF08C); } x += d; } }
-    for (let i = 0; i < 11; i++) stkCloud((i * 15 + n * 0.25) % 165 - 18, 30 + stkHash(i) % 4, 5 + i % 3, flash ? 0xB4C3E6 : 0x46557D, flash ? 0x6E7DA5 : 0x232D4B);
-  }
-  if (kind === SS_FLAT) return;
-  const c = night ? 0x0A1446 : [0x0F6E50, 0x3C1482, 0x6E1446, 0x141E32][kind], o = tr(n / 8);   // hills far away
   for (let x = 0; x < W; x++) {
-    const X = x + o, h = 9 + tr((sin8(X * 3 & 255) * 5 + sin8(X * 7 + 40 & 255) * 3) / 255), m = X % 11, id = tr(X / 11), big = stkHash(id) % 4;
-    let t = h;
-    if (kind === SS_UP || kind === SS_STORM) t += big ? Math.max(0, 3 + big - Math.abs(m - 5) * 2) : 0; else if (kind === SS_GREAT) t += big && m > 1 ? big * 2 + tr(m / 5) * 2 : 0;
-    for (let y = H - t; y < H; y++) wwPx(x, y, kind === SS_GREAT && y < H - h && X % 2 && y % 2 && stkHash(id * 31 + m * 7 + y) % 3 === 0 ? 0xFFC83C : c);
-    if (kind === SS_DOWN && X % 37 === 9) for (let k = 0; k < 9; k++) { const y = H - h - k; wwPx(x, y, c); if (k > 2 && k < 6) wwPx(x + 2, y - 1, c); if (k > 3 && k < 7) wwPx(x - 2, y, c); if (k === 3) { wwPx(x + 1, y, c); wwPx(x - 1, y - 1, c); } }
+    const X = x + tr(n / 6), id = tr(X / 10), m = X % 10, h = stkHash(id), mid = 42 + (kind === SS_UP ? 6 - tr(x / 11) : kind === SS_FLAT ? 0 : tr(x / 14) - 4) + h % 9 - 4, b = 3 + tr(h / 16) % 5, wick = b + 2 + tr(h / 128) % 4, tall = m === 4 ? wick : b;
+    if (m < 1 || m > 7) continue;
+    const c = kind === SS_UP ? (h % 4 ? STK_UP : STK_DOWN) : kind === SS_FLAT ? 0x82A0DC : h % 4 ? STK_DOWN : STK_UP;
+    for (let y = Math.max(SKY0 + 1, mid - tall); y <= mid + tall && y < H; y++) wwPx(x, y, mixC(row[y], c, (Math.abs(y - mid) <= b ? 0.3 : 0.45) * dim));
   }
 }
+// Nobody wins: two buddies play tennis, the day's line is on the court.
+function stkTennis(it, q, cw, endX, n) {
+  const lx = wwClamp(cw + 7, 22, 44), rx = W - 25, T = 22, F = 55, net = tr((lx + rx + 21) / 2), j = n % T, back = tr(n / T) & 1, N = q.v.length, o = it.stk ??= { by: 0 };
+  for (let y = F; y < H; y++) for (let x = 0; x < W; x++) wwPx(x, y, y === F || x === net ? 0xDCEBFF : mixC(0x1450A0, 0x0A2850, (y - F) / 8));
+  for (let x = 0, was = -1; N > 1 && x <= endX; x++) {
+    const f = x * (N - 1) / endX, i = Math.min(N - 2, tr(f)), v = q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i), y = H - 2 - wwRound(v * 4 / 63);
+    for (let k = was < 0 ? y : Math.min(y, was); k <= Math.max(y, was); k++) wwPx(x, k, v >= q.prev ? STK_UP : STK_DOWN);
+    was = y;
+  }
+  for (let y = F - 13; y < F; y++) for (let x = net - 2; x <= net + 2; x++) wwPx(x, y, Math.abs(x - net) === 2 ? 0 : y < F - 11 ? 0xFFFFFF : (x + y) & 1 ? 0x8C96B4 : 0x141E32);
+  o.n = n;
+  for (let p = 0; p < 2; p++) {
+    const mine = back === p, hits = mine && j < 7, ready = !mine && j > T - 7, hop = hits ? wwRound(3 * Math.sin(j * 0.45)) : 0, x = p ? rx : lx, y = F - 21 - hop;
+    hlBuddy(o, { day: true, sleep: false, outfit: wgHolidays()[0], on: p ? { band: true } : {} }, x, y, n % 70 < 4 ? 'EYES_BLINK' : p ? 'EYES' : 'EYES_RIGHT', hits ? 'OH' : 'GRIN', false, hop > 1);
+    stkArt(STK_RACKET, 8, p ? x - 7 + 2 * ready : x + 20 - 2 * ready, y + (hits ? -1 : ready ? 8 : 5), p);
+  }
+  const u = j / T, X = wwRound(back ? rx - 7 + (lx + 34 - rx) * u : lx + 27 + (rx - 34 - lx) * u), Y = 43 - wwRound(11 * 4 * u * (1 - u));
+  for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const A = Math.abs(a), B = Math.abs(b); if (A + B < 5) wwPx(X + a, Y + b, A + B === 4 || A === 3 || B === 3 ? 0 : a + b < -1 ? 0xFFFFD2 : 0xD2FF28); }
+  return lx;
+}
 function stkHill(q, kind, night, ground, n) {
-  const tall = bpArt || wgHolidays()[0] >= 0 ? 4 : 0, last = Math.max(14, tr(127 * q.part / 100)), sea = kind === SS_FLAT, amp = sea ? 4 : noBud() ? 24 : last < 45 ? (kind === SS_GREAT ? 4 : 8) : kind === SS_GREAT ? 9 - tall : kind === SS_UP ? 14 - tall : 11, low = sea ? 57 : 61, old = low - wwRound(q.prev * amp / 63), dim = night ? 0.5 : 1, N = q.v.length;
+  const tall = night || bpArt || wgHolidays()[0] >= 0 ? 4 : 0, last = Math.max(14, tr(127 * q.part / 100)), amp = kind === SS_FLAT ? (noBud() ? 12 : 5) : noBud() ? 24 : last < 45 ? (kind === SS_GREAT ? 4 : 8) : kind === SS_GREAT ? 9 - tall : 14 - tall;
+  const low = 61, old = low - wwRound(q.prev * amp / 63), dim = night ? 0.5 : 1, N = q.v.length;
   let was = -1;
   for (let x = 0; x < W; x++) {
     ground[x] = 63;
-    if (sea || (x <= last && N > 1)) {
-      const f = Math.min(x, last) * (N - 1) / last, i = wwClamp(tr(f), 0, Math.max(0, N - 2)), v = N > 1 ? q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i) : q.prev;
-      const y = low - wwRound(v * amp / 63) + (sea ? wwRound(1.3 * Math.sin(x * 0.16 - n * 0.13)) : 0), c = sea ? 0xB4F0FF : v >= q.prev ? STK_UP : STK_DOWN, top = was < 0 ? y : Math.min(y, was + 1);
+    if (x <= last && N > 1) {
+      const f = x * (N - 1) / last, i = Math.min(N - 2, tr(f)), v = q.v[i] + (q.v[i + 1] - q.v[i]) * (f - i), y = low - wwRound(v * amp / 63), c = v >= q.prev ? STK_UP : STK_DOWN, top = was < 0 ? y : Math.min(y, was + 1);
       for (let k = y; k < H; k++) {
         const d = k - y; let b;
-        if (sea) b = (x + k * 9 + tr(n / 3)) % 17 < 4 && k % 3 === 0 ? 0x50C8FF : mixC(0x0A6EDC, 0x052878, Math.min(1, d / 8));
-        else if (v >= q.prev) b = stkHash(x * 5 + k * 131) % 41 === 0 ? (x & 1 ? 0xFFE650 : 0xFF82B4) : mixC(tr((x + k * 2) / 7) & 1 ? 0x148C32 : 0x0A6428, 0x04280F, Math.min(1, d / 16));
+        if (kind === SS_DOWN && d > 1) { if (x % 9 < 2 || (x + k) % 9 === 0) wwPx(x, k, mixC(0, x % 9 === 0 ? 0xE1965A : 0x96552D, dim * (1 - d / 40))); continue; }   // the coaster's posts
+        if (v >= q.prev) b = stkHash(x * 5 + k * 131) % 41 === 0 ? (x & 1 ? 0xFFE650 : 0xFF82B4) : mixC(tr((x + k * 2) / 7) & 1 ? 0x148C32 : 0x0A6428, 0x04280F, Math.min(1, d / 16));
         else b = mixC(k % 5 < 2 ? 0xB43C1E : k % 5 < 4 ? 0x821E14 : 0x500F14, 0x280508, Math.min(1, d / 18));
         wwPx(x, k, mixC(0, d < 2 ? c : b, dim));
       }
@@ -146,7 +158,7 @@ function stkHill(q, kind, night, ground, n) {
       if (was >= 0 && y < was - 1) for (let k = y; k < was; k++) wwPx(x, k, mixC(0, c, dim));
       ground[x] = Math.min(y, top); was = y;
     }
-    if (!sea && x % 5 < 2) wwPx(x, old, mixC(0, 0xFFFFFF, night ? 0.4 : 0.8));   // the close before
+    if (x % 5 < 2) wwPx(x, old, mixC(0, 0xFFFFFF, night ? 0.4 : 0.8));   // the close before
   }
   if (!q.closed && was > 0) { const c = mixC(0, 0xFFFFFF, 0.55 + 0.45 * sin8(n * 9 & 255) / 255), e = Math.min(W - 2, last); for (let k = -1; k <= 1; k++) { wwPx(e + k, was, c); wwPx(e, was + k, c); } }
   return last;
@@ -162,30 +174,35 @@ function stkFireworks(k, ground) {
     }
   }
 }
-const STK_ROCKET = 'rr..........................rrr..wwwwwwwwwwwwwwwww......rrrrwwwwwwwwwwwwwwwwwwrrr....rrgwwbbwwwbbwwwbbwwwwrrrrr..rrgwwbBwwwbBwwwbBwwwwrrrrrr..ggWWWWWWWWWWWWWWWWWWRRRRR.RRRRWWWWWWWWWWWWWWWWWWRRR...RRR...ggggggggggggggg.......RR..........................';
-const STK_BOAT = 'n..........................nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.wwwwwwwwwwwwwwwwwwwwwwwwwww...rrrrrrrrrrrrrrrrrrrrrrrrr.....RRRRRRRRRRRRRRRRRRRRRRR...';
 function stkBuddy(it, q, kind, night, ground, endX, n) {
-  const outfit = wgHolidays()[0], rocket = kind === SS_GREAT, sled = kind === SS_DOWN, boat = kind === SS_FLAT, storm = kind === SS_STORM, ride = rocket || sled || boat;
-  const to = stkTo(endX), from = ride ? -34 : -22, all = Math.max(18, (to - from) / (ride ? 2.2 : 1.9)), t = n / all, x = from + (to - from) * (ride ? 1 - (1 - wwClamp(t)) ** 2 : wwClamp(t));
-  const there = t >= 1, walk = !there && !ride, bx = wwRound(x), k = there ? n - tr(all) : 0, s = { day: true, sleep: false, outfit, on: storm ? { umb: true } : q.p >= 1 ? { shades: true } : {} };
-  let g = 63; for (let i = ride ? 0 : 4; i < (ride ? 22 : 16); i++) if (bx + i >= 0 && bx + i < W) g = Math.min(g, ground[bx + i]);
+  const outfit = wgHolidays()[0], rocket = kind === SS_GREAT, car = kind === SS_DOWN, bed = night && !rocket && !car, bear = kind === SS_BEAR && !bed, ride = rocket || car, up = kind === SS_UP && !bed, golf = up && q.p < 1, pin = Math.max(27, Math.min(W - 5, endX - 3));
+  const to = Math.min(golf ? Math.max(0, pin - 25) : stkTo(endX), ride || bed ? W - 27 : W), from = ride ? -34 : -22, all = Math.max(18, (to - from) / (ride ? 2.2 : 1.9)), t = bed ? 1 : n / all;
+  const x = from + (to - from) * (ride ? 1 - (1 - wwClamp(t)) ** 2 : wwClamp(t)), there = t >= 1, walk = !there && !ride, bx = wwRound(x), k = bed ? n + 9 : there ? n - tr(all) : 0;
+  const s = { day: true, sleep: false, outfit, on: rocket || (kind === SS_UP && q.p >= 1) ? { shades: true } : {} };
+  let g = 63; for (let i = ride || bed ? 0 : 4; i < (ride || bed ? 22 : 16); i++) if (bx + i >= 0 && bx + i < W) g = Math.min(g, ground[bx + i]);
   if (rocket) g -= 1 + tr(sin8(n * 5 & 255) / 100);
   const o = it.stk ??= { by: 0 };
   o.by = n ? o.by + (g - o.by) * 0.4 : g; o.n = n;
-  const foot = wwRound(o.by); let y = foot - 21 - (rocket ? 6 : sled ? 3 : boat ? 1 : 0), eyes = walk ? 'EYES_RIGHT' : 'EYES', mouth = kind === SS_UP || rocket ? 'GRIN' : 'SMILE', air = false;
-  if (storm) for (let i = 0; i < W; i += 2) {
-    const seed = (i * i * 7 + i * 31 + 5) % 23, r = 34 + tr((n * 0.04 * (50 + seed) + seed * 7.7) % 34), top = i >= bx - 3 && i < bx + 23 ? tr(y) - 6 + tr(Math.abs(i - bx - 10) / 3) : ground[i];
-    if (r < top) { wwPx(i, r, 0x82C8FF); if (r > 34) wwPx(i, r - 1, 0x2A64D2); } else if (r < top + 4 && top > 34) { wwPx(i - 1, top - 1, 0xB4DCFF); wwPx(i + 1, top - 1, 0xB4DCFF); }
-  }
+  const foot = wwRound(o.by); let y = foot - 21 - (rocket ? 6 : car ? 3 : bed ? 1 : 0), eyes = walk ? 'EYES_RIGHT' : 'EYES', mouth = kind === SS_UP || rocket ? 'GRIN' : 'SMILE', dx = 0, air = false;
   if (rocket && !night) stkFireworks(k, ground);
+  if (up && !golf) for (let i = 0, cx = 14; cx < endX - 6; i++, cx += 15) {   // the coins on the line
+    const past = n - Math.ceil((cx - 12 - from) / 1.9); if (past > 6) continue;
+    const r = past > 0 ? 2 : [2, 1, 0, 1][(tr(n / 4) + i) & 3], cy = Math.min(ground[cx], ground[cx + 2]) - 6 - (past > 0 ? past * 2 : 0);
+    for (let a = -r - 1; a <= r + 1; a++) for (let b = -3; b <= 3; b++) {
+      const A = Math.abs(a), B = Math.abs(b), edge = A > r || B === 3; if (edge && A + B > r + 2 + (r === 0)) continue;
+      if (cy + b >= SKY0) wwPx(cx + a, cy + b, edge ? 0 : past > 3 ? 0xFFFFFF : r && a === 0 && B < 2 ? 0xC87D0A : a < 0 || !r ? 0xFFF08C : 0xFFC814);
+    }
+  }
+  if (up && k > 3) for (let yy = SKY0 + 1; yy < H; yy++) for (let xx = 0; xx < W; xx++) if (yy < ground[xx] && tr(Math.atan2(yy - (y + 11), xx - (bx + 10)) * (8 / Math.PI) + n * 0.03 + 32) & 1) {   // it shines at the top
+    const p = (yy * W + xx) * 4; wwPx(xx, yy, mixC(wwBuf[p] << 16 | wwBuf[p + 1] << 8 | wwBuf[p + 2], 0x28FF96, 0.28 * Math.min(1, (k - 3) / 10) * Math.min(1, (yy - SKY0) / 10)));
+  }
   if (there && k > 2) {
     if (night) s.sleep = k > 5;
-    else if (storm) { mouth = k % 60 < 30 ? 'WAVY' : 'OH'; eyes = k % 70 > 55 ? 'EYES_SHUT' : k % 70 > 30 ? 'EYES_UP' : 'EYES'; }
-    else if (boat) { mouth = 'WHISTLE'; if (k % 60 < 4) eyes = 'EYES_BLINK'; else if (k % 60 > 34) eyes = 'EYES_RIGHT'; }
+    else if (bear) { mouth = k % 40 < 20 ? 'WAVY' : 'OH'; eyes = 'EYES'; dx = tr(n / 2) & 1; }
     else if (rocket) eyes = 'EYES_HAPPY';
     else if (kind === SS_UP) { const j = Math.abs(Math.sin(k * 0.17)); y -= (outfit >= 0 ? 2 : 4) * j; air = j > 0.5; eyes = 'EYES_HAPPY'; }
     else { mouth = 'WAVY'; eyes = k % 50 < 4 ? 'EYES_BLINK' : k % 50 > 28 ? 'EYES_UP' : 'EYES'; }
-  } else if (sled) mouth = 'OH';
+  } else if (car || bear) mouth = 'OH';
   if (s.sleep) { eyes = 'EYES_BLINK'; mouth = n % 50 < 25 ? 'SMILE' : 'OH'; }
   const dot = (X, Y, c) => { if (X >= 0 && X < W && Y >= SKY0 && Y < ground[X]) wwPx(X, Y, c); };
   if (rocket && !(night && there)) {               // its smoke and flame
@@ -193,43 +210,46 @@ function stkBuddy(it, q, kind, night, ground, endX, n) {
     const f = 9 + stkHash(tr(n / 2)) % 5;
     for (let i = 0; i < f; i++) { const w = tr((f - i) * 3 / f); for (let j = -w; j <= w; j++) dot(bx - 5 - i, foot - 5 + j, i < 3 ? 0xFFFFC8 : i < tr(f * 2 / 3) ? (Math.abs(j) === w ? 0xFF8C14 : 0xFFDC32) : 0xFF4614); }
   }
-  if (sled && !there) for (let i = 0; i < 9; i++) { const d = (n * 2 + i * 5) % 18; dot(bx - 1 - d, foot - 1 - tr(d * (0.2 + i * 0.08) * (1 - d / 26)), i & 1 ? 0xFFB478 : 0xC85A32); }
+  if (car && !there) for (let i = 0; i < 9; i++) { const d = (n * 2 + i * 5) % 18; dot(bx - 1 - d, foot - 1 - tr(d * (0.2 + i * 0.08) * (1 - d / 26)), i & 1 ? 0xFFF08C : 0xFF8C14); }   // sparks
   const fx = bx > 8 ? bx - 4 : bx + 24;
-  if (kind === SS_UP && !night && k > 3 && fx < W) {   // its flag
+  if (up && !golf && k > 3 && fx < W) {            // its flag
     const h = wwRound(17 * budSpring((k - 3) * 0.05)), base = ground[fx];
     for (let r = 0; r < h; r++) for (let i = -1; i <= 1; i++) wwPx(fx + i, base - r, i ? 0 : 0xE6EBFF);
     if (h > 8) for (let i = 1; i < 12; i++) { const e = wwRound(1.2 * Math.sin(i * 0.7 + n * 0.35) * i / 11), X = fx > bx ? fx + i : fx - i, w = 7 - tr(i / 3); for (let r = -1; r <= w; r++) wwPx(X, base - h + 1 + r + e + tr(i / 6), r < 0 || r === w ? 0 : i > 3 && i < 7 ? 0xFFFFFF : 0x1EDC5A); }
   }
-  if (night && !ride && k > 0 && fx < W) {         // its campfire
-    const base = ground[fx], f = 5 + stkHash(tr(n / 3)) % 3, e = n % 24;
-    for (let r = 0; r < f; r++) { const w = r < 2 ? 2 : r < 4 ? 1 : 0, d = r > 2 ? (tr(n / 4) + r) % 3 - 1 : 0; for (let i = -w; i <= w; i++) wwPx(fx + i + d, base - 2 - r, r < 2 && !i ? 0xFFFFB4 : r < 3 ? 0xFFC828 : 0xFF5014); }
-    for (let i = -3; i <= 3; i++) wwPx(fx + i, base - 1, 0x8C4B1E);
-    wwPx(fx + (tr(e / 5) & 1), base - 8 - tr(e / 2), e < 16 ? 0xFF7814 : 0x5A1E0A);
+  if (golf) {                                      // the hole with its flag, the ball rolls ahead of it and drops in
+    const base = ground[pin], go = wwClamp((n + 4) / all), X = Math.min(pin, x + 25 + 4 * Math.sin(go * 9));
+    for (let i = -2; i <= 2; i++) wwPx(pin + i, base, 0);
+    for (let r = 1; r < 22; r++) for (let i = -1; i <= 1; i++) wwPx(pin + i, base - r, i ? 0 : 0xFFFFFF);
+    for (let i = 1; i < 12; i++) { const e = wwRound(1.2 * Math.sin(i * 0.6 + n * 0.3) * i / 11), a = tr(i / 2), b = 8 - tr(i / 3); for (let r = a - 1; r <= b; r++) wwPx(pin < W - 13 ? pin + i : pin - i, base - 21 + r + e, r < a || r === b ? 0 : 0xFF2832); }
+    if (go < 1 && X > 0) { const X1 = wwRound(X), Y1 = ground[Math.min(X1, W - 1)] - 2 - tr(5 * (1 - go) * Math.abs(Math.sin(n * 0.32))); for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (Math.abs(a) + Math.abs(b) < 4) wwPx(X1 + a, Y1 + b, Math.abs(a) === 2 || Math.abs(b) === 2 ? 0 : 0xFFFFFF); }
+    if (k > 0 && k < 26) for (let i = 0; i < 12; i++) { const a = i * 0.52, d = 3 + k * 0.7, X1 = tr(pin + Math.cos(a) * d), Y1 = tr(base - 6 + Math.sin(a) * d * 0.8 + k * k * 0.012), c = WW_PARTY[1][i % 3]; dot(X1, Y1, c); dot(X1 + 1, Y1, c); }   // it's in
   }
-  const b = { light: night ? 0.7 : 1 };
-  wwLean = 0; wwWhole = true;
-  if (boat) for (wwPass = 0; wwPass < 2; wwPass++) {   // the sail
-    for (let r = 0; r < 26; r++) wwPut(bx - 2, foot - 4 - r, 0xC87832, true, b.light);
-    for (let r = 0; r < 19; r++) for (let i = 0; i <= tr(r * 12 / 18); i++) wwPut(bx - 4 - i, foot - 28 + r, tr(r / 4) & 1 ? 0xFF5A28 : 0xFFFFFF, true, b.light);
+  hlBuddy(o, s, bx + dx, wwRound(y), eyes, mouth, walk, air);
+  if (golf) stkArt('aa....a....a.....a....a....a.....a....a....ww...ww', 5, bx + 18, wwRound(y) + 11 - (walk && tr(n / 4) & 1 ? 1 : 0));   // its club
+  if (rocket) stkArt(STK_ROCKET, 28, bx - 4, foot - 9);
+  if (car) stkArt(STK_CAR, 28, bx - 4, foot - 9);
+  if (bed) stkArt(STK_BED, 28, bx - 4, foot - 9);
+  if (bear) {                                      // behind it, or in front of it where there is no room yet
+    const left = bx > 34 || to > 34, X = left ? bx - 30 + Math.min(3, tr(k / 10)) : wwRound(W + (bx + 24 - W) * budSmooth(n / 40)), run = left ? !there : n < 40, hop = run && tr(n / 3) & 1 ? 1 : 0, roar = !run && k % 24 < 8 ? 1 : 0;
+    let G = 63; for (let i = 2; i < 22; i++) if (X + i >= 0 && X + i < W) G = Math.min(G, ground[X + i]);
+    stkArt(STK_BEAR, 25, X, G - 15 - hop - roar, !left); stkArt(STK_PAWS[run ? tr(n / 3) & 1 : 2], 25, X, G - 3 - hop, !left);
+    if (left) return X;
   }
-  hlBuddy(o, s, bx, wwRound(y), eyes, mouth, walk, air);
-  wwWhole = true;
-  if (ride) for (wwPass = 0; wwPass < 2; wwPass++) wpArt(b, rocket ? STK_ROCKET : sled ? WP_SLED : STK_BOAT, rocket ? 28 : sled ? 24 : 29, bx - (rocket ? 4 : sled ? 1 : 4), foot - (rocket ? 9 : sled ? 5 : 3));
-  wwWhole = false;
-  if (sled && !night && k > 14 && k % 34 < 16) { const dy = wwRound(y) + 3 + tr(k % 34 / 3); [0x82C8FF, 0xDCF0FF, 0x82C8FF].forEach((c, i) => wwPx(bx - 2, dy + i, c)); }
+  if ((car || bear) && !night && k > 14 && k % 34 < 16) { const Y = wwRound(y) + 3 + tr(k % 34 / 3); [0x82C8FF, 0xDCF0FF, 0x82C8FF].forEach((c, i) => wwPx(bx - 2, Y + i, c)); }
   return bx;
 }
 function stkOne(it, q, n, t) {
   const ground = [], cw = hlLineW(q.chg), kind = stkKind(q), night = stkOld(q), end = Math.max(14, tr(127 * q.part / 100)); let at = W;
   stkGrab();
-  if (it.effect === 'none') stkSky(kind, night, n, end);
-  const endX = stkHill(q, kind, night, ground, n);
-  if (!noBud()) at = stkBuddy(it, q, kind, night, ground, endX, n); else if (kind === SS_GREAT && !night) stkFireworks(n - 18, ground);
+  if (it.effect === 'none') stkBack(kind, night, n);
+  const tennis = kind === SS_FLAT && !night && !noBud(), endX = tennis ? end : stkHill(q, kind, night, ground, n);
+  if (tennis) at = stkTennis(it, q, cw, endX, n); else if (!noBud()) at = stkBuddy(it, q, kind, night, ground, endX, n); else if (kind === SS_GREAT && !night) stkFireworks(n - 18, ground);
   wwShow();
-  const under = stkTo(endX) - cw - 8 > 8, asOf = stkAsOf(q, W - 6 - LW(q.name));
+  const under = tennis || stkTo(endX) - cw - 8 > 8, asOf = stkAsOf(q, W - 6 - LW(q.name));
   L(q.name, 1, 0, TH().acc); hlLine(asOf, W - 1 - hlLineW(asOf), 1, TH().dim);
   setF(9); const pw = M(q.pct); hlFont(9, q.pct, W - 1 - pw + wwRound(50 * (1 - budSpring(n * 0.045))), 22, hexC(q.c));
-  if (!under || at > cw + (kind === SS_FLAT ? 18 : 6)) {   // the change, once the buddy is past it
+  if (!under || at > cw + 4) {   // the change, once the buddy is past it
     const x = under ? 2 : W - 2 - cw, y = under ? 31 : 25;
     for (let i = 0; i < 9; i++) if (i !== 4) hlLine(q.chg, x + i % 3 - 1, y + tr(i / 3) - 1, '#000000');
     hlLine(q.chg, x, y, hexC(mixC(q.c, 0xFFFFFF, 0.35)));
