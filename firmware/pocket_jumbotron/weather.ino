@@ -3,6 +3,7 @@ struct Weather {
   bool ok = false; uint32_t at = 0; String key; float temp = 0, feels = 0, hi = 0, lo = 0; int code = 0; bool day = true;
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
   int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
+  uint8_t fcSky[16];                                   // how much of the day the sun is hidden: 0 sunny ... 4 gray, 255 = not known (wxSky)
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
@@ -53,17 +54,30 @@ static int jsonHM(const String &s, const char *key, int from) {
   if (t + 6 > (int)s.length() || s[t] != 'T') return -1;
   return s.substring(t + 1, t + 3).toInt() * 60 + s.substring(t + 4, t + 6).toInt();
 }
+// How cloudy a day is, 0 sunny ... 4 gray: two parts how long the sun is hidden (thin high clouds let it through), one part
+// the clouds' share of the sky, with the weather service's limits (1/8, 3/8, 5/8, 7/8). The day's weather code can't tell:
+// it is the worst moment of the 24 hours, so one gray hour in the night made a sunny day "cloudy" (71 % of 372 dry days in
+// ten towns; more than half of those had sun three quarters of the day), and mist at dawn made it "fog". Such a code is
+// put right here too, for every screen that shows the day.
+static uint8_t wxSky(int &code, float sun, float light, float cover) {
+  if (isnan(sun) || isnan(light) || isnan(cover) || light < 1800) return 255;   // not known, or a polar night
+  const float x = (2 * std::max(0.f, 1 - sun / light / 0.93f) * 100 + cover) / 3;   // 0.93: a cloudless day (low sun doesn't count)
+  const uint8_t sky = (x >= 12.5f) + (x >= 37.5f) + (x >= 62.5f) + (x >= 87.5f);
+  if (code <= 3 || ((code == 45 || code == 48) && sky < 3)) code = std::min((int)sky, 3);
+  return sky;
+}
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
 static bool forecastGet(const String &extra) {
   Weather &wx = wj->fc;                                // the task's own copy, not the one on the screen
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
   bool F = extra.startsWith("F");
+  static bool noSky = false;                           // the service doesn't know one of these: weather without them (wxSky) beats none
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
-               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset" + String(noSky ? "" : ",sunshine_duration,daylight_duration,cloud_cover_mean") +
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
   http.setConnectTimeout(3000);
@@ -73,6 +87,7 @@ static bool forecastGet(const String &extra) {
   int code = http.GET();
   String body = code == 200 ? http.getString() : "";
   http.end();
+  if (code == 400) noSky = true;                       // left out at the next try, in 5 minutes
   int cur = body.indexOf("\"current\":{"), day = body.indexOf("\"daily\":{");
   int hr = body.indexOf("\"hourly\":{"), mn = body.indexOf("\"minutely_15\":{");
   Serial.printf("Weather: HTTP %d, %u bytes, %u ms, free heap %u\n", code, (unsigned)body.length(), (unsigned)(millis() - t0), (unsigned)ESP.getFreeHeap());
@@ -102,6 +117,10 @@ static bool forecastGet(const String &extra) {
   jsonArr(body, "\"precipitation_sum\":[", day, wx.fcWet, 16);
   jsonArr(body, "\"snowfall_sum\":[", day, wx.fcSnow, 16);
   jsonArr(body, "\"precipitation_probability_max\":[", day, wx.fcRain, 16);
+  float *light = wx.hrT, *cover = wx.mnRain;       // scratch: the hours and quarter hours are read below
+  int ns = std::min(jsonArr(body, "\"sunshine_duration\":[", day, tmp, 9), jsonArr(body, "\"daylight_duration\":[", day, light, 9));
+  ns = std::min(ns, jsonArr(body, "\"cloud_cover_mean\":[", day, cover, 9));   // 9 days are more than any screen shows
+  for (int i = 0; i < 16; i++) wx.fcSky[i] = i < ns && i < n ? wxSky(wx.fcCode[i], tmp[i], light[i], cover[i]) : 255;
   wx.fcN = n;
   wx.sunrise = jsonHM(body, "\"sunrise\":[\"", day);
   wx.sunset = jsonHM(body, "\"sunset\":[\"", day);
@@ -170,7 +189,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 110..117 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
+// 110..119 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -182,7 +201,7 @@ void budTest(int k) {
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
-  if (k >= 110 && k <= 117) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
+  if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
