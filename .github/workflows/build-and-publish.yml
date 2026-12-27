@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '23 * * * *'   # hourly: picks up changes in the private content repo
+    - cron: '3,43 13-21 * * 1-5'   # while the US stock market is open (summer and winter time): fresh prices every 20 minutes
 
 permissions:
   contents: read

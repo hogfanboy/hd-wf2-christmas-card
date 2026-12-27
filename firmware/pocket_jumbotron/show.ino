@@ -33,6 +33,7 @@
 //     big              clock on a wall of 256x128 LEDs: only the time, no weather beside it
 //     look=mix|buddy|sky|clean   clock on one 128x64 picture: a big clock with the weather and what matters next
 //                      (xlive.ino); mix = another one each time. Without it, or on other panels, the plain clock
+//     view=board|each  stocks: only the board with all of them, or only one after the other (xstocks.ino); without it both
 //   Items with a time rule are skipped until the clock is set. Older firmware ignores the field except as
 //   the last text of a line.
 //   Without /show.txt every file in /gifs plays in name order (the old behavior).
@@ -90,6 +91,7 @@ static void parseOptions(ShowItem &it, const String &opts) {
     else if (k == "rzoom") it.rzoom = v == "auto" ? 0 : constrain((int)v.toInt(), 4, 7);
     else if (k == "big") it.wxPages |= 1;          // a clock on a 256x128 wall: only the time, no weather
     else if (k == "look") it.look = v == "mix" ? LK_MIX : v == "buddy" ? LK_BUDDY : v == "sky" ? LK_SKY : v == "clean" ? LK_CLEAN : LK_PLAIN;
+    else if (k == "view") it.look = v == "board" ? SV_BOARD : v == "each" ? SV_EACH : SV_BOTH;
     else if (k == "alerts") it.alerts = v == "demo" ? 2 : 1;
   }
 }

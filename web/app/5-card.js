@@ -276,7 +276,7 @@ async function loadShow(auto) {
         if (f[0] === 'countdown') added = addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
         if (f[0] === 'fx' && o.effect !== 'none') added = addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = added = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
-        if (f[0] === 'stocks') added = addDrawn('stocks', { ...o, syms: f[6] || '' });
+        if (f[0] === 'stocks') added = addDrawn('stocks', { ...o, syms: f[6] || '', view: op.view || '' });
         if (f[0] === 'dates' && !items.some(i => i.kind === 'dates')) {
           const d = added = addDates({ ...o, lead: o.lead || '7' });
           try { d.dates = await readDates(); } catch { d.unread = true; }   // Send reads it again
@@ -459,7 +459,7 @@ $('packBtn').onclick = async () => {
 // board = no offer.
 const isWf2 = () => !card.board || card.board === 'wf2';
 const updInfo = () => isWf2() ? 'firmware/info.json' : 'firmware/info-' + card.board + '.json';
-const updatesItself = () => isWf2() || newer(card.fw, '1.6.0');   // the Waveshare's software looks at the website since 1.6.1
+const updatesItself = () => isWf2() || newer(card.fw, '1.6.1');   // the Waveshare's software looks at the website since 1.6.2
 let latest = null;
 // An update bigger than the screen's app space can't go over WiFi (the screen says so too): point to the USB installer.
 const USB_FIX = 'it is too big to install over WiFi. Reinstall it with a USB cable from a computer: ' + SITE + 'install.html';

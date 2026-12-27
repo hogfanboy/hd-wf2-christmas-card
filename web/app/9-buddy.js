@@ -27,7 +27,10 @@ function bpParse(b) {                             // a buddy file -> { colors, r
     }
     spr[n] = { w, h, ax: v.getInt8(o + 4), ay: v.getInt8(o + 5), c };
   }
-  return { colors: [0, 1, 2, 3].map(i => rgb(40 + i * 4 + 1)), reach: b[9], spr };
+  const ink = {}, sm = {};                        // its small pictures (one P5's; here: the stocks' board), one letter per LED
+  for (let i = 4; i < inks; i++) ink[String.fromCharCode(b[40 + i * 4])] = rgb(41 + i * 4);
+  for (let i = 0; i < b[6]; i++) { const o = list + sprites * 10 + i * 8; let a = ''; for (let p = v.getUint16(o + 6, true); b[p]; p++) a += String.fromCharCode(b[p]); sm[v.getUint16(o, true)] = { w: b[o + 2], dx: v.getInt8(o + 3), dy: v.getInt8(o + 4), a }; }
+  return { colors: [0, 1, 2, 3].map(i => rgb(40 + i * 4 + 1)), reach: b[9], spr, ink, sm };
 }
 const bpFile = (id) => bpFiles[id] ??= (async () => {
   const r = await fetch(SITE + 'buddies/' + id + '.bud', { cache: 'no-cache' });

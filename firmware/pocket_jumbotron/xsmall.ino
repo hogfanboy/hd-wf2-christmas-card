@@ -477,19 +477,27 @@ static void smAlert(const WxAlert &a, const String &until, bool lit, uint32_t fr
   smLine(until, smTall() ? 53 : 24, col, frame);
 }
 // ---- Stocks ----
-// Two panels: name, price, the day's change and today's line. One: the line moves up beside the change.
-static void smStock(const ShowItem &it, const String &name, const String &price, const String &pct, bool up, const uint8_t *v, int n, uint32_t ms) {
-  const uint32_t col = up ? 0x30DC6E : 0xFF4650;
-  smLine(name, smTall() ? 1 : 0, th().acc, ms / 40);
+// Two panels: name, price, the day's change, when that was and today's line. One: the line is beside the change and, in the
+// second half, the time.
+static int smTinyW(const String &s) { int w = -1; for (unsigned i = 0; i < s.length(); i++) w += smTinyChar(s[i], 0, 0, 0, false); return w; }
+static void smStock(const ShowItem &it, const StkQ &q, uint32_t ms, uint32_t per) {
+  const uint32_t col = stkColor(q); const String pct = q.pct.substring(1);
+  smLine(stkShort(q.name), smTall() ? 1 : 0, th().acc, ms / 40);
   int bw = smW(pct) + 7, bx = smTall() ? (vW - bw) / 2 : 1, by = smTall() ? 28 : 24;
-  if (smTall()) { smFit(price, vW - 2, {10, 9, 8}); drawText(price, (vW - textWidth(price)) / 2, textBaseline(curFont, 10, 16), it, millis()); }
-  else { smFit(price, vW - 2, {9, 8}); drawText(price, (vW - textWidth(price)) / 2, textBaseline(curFont, 8, 14), it, millis()); }
-  for (int r = 0; r < 3; r++) for (int x = -r; x <= r; x++) px(bx + 2 + x, up ? by + 2 + r : by + 4 - r, col);   // up or down
+  if (smTall()) { smFit(q.price, vW - 2, {10, 9, 8}); drawText(q.price, (vW - textWidth(q.price)) / 2, textBaseline(curFont, 10, 16), it, millis()); }
+  else { smFit(q.price, vW - 2, {9, 8}); drawText(q.price, (vW - textWidth(q.price)) / 2, textBaseline(curFont, 8, 14), it, millis()); }
+  for (int r = 0; r < 3; r++) for (int x = -r; x <= r; x++) px(bx + 2 + x, q.up ? by + 2 + r : by + 4 - r, col);   // up or down
   smText(pct, bx + 7, by, col);
-  int x0 = smTall() ? 1 : bx + bw + 3, w = vW - 1 - x0, h = smTall() ? 22 : 8, y1 = vH - 1;
-  if (n < 2 || w < 8) return;
+  int x0 = smTall() ? 1 : bx + bw + 3, w = vW - 1 - x0, h = smTall() ? 16 : 8, y1 = vH - 1;
+  if (smTall()) smC(stkAsOf(q, vW - 2, smW), vW / 2, 37, th().dim);
+  else if (ms * 2 > per) {
+    const String t = stkAsOf(q, w, smTinyW); int x = vW - 1 - smTinyW(t);
+    for (unsigned i = 0; i < t.length(); i++) x += smTinyChar(t[i], x, 25, th().dim, true);
+    if (t.length()) return;
+  }
+  if (q.n < 2 || w < 8) return;
   cg.rgb(col);
-  for (int i = 1; i < n; i++) cg.drawLine(x0 + (i - 1) * (w - 1) / (n - 1), y1 - v[i - 1] * (h - 1) / 15, x0 + i * (w - 1) / (n - 1), y1 - v[i] * (h - 1) / 15, 0);
+  for (int i = 1; i < q.n; i++) cg.drawLine(x0 + (i - 1) * (w - 1) / (q.n - 1), y1 - q.v[i - 1] * (h - 1) / 63, x0 + i * (w - 1) / (q.n - 1), y1 - q.v[i] * (h - 1) / 63, 0);
 }
 // ---- Kitchen timer (boards with motion taps) ----
 // Big minutes:seconds, a bar that empties (part 0..1000), and a short word. Also DONE, flashing (show).
