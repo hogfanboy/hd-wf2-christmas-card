@@ -43,17 +43,17 @@ const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.max(0, Math.min(1
 const hex = (n) => [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 
-// Sun (no glow halo: it read as an off-color disc on the panel; LEDs want black around it): disc, gradient from a pale center to deep gold, 8 tapered rays (long/short), rotated by `rot`.
-function sun(S, cx, cy, r, rot) {
+// Sun (no glow halo: it read as an off-color disc on the panel; LEDs want black around it): disc, gradient from a pale center to deep gold, 8 tapered rays (long/short), rotated by `rot`; `k` = length and width of the rays.
+function sun(S, cx, cy, r, rot, k = 1) {
   const core = hex(0xFFF6B0), edge = hex(0xFFB01E), ray = hex(0xFFC22E);
   S.paint((x, y) => {
     const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
-    const k = 8, seg = (2 * Math.PI) / k;
+    const seg = (2 * Math.PI) / 8;
     const a = Math.atan2(dy, dx) - rot + 20 * Math.PI;
     const idx = Math.round(a / seg), off = Math.abs(a - idx * seg) * d;   // distance from the nearest ray's center line
-    const inner = r + 2.2, outer = r + (idx % 2 ? 5.5 : 8.5);
+    const inner = r + 2.2 * k, outer = r + (idx % 2 ? 5.5 : 8.5) * k;
     if (d < inner || d > outer) return null;
-    const halfW = 1.6 * (1 - (d - inner) / (outer - inner)) + 0.35;
+    const halfW = 1.6 * k * (1 - (d - inner) / (outer - inner)) + 0.35;
     return off < halfW ? [...ray, 1] : null;
   });
   S.paint((x, y) => {
@@ -151,6 +151,8 @@ const MINI = [
   (S) => { moon(S, 7, 6, 5.5, 0.8); cloud(S, 11, 10, 0.5, 0xF8FAFF, 0xA8B2C6); },
 ];
 MINI.forEach((d, i) => add(`MINI${i}`, 24, 18, d));
+// The sun of the 5 days, its rays turning (one column is 26 px wide).
+for (let f = 0; f < SUN_FRAMES; f++) add(`SUNM${f}`, 22, 22, (S) => sun(S, 11, 11, 4.8, (f / SUN_FRAMES) * (Math.PI / 4), 0.64));
 
 // ---- header ----
 // Palette form (2026-12-11, saves ~60 KB of flash): every distinct (alpha, RGB565) of all sprites goes in WX_PAL (3 bytes
