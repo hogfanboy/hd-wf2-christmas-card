@@ -276,7 +276,7 @@ async function loadShow(auto) {
         if (f[0] === 'countdown') added = addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
         if (f[0] === 'fx' && o.effect !== 'none') added = addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
         if (f[0] === 'weather') { const w = added = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
-        if (f[0] === 'stocks') added = addDrawn('stocks', { ...o, syms: f[6] || '' });
+        if (f[0] === 'stocks') added = addDrawn('stocks', { ...o, syms: f[6] || '', view: op.view || '' });
         if (f[0] === 'dates' && !items.some(i => i.kind === 'dates')) {
           const d = added = addDates({ ...o, lead: o.lead || '7' });
           try { d.dates = await readDates(); } catch { d.unread = true; }   // Send reads it again
@@ -455,6 +455,11 @@ $('packBtn').onclick = async () => {
 };
 
 // ---------- Software updates from the website ----------
+// Each board has its own build and info file on the website (old WF2 software doesn't name its board). No file for a
+// board = no offer.
+const isWf2 = () => !card.board || card.board === 'wf2';
+const updInfo = () => isWf2() ? 'firmware/info.json' : 'firmware/info-' + card.board + '.json';
+const updatesItself = () => isWf2() || newer(card.fw, '1.6.1');   // the Waveshare's software looks at the website since 1.6.2
 let latest = null;
 // An update bigger than the screen's app space can't go over WiFi (the screen says so too): point to the USB installer.
 const USB_FIX = 'it is too big to install over WiFi. Reinstall it with a USB cable from a computer: ' + SITE + 'install.html';
@@ -466,7 +471,7 @@ async function sendFirmware(blob, name) {
 }
 async function checkUpdate() {
   try {
-    latest = await (await fetch(SITE + 'firmware/info.json', { cache: 'no-store' })).json();
+    latest = await (await fetch(SITE + updInfo(), { cache: 'no-store' })).json();
     if (card.fw && newer(latest.version, card.fw)) {
       $('updVer').textContent = 'version ' + latest.version; $('updBox').hidden = false;
       if (card.appMax && latest.app.size > card.appMax) {        // too big for this screen's space: USB only
@@ -520,7 +525,7 @@ function showTime() {
   if (typeof tuneLoad === 'function') tuneLoad();
   if (typeof wallLoad === 'function') wallLoad();
   if (typeof budLoad === 'function') budLoad();
-  if (card.autoUpdate !== undefined) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
+  if (card.autoUpdate !== undefined && updatesItself()) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
   if (card.checkin !== undefined) { $('ckBox').hidden = false; $('ck').checked = card.checkin; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }

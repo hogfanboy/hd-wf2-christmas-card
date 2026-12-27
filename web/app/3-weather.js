@@ -173,7 +173,7 @@ const daysGraph = (it, w) => wxGraph() && w.fc?.length >= 5 && w.fc.slice(0, 5).
 const WG_LABEL = '#f0e4cc', WG_BASE = '#28323c';
 const wgRain = (pop) => pop < 50 ? '#34485e' : pop < 70 ? '#2878d2' : pop < 90 ? '#46aaff' : '#96e1ff';   // a low chance stays dim
 // The card's built-in 5x7 letters, 5 bytes (columns, lowest bit on top) for each letter the graphs use.
-const WG_CHARS = '"%-0123456789<ACDEFHIMNOPRSTUWY:BGJKLQVXZ', WG_BITS = '0007000700231308646208080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f030478040300001400007f494949363e414151732040413f017f081422417f404040403e4151215e1f2040201f63140814636159494d43';
+const WG_CHARS = '"%-0123456789<ACDEFHIMNOPRSTUWY:BGJKLQVXZ+.,&\'/$', WG_BITS = '0007000700231308646208080808083e5149453e00427f400072494949462141494d331814127f1027454545393c4a49493141211109073649494936464949291e00081422417c1211127c3e414141227f4141413e7f494949417f090909017f0808087f00417f41007f021c027f7f0408107f3e4141413e7f090909067f09192946264949493203017f01033f4040403f3f4038403f030478040300001400007f494949363e414151732040413f017f081422417f404040403e4151215e1f2040201f63140814636159494d4308083e080800006060000080703000364956205000080703002010080402242a7f2a12';
 function wgChar(ch, x, top, c) {                  // as wide as its ink; returns that + 1; no color = only measure
   const k = WG_CHARS.indexOf(ch), col = [0, 1, 2, 3, 4].map(i => k < 0 ? 0 : parseInt(WG_BITS.substr((k * 5 + i) * 2, 2), 16));
   let a = 0, b = 4;
@@ -583,12 +583,12 @@ function wxRoundNote(it) {
 }
 // Every item key the checkboxes use (for loading a show from the card).
 const WX_KEYS = WX_PAGES.map(p => p[1]);
-// ---------- Stocks: the screen reads the same small files from the website (made hourly, tools/build-feeds.mjs) ----------
+// ---------- Stocks: the screen reads the same small files from the website (tools/build-feeds.mjs) ----------
 const FEEDS = SITE + 'feeds/';
 const feedCache = {};
 const feedText = (name) => feedCache[name] ??= fetch(FEEDS + name, { cache: 'no-cache' }).then(r => r.ok ? r.text() : '').catch(() => '');
 const tsv = (txt) => txt.split('\n').filter(l => l && l[0] !== '#').map(l => l.split('\t'));
-const SAMPLE_MKT = [['^GSPC', 'S&P 500', '6910', '-265', '-3.70', '13,15,13,11,10,10,9,7,8,6,6,5,3,2,0']];
+const SAMPLE_MKT = [['^GSPC', 'S&P 500', '6910', '38', '0.55', '1,0,2,3,3,5,7,6,8,8,10,9,11,13,12,15', String(Math.round(Date.now() / 1000) - 300), 'o', '100', ':<52=BGFKQPTVSXZ^\\aehgkmo']];
 const MKT_LABEL = { '^GSPC': 'S&P 500', '^DJI': 'DOW', '^IXIC': 'NASDAQ' };
 let MARKETS = null;
 const loadMarkets = () => MARKETS ??= fetch(FEEDS + 'index.json', { cache: 'no-cache' }).then(r => r.json()).then(j => j.markets)
@@ -596,10 +596,11 @@ const loadMarkets = () => MARKETS ??= fetch(FEEDS + 'index.json', { cache: 'no-c
   .then(l => { l.forEach(m => MKT_LABEL[m.sym] = m.label); return l; });
 async function stocksFetch(it) { const l = tsv(await feedText('markets.txt')); it.quotes = l.length ? l : null; }
 const commas = (n) => { const [a, b] = String(n).replace('-', '').split('.'); return a.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (b ? '.' + b : ''); };
-function drawStocks(it, t) {        // same as the card's playStocks: one symbol at a time
+function drawStocks(it, t) {        // one symbol at a time, as screens up to 1.6.0 play it
   const all = it.quotes || SAMPLE_MKT;
   const pick = it.syms.split(',').filter(Boolean).map(s => all.find(q => q[0] === s)).filter(Boolean);
   const list = pick.length ? pick : SAMPLE_MKT;
+  if (typeof stkShown === 'function' && stkShown()) { drawStocksNew(it, list, t); return; }   // the board and the buddy on the day's line (9-stocks.js, website copy only)
   const per = it.secs ? Math.max(3000, it.secs * 1000 / list.length) : 5000;
   const q = list[Math.floor(t / per) % list.length];
   const up = q[3][0] !== '-', col = up ? '#30dc6e' : '#ff4650';

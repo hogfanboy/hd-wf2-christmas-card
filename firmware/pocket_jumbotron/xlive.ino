@@ -62,7 +62,7 @@ static void hlBuddy(const HlIn &s, int x, int y, int eyes, int mouth, bool walk,
     if (s.sleep && !hat) wwPiece(BS_WALK_CAP, x, by);   // its nightcap
     wear(HC_SHADES, hl.n % 70 < 7 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES);
     wear(HC_UMB, BS_WALK_UMB);
-    if (s.sleep) for (int i = 0; i < 3; i++) { const int q = (hl.n + i * 20) % 60; wwZ(x - 6 - q * 3 / 10, 14 - q / 5, 4 + q / 24); }
+    if (s.sleep) for (int i = 0; i < 3; i++) { const int q = (hl.n + i * 20) % 60; wwZ(x - 6 - q * 3 / 10, y + 5 - q / 5, 4 + q / 24); }
   }
   wwWhole = false;
 }
