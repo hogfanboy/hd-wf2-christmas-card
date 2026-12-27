@@ -313,23 +313,16 @@ function pumpkin(S) {
 }
 add('PUMPKIN', 16, 14, 1, false, pumpkin);
 
-// ---- Shamrock (tint), big and small ----
-function clover(S) {
-  const c = [6, 5.6];
-  for (const a of [-Math.PI / 2, Math.PI * 5 / 6, Math.PI / 6]) {
-    const d = [Math.cos(a), Math.sin(a)], p = [-d[1], d[0]];
-    S.paint((x, y) => {
-      const lobes = [[c[0] + d[0] * 3.2 + p[0] * 1.15, c[1] + d[1] * 3.2 + p[1] * 1.15, 1.55], [c[0] + d[0] * 3.2 - p[0] * 1.15, c[1] + d[1] * 3.2 - p[1] * 1.15, 1.55], [c[0] + d[0] * 1.9, c[1] + d[1] * 1.9, 1.0]];
-      if (!lobes.some(([lx, ly, r]) => Math.hypot(x - lx, y - ly) < r)) return null;
-      const lx = c[0] + d[0] * 2.8, ly = c[1] + d[1] * 2.8, l = 1 - Math.hypot(x - lx - 0.6, y - ly - 0.8) / 4.2;
-      const along = (x - c[0]) * d[0] + (y - c[1]) * d[1], across = Math.abs((x - c[0]) * p[0] + (y - c[1]) * p[1]);
-      return T(0.55 + 0.45 * clamp01(l), across < 0.35 && along > 0.5 && along < 4 ? 0.3 : 0);
-    });
-  }
-  S.paint((x, y) => cap(x, y, [6.2, 7], [7.8, 12.2], 0.7) ? T(0.6) : null);
+// ---- Pictures drawn LED by LED (tint): one letter per LED ----
+// '.' clear, '#' the color, '-' and '_' darker, '+' and '=' lighter, 'w' white, 'k' dark
+const INK = { '#': [1, 0], '-': [0.62, 0], '_': [0.4, 0], '+': [1, 0.45], '=': [1, 0.75], w: [1, 1], k: [0.12, 0] };
+function art(name, rows) {
+  SPR.push([name, rows[0].length, rows.length, true, rows.flatMap((r) => [...r].map((c) => c === '.' ? [0, 0, 0, 0] : [...T(...INK[c]), 1]))]);
 }
-add('CLOVER', 12, 13, 1, true, clover);
-add('CLOVER_S', 12, 13, 0.5, true, clover);
+// ---- Shamrock, big and small: three hearts on a stem ----
+art('CLOVER', ['....++.++....', '...+##-##+...', '...+##-##+...', '....##-##....', '.++..#-#..++.', '+##+..-..+##+', '+###+.-.+###+',
+  '.#---------#.', '+###-.-.-###-', '+##-..-..-##-', '.--...-...--.', '......-......', '.....--......', '....--.......']);
+art('CLOVER_S', ['..+.+..', '.+###-.', '..###..', '+#.#.#+', '###-###', '+#.-.#-', '...-...', '..--...']);
 
 // ---- Party balloon (tint) ----
 add('BALLOON', 11, 13.5, 1, true, (S) => {
@@ -383,23 +376,10 @@ add('STORK1', 35, 23.5, 1, false, (S) => stork(S, false));
 add('STORK0_S', 35, 23.5, 0.6, false, (S) => stork(S, true));
 add('STORK1_S', 35, 23.5, 0.6, false, (S) => stork(S, false));
 
-// ---- Baby footprints, a pair (tint) ----
-add('FEET', 14, 14, 1, true, (S) => {
-  for (const [cx, cy, rot] of [[3.6, 9.2, -0.2], [10.2, 5.6, 0.2]]) {
-    S.paint((x, y) => { const d = ellD(x, y, cx, cy, 2.3, 3.4, rot); return d < 1 ? T(0.6 + 0.4 * clamp01(1 - d), 0) : null; });   // sole
-    [[-1.8, -5.0], [0, -5.5], [1.8, -4.9]].forEach(([dx, dy], k) => {
-      const tx = cx + dx * Math.cos(rot) - dy * Math.sin(rot), ty = cy + dx * Math.sin(rot) + dy * Math.cos(rot);
-      S.paint((x, y) => Math.hypot(x - tx, y - ty) < (k === 0 ? 0.9 : 0.75) ? T(0.9) : null);   // toes
-    });
-  }
-});
-
-// ---- Baby rattle (tint) ----
-add('RATTLE', 12, 13, 1, true, (S) => {
-  S.paint((x, y) => cap(x, y, [5.6, 6.2], [9.6, 10.6], 0.8) ? T(0.65, 0.5) : null);                                  // handle
-  S.paint((x, y) => Math.hypot(x - 10.2, y - 11.3) < 1.5 ? T(0.8) : null);                                            // knob
-  S.paint((x, y) => { const l = lit(x, y, 4.4, 4.4, 3.8, 3.8); if (l == null) return null; return T(0.5 + l * 0.5, Math.abs(x + y - 8.8) < 0.7 ? 0.8 : 0); });   // ball, white stripe
-});
+// ---- For the baby effect: bottle, pacifier and teddy bear ----
+art('BOTTLE', ['...ww...', '..wwww..', '..wwww..', '.######.', '.+#####-', '.------.', '.wwwwww.', 'w=wwww--', 'w=wwwwww', 'w+##+#--', 'w+######', 'w+####--', '+#######', '.######.']);
+art('PACIFIER', ['...####...', '..#....#..', '..#....#..', '...####...', '++######--', '+########-', '.########.', '...wwww...', '...www=...', '....ww....']);
+art('TEDDY', ['.##.....##.', '#++#####++#', '#+#######+#', '.#########.', '##k#####k##', '##k#####k##', '####===####', '###==k==###', '.##=k=k=##.', '..#=====#..', '....###....']);
 
 // ---- palettes: each sprite keeps at most 255 colors (index 0 = clear). A sprite with more (town, turkey) is
 // rounded to a coarser color grid until it fits; the glow color FF00FF stays exact. The page uses the same pixels.

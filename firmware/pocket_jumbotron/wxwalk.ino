@@ -487,6 +487,29 @@ static void wwSky() {                              // the sky of all 13 hours
 }
 static int wwBar(int h) { return wwF.bar[h]; }
 static int wwBarTop(int h) { return WW_FLOOR - 1 - wwBar(h) - (ww.snowy[h] ? 1 : 0); }   // the first row of hour h's bar (or the snow on it)
+// Fog: treetops along the way, then a rolling bank from there down to the bars (like the 5 days' fog, wgFog).
+static uint32_t wwFogAt(int x, int y, int a, int b, int *thick) {   // the tree at x, y (0 = none) and how thick the fog is there, 0..255
+  const int f = ww.n, side = std::min(6, std::min(a ? x - a + 1 : 6, b < W ? b - x : 6));
+  const int top = 38 + ((int)sin8(x * 9 + f * 2) - 128) / 45 + ((int)sin8(x * 5 - f + 90) - 128) / 70;
+  *thick = y < top ? 0 : std::min(215, 70 + (y - top) * 22) * side / 6;
+  const int n = (x + 7) / 17, tip = 27 + n * 5 % 4, d = y - tip, dx = x - (n * 17 + 1);   // a fir every 17 LEDs
+  if (n * 17 - 5 < a || n * 17 + 7 >= b || d < 0) return 0;
+  const int w = d < 2 ? 0 : std::min(6, d / 5 * 1 + (d % 5 + 1) / 2);
+  return abs(dx) > w ? 0 : dx > 0 ? 0x1C6E40 : 0x2E9658;
+}
+static void wwFogBank() {
+  for (int h = 0; h < wwF.n; h++) if (ww.kind[h] == WX_FOG) {
+    int a = h, b = h + 1; while (b < wwF.n && ww.kind[b] == WX_FOG) b++;
+    const int xa = wwEdge(a), xb = wwEdge(b);
+    for (int x = xa; x < xb; x++) for (int y = 27; y < WW_FLOOR; y++) {
+      int t; const uint32_t tree = wwFogAt(x, y, xa, xb, &t);
+      if (!tree && !t) continue;
+      const int g = 135 + ((int)sin8(x * 7 - ww.n * 2 + y * 34) - 128) / 6;
+      px(x, y, mix(tree, g << 16 | (g + 7) << 8 | (g + 20), t / 255.0f));
+    }
+    h = b - 1;
+  }
+}
 static void wwBars() {                             // the chance of rain, each bar under its own stretch of sky
   int side = wwF.soon ? 0 : 4;
   for (int h = 0; h < wwF.n; h++) for (int x = std::max(side, wwEdge(h)); x < std::min(W - side, wwEdge(h + 1) - 1); x++) {
@@ -514,9 +537,9 @@ static void wwWeather() {                          // what falls: onto the bars,
         if (y2 < top) wwDot(X, y2, 0xB4C8F0);
       }
     }
-    if (k == WX_FOG) for (int i = 0; i < 6; i++) for (int x = a; x < b; x++) {
-      int y = 28 + i * 4;
-      if (((x + (int)(4 * sinf(t * 0.7f + i * 1.7f)) + i * 9 + 64) % 19) < 14) budPx(x, y, 0x8C96A8, 0.45f);
+    if (k == WX_FOG) for (int x = a; x < b; x++) {   // wisps around its feet, in front of it
+      const int top = WW_FLOOR - 5 + ((int)sin8(x * 11 + ww.n * 3) - 128) / 50;
+      for (int y = top; y < wwBarTop(h); y++) budPx(x, y, 0xA0A8BA, std::min(0.75f, 0.3f + (y - top) * 0.15f));
     }
     if (k == WX_STORM && wwFlash() && (h == 0 || ww.kind[h - 1] != WX_STORM)) {   // one bolt per storm, somewhere else each time
       int e = h; while (e < wwLast() && ww.kind[e + 1] == WX_STORM) e++;
@@ -603,6 +626,7 @@ static void wwPlay(uint32_t ms) {                  // plays up to this time of t
 static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
   wwPlay(ms);
   wwSky();
+  wwFogBank();
   wwBars();
   wwBuddyScene();
   wwWeather();

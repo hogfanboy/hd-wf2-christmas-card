@@ -53,10 +53,10 @@ function drawWind(it, w, ms0) {
     if (x % 4 === 1) for (let i = 1; i < 4 + x % 3; i++) wwDot(x + wwRound(bend * i * i * 0.05), WW_FLOOR - 1 - i, snow ? 0x8296BE : 0x3CA046);
   }
   wnPine(17, 25, bend, snow); wnPine(71, 19, bend, snow); wnPine(107, 26, bend, snow);
-  if (feel >= 3) for (let i = 0; i < 5; i++) {    // streaks of wind, the end of some curls up
-    const len = 10 + Math.min(24, tr(now * 0.8)), y = 29 + i * 5 + i * 7 % 3, x = tr((blown * (1.6 + i % 3 * 0.4) + i * 53) % (W + 60)) - 30, X = (v) => dir > 0 ? v : W - 1 - v;
-    for (let k = 0; k < len; k++) wwPx(X(x - k), y, 0xA0C8F0, 0.75 * (1 - k / len));
-    if (i % 2) [[1, 0], [2, 0], [3, -1], [3, -2], [2, -3], [1, -3]].forEach(([dx, dy]) => wwPx(X(x + dx), y + dy, 0xA0C8F0, 0.75));
+  if (feel >= 3) for (let i = 0; i < 4; i++) {    // gusts: a line that ends in a curl
+    const len = 9 + Math.min(22, tr(now * 0.7)), y = 31 + i * 6, x = tr((blown * (1.6 + i % 3 * 0.4) + i * 53) % (W + 60)) - 30, up = i === 3 ? 1 : i % 2 ? -1 : 1, X = (v) => dir > 0 ? v : W - 1 - v;
+    for (let k = 0; k < len; k++) wwPx(X(x - k), y, 0xBEDCFF, 0.9 * (1 - k / len));
+    [[1, 0], [2, 0], [3, 0], [4, -1], [4, -2], [4, -3], [3, -4], [2, -4], [1, -3], [1, -2], [2, -2]].forEach(([dx, dy]) => wwPx(X(x + dx), y + up * dy, 0xBEDCFF, 0.9));
   }
   if (rain) for (let i = 0; i < 40; i++) {        // rain or snow comes in at a slant
     const y = tr((t * (snow ? 9 : 34) + i * 7.3) % 28); let X = tr((blown * (snow ? 1.2 : 0.5) + dir * y * 0.3 + i * 37 + 512) % W);
@@ -105,6 +105,40 @@ function whFeel(w) {                              // sticky and muggy go by the 
   return d >= 70 ? WH_MUGGY : d >= 62 ? WH_STICKY : w.hum >= 80 ? WH_DAMP : w.hum != null && w.hum < 32 ? WH_DRY : WH_COMFY;
 }
 const whColor = (v) => v < 0.5 ? mixC(0xFF9632, 0x46D25A, Math.max(0, v * 4 - 1)) : mixC(0x46D25A, 0x2D82FF, v * 2 - 1);
+// Who keeps the buddy company: a frog when it is damp (or warm and raining), a fan when it is sticky.
+const WH_FROG = '..www.....www...wwkww...wwkww..gwwwg...gwwwg..ggggggggggggg.gGGgggggggggggggggkgggggggkgggggggkkkkkkkgggg.ggyyyyyyyyygg.ggdyyyyyyyyydggggdgyyyyyyygdgggggdgyyyyygdggg.ggg.gg.gg.ggg.';
+const WH_FROGC = { w: 0xFFFFFF, k: 0x061E0A, G: 0xA0F078, d: 0x148232, y: 0xE6F0A0, g: 0x3CC846 };
+function whFrog(cx, t) {                          // in its puddle; it blinks, its throat goes, and it hops every 2 s
+  const shut = t % 2.6 < 0.16, puff = Math.sin(t * 6) > 0, q = (t + 0.4) % 2, up = q < 0.5 ? wwRound(10 * Math.sin(Math.PI * q * 2)) : 0;
+  for (let x = -15; x <= 15; x++) for (let y = 0; y < 3; y++) if (Math.abs(x) <= (y === 1 ? 15 : 12)) wwDot(cx + x, WW_FLOOR - 3 + y, !y ? 0xAADCFF : (x + tr(t * 8) + y * 3) % 7 === 0 ? 0x96D2FF : 0x2878DC);
+  for (wwPass = 0; wwPass < 2; wwPass++) [...WH_FROG].forEach((c, i) => {
+    const x = i % 15, y = tr(i / 15); if (c === '.') return;
+    if (shut && y < 3) c = y === 1 ? 'k' : 'g';
+    if (puff && y === 7) c = 'y';
+    wwPut(cx - 7 + x, WW_FLOOR - 14 + y - up, WH_FROGC[c], false, 1);
+  });
+  const z = (q - 0.5) * 25;                       // splash
+  if (q > 0.5 && z < 9) for (let k = 0; k < 8; k++) {
+    const h = tr(k / 2), d = 9 + h + z * (0.5 + h * 0.2), u = z * (2.8 - h * 0.3) - z * z * 0.33, X = wwRound(cx + (k & 1 ? d : -d)), y = WW_FLOOR - 2 - tr(u);
+    if (u >= 0) { wwDot(X, y, 0xFFFFFF); wwDot(X, y + 1, 0x82C8FF); }
+  }
+}
+function whFan(cx, r, t, to) {                    // a fan on its foot; to = the way it blows
+  const cy = WW_FLOOR - 5 - r, a = t * 9, PI = Math.PI, dot = (x, y, c) => wwPut(cx + x, cy + y, c, false, 1);
+  for (wwPass = 0; wwPass < 2; wwPass++) {
+    for (let y = r; y < r + 4; y++) for (let x = -1; x <= 1; x++) dot(x, y, x < 0 ? 0xF0F5FF : 0x9BA5B9);
+    for (let x = -r + 2; x <= r - 2; x++) dot(x, r + 4, 0xC8D2E6);
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const d = Math.sqrt(x * x + y * y); if (d > r + 0.4) continue;
+      const s = (Math.atan2(y, x) - a + d * 0.12 + 100 * PI) % (2 * PI / 3);
+      dot(x, y, d > r - 0.6 ? 0xDCE6FF : d < 1.5 ? 0xFFDC46 : s < 1.15 ? (s < 0.4 ? 0x8CDCFF : 0x1E96F0) : 0x0A1E3C);
+    }
+  }
+  for (let i = 0; i < 3; i++) {                   // the breeze
+    const q = (tr(t * 14) + i * 3) % 9, x = cx + to * (r + 2 + tr(q * r / 8)), y = cy + tr((i - 1) * r / 2);
+    for (let k = 0; k < 3; k++) wwDot(x + to * k, y, 0xAADCFF);
+  }
+}
 function drawHumidity(it, w, ms0) {
   const P = WN_MS / 1000, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
   const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, here = t % P - (spot - from) / 27.5, tired = f >= WH_STICKY && !noBud();
@@ -116,12 +150,8 @@ function drawHumidity(it, w, ms0) {
     const h = 3 + tr(i * 10 / 31), b = whColor(i / 31), c = i < lit ? b : mixC(0, b, 0.2);
     for (let y = WW_FLOOR - h; y < WW_FLOOR; y++) for (let k = 0; k < 3; k++) wwPx(i * 4 + k, y, c);
   }
-  if (hum >= 40) for (let i = 0; i < (hum - 30) / 2; i++) {   // the water in the air: drops floating up
-    const X = (i * 37 + 11) % W + wwRound(1.5 * Math.sin(t + i)), y = 52 - tr((t * (2.5 + i % 3) + i * 7.7) % 25);
-    wwDot(X, y, 0x6EBEFF); wwDot(X, y - 1, 0x2A64B4);
-  }
-  if (f === WH_DAMP) for (let i = 0; i < 5; i++) for (let X = 0; X < W; X++)
-    if ((X + tr(5 * Math.sin(t * 0.6 + i * 1.7)) + i * 13 + 64) % 23 < 16) { wwPx(X, 30 + i * 5, 0x96A5BE, 0.3); wwPx(X + 3, 31 + i * 5, 0x96A5BE, 0.18); }
+  const by = spot > 60 ? -1 : 1, wet = s.val[C_UMB] > 0;   // by: on which side of it there is room
+  if (!noBud() && w.temp > (w.F ? 33 : 0.5) && (f === WH_DAMP || (f >= WH_STICKY && wet))) whFrog(tr(spot + by * 30), t); else if (tired) whFan(tr(spot + by * 32), 9, t, -by);
   const weed = spot - (here - 1.2) * 34, up = f === WH_DRY && !going ? 1 - (here - 1.2) ** 2 / 0.17 : 0;   // the tumbleweed it hops over
   if (up > 0) s.hop = 20;
   wnBuddy(s, up > 0 ? wwRound(12 * up) : 0);
@@ -130,9 +160,10 @@ function drawHumidity(it, w, ms0) {
     const a = -t * 7, p = X * Math.cos(a) - y * Math.sin(a), q = X * Math.sin(a) + y * Math.cos(a);
     if (r > 19 || Math.abs(p) < 0.6 || Math.abs(q - 2) < 0.6 || Math.abs(p + q + 2) < 0.8) wwDot(wwRound(weed) + X, WW_FLOOR - 6 + y - Math.abs(tr(3 * Math.sin(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);
   }
-  if (tired && !going) for (let i = 0; i < 3; i++) {   // sweat
-    const q = (t * 0.9 + i * 0.37) % 1, X = wwRound(s.x) + (i === 1 ? 12 : -12 - i), y = WW_FLOOR - 17 + tr(13 * q * q);
-    wwDot(X, y, 0x3C96FF); wwDot(X, y - 1, 0x8CD2FF);
+  if (tired && !going) for (let i = 0; i < 2; i++) {   // sweat
+    const q = (t * 0.8 + i * 0.5) % 1, X = wwRound(s.x) + (i ? 12 : -13), y = WW_FLOOR - 17 + tr(13 * q * q);
+    for (let k = 0; k < 4; k++) wwDot(X + (k & 1), y + tr(k / 2), k ? 0x46A0FF : 0xE6F5FF);
+    wwDot(X, y - 1, 0x46A0FF);
   }
   wwShow();
   wnHead(wnNum(w.hum) + '%', 'HUMIDITY', WH_WORD[f], whColor(hum / 100));

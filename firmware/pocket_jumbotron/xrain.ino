@@ -156,6 +156,7 @@ static void drawRainWalk(const ShowItem &, uint32_t, uint32_t ms) {
   wwPlay(ms);
   wsRainbow();
   wwSky();
+  wwFogBank();
   wwBars();
   wwBuddyScene();
   wwWeather();
