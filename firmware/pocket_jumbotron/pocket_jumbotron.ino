@@ -93,7 +93,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.1";
+static const char *FW_VERSION = "1.6.2";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -259,6 +259,8 @@ struct HlIn {
 struct StkQ {
   String name, price, chg, pct; float p = 0; bool up = true, closed = false; time_t at = 0;
   uint8_t part = 100, prev = 0, n = 0, v[60] = {};                // prev: the close before
+  bool more = false; float wk = 0, yt = 0, span[3] = {};          // the week and the year in %; span: how much of the price (in %) the 63 levels of the day's, week's, year's line are
+  uint8_t nw = 0, ny = 0, wv[40] = {}, yv[56] = {};
 };
 extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
 enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)

@@ -24,14 +24,73 @@ function wxStars(cx, cy, f) {
 // Moon phase from the date, like the card's moonPhase(): 0 new .. 4 full .. 7 waning crescent; mirrored south of the equator.
 const MOON_NAME = ['NEW MOON', 'WAXING CRESCENT', 'FIRST QUARTER', 'WAXING GIBBOUS', 'FULL MOON', 'WANING GIBBOUS', 'LAST QUARTER', 'WANING CRESCENT'];
 function moonPhase() { const SYN = 29.530588853, age = (((Date.now() / 1000 - 947182440) / 86400) % SYN + SYN) % SYN; return Math.floor(age / SYN * 8 + 0.5) % 8; }
-function wxIcon(kind, day, moon, f) {
-  const cx = 23, cy = 21, drift = tr((sin8(f * 2) - 128) / 64), sunF = tr(f / 5) % 6, flash = kind === 'storm' && tr(f / 4) % 12 < 2;
+// The big fog, rain, storm and snow of the "now" screen, LED by LED: copies of the card's wxFog, wxRainBig, wxSnowBig.
+const wxWave = (a) => sin8(a) - 128, wxI = (v) => Math.floor(v + 0.5);   // (wxI: like the card's lroundf)
+function wxFir(dx, d, lit, dark) {                // d rows under the tip, dx from the trunk; 0 = no tree here
+  if (d < 0) return 0;
+  const n = d % 7, w = d < 2 ? 0 : tr(d / 7) * 2 + tr((n * 5 + 3) / 7);
+  if (Math.abs(dx) > w || (n === 6 && (dx + w) & 1 && w > 2)) return 0;
+  return dx > 0 || n > 4 ? dark : lit;
+}
+function wxFog(cx, cy, f) {
+  const x0 = cx - 20, y0 = Math.max(0, cy - 20), img = tctx.getImageData(x0, y0, 41, cy + 22 - y0);
+  for (let x = -20; x <= 20; x++) {
+    const far = cy + tr(wxWave(x * 6 - f * 2) / 45) + tr(wxWave(x * 13 + f) / 80);
+    const near = cy + 9 + tr(wxWave(x * 10 - f * 2 + 120) / 45) + tr(wxWave(x * 11 + f + 180) / 80);
+    const side = Math.min(8, 21 - Math.abs(x));
+    for (let y = y0; y < cy + 22; y++) {
+      let c = 0, t;
+      const veil = (a, g) => {
+        a = tr(a * side / 8);
+        c = [g, g + 7, Math.min(255, g + 20)].reduce((o, v, i) => o << 8 | tr(((c >> (16 - 8 * i) & 255) * (255 - a) + v * a) / 255), 0);
+      };
+      if (t = wxFir(x + 12, y - cy + 11, 0x1E5A40, 0x143E2C)) c = t;
+      if (t = wxFir(x - 13, y - cy + 8, 0x1E5A40, 0x143E2C)) c = t;
+      if (y >= far) veil(Math.min(150, 60 + (y - far) * 30), 120 + tr(wxWave(x * 7 - f * 2 + y * 32) / 7));
+      if (t = wxFir(x + 1, y - cy + 20, 0x37B468, 0x1E7D46)) c = t;
+      if (y >= near) veil(Math.min(255, 60 + (y - near) * 30), 175 + tr(wxWave(x * 7 + f * 2 + y * 32) / 7));
+      if (c) img.data.set([c >> 16, c >> 8 & 255, c & 255, 255], ((y - y0) * 41 + x + 20) * 4);
+    }
+  }
+  tctx.putImageData(img, x0, y0);
+}
+const WX_BOLT = [5, 4, 4, 3, 2, 2, 1, 0, 0, -1, 3, 3, 2, 1, 1, 0, -1, -1, -2, -3, -3, -4];
+function wxRainBig(cx, cy, f, storm) {
+  const top = cy + 4, rows = 20, q = f % 50, bolt = storm && (q < 4 || (q > 5 && q < 18));
+  for (let i = 0; i < 15; i++) {
+    const lane = i * 7 % 15, near = i % 3, y = (tr(f * (near ? 5 : 3) / 4) + lane * 13) % (rows + 4), x = cx - 10 + i * 2;
+    for (let k = 0; k < (near ? 4 : 2); k++) if (y >= k && y - k < rows) P(x - tr((y - k) / 4), top + y - k, !near ? '#24589a' : k === 0 ? '#bee6ff' : k < 3 ? '#46aaff' : '#2a6eb4');
+    if (near && y >= rows) { const s = y - rows + 1; for (const e of [-1, 1]) P(x - 5 + e * s, top + rows - (s === 2), '#82c8ff'); }
+  }
+  if (bolt) {
+    const m = tr(f / 50) % 2 ? -1 : 1;
+    WX_BOLT.forEach((b, y) => { const x = cx + m * b; P(x - 1, top - 2 + y, '#ffc828'); P(x, top - 2 + y, '#ffffdc'); if (y < 17) P(x + 1, top - 2 + y, '#ffe650'); });
+    for (let x = -1; x < 4; x++) P(cx + m * x, top + 7, '#fff096');
+    for (let k = 0; k < 6; k++) P(cx + m * (3 + k), top + 9 + k, k < 4 ? '#ffe650' : '#ffc828');
+  }
+  wxSpr(bolt && q < 8 ? 'CLOUD_L' : storm ? 'CLOUD_D' : 'CLOUD_M', cx + 1, cy - 8);
+}
+function wxSnowBig(cx, cy, f) {
+  const top = cy + 3, bot = cy + 24;
+  for (let x = -18; x <= 18; x++) {
+    const h = Math.max(1, wxI((4.6 + 1.2 * Math.sin(x * 0.33 + 1)) * (1 - x * x / 380)));
+    for (let j = 0; j < h; j++) P(cx + x, bot - j, j === h - 1 ? '#ffffff' : j === h - 2 ? '#c8dcff' : '#8caadc');
+  }
+  for (let i = 0; i < 11; i++) {
+    const big = i % 4 === 0, y = top + (tr(f / (big ? 3 : 4)) + i * (big ? 6 : 5) + tr(i / 4)) % 20, x = cx - 13 + i * 10 % 29 + tr(wxWave(f * 2 + i * 50) / 60);
+    if (!big) { P(x, y, '#ffffff'); if (i & 1) P(x + 1, y, '#96b4e6'); continue; }
+    [0x15, 0x0E, 0x1B, 0x0E, 0x15].forEach((r, j) => { for (let k = 0; k < 5; k++) if (r >> k & 1) P(x + k - 2, y + j - 2, (j === 2) !== (k === 2) ? '#ffffff' : '#aad2ff'); });
+  }
+  wxSpr('CLOUD_L', cx + 1, cy - 8);
+}
+function wxIcon(kind, day, f) {
+  const cx = 23, cy = 21, drift = tr((sin8(f * 2) - 128) / 64), sunF = tr(f / 5) % 6;
   if (kind === 'sun') { if (day) wxSpr('SUN' + sunF, cx, cy); else { wxStars(cx, cy, f); wxSpr('MOON4', cx, cy); } }   // clear night: full moon
-  else if (kind === 'partly') { if (day) wxSpr('SUNS' + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, f); wxSpr('MOONS' + moon, cx - 7, cy - 7); } wxSpr('CLOUD_L', cx + 3 + drift, cy + 6); }
+  else if (kind === 'partly') { if (day) wxSpr('SUNS' + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, f); wxSpr('MOONS4', cx - 7, cy - 7); } wxSpr('CLOUD_L', cx + 3 + drift, cy + 6); }
   else if (kind === 'cloud') { wxSpr('CLOUD_B', cx - 4 - drift, cy - 6); wxSpr('CLOUD_L', cx + 3 + drift, cy + 5); }
-  else if (kind === 'fog') { wxSpr('CLOUD_M', cx + 1, cy - 5); for (let i = 0; i < 3; i++) { tctx.fillStyle = i === 1 ? '#a0a8b8' : '#8c94a4'; tctx.fillRect(cx - 15 + (tr(f / 6) + i * 3) % 6, cy + 10 + i * 4, 26, 1); } }
-  else if (kind === 'snow') { wxFall(true, cx - 13, 28, cy + 3, 20, 9, f); wxSpr('CLOUD_L', cx + 1, cy - 6); }
-  else { wxFall(false, cx - 12, 26, cy + 4, 20, 8, f); if (flash) wxSpr('BOLT', cx + 1, cy + 12); wxSpr(flash ? 'CLOUD_L' : kind === 'storm' ? 'CLOUD_D' : 'CLOUD_M', cx + 1, cy - 6); }
+  else if (kind === 'fog') wxFog(cx, cy + 2, f);
+  else if (kind === 'snow') wxSnowBig(cx, cy, f);
+  else wxRainBig(cx, cy, f, kind === 'storm');
 }
 const SAMPLE_WX = (() => {
   const off = -new Date().getTimezoneOffset() * 60, now = Math.floor(((Date.now() / 1000 + off) / 60) % 1440), h0 = Math.trunc(now / 60);
@@ -205,21 +264,36 @@ function wgAmount(w, k) {
   if (v >= 0.1) return { v: v < 1 ? '<1' : String(Math.round(v)), snow: true };
   return mm >= 24 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
 }
-// The little pictures (9 x 11 LEDs) for holidays, birthdays and countdown days, as in the card's HOL_ART: letters are
-// colors, 1-3 the tree's lights.
+// The little pictures (9 or 11 LEDs wide, 11 high) for holidays, birthdays and countdown days, as in the card's HOL_ART:
+// letters are colors, 1-3 the tree's lights.
 const HOL_ART = [
   '....Y........G.......GGG.....GG1GG.....GGG.....G2GGG...GGGGG3G...GGGGG...GG1GGGG.GGGGGG2GG....N....',   // Christmas tree
   '....Y........O........B........B......WWWWW...WPWPWPW..PPPPPPP..PYPYPYP..PPPPPPP..PPPPPPP.WWWWWWWWW',   // birthday cake
-  '.............Y....R...Y...B.R..Y..B...R...B..YYY.W.YYY..B...R...B..Y..R.B...Y...R....Y.............',   // fireworks
+  '',   // fireworks (holBurst)
   'S........SBWBRRRRRSWBWWWWWWSBWBRRRRRSWWWWWWWWSRRRRRRRRSWWWWWWWWSRRRRRRRRS........S........S........',   // flag
-  '.....G.......G......OOOOO...OOOOOOO.OOYOOOYOOOYYYOYYYOOOOOOOOOOOYOYOYOYOOOYYYYYOO.OOOOOOO...OOOOO..',   // pumpkin
+  '.....GG.........G.......OOoOoOO...OOoOOOoOO.OOKOOOOOKOOOKKKOOOKKKOOOOOOKOOOOOOKOOOOOOOKOOKKOKKKOKKO.OKKKKKKKO...OOOOOOO..',   // jack-o'-lantern
   '..........RR...RR.RRRR.RRRRRWWRRRRRRRWRRRRRRRRRRRRRRRR.RRRRRRR...RRRRR.....RRR.......R.............',   // heart
-  '...G.G.....GGGGG....GGGGG.....GGG....GG.G.GG.GGGGGGGGGGGGGGGGGG.GG.G.GG.....G........GG.........G..',   // shamrock
+  '..lG.lG....GGGGG.....GGG...lG..G..lGGGGgGgGGG.GGGgGGG.GGG.g.GGG.G..g..G.....g.......gg.......g.....',   // shamrock
   '...PPP.....PPPPP....YYYYY...PYPYPYP..BBBBBBB.BWBBWBBWBBBBBBBBBBPYPYPYPYPPPPPPPPPP.PPPPPPP...PPPPP..',   // egg
-  '..R.O.R..O.ROYOR.OYOROYOROYYOONNNOOY.YNWNWNY...NNYNN...NNNRNNN..NNNNNNN..NNNNNNN...NNNNN....Y...Y..',   // turkey
-  '..BBBBB.....BBB.......B.......BBB......BWB.....BBBBB....BWBBB....BBBWB....BBBBB.....BBB.......B....',   // tie
+  '..RRR.......ROOORR....ROYYYOOR.TTROYNNYYORTKROYNNNNYTTY.ROYNNNNTR...RNNNNNNR....NNNTNN.....NNNNNN.......Y.Y.......YY.YY..',   // turkey, from the side: fan, neck, red wattle
+  'WW.....WWWWW...WWW.WWBBBWW...WBBBW.....BBB......YBB.....BYYBB....BBYYB....YBBYB.....YBB.......B....',   // collar and tie
 ];
-const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa' };
+const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa', T: '#dc965a', K: '#140500', o: '#c84600', l: '#78f082', g: '#0a7828' };
+const holW = (h) => HOL_ART[h] ? HOL_ART[h].length / 11 : 11;
+function holBurst(x, y, fr) {                     // fireworks: a rocket climbs, bursts into eight rays and fades
+  const C = ['#ff2828', '#ffd23c', '#3c78ff', '#1ec846', '#ff6eb4'], t = fr % 50, n = tr(fr / 50), cx = x + 5, cy = y + 4;
+  if (t < 9) { P(cx, y + 10 - tr(t * 2 / 3), '#fff0c0'); if (t) P(cx, y + 11 - tr(t * 2 / 3), '#ff7814'); return; }
+  const r = Math.min(5, 1 + tr((t - 9) / 2)), from = t < 34 ? 1 : 1 + tr((t - 34) / 3);
+  if (t < 32) P(cx, cy, '#ffffff');
+  [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]].forEach(([dx, dy], i) => {
+    for (let k = from; k <= (i & 1 ? tr(r * 4 / 5) : r); k++) P(cx + dx * k, cy + dy * k, k === r && t < 24 ? '#ffffff' : C[(n + (i & 1)) % 5]);
+  });
+  if (r === 5 && t < 42 && tr(t / 3) % 2) for (const [dx, dy] of [[2, -4], [4, -2], [4, 2], [2, 4], [-2, 4], [-4, 2], [-4, -2], [-2, -4]]) P(cx + dx, cy + dy, '#fff0c0');
+}
+function holDraw(h, x, y, fr) {
+  const w = holW(h); if (!HOL_ART[h]) { holBurst(x, y, fr); return; }
+  [...HOL_ART[h]].forEach((ch, i) => { if (ch !== '.') P(x + i % w, y + tr(i / w), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+}
 const HOL_PIC = { christmas: 0, newyear: 2, halloween: 4, valentine: 5, mothers: 5, stpatrick: 6, easter: 7, thanksgiving: 8, fathers: 9 };   // the others: the flag (3)
 function wgHolidays() {                           // the picture for each of the 5 days (-1 = none), like the card's wgFindHolidays
   const pic = [-1, -1, -1, -1, -1], put = (n, p) => { if (n >= 0 && n < 5) pic[n] = p; };
@@ -277,20 +351,94 @@ function drawHoursGraph(w, f = 0, ms = f * 40) {
 }
 // No bars for the days: the chance of rain or snow is a number, from 30% on, gray under 50% (like the card's wgChance).
 const wgChance = (pop) => pop < 30 ? '' : pop < 100 ? pop + '%' : '100', wgChanceColor = (pop) => pop < 50 ? '#788caa' : pop < 90 ? '#46aaff' : '#96e1ff';
-function drawDaysGraph(w, fr = 0) {
+// How cloudy a day is, 0 sunny ... 4 gray, and the day's code put right (copy of the card's wxSky).
+function wxSky(code, sun, light, cover) {
+  if (sun == null || light == null || cover == null || light < 1800) return [code, 255];
+  const x = (2 * Math.max(0, 1 - sun / light / 0.93) * 100 + cover) / 3, sky = [12.5, 37.5, 62.5, 87.5].filter(v => x >= v).length;
+  return [code <= 3 || ((code === 45 || code === 48) && sky < 3) ? Math.min(sky, 3) : code, sky];
+}
+function wgSky5(w, k) {                           // the card's wgSky
+  const [code, , , rain, , , s] = w.fc[k], kind = wxKind(code), sky = s < 5 ? s : kind === 'sun' ? code : kind === 'partly' ? 2 : 4;
+  return rain >= 30 ? Math.max(sky, 2) : sky;
+}
+// The sky of day k in motion, rows 13-35 (copy of the card's wgDaySky): every day has its own clouds, new each time.
+let wgSeed = 0;
+const wgSway = (amp, id, ms) => { const a = sin8(wgSeed * 3 + id * 40 + tr(ms / (30 + (id * 7 + wgSeed) % 5 * 4))) - 128, b = sin8(wgSeed + id * 77 + tr(ms / 19)) - 128; return tr((a * 3 + b) * amp / 508); };
+const WG_PUFF = [[[-44, -26, 26], [40, -30, 30], [-6, -46, 40], [14, -24, 24]], [[46, -22, 22], [8, -38, 34], [-34, -36, 36], [-4, -22, 22]],
+  [[-50, -20, 20], [50, -18, 18], [-18, -34, 30], [20, -28, 26]], [[-40, -32, 32], [36, -40, 40], [-2, -30, 26], [14, -20, 20]]];
+function wgCloud(X, base, shape, size, id, ms, top, under, lo, hi) {
+  const p = WG_PUFF[shape & 3].map(([x, y, r], i) => [X + tr((shape & 4 ? -x : x) * size / 8), base + tr(y * size / 8), tr(r * size / 8) + tr((sin8(id * 41 + i * 85 + tr(ms / 14)) - 128) * size / 256)]);
+  const x0 = Math.min(...p.map(q => q[0])), x1 = Math.max(...p.map(q => q[0])), body = base - tr(22 * size / 8);
+  for (let y = tr((base - 11 * size) / 8); y * 8 + 4 < base; y++) for (let x = lo; x <= hi; x++) {
+    const X8 = x * 8 + 4, Y8 = y * 8 + 4;
+    let v = X8 >= x0 && X8 <= x1 && Y8 >= body ? 220 : -1;
+    for (const [px, py, r] of p) { const dx = X8 - px, dy = Y8 - py; if (dx * dx + dy * dy <= r * r) v = Math.max(0, Math.min(255, 110 + tr((dx * 2 + dy * 5) * 26 / r))); }
+    if (v >= 0) P(x, y, `rgb(${[16, 8, 0].map(s => tr(((top >> s & 255) * (255 - v) + (under >> s & 255) * v) / 255))})`);
+  }
+}
+const wgRise = (ms, k, depth) => { const q = 900 + k * 120 - tr(ms); return q <= 0 ? 0 : q >= 900 ? depth : tr(tr(depth * q / 900) * q / 900); };
+function wgFall(snow, cx, k, ms) {
+  const f = tr(ms / 40) + k * 7;
+  [0, 7, 3, 10, 5, 1, 8].forEach((at, i) => {
+    const y = (tr(f / (snow ? 4 : 1)) + at) % 12, x = cx - 7 + tr(i * 5 / 2);
+    if (!snow) { for (let j = 0; j < 3; j++) if (y >= j) P(x - tr((y - j) / 4), 24 + y - j, j < 2 ? '#46aaff' : '#2a6eb4'); return; }
+    const sx = x - 1 + tr((sin8(f * 3 + i * 50) - 128) / 64);
+    P(sx, 24 + y, '#fff');
+    if (i % 3 === 0) { P(sx - 1, 24 + y, '#fff'); P(sx + 1, 24 + y, '#fff'); P(sx, 23 + y, '#fff'); if (y < 11) P(sx, 25 + y, '#fff'); }
+  });
+}
+function wgFog(cx, f) {                           // two fir trees, their feet lost in a rolling gray bank
+  const HALF = [0, 0, 1, 1, 2, 1, 2, 2, 3, 3, 2, 3, 3, 4, 4, 3, 4, 4, 5, 5, 5, 5, 5];
+  for (let x = -11; x <= 11; x++) {
+    const top = 25 + tr((sin8(x * 18 + f * 2) - 128) / 50) + tr((sin8(x * 11 - f + 90) - 128) / 90);
+    for (let y = 13; y < 36; y++) {
+      const left = y >= 15 && Math.abs(x + 5) <= HALF[y - 15], right = Math.abs(x - 5) <= HALF[y - 13];
+      const tree = right ? [46, 150, 88] : left ? [31, 110, 64] : null;
+      if (y < top) { if (tree) P(cx + x, y, `rgb(${tree})`); continue; }
+      let a = Math.min(255, 90 + (y - top) * 40);
+      if (Math.abs(x) > 7) a = tr(a * (12 - Math.abs(x)) / 5);
+      const g = 140 + tr((sin8(x * 9 - f * 2 + y * 40) - 128) / 5);
+      P(cx + x, y, `rgb(${[g, g + 8, g + 22].map((v, i) => tr(((tree ? tree[i] : 0) * (255 - a) + v * a) / 255))})`);
+    }
+  }
+}
+function wgDaySky(kind, sky, cx, k, ms) {
+  const f = tr(ms / 40) + k * 7, sun = 'SUNM' + tr(f / 5) % 6, one = (wgSeed + k * 3) & 7, two = (tr(wgSeed / 8) + k * 5 + 2) & 7, side = (tr(wgSeed / 3) + k) & 1 ? 1 : -1;
+  const cloud = (dx, base, shape, size, amp, id, top, under) =>
+    wgCloud(cx * 8 + 4 + dx * 8 + wgSway(amp, k * 3 + id, ms), base * 8 + wgSway(5, k * 3 + id + 40, ms), shape, size, k * 3 + id, ms, top, under, cx - 12, cx + 12);
+  const WT = 0xF8FAFF, WU = 0xA0AABE, GT = 0xB9C0CD, GU = 0x687084, DT = 0x868D9E, DU = 0x4A5163;
+  tctx.save(); tctx.beginPath(); tctx.rect(0, 0, W, 36); tctx.clip();
+  if (kind === 'fog') wgFog(cx, f);
+  else if (['rain', 'storm', 'snow'].includes(kind)) {
+    const storm = kind === 'storm', snow = kind === 'snow', flash = storm && tr(f / 4) % 12 < 2;
+    if (snow) for (let x = -9; x <= 9; x++) for (let j = 0; j < Math.min(tr((90 - x * x) / 28), tr(ms / 1200)); j++) P(cx + x, 35 - j, j ? '#ffffff' : '#a0bee6');
+    wgFall(snow, cx, k, ms);
+    if (flash) for (let d = 0; d < 2; d++) { line(cx + 2 + d, 24, cx - 2 + d, 29, '#fff07a'); line(cx - 2 + d, 29, cx + 2 + d, 29, '#fff07a'); line(cx + 2 + d, 29, cx - 2 + d, 35, '#fff07a'); }
+    cloud(0, 24, one, 8, 20, 0, flash || snow ? WT : storm ? DT : GT, flash || snow ? WU : storm ? DU : GU);
+  } else if (!sky) wxSpr(sun, cx, 24 + wgRise(ms, k, 22));
+  else if (sky === 1) { wxSpr(sun, cx, 23 + wgRise(ms, k, 22)); cloud(side * 2, 35, one, 5, 44, 0, WT, WU); }
+  else if (sky === 2) { wxSpr(sun, cx - side, 23 + wgRise(ms, k, 22)); cloud(side, 35, one, 8, 26, 0, WT, WU); }
+  else if (sky === 3) { wxSpr(sun, cx + side * 2, 23 + wgRise(ms, k, 22)); cloud(-side, 28, two, 7, 24, 1, GT, GU); cloud(side, 35, one, 8, 24, 0, WT, WU); }
+  else { cloud(-side * 4, 25, two, 6, 24, 1, DT, DU); cloud(side * 4, 29, two + 3, 6, 24, 2, DT, DU); cloud(0, 35, one, 8, 24, 0, 0xCDD3DE, 0x7A8296); }
+  tctx.restore();
+}
+let wgLast = 0;                                   // when the days were last drawn: a new round of them gets new clouds
+function drawDaysGraph(w, fr = 0, ms = fr * 40) {
+  if (ms < wgLast && ms < 1000) wgSeed = tr(Math.random() * 256);
+  wgLast = ms;
   const d = w.fc.slice(0, 5), dow = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], today = new Date().getDay();
   const hol = wgHolidays();
   d.forEach(([code, high, low, rain], k) => {
     const cx = wgX(k), pop = tr(rain || 0), kind = wgKind(code, high, w.F, pop);
-    wxMini(kind, cx, 22, fr + k * 7);
+    wgDaySky(kind, wgSky5(w, k), cx, k, ms);
     wgBig(high, cx, tempColor(high, w.F));
     wgSmall(String(Math.round(low)), cx, 37, WX_LO);
     // a snow day or a very wet one: how much, instead of the chance; a holiday's picture is centered when it is alone
     const amt = wgAmount(w, k), pic = hol[k] >= 0;
     let s = amt ? amt.v + (w.F ? '"' : amt.snow ? 'CM' : '') : wgChance(pop);
     if (pic) {
-      const x = s ? Math.max(0, cx - 12 - (k === 4 ? 4 : 0)) : cx - 4;
-      [...HOL_ART[hol[k]]].forEach((ch, i) => { if (ch !== '.') P(x + i % 9, 45 + tr(i / 9), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+      const pw = holW(hol[k]);
+      holDraw(hol[k], s ? Math.max(0, cx - 3 - pw - (k === 4 ? 4 : 0)) : cx - tr(pw / 2), 45, fr);
     }
     if (s) {
       const icon = !pic && s.length < 4 && (w.F || !amt || !amt.snow), left = Math.max(0, cx - (amt ? 10 : 12));
@@ -299,6 +447,7 @@ function drawDaysGraph(w, fr = 0) {
       if (pic) s = s.replace('%', '');            // beside a picture there is room for the number only
       wgSmall(s, cx + (pic ? (k === 4 ? 4 : 6) : icon ? (amt ? 4 : 3) : 0), 47, amt ? (amt.snow ? '#ffffff' : WX_PCT) : wgChanceColor(pop));
     }
+    else if (kind === 'fog' && !pic) wgSmall('FOG', cx, 47, '#a0a8b8');
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }
@@ -522,7 +671,7 @@ function wxSay(w, pj) {
 const WX_HAS = { rainsoon: (w) => rainSoon(w).m >= 0, radar: (w) => rainSoon(w).m >= 0, hourly: (w) => w.hr?.length, fc: (w) => w.fc?.length,
   details: () => true, wind: () => true, humidity: () => true, air: (w) => w.aqi >= 0, sun: () => true };
 const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms) : drawRainSoon(it, w, ms), radar: drawRadar, hourly: (it, w, ms, f, t) => hoursGraph(it, w) ? (walkOn() ? drawHoursWalk(it, w, ms) : drawHoursGraph(w, f, ms)) : drawHourStrip(it, w, ms, f, t),
-  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f) : drawForecast(it, w, t, ms),
+  fc: (it, w, ms, f, t) => daysGraph(it, w) ? drawDaysGraph(w, f, ms) : drawForecast(it, w, t, ms),
   details: (it, w, ms) => buddyOn() ? drawWindHumidity(it, w, ms) : drawDetails(it, w), wind: (it, w, ms) => wnShow(it, w, ms, 0), humidity: (it, w, ms) => wnShow(it, w, ms, 1), air: (it, w, ms) => airWalkOn(w) ? drawAirWalk(it, w, ms) : drawAir(it, w),
   sun: (it, w, ms, f) => sunWalkOn(w) ? drawSunWalk(it, w, ms) : drawSun(it, w, ms, f) };
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
@@ -625,13 +774,15 @@ async function wxFetch(it) {
   if (!it.lat || it.lat === 'auto') { it.wx = null; return; }
   const F = it.unit === 'F' || (it.unit === 'A' && usesF());
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    const ask = (sky) => fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset${sky}&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    let r = await ask(',sunshine_duration,daylight_duration,cloud_cover_mean');
+    if (r.status === 400) r = await ask('');       // the service dropped one of these: go without (like the card)
     const j = await r.json(), c = j.current, d = j.daily, h = j.hourly, m = j.minutely_15, rain = d.precipitation_probability_max || [];
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
     it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
       hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]), sunrise2: hm(d.sunrise?.[1]),
-      fc: d.weather_code.map((code, i) => [code, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i]]),
+      fc: d.weather_code.map((code, i) => { const [c, sky] = wxSky(code, d.sunshine_duration?.[i], d.daylight_duration?.[i], d.cloud_cover_mean?.[i]); return [c, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i], sky]; }),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
@@ -792,8 +943,8 @@ function renderItem(it, t) {      // t = ms since the item started
     if (typeof scr !== 'string') { drawAlert(scr, tw0); return tctx.getImageData(0, 0, W, H); }
     if (scr !== 'now' && it.effect === 'auto' && WX_OWN[scr]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (scr !== 'now') { WX_DRAW[scr](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
-    const kind = wxKind(w.code), phase = moonPhase();
-    wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);
+    const kind = wxKind(w.code);
+    wxIcon(kind, w.day, f);
     if (al.some(a => a.level === 3) && Math.floor(t / 400) % 2 === 0) alertTriangle(5, 0, ALERT_COLOR[3], '#000');
     const temp = String(Math.round(w.temp)) + (curLabels ? '\x7f' : ''), deg = curLabels ? 0 : 8;   // Jumbo has a degree sign
     fitBig(it.font, temp, curLabels ? 78 : 70);

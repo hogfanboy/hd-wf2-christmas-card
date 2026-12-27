@@ -5,8 +5,8 @@
 static const SmArt SM_BALLOON = {7, "..###.." ".#w###." "#w#####" "#######" ".#####." ".#####." "..###.." "...#..."};
 static const SmArt SM_HEART = {7, ".##.##." "#w#####" "#######" ".#####." "..###.." "...#..."};
 static const SmArt SM_HEART_S = {5, "##.##" "#####" "#####" ".###." "..#.."};
-static const SmArt SM_CLOVER = {9, "..##.##.." "..#####.." "...###..." "##..#..##" "####.####" "#########" ".###.###." "....#...." "...#....."};
-static const SmArt SM_CLOVER_S = {5, ".###." ".###." "##.##" "##.##" "..#.."};
+static const SmArt SM_CLOVER = {9, "..##.##.." "..#####.." "...###..." "##..#..##" "###.#.###" ".###-###." "###.-.###" ".#..-..#." "...--...."};
+static const SmArt SM_CLOVER_S = {7, "..#.#.." "..###.." "#..#..#" "###-###" "#..-..#" "...-..."};
 static const SmArt SM_FISH = {11, "#...#####.." "##.#######." "#######wk##" "##.#######." "#...#####.."};
 static const SmArt SM_BAT0 = {13, "#...........#" "###..#.#..###" ".####y#y####." "..#########.." "...##.#.##..."};
 static const SmArt SM_BAT1 = {13, ".....#.#....." "..###y#y###.." ".###########." "###..###..###" "#.....#.....#"};
@@ -18,12 +18,13 @@ static const SmArt SM_BUNNY1 = {15, "..............." "......wwpp....." ".......
   "wwwwwwwwwwwwww." "w.wwwwwwwwwwww." ".www.......wwww" "www..........ww" "..............."};
 static const SmArt SM_TURKEY = {18, ".................." ".................." ".....ooorr........" "...rrryyyroo......" "..oryyybyyyooccc.." ".ooyoobbobbyrckcyy" ".rybbobbbbboydcr.." "rryobbbdddooyddr.."
   "ryyobdddddddydd..." "oybbddddddddddo..." "oyybdddddddddyr..." "....ddddddddd....." "....ddddddddd....." ".....ddddddd......" ".......yddy......." ".......yy.yy......"};
-static const SmArt SM_FOOT = {6, "#.#.#." "......" ".####." ".####." "..###." "..##.."};
-static const SmArt SM_RATTLE = {5, ".###." "#w###" "#####" ".###." "..w.." "..w.." ".w.w." "..w.."};
+static const SmArt SM_BOTTLE = {5, "..w.." ".www." "#####" ".www." "wwwww" "w#w##" "w####" "#####"};
+static const SmArt SM_TEDDY = {7, "##...##" "#######" ".#k#k#." ".#####." ".#www#." "..wkw.." "...w..."};
 static uint32_t smInk(char c, uint32_t tint) {
   switch (c) {
     case 'w': return 0xFFFFFF; case 'k': return 0x000000; case 'o': return 0xFF7800; case 'b': return 0xA04A10; case 'd': return 0x6E2C08;
     case 'r': return 0xE61428; case 'y': return 0xFFC81E; case 'p': return 0xFF78A0; case 'g': return 0x1EA032; case 'c': return 0xBED2F0;
+    case '-': return mixC(0, tint, 9, 16);
   }
   return tint;
 }
@@ -152,7 +153,7 @@ static bool smEffect(uint8_t e, uint32_t frame, bool behind) {
     case FX_BABY:
       for (int i = 0; i < (behind ? 5 : 8); i++) {
         smDrift(i, i & 1 ? -6 : -4, 8, frame, x, y);
-        smArt(i % 3 == 0 ? SM_FOOT : i % 3 == 1 ? SM_RATTLE : SM_HEART_S, x, y, BABYC[i & 3], false);
+        smArt(i % 3 == 0 ? SM_BOTTLE : i % 3 == 1 ? SM_TEDDY : SM_HEART_S, x, y, BABYC[i & 3], false);
       }
       if (sleighWait) { sleighWait--; return true; }
       if ((sleighX += 8) > (vW + 1) * 16) { sleighX = -22 * 16; sleighWait = 30 + rnd(50); sleighBundle++; return true; }

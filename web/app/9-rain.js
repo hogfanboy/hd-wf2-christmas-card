@@ -145,7 +145,7 @@ function drawRainWalk(it, w, ms) {
   for (; it.wsDone < k; it.wsDone++) { wwNext(it.ws); if (it.ws.phase === 'done') it.ws = wwStart(w, false, wsSlots(w)); }
   const s = it.ws;
   wwF = s.f;
-  wwClear(); wsRainbow(s); wwSky(s); wwBars(s); wwScene(s); wwWeather(s); wsExtras(s, wwRound(s.x));
+  wwClear(); wsRainbow(s); wwSky(s); wwFogBank(s); wwBars(s); wwScene(s); wwWeather(s); wsExtras(s, wwRound(s.x));
   wwShow();
   wsTop(w); wsTimes(w);
 }

@@ -1,11 +1,13 @@
 // Stocks: the preview of the card's xstocks.ino, step for step (see the notes there): all of them as a race, then each one
 // in its own scene. Only in the website copy of the app, for screens that report stocks: 2.
-const STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650, STK_EACH = 5000, STK_BOARD = 5000, SKY0 = 27;
+const STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650, STK_EACH = 5000, STK_BOARD = 5000, STK_CARD = 4000, STK_ZOOM = 6600, SKY0 = 27;
 const stkShown = () => (card.stocks || card.fw === '?') && card.looks !== false;   // (false: a wall or P5 panels)
 function stkRead(f) {                             // one line of markets.txt, split at its TABs
   const neg = f[3][0] === '-', s = f[9] || '', lv = (c) => wwClamp(c.charCodeAt(0) - 48, 0, 63);
   const old = (f[5] || '').split(',').filter(Boolean).map(v => +v * 4), v = s.length > 2 ? [...s.slice(1)].map(lv) : old;
-  return { name: f[1], price: commas(f[2]), chg: (neg ? '-' : '+') + commas(f[3]), pct: (neg ? '-' : '+') + f[4].replace('-', '') + '%', p: +f[4], up: !neg, c: neg ? STK_DOWN : STK_UP,
+  const more = !!(f[10] && f[11]), sp = (f[14] || '').split(',').map(Number), lines = sp.length === 3;
+  return { more, wk: +f[10] || 0, yt: +f[11] || 0, wv: lines ? [...(f[12] || '')].map(lv) : [], yv: lines ? [...(f[13] || '')].map(lv) : [], span: sp,
+    name: f[1], price: commas(f[2]), chg: (neg ? '-' : '+') + commas(f[3]), pct: (neg ? '-' : '+') + f[4].replace('-', '') + '%', p: +f[4], up: !neg, c: neg ? STK_DOWN : STK_UP,
     at: +f[6] || 0, closed: f[7] === 'c', part: +f[6] ? wwClamp(+f[8] || 1, 1, 100) : 100, v, prev: s.length > 2 ? lv(s) : v[0] || 0 };
 }
 const stkDays = (q) => { const d = new Date(q.at * 1000), n = new Date(); return Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); };
@@ -57,6 +59,9 @@ function stkArt(art, w, x, y, flip) {             // a picture, one letter per L
 const STK_CUB = 'bb.....bb..bbbbbbbbb..bwkbbbwkb..bbbtttbbbbbbbttkttbbbb.bbtttbbbbb..bbbbbbbbb', STK_BEAR = '.............bbb.....bbb..............btbbbbbbbtb..............bbkkbbbkkbb.............bbbwkbbbwkbbb...bbbbbbb..bbbkkbbbkkbbb.bbbbbbbbbbbbbbttttttbbb.bbbbbbbbbbbbbbtttkkttttb.bbbbbbbbbbbbbbttttttttt..bbbbbbbbbbbbbbbtrrrrrt...bbbbbbbbbbbbbbbbwrrrw....dbbbbbbbbbbbbbbbbttt......dbbbbbbbbbbbbbbb........', STK_PAWS = ['bbbb..bbb....bbb..bbbb...bbb....bb....bb....bbb...ddd....dd....dd....ddd...', '..bbbb.......bbbbb..........bbbb......bbbb...........dddd......dddd........', '.bbbb.bbbb...bbbb.bbbb....bbbb.bbbb...bbbb.bbbb....dddd.dddd...dddd.dddd...'];
 const STK_CAR = 'ccc......................ccccCc......................cCccCcc....................ccCccccccccccccccccccccccccccccccyyyyyyyyyyyyyyyyyyyyyyyyyyccccccccccccccccccccccccccccc.CCCCCCCCCCCCCCCCCCCCCCCCCC....aka................aka......aaa................aaa...', STK_BED = 'nn........................nnnnwwwwwwwwwwwwwwwwwwwwwwwwnnnnccccccccccccccccccccccccnnnnccyccccccyccccccyccccccynnnnccccccccccccccccccccccccnnnncccccyccccccyccccccyccccnnnnCCCCCCCCCCCCCCCCCCCCCCCCnnNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN........................NN';
 const STK_RACKET = '..rrr....rwgwr..rwgwgwr.rgwgwgr.rwgwgwr..rwgwr....rrr......n.......nn.......n...', STK_ROCKET = 'rr..........................rrr..wwwwwwwwwwwwwwwww......rrrrwwwwwwwwwwwwwwwwwwrrr....rrgwwbbwwwbbwwwbbwwwwrrrrr..rrgwwbBwwwbBwwwbBwwwwrrrrrr..ggWWWWWWWWWWWWWWWWWWRRRRR.RRRRWWWWWWWWWWWWWWWWWWRRR...RRR...ggggggggggggggg.......RR..........................';
+function stkCub(x, foot, step) {                  // the small bear
+  stkArt(STK_CUB, 11, x, foot - 9); stkArt(step ? '..bb.bb..bb..kk.kk..kk' : '..bb..bb.bb..kk..kk.kk', 11, x, foot - 2);
+}
 function stkBoard(it, all, q, f, t) {             // a race: green bars grow to the right, red ones to the left
   const n = q.length, one = stkSameTime(all), two = n < 3, tall = n < 4, rh = two ? 26 : tall ? 18 : n === 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n === 4 ? 11 : 9, big = (s) => { setF(9); return M(s); };
   const nameW = Math.max(...q.map(s => Math.max(two ? LW(s.name) : hlLineW(stkShort(s.name)), tall ? hlLineW(s.price) : 0))), pctW = Math.max(...q.map(s => tall ? big(s.pct) : LW(s.pct)));
@@ -77,7 +82,7 @@ function stkBoard(it, all, q, f, t) {             // a race: green bars grow to 
     if (!one || noBud()) return;
     if (k === best) { const walk = go < 0.97 && f < 34 + k * 3; stkMini(b + 1, y + bh - 12 - (walk ? 0 : tr(2.4 * Math.abs(Math.sin(f * 0.2)))), f, walk); }
   });
-  if (one && worst >= 0) { const { go, y, a } = bar[worst]; stkArt(STK_CUB, 11, a - 12, y + bh - 9); stkArt(tr(f / 4) & 1 && go < 0.97 ? '..bb.bb..bb..kk.kk..kk' : '..bb..bb.bb..kk..kk.kk', 11, a - 12, y + bh - 2); }
+  if (one && worst >= 0) { const { go, y, a } = bar[worst]; stkCub(a - 12, y + bh, tr(f / 4) & 1 && go < 0.97); }
   wwShow();
   L('STOCKS', 1, 0, TH().acc);
   if (one) { const s = stkAsOf(one, 80); hlLine(s, W - 1 - hlLineW(s), 1, TH().dim); }
@@ -239,6 +244,18 @@ function stkBuddy(it, q, kind, night, ground, endX, n) {
   if ((car || bear) && !night && k > 14 && k % 34 < 16) { const Y = wwRound(y) + 3 + tr(k % 34 / 3); [0x82C8FF, 0xDCF0FF, 0x82C8FF].forEach((c, i) => wwPx(bx - 2, Y + i, c)); }
   return bx;
 }
+function stkEdged(s, x, y, c) {                   // small text over the scene
+  for (let i = 0; i < 9; i++) if (i !== 4) hlLine(s, x + i % 3 - 1, y + tr(i / 3) - 1, '#000000');
+  hlLine(s, x, y, c);
+}
+function stkPrice(it, p, n, t) {
+  tctx.textBaseline = 'alphabetic'; const y = tr(11 + (17 + capOf()) / 2), len = p.length;
+  if (it.font < 8 || n > 8 + len * 3) { drawStr(it, p, 1, y, t); return; }
+  [...p].forEach((c, i) => {                 // its digits roll in
+    const left = 8 + i * 3 - n;
+    drawStr(it, left > 0 && /\d/.test(c) ? String((+c + left) % 10) : c, 1 + (i ? M(p.slice(0, i)) : 0), y - Math.max(0, Math.min(3, tr(left / 3))), t);
+  });
+}
 function stkOne(it, q, n, t) {
   const ground = [], cw = hlLineW(q.chg), kind = stkKind(q), night = stkOld(q), end = Math.max(14, tr(127 * q.part / 100)); let at = W;
   stkGrab();
@@ -251,21 +268,86 @@ function stkOne(it, q, n, t) {
   setF(9); const pw = M(q.pct); hlFont(9, q.pct, W - 1 - pw + wwRound(50 * (1 - budSpring(n * 0.045))), 22, hexC(q.c));
   if (!under || at > cw + 4) {   // the change, once the buddy is past it
     const x = under ? 2 : W - 2 - cw, y = under ? 31 : 25;
-    for (let i = 0; i < 9; i++) if (i !== 4) hlLine(q.chg, x + i % 3 - 1, y + tr(i / 3) - 1, '#000000');
-    hlLine(q.chg, x, y, hexC(mixC(q.c, 0xFFFFFF, 0.35)));
+    stkEdged(q.chg, x, y, hexC(mixC(q.c, 0xFFFFFF, 0.35)));
   }
   setF(it.font >= 8 ? 10 : 2); if (M(q.price) > W - 6 - pw) setF(9);
-  tctx.textBaseline = 'alphabetic'; const y = tr(11 + (17 + capOf()) / 2), len = q.price.length;
-  if (it.font < 8 || n > 8 + len * 3) { drawStr(it, q.price, 1, y, t); return; }
-  [...q.price].forEach((c, i) => {                 // its digits roll in
-    const left = 8 + i * 3 - n;
-    drawStr(it, left > 0 && /\d/.test(c) ? String((+c + left) % 10) : c, 1 + (i ? M(q.price.slice(0, i)) : 0), y - Math.max(0, Math.min(3, tr(left / 3))), t);
+  stkPrice(it, q.price, n, t);
+}
+// ---------- The week and the year ----------
+const stkPct = (f) => (f < 0 ? '-' : '+') + Math.abs(f).toFixed(Math.abs(f) < 99.95 ? 1 : 0) + '%';
+const stkToday = (q) => !stkOld(q) ? 'TODAY' : stkDays(q) > 6 ? 'DAY' : HL_DAY[new Date(q.at * 1000).getDay()].slice(0, 3);
+function stkCard(it, q, n) {                      // three rows: the day, the week, the year
+  const v = [q.p, q.wk, q.yt], names = [stkToday(q), 'WEEK', 'YEAR'], pw = hlLineW(q.price), nm = LW(q.name) + pw + 44 > W ? stkShort(q.name) : q.name, nw = LW(nm), asOf = stkAsOf(q, W - 14 - nw - pw);
+  const rows = v.map((f, k) => { const down = k ? f < 0 : !q.up; setF(9); const s = k ? stkPct(f) : q.pct; return { down, c: down ? STK_DOWN : STK_UP, s, sw: M(s), y: 11 + k * 18, X: wwRound((1 - budSpring((n - 3 - k * 7) * 0.05)) * W) }; }), bh = 17;
+  stkGrab();
+  rows.forEach(({ down, c, y, X, sw }, k) => {
+    for (let x = Math.max(0, X); x < W; x++) for (let r = 0; r < bh; r++) {
+      const z = (down ? r : bh - r) + tr(Math.abs(x % 24 - 12) / 2) + 60 + tr(n / 3);
+      wwPx(x, y + r, mixC(0, c, (0.07 + 0.17 * Math.max(0, (x - 20) / 108)) * (z % 12 < 4 ? 1.45 : 1) * (r === 0 || r === bh - 1 ? 0.5 : 1)));
+    }
+    for (let r = 0; r < bh; r++) for (let j = 0; j < 2; j++) wwPx(X + j, y + r, c);
+    const bx = X + 50; if (bx > W - 12 || sw > W - 66) return;
+    if (noBud()) { for (let r = 0; r < 5; r++) for (let i = -r; i <= r; i++) wwPx(bx + 5 + i, down ? y + 10 - r : y + 6 + r, c); }
+    else if (down) stkCub(bx, y + bh - 2, false);
+    else stkMini(bx, y + bh - 14 - tr(2.6 * Math.abs(Math.sin((n + k * 9) * 0.2))), n, false);
   });
+  wwShow();
+  L(nm, 1, 0, TH().acc); hlLine(q.price, nw + 7, 1, it.fg); hlLine(asOf, W - 1 - hlLineW(asOf), 1, TH().dim);
+  rows.forEach(({ c, y, X, s, sw }, k) => { stkLabel(names[k], X + 5, y + 4, 0xE6EBFF); hlFont(9, s, X + W - 2 - sw, y + 14, hexC(c)); });
+}
+// The camera pulls back: today's line shrinks into the week's, that into the year's, the percent counts along.
+const stkYearDays = (q) => { const d = new Date(q.at * 1000); return tr(Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(d.getFullYear(), 0, 1)) / 864e5) * 5 / 7) + 1; };
+const stkCanZoom = (q) => q.more && q.at && q.v.length > 1 && q.wv.length > 2 && q.yv.length > 2 && stkYearDays(q) > 7;
+function stkAgo(q, t, days) {
+  const s = t <= 1 ? 0 : t <= 5 ? 1 : 2, v = [q.v, q.wv, q.yv][s], n = v.length, f = (1 - wwClamp(t / [1, 5, days][s])) * (n - 1), i = Math.min(n - 2, tr(f));
+  return (v[i] + (v[i + 1] - v[i]) * (f - i) - v[n - 1]) * q.span[s] / 63;
+}
+function stkZoom(it, q, n, t) {
+  const STAY = 34, MOVE = 24, endX = 104, top = 35, low = 61, days = stkYearDays(q), z1 = budSmooth((n - STAY) / MOVE), z2 = budSmooth((n - STAY * 2 - MOVE) / MOVE), win = Math.exp(z1 * Math.log(5) + z2 * Math.log(days / 5));
+  const part = z2 >= 0.5 ? 2 : z1 >= 0.5 ? 1 : 0, still = (z1 <= 0 || z1 >= 1) && (z2 <= 0 || z2 >= 1), base = stkAgo(q, win, days), v = [];
+  for (let x = 0; x <= endX; x++) v[x] = stkAgo(q, win * (endX - x) / endX, days);
+  const lo = Math.min(base, ...v), hi = Math.max(lo + 0.01, base, ...v), pc = !still ? 100 / (1 + Math.max(-99, base) / 100) - 100 : part === 2 ? q.yt : part ? q.wk : q.p;
+  const down = still && !part ? !q.up : pc < 0, c = down ? STK_DOWN : STK_UP, Y = (f) => low - wwRound((f - lo) / (hi - lo) * (low - top)), start = Y(base);
+  stkGrab();
+  if (it.effect === 'none') for (let y = SKY0; y < H; y++) { const b = mixC(0, down ? 0x4B0F1E : 0x003C46, (y - SKY0) / 40); for (let x = 0; x < W; x++) wwPx(x, y, b); }
+  for (let set = 0; set < 2; set++) {             // a line for every day, then one for every month
+    const a = set ? z2 : z1 * (1 - z2), step = set ? 21 : 1; if (a <= 0) continue;
+    for (let d = step; d <= win && d < step * 13; d += step) for (let y = SKY0 + 2; y < H; y += 2) wwPx(endX - wwRound(d / win * endX), y, mixC(0x0A1E28, 0xA0C8E6, 0.55 * a));
+  }
+  let was = Y(v[0]);
+  for (let x = 0; x <= endX; x++) {
+    const g = Y(v[x]), k = v[x] >= base ? STK_UP : STK_DOWN;
+    for (let y = Math.max(g, was) + 1; y < H; y++) wwPx(x, y, mixC(0, k, 0.42 * (1 - (y - g) / 34)));
+    for (let y = Math.min(g, was); y <= Math.max(g, was); y++) wwPx(x, y, k);
+    if (x % 5 < 2) wwPx(x, start, 0xDCE6FF);
+    was = g;
+  }
+  if (noBud()) { for (let k = -1; k <= 1; k++) { wwPx(endX + k, was, 0xFFFFFF); wwPx(endX, was + k, 0xFFFFFF); } }
+  else if (z1 < 0.9) {
+    const o = it.stk ??= { by: 0 }; o.n = n;
+    hlBuddy(o, { day: true, sleep: false, outfit: wgHolidays()[0], on: {} }, endX - 10, Math.max(27, Math.min(was, 58) - 21 - tr(down ? 0 : 2 * Math.abs(Math.sin(n * 0.17)))), down ? 'EYES' : 'EYES_HAPPY', down ? 'WAVY' : 'GRIN', false, false);
+  } else stkMini(endX - 5, Math.max(28, was - 12), n, false);
+  wwShow();
+  const asOf = stkAsOf(q, W - 6 - LW(q.name)), name = part === 2 ? 'THIS YEAR' : part ? 'THIS WEEK' : stkToday(q), s = still && !part ? q.pct : stkPct(pc);
+  L(q.name, 1, 0, TH().acc); hlLine(asOf, W - 1 - hlLineW(asOf), 1, TH().dim);
+  stkEdged(name, 2, 30, '#FFFFFF');
+  setF(9); hlFont(9, s, W - 1 - M(s), 22, hexC(c));
+  setF(it.font >= 8 ? 10 : 2); if (M(q.price) > W - 56) setF(9);
+  stkPrice(it, q.price, n, t);
 }
 function drawStocksNew(it, list, t) {
   const q = list.map(stkRead), N = q.length, pages = N > 1 && it.view !== 'each' ? Math.ceil(N / 5) : 0, each = N < 2 || it.view !== 'board';
-  const all = pages + (each ? N : 0), own = it.secs ? Math.max(3000, tr(it.secs * 1000 / all)) : 0, len = (k) => own || (k < pages ? STK_BOARD : STK_EACH);
-  let total = 0; for (let k = 0; k < all; k++) total += len(k);
-  let ms = Math.max(0, t) % total, k = 0; while (ms >= len(k)) ms -= len(k++);
-  if (k < pages) stkBoard(it, q, q.slice(tr(k * N / pages), tr((k + 1) * N / pages)), tr(ms / 40), t); else stkOne(it, q[k - pages], tr(ms / 40), t);
+  let steps;                                      // the pages of the board, then each one's scene, its week and year (the first one: the camera pulls back)
+  for (let more = each && (card.stocks >= 3 || card.fw === '?'); ; more = false) {
+    steps = Array.from({ length: pages }, (_, i) => ['b', i]);
+    if (each) q.forEach((s, i) => { steps.push(['s', i]); if (more && s.more) steps.push([!i && stkCanZoom(s) ? 'z' : 'c', i]); });
+    if (!more || !it.secs || tr(it.secs * 1000 / steps.length) >= 3000) break;   // its own time is too short for them
+  }
+  const own = it.secs ? Math.max(3000, tr(it.secs * 1000 / steps.length)) : 0;
+  if (own && own < STK_ZOOM) steps.forEach(s => { if (s[0] === 'z') s[0] = 'c'; });
+  const len = ([k]) => own || { b: STK_BOARD, s: STK_EACH, c: STK_CARD, z: STK_ZOOM }[k];
+  let ms = Math.max(0, t) % steps.reduce((a, s) => a + len(s), 0), k = 0; while (ms >= len(steps[k])) ms -= len(steps[k++]);
+  const [kind, i] = steps[k], n = tr(ms / 40);
+  if (kind === 'b') stkBoard(it, q, q.slice(tr(i * N / pages), tr((i + 1) * N / pages)), n, t);
+  else if (kind === 'c') stkCard(it, q[i], n); else if (kind === 'z') stkZoom(it, q[i], n, t); else stkOne(it, q[i], n, t);
 }

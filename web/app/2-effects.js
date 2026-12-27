@@ -19,19 +19,26 @@ function hsvRGB(h) {
 }
 const GLYPHS = '0123456789ABCDEFXZ$#@%&*+=<>';
 function starReset(f) { f.x = rand(1024) - 512; f.y = rand(512) - 256; f.bri = 200 + rand(56); f.spd = 1 + rand(3); }
+// A firework: t = steps since launch (below 0: waits); kind 0 ball, 1 star, 2 willow.
+const shellNew = (wait) => ({ t: -wait, x: 17 + rand(92), y: 12 + rand(16), kind: rand(3), c: rand(6), c2: rand(7) });
 function fxNew(effect, behind) {
-  const s = { effect, frame: 0, sparks: [], rockets: [{}, {}, {}], glyphs: [], sleighWait: 0,
+  const s = { effect, frame: 0, sparks: [], shells: [0, 15, 30, 45].map(shellNew), glyphs: [], sleighWait: 0,
     sleighX: (effect === 'sleigh' && !behind ? -94 : effect === 'turkey' ? -36 : effect === 'bunny' ? -32 : effect === 'baby' ? -36 : -50) * 16, bundle: 0,
     flakes: Array.from({ length: 48 }, () => ({ x: rand(W * 16), y: rand(H * 16), spd: 4 + rand(10), bri: 90 + rand(166) })),
     sg: effect === 'snowglobe' ? sgNew() : null,
-    heat: effect === 'fire' ? new Uint8Array(W * H) : null,
+    heat: effect === 'fire' ? new Uint8Array(W * (H + 1)) : null,
     cols: Array.from({ length: 21 }, () => ({ head: rand(40), len: 3 + rand(5), spd: 1 + rand(3), g: Array.from({ length: 8 }, () => GLYPHS[rand(GLYPHS.length)]) })) };
   if (effect === 'stars') s.flakes.forEach(f => { starReset(f); f.bri = 30 + rand(225); });
   if (effect === 'hearts') s.flakes.forEach(f => f.y = rand(H * 24));
   return s;
 }
-const COS = [64,63,59,53,45,36,24,12,0,-12,-24,-36,-45,-53,-59,-63,-64,-63,-59,-53,-45,-36,-24,-12,0,12,24,36,45,53,59,63];
 const BULB = [[255, 16, 32], [255, 176, 32], [32, 224, 64], [32, 80, 255]];   // Christmas lights: red, gold, green, blue
+const FIREWORK = [[255, 50, 50], [80, 200, 255], [255, 200, 40], [80, 255, 120], [255, 100, 220], [180, 120, 255], [255, 255, 255]];
+const rnd1 = (v) => Math.floor(v + 0.5);
+const FLAME = Array.from({ length: 256 }, (_, v) => {   // how hot -> color: black, red, orange, yellow, white
+  const P = [0x000000, 0x380200, 0x960A00, 0xE62800, 0xFF6400, 0xFFA00A, 0xFFDC3C, 0xFFFAC8, 0xFFFAC8], a = P[v >> 5], b = P[(v >> 5) + 1];
+  return [16, 8, 0].map(q => (a >> q & 255) + tr(((b >> q & 255) - (a >> q & 255)) * (v & 31) / 32));
+});
 // One step of the effect. d = RGBA pixels to draw into, or null to only move things along.
 function fxStep(s, d, behind) {
   const frame = s.frame++;
@@ -75,36 +82,33 @@ function fxStep(s, d, behind) {
         px(x, y, c); if (o === 0) px(x + 1, y, c); else if (o === 1) px(x, y + 1, c);
       });
       break;
-    case 'fireworks': {
-      let any = s.rockets.some(r => r.on);
-      for (const r of s.rockets) if (!r.on && (frame === 0 || (!any && rand(12) === 0) || rand(70) === 0)) {
-        Object.assign(r, { x: (14 + rand(W - 28)) * 16, y: H * 16, vy: -(34 + rand(13)), hue: rand(1536), on: true }); any = true; break;
-      }
-      for (const r of s.rockets) {
-        if (!r.on) continue;
-        r.y += r.vy; r.vy += 1;
-        const x = tr(r.x / 16), y = tr(r.y / 16);
-        add(x, y, [255, 240, 192], 255); add(x, y + 1, [255, 144, 48], 150); add(x, y + 2, [255, 96, 16], 70);
-        if (r.vy >= -3 || r.y < 5 * 16) {
-          r.on = false;
-          const speed = 14 + rand(10);
-          for (let n = 0; n < 28; n++) {
-            const a = tr(n * 32 / 28), sp = speed + rand(5), life = 28 + rand(18);
-            s.sparks.push({ x: r.x, y: r.y, vx: tr(COS[a] * sp / 64), vy: tr(COS[(a + 24) & 31] * sp / 64), life, max: life, hue: (r.hue + rand(120)) % 1536 });
+    case 'fireworks': {                    // same as fxFireworks: each ray is drawn whole, from its tip back
+      const UP = 22, LIFE = 48;
+      const most = (x, y, c, v) => { if (!d || x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 4; for (let j = 0; j < 3; j++) d[i + j] = Math.max(d[i + j], tr(c[j] * v)); };
+      for (const s1 of s.shells) {
+        if (++s1.t < 0) continue;
+        if (s1.t < UP) {
+          const q = 1 - s1.t / UP, y = H - rnd1((H - s1.y) * (1 - q * q)), x = s1.x + rnd1(1.2 * Math.sin(s1.t * 0.5) * q);
+          for (let k = 0; k < 6; k++) most(x, y + k, k < 2 ? [255, 240, 192] : [255, 130, 40], 1 - k * 0.16);
+          continue;
+        }
+        const t = s1.t - UP, willow = s1.kind === 2, star = s1.kind === 1;
+        if (t > LIFE) { Object.assign(s1, shellNew(rand(10))); continue; }
+        const dim = Math.min(1, (LIFE - t) / 18);
+        for (let ring = 0; ring < (willow ? 1 : 2); ring++) {
+          const n = ring ? 8 : star ? 20 : 16, R = 21 * (ring ? 0.5 : willow ? 0.8 : 1), col = willow ? [255, 180, 60] : FIREWORK[ring ? s1.c2 : s1.c];
+          const out = R * (1 - Math.exp(-(t + 1) * 0.12)), from = out * Math.max(0, (t - 6) * (ring ? 0.03 : 0.021)), sink = t * t * (willow ? 0.011 : 0.0045), len = Math.max(2, rnd1(out - from));
+          for (let i = 0; i < n; i++) {
+            const a = (i + (ring ? 0.5 : 0)) * 2 * Math.PI / n + s1.x, ca = Math.cos(a), sa = Math.sin(a), far = star && !ring && i & 1 ? 0.65 : 1;
+            if (t > LIFE - 16 && rand(3) === 0) continue;
+            for (let k = len; k >= 0; k--) {
+              const r = Math.max(0, out - k), q = r / out;
+              most(rnd1(s1.x + ca * r * far), rnd1(s1.y + sa * r * far + sink * q * q), k === 0 && t < 30 ? WHITE : col, dim * (1 - 0.7 * k / len));
+            }
           }
         }
+        if (t < 3) for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) if (x * x + y * y <= 10 - t * 3) most(s1.x + x, s1.y + y, WHITE, 1);
       }
-      for (const p of s.sparks) {
-        p.x += p.vx; p.y += p.vy;
-        if (frame & 1) p.vy += 1;
-        if ((frame & 3) === 0) { p.vx = tr(p.vx * 7 / 8); p.vy = tr(p.vy * 7 / 8); }
-        p.life--;
-        const v = 255 * p.life / p.max;
-        if (p.life < 8 && rand(3) === 0) continue;
-        const c = p.life > p.max - 4 ? WHITE : hsvRGB(p.hue);
-        add(p.x / 16, p.y / 16, c, v); add((p.x - p.vx * 2) / 16, (p.y - p.vy * 2) / 16, c, v / 3);
-      }
-      s.sparks = s.sparks.filter(p => p.life > 0).slice(-96);
       break;
     }
     case 'stars':
@@ -118,17 +122,24 @@ function fxStep(s, d, behind) {
         add(x, y, [220, 230, 255], v); if (x0 !== x || y0 !== y) add(x0, y0, [220, 230, 255], v / 3);
       }
       break;
-    case 'fire': {
-      const h = s.heat;
-      for (let x = 0; x < W; x++) h[(H - 1) * W + x] = rand(3) ? 36 : 12 + rand(20);
-      for (let y = 0; y < H - 1; y++) for (let x = 0; x < W; x++) {
-        const sx = Math.max(0, Math.min(W - 1, x + rand(3) - 1)), dd = rand(4), decay = behind ? (dd < 2 ? dd : 2) : (dd ? 1 : 0);
-        h[y * W + x] = Math.max(0, h[(y + 1) * W + sx] - decay);
+    case 'fire': {                         // same as fxFire: a few flames that rise, cool and sway
+      const h = s.heat, f = frame + 1, n = tr(W / 14) + 1, src = H * W;
+      h.fill(0, src);
+      for (let i = 0; i < n; i++) {
+        const mid = 6 + i * 14 + tr((sin8(tr(f * (1 + i % 3) / 2) + i * 85) - 128) / 25), half = 6 + i % 3, hot = 183 + tr((sin8(f * (4 + i % 4) + i * 98) - 128) * 72 / 128);
+        for (let x = 0; x < W; x++) h[src + x] = Math.max(h[src + x], hot - tr(hot * (x - mid) ** 2 / (half * half * 2)));
       }
-      if (d) for (let i = 0; i < W * H; i++) {
-        if (h[i] < 2) continue;
-        const t = h[i] * 255 / 36;
-        d[i * 4] = t * 3; d[i * 4 + 1] = (t - 85) * 3; d[i * 4 + 2] = (t - 190) * 4;
+      for (let y = 0; y < H; y++) {
+        const b = (y + 1) * W, b2 = Math.min(H, y + 2) * W, cool = (behind ? 8 : 3) + (y < tr(H / 3) ? 3 : 0);
+        for (let x = 0; x < W; x++) {
+          const X = Math.min(W - 1, Math.max(0, x + tr((sin8(y * 11 + f * 5 + x * 2) - 128) / 100)));
+          h[y * W + x] = Math.max(0, tr((h[b + (X ? X - 1 : 0)] + 2 * h[b + X] + h[b + (X < W - 1 ? X + 1 : X)] + 2 * h[b2 + X]) / 6) - cool - (rand(4) ? 0 : 4));
+        }
+      }
+      if (d) for (let i = 0; i < W * H; i++) if (h[i] > 17) d.set(FLAME[h[i]], i * 4);
+      if (!behind) for (let i = 0; i < 14; i++) {   // sparks
+        const q = (f * (2 + i % 3) + i * 37) % 150;
+        if (q <= 95) px((i * 41 + tr(f / 150) * 23) % W + tr((sin8(f * 3 + i * 60) - 128) / 30), H - 12 - tr(q * H / 128), hx(q < 50 ? 0xFFC850 : q < 75 ? 0xE66414 : 0x78280A));
       }
       break;
     }
@@ -206,26 +217,38 @@ function fxStep(s, d, behind) {
         add(x, y, c, v); add(x, y - 1, c, v / 2); add(x, y - 2, c, v / 4);
       }
       break;
-    case 'lights': {                       // same as fxLights in effects.ino
-      if (!behind) for (let i = 0; i < 24; i++) {
+    case 'lights': {                       // same as fxLights: strings of big bulbs, or a frame of small ones behind words
+      const mode = behind ? 0 : tr(frame / 200) % 3;
+      const glow = (i) => mode === 0 ? 70 + ((sin8(frame * 3 + i * 53) * 185) >> 8) : mode === 1 ? ((i + tr(frame / 8)) % 3 === 0 ? 255 : 40) : (i & 1) === (tr(frame / 20) & 1) ? 255 : 40;
+      const mix = (a, b, num, den) => a.map((v, i) => v + tr((b[i] - v) * num / den)), BLACK = [0, 0, 0];
+      const bulb = (x, y, k, v, dir, big) => {   // x, y: its socket; dir: which way it hangs, 0 down, 1 up, 2 right, 3 left
+        const art = big ? '..k...kkk..###.w###_w###_####_####_.##_...#..' : '.k.w#####.#.', w = big ? 5 : 3, lit = mix(BLACK, BULB[k % 4], 40 + tr(v * 215 / 255), 255), hi = mix(lit, WHITE, tr(v * 3 / 4), 255), low = mix(BLACK, lit, 5, 8);
+        [...art].forEach((c, i) => {
+          if (c === '.') return;
+          const q = i % w - tr(w / 2), e = tr(i / w);
+          px(x + (dir === 2 ? e : dir === 3 ? -e : q), y + (dir === 0 ? e : dir === 1 ? -e : q), c === 'k' ? [30, 130, 50] : c === 'w' ? hi : c === '_' ? low : lit);
+        });
+      };
+      if (behind) {
+        const wire = [15, 90, 35];
+        for (let x = 0; x < W; x++) { px(x, 0, wire); px(x, H - 1, wire); }
+        for (let y = 0; y < H; y++) { px(0, y, wire); px(W - 1, y, wire); }
+        for (let i = 0; i < 44; i++) {             // clockwise from the top left
+          const [x, y, dir] = i < 16 ? [4 + i * 8, 1, 0] : i < 22 ? [W - 2, 11 + (i - 16) * 8, 3] : i < 38 ? [3 + (37 - i) * 8, H - 2, 1] : [1, 11 + (43 - i) * 8, 2];
+          bulb(x, y, i, glow(i), dir, false);
+        }
+        break;
+      }
+      for (let i = 0; i < 30; i++) {               // snow behind the strings
         const f = s.flakes[i];
         f.y += tr(f.spd / 2) + 1;
-        if (f.y >= (H - 4) * 16) { f.y = 4 * 16; f.x = (4 + rand(W - 8)) * 16; }
-        if (f.y < 4 * 16) f.y = 4 * 16;
-        const x = tr(f.x / 16); if (x < 4 || x >= W - 4) { f.x = (4 + rand(W - 8)) * 16; continue; }
-        add(x, f.y / 16, WHITE, tr(f.bri * 2 / 3));
+        if (f.y >= H * 16) { f.y = 0; f.x = rand(W) * 16; }
+        add(f.x / 16, f.y / 16, WHITE, tr(f.bri * 2 / 3));
       }
-      const wire = [12, 56, 18];
-      for (let x = 0; x < W; x++) { px(x, 0, wire); px(x, H - 1, wire); }
-      for (let y = 0; y < H; y++) { px(0, y, wire); px(W - 1, y, wire); }
-      const mode = behind ? 0 : tr(frame / 200) % 3;
-      for (let i = 0; i < 44; i++) {
-        const v = mode === 0 ? 70 + ((sin8(frame * 3 + i * 53) * 185) >> 8)
-          : mode === 1 ? ((i + tr(frame / 5)) % 4 === 0 ? 255 : 45)
-          : ((i & 1) === (tr(frame / 20) & 1) ? 255 : 45);
-        const c = BULB[i % 4].map(ch => ch - tr(ch * (255 - v) / 255));
-        const [x, y] = i < 16 ? [3 + i * 8, 1] : i < 22 ? [W - 3, 9 + (i - 16) * 8] : i < 38 ? [3 + (37 - i) * 8, H - 3] : [1, 9 + (43 - i) * 8];
-        px(x, y, c); px(x + 1, y, c); px(x, y + 1, c); px(x + 1, y + 1, c);
+      for (let r = 0, n = 0; r < 3; r++) {
+        const wire = (x) => { const u = (x + r * 21) % 42; return r * 21 + 1 + tr(u * (42 - u) * 7 / 441) + (sin8(frame * 2 + r * 70) >> 7); };
+        for (let x = 0; x < W; x++) { px(x, wire(x), [20, 130, 50]); if (x & 1) px(x, wire(x) + 1, [10, 70, 26]); }
+        for (let x = 5 + (r & 1) * 5; x < W; x += 13, n++) bulb(x, wire(x) + 1, n + r, glow(n), 0, true);
       }
       break;
     }
@@ -345,12 +368,12 @@ function fxHoliday(s, frame, px, add, spr, behind) {
         if (v > 150) { const v3 = tr(v / 3); add(x + 1, y, g, v3); add(x - 1, y, g, v3); add(x, y + 1, g, v3); add(x, y - 1, g, v3); }
       }
       return;
-    case 'baby': {                       // same as fxBaby: footprints, rattles, hearts and the stork (small behind words)
+    case 'baby': {                       // same as fxBaby: bottles, pacifiers, teddies, hearts and the stork (small behind words)
       for (let i = 0; i < (behind ? 8 : 14); i++) {
         const f = s.flakes[i]; f.y -= tr(f.spd / 4) + 1;
         if (f.y < -14 * 16) { f.y = H * 16 + rand(320); f.x = rand(W - 12) * 16; }
         const k = i % 3;
-        spr(k === 0 ? 'FEET' : k === 1 ? 'RATTLE' : 'HEART_S', tr(f.x / 16) + tr((sin8(frame * 2 + i * 45) - 128) / 50), tr(f.y / 16), false, hx(BABYC[(tr(i / 3) + k) & 3]));
+        spr(k === 2 ? 'HEART_S' : tr(i / 3) % 2 ? (k ? 'BOTTLE' : 'TEDDY') : (k ? 'PACIFIER' : 'BOTTLE'), tr(f.x / 16) + tr((sin8(frame * 2 + i * 45) - 128) / 50), tr(f.y / 16), false, hx(BABYC[(tr(i / 3) + k) & 3]));
       }
       if (s.sleighWait) { s.sleighWait--; return; }
       if ((s.sleighX += behind ? 10 : 12) > (W + 2) * 16) { s.sleighX = -36 * 16; s.sleighWait = 30 + rand(50); s.bundle++; return; }

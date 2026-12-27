@@ -3,6 +3,7 @@ struct Weather {
   bool ok = false; uint32_t at = 0; String key; float temp = 0, feels = 0, hi = 0, lo = 0; int code = 0; bool day = true;
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
   int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
+  uint8_t fcSky[16];                                   // how much of the day the sun is hidden: 0 sunny ... 4 gray, 255 = not known (wxSky)
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
@@ -53,17 +54,30 @@ static int jsonHM(const String &s, const char *key, int from) {
   if (t + 6 > (int)s.length() || s[t] != 'T') return -1;
   return s.substring(t + 1, t + 3).toInt() * 60 + s.substring(t + 4, t + 6).toInt();
 }
+// How cloudy a day is, 0 sunny ... 4 gray: two parts how long the sun is hidden (thin high clouds let it through), one part
+// the clouds' share of the sky, with the weather service's limits (1/8, 3/8, 5/8, 7/8). The day's weather code can't tell:
+// it is the worst moment of the 24 hours, so one gray hour in the night made a sunny day "cloudy" (71 % of 372 dry days in
+// ten towns; more than half of those had sun three quarters of the day), and mist at dawn made it "fog". Such a code is
+// put right here too, for every screen that shows the day.
+static uint8_t wxSky(int &code, float sun, float light, float cover) {
+  if (isnan(sun) || isnan(light) || isnan(cover) || light < 1800) return 255;   // not known, or a polar night
+  const float x = (2 * std::max(0.f, 1 - sun / light / 0.93f) * 100 + cover) / 3;   // 0.93: a cloudless day (low sun doesn't count)
+  const uint8_t sky = (x >= 12.5f) + (x >= 37.5f) + (x >= 62.5f) + (x >= 87.5f);
+  if (code <= 3 || ((code == 45 || code == 48) && sky < 3)) code = std::min((int)sky, 3);
+  return sky;
+}
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
 static bool forecastGet(const String &extra) {
   Weather &wx = wj->fc;                                // the task's own copy, not the one on the screen
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
   bool F = extra.startsWith("F");
+  static bool noSky = false;                           // the service doesn't know one of these: weather without them (wxSky) beats none
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
-               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset" + String(noSky ? "" : ",sunshine_duration,daylight_duration,cloud_cover_mean") +
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
   http.setConnectTimeout(3000);
@@ -73,6 +87,7 @@ static bool forecastGet(const String &extra) {
   int code = http.GET();
   String body = code == 200 ? http.getString() : "";
   http.end();
+  if (code == 400) noSky = true;                       // left out at the next try, in 5 minutes
   int cur = body.indexOf("\"current\":{"), day = body.indexOf("\"daily\":{");
   int hr = body.indexOf("\"hourly\":{"), mn = body.indexOf("\"minutely_15\":{");
   Serial.printf("Weather: HTTP %d, %u bytes, %u ms, free heap %u\n", code, (unsigned)body.length(), (unsigned)(millis() - t0), (unsigned)ESP.getFreeHeap());
@@ -102,6 +117,10 @@ static bool forecastGet(const String &extra) {
   jsonArr(body, "\"precipitation_sum\":[", day, wx.fcWet, 16);
   jsonArr(body, "\"snowfall_sum\":[", day, wx.fcSnow, 16);
   jsonArr(body, "\"precipitation_probability_max\":[", day, wx.fcRain, 16);
+  float *light = wx.hrT, *cover = wx.mnRain;       // scratch: the hours and quarter hours are read below
+  int ns = std::min(jsonArr(body, "\"sunshine_duration\":[", day, tmp, 9), jsonArr(body, "\"daylight_duration\":[", day, light, 9));
+  ns = std::min(ns, jsonArr(body, "\"cloud_cover_mean\":[", day, cover, 9));   // 9 days are more than any screen shows
+  for (int i = 0; i < 16; i++) wx.fcSky[i] = i < ns && i < n ? wxSky(wx.fcCode[i], tmp[i], light[i], cover[i]) : 255;
   wx.fcN = n;
   wx.sunrise = jsonHM(body, "\"sunrise\":[\"", day);
   wx.sunset = jsonHM(body, "\"sunset\":[\"", day);
@@ -170,7 +189,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 110..117 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
+// 110..119 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -178,11 +197,11 @@ void budTest(int k) {
   if (k == 9) { kTimerEnd = millis() + 5000; kTimerPaused = 0; buttonAction = BTN_NEXT; return; }
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
-  if (k >= 40 && k <= 46) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
+  if (k >= 40 && k <= 47) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
-  if (k >= 110 && k <= 117) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
+  if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -264,6 +283,7 @@ static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
 static uint8_t wxAlpha = 255;                      // under 255: icons are drawn see-through (one sky melting into the next)
+static int wxClipY = H;                            // icons draw nothing from this row down (a sun coming up from behind it)
 static void wxPx(int x, int y, uint32_t c) {
   if (wxAlpha == 255) { px(x, y, c); return; }
   if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
@@ -284,7 +304,7 @@ static void fineBlend(int X, int Y, uint8_t r, uint8_t g, uint8_t b) {   // one 
 static void fineBlend(int X, int Y, uint32_t c) { fineBlend(X, Y, c >> 16, c >> 8, c); }
 static void fineSprite(const WxSprite2 &s2, int X, int Y) {   // X, Y = the sprite's center, in LEDs of a 256x128 wall
   const uint16_t *q = s2.px;
-  for (int j = 0; j < s2.h; j++) for (int i = 0; i < s2.w; i++, q++)
+  for (int j = 0; j < s2.h && Y + s2.oy + j < 2 * wxClipY; j++) for (int i = 0; i < s2.w; i++, q++)
     if (const uint16_t c = *q) fineBlend(X + s2.ox + i, Y + s2.oy + j, (c >> 11) << 3 | (c >> 13), ((c >> 5) & 63) << 2 | ((c >> 9) & 3), (c & 31) << 3 | ((c >> 2) & 7));
 }
 // The fall below with every LED (positions in LEDs): thin slanted streaks, small six-armed flakes.
@@ -305,7 +325,7 @@ static void wxSprite(int id, int x, int y) {      // x, y = the sprite's center
   const WxSprite &sp = WX_SPR[id];
   const uint8_t *p = sp.px;
   int x0 = x + sp.ox, y0 = y + sp.oy;
-  for (int j = 0; j < sp.h; j++) for (int i = 0; i < sp.w; i++, p++) {
+  for (int j = 0; j < sp.h && y0 + j < wxClipY; j++) for (int i = 0; i < sp.w; i++, p++) {
     const uint8_t *e = WX_PAL + *p * 3;            // palette entry: alpha, RGB565 hi, lo
     uint8_t a = e[0] * wxAlpha / 255;
     int X = x0 + i, Y = y0 + j;
@@ -339,7 +359,82 @@ static void wxStars(int cx, int cy, uint32_t frame) {
   static const int8_t S[][2] = {{-17, -12}, {13, -16}, {18, 4}, {-19, 9}, {4, 17}};
   for (int i = 0; i < 5; i++) pxAdd(cx + S[i][0], cy + S[i][1], 0xFFFFFF, sin8(frame * 3 + i * 51));
 }
+// The big fog, rain, storm and snow of the "now" screen, 41 x 45 around cx, cy, each LED by LED.
+static int wxWave(int a) { return (int)sin8(a) - 128; }
+// Fog: a tall fir with smaller ones further back, all standing in a rolling gray bank (the 5 days' fog, wgFog, up close).
+static uint32_t wxFir(int dx, int d, uint32_t lit, uint32_t dark) {   // d rows under the tip, dx from the trunk; 0 = no tree here
+  if (d < 0) return 0;
+  const int in = d % 7, w = d < 2 ? 0 : d / 7 * 2 + (in * 5 + 3) / 7;   // tiers of branches, 7 rows each
+  if (abs(dx) > w || (in == 6 && (dx + w) & 1 && w > 2)) return 0;
+  return dx > 0 || in > 4 ? dark : lit;
+}
+static void wxFog(int cx, int cy, uint32_t f) {
+  const int B = cy + 22;
+  for (int x = -20; x <= 20; x++) {
+    const int far = cy + wxWave(x * 6 - f * 2) / 45 + wxWave(x * 13 + f) / 80;
+    const int near = cy + 9 + wxWave(x * 10 - f * 2 + 120) / 45 + wxWave(x * 11 + f + 180) / 80;
+    const int side = std::min(8, 21 - abs(x));       // thins out at the sides
+    for (int y = std::max(0, cy - 20); y < B; y++) {
+      uint32_t c = 0;
+      auto veil = [&](int a, int g) {
+        a = a * side / 8;
+        const int v[3] = {g, g + 7, std::min(255, g + 20)};
+        uint32_t o = 0; for (int i = 0; i < 3; i++) o = o << 8 | (((c >> (16 - 8 * i) & 255) * (255 - a) + v[i] * a) / 255);
+        c = o;
+      };
+      if (uint32_t t = wxFir(x + 12, y - cy + 11, 0x1E5A40, 0x143E2C)) c = t;
+      if (uint32_t t = wxFir(x - 13, y - cy + 8, 0x1E5A40, 0x143E2C)) c = t;
+      if (y >= far) veil(std::min(150, 60 + (y - far) * 30), 120 + wxWave(x * 7 - f * 2 + y * 32) / 7);
+      if (uint32_t t = wxFir(x + 1, y - cy + 20, 0x37B468, 0x1E7D46)) c = t;
+      if (y >= near) veil(std::min(255, 60 + (y - near) * 30), 175 + wxWave(x * 7 + f * 2 + y * 32) / 7);
+      if (c) wxPx(cx + x, y, c);
+    }
+  }
+}
+// Rain in two depths that splashes on the ground; in a storm a forked bolt stands for half a second, every other one mirrored.
+static void wxRainBig(int cx, int cy, uint32_t f, bool storm) {
+  const int top = cy + 4, rows = 20;
+  const uint32_t q = f % 50; const bool bolt = storm && (q < 4 || (q > 5 && q < 18));
+  for (int i = 0; i < 15; i++) {
+    const int lane = i * 7 % 15; const bool near = i % 3;
+    const int y = (int)((f * (near ? 5 : 3) / 4 + lane * 13) % (rows + 4)), x = cx - 10 + i * 2;
+    for (int k = 0; k < (near ? 4 : 2); k++) if (y >= k && y - k < rows) wxPx(x - (y - k) / 4, top + y - k, !near ? 0x24589A : k == 0 ? 0xBEE6FF : k < 3 ? 0x46AAFF : 0x2A6EB4);
+    if (near && y >= rows) { const int s = y - rows + 1; for (int e = -1; e <= 1; e += 2) wxPx(x - 5 + e * s, top + rows - (s == 2), 0x82C8FF); }
+  }
+  if (bolt) {
+    static const int8_t P[] = {5, 4, 4, 3, 2, 2, 1, 0, 0, -1, 3, 3, 2, 1, 1, 0, -1, -1, -2, -3, -3, -4};
+    const int m = f / 50 % 2 ? -1 : 1;
+    for (int y = 0; y < 22; y++) {
+      const int x = cx + m * P[y];
+      wxPx(x - 1, top - 2 + y, 0xFFC828); wxPx(x, top - 2 + y, 0xFFFFDC); if (y < 17) wxPx(x + 1, top - 2 + y, 0xFFE650);
+    }
+    for (int x = -1; x < 4; x++) wxPx(cx + m * x, top + 7, 0xFFF096);
+    for (int k = 0; k < 6; k++) wxPx(cx + m * (3 + k), top + 9 + k, k < 4 ? 0xFFE650 : 0xFFC828);
+  }
+  wxSprite(bolt && q < 8 ? WXS_CLOUD_L : storm ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 8);
+}
+// Snow: a few big crystals among small flakes, onto a drift.
+static void wxSnowBig(int cx, int cy, uint32_t f) {
+  static const uint8_t FL[5] = {0x15, 0x0E, 0x1B, 0x0E, 0x15};
+  const int top = cy + 3, bot = cy + 24;
+  for (int x = -18; x <= 18; x++) {
+    const int h = std::max(1, (int)lroundf((4.6f + 1.2f * sinf(x * 0.33f + 1)) * (1 - x * x / 380.0f)));
+    for (int j = 0; j < h; j++) wxPx(cx + x, bot - j, j == h - 1 ? 0xFFFFFF : j == h - 2 ? 0xC8DCFF : 0x8CAADC);
+  }
+  for (int i = 0; i < 11; i++) {
+    const bool big = i % 4 == 0;
+    const int y = top + (int)((f / (big ? 3 : 4) + i * (big ? 6 : 5) + i / 4) % 20), x = cx - 13 + i * 10 % 29 + wxWave(f * 2 + i * 50) / 60;
+    if (!big) { wxPx(x, y, 0xFFFFFF); if (i & 1) wxPx(x + 1, y, 0x96B4E6); continue; }
+    for (int j = 0; j < 5; j++) for (int k = 0; k < 5; k++) if (FL[j] >> k & 1) wxPx(x + k - 2, y + j - 2, (j == 2) != (k == 2) ? 0xFFFFFF : 0xAAD2FF);
+  }
+  wxSprite(WXS_CLOUD_L, cx + 1, cy - 8);
+}
 static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy) {
+  if (!fineOn() && !smOn()) switch (kind) {        // (256x128 and two P5 keep the pictures below)
+    case WX_FOG: wxFog(cx, cy + 2, frame); return;
+    case WX_RAIN: case WX_STORM: wxRainBig(cx, cy, frame, kind == WX_STORM); return;
+    case WX_SNOW: wxSnowBig(cx, cy, frame); return;
+  }
   int drift = (sin8(frame * 2) - 128) / 64;
   int sunF = (frame / 5) % 6;
   bool flash = kind == WX_STORM && (frame / 4) % 12 < 2;
@@ -348,7 +443,7 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
       if (day) wxSprite(WXS_SUN0 + sunF, cx, cy); else { wxStars(cx, cy, frame); wxSprite(WXS_MOON4, cx, cy); }   // clear night: full moon
       break;
     case WX_PARTLY:
-      if (day) wxSprite(WXS_SUNS0 + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, frame); wxSprite(WXS_MOONS0 + moon, cx - 7, cy - 7); }
+      if (day) wxSprite(WXS_SUNS0 + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, frame); wxSprite(fineOn() ? WXS_MOONS0 + moon : WXS_MOONS4, cx - 7, cy - 7); }   // full: a half one behind a cloud reads as a chimney
       wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 6);
       break;
     case WX_CLOUD: wxSprite(WXS_CLOUD_B, cx - 4 - drift, cy - 6); wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 5); break;
