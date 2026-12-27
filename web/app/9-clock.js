@@ -267,7 +267,7 @@ function hlLookNow(it, t) {                       // which one this item shows a
   if (it.look !== 'mix') return it.look === 'buddy' && off ? 'clean' : it.look;
   return tr(Math.max(0, t) / HL_MS) & 1 ? 'sky' : off ? 'clean' : 'buddy';
 }
-const hlShown = (it) => !!it.look && card.looks !== false;   // (false: a wall or one P5, which keep the plain clock)
+const hlShown = (it) => !!it.look && card.looks !== false;   // (false: a 256x128 wall, or older software on small panels: the plain clock). One and two P5 draw their own (xsmclock.ino); the preview shows the 128x64 ones
 function drawBigClock(it, t) {
   const w = items.find(i => i.kind === 'weather' && i.wx)?.wx || SAMPLE_WX, look = hlLookNow(it, t), turn = it.look === 'mix' ? tr(Math.max(0, t) / HL_MS) : 0;
   const into = t - turn * HL_MS, late = into < 3000 ? 60000 : 0, d = new Date(Date.now() + 1000 - late), h = d.getHours();

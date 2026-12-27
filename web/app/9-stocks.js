@@ -1,7 +1,7 @@
 // Stocks: the preview of the card's xstocks.ino, step for step (see the notes there): all of them as a race, then each one
 // in its own scene. Only in the website copy of the app, for screens that report stocks: 2.
 const STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650, STK_EACH = 5000, STK_BOARD = 5000, STK_CARD = 4000, STK_ZOOM = 6600, SKY0 = 27;
-const stkShown = () => (card.stocks || card.fw === '?') && card.looks !== false;   // (false: a wall or P5 panels)
+const stkShown = () => (card.stocks || card.fw === '?') && card.looks !== false && !wallNarrow();   // (not on 256x128 walls and P5 panels)
 function stkRead(f) {                             // one line of markets.txt, split at its TABs
   const neg = f[3][0] === '-', s = f[9] || '', lv = (c) => wwClamp(c.charCodeAt(0) - 48, 0, 63);
   const old = (f[5] || '').split(',').filter(Boolean).map(v => +v * 4), v = s.length > 2 ? [...s.slice(1)].map(lv) : old;

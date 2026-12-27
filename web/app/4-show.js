@@ -416,7 +416,7 @@ function addDrawn(kind, o = {}) {
       <div class="muted looknote" style="font-size:13px"></div>` : ''}
     ${kind === 'clock' ? `<label><input type="checkbox" data-k="h24"> 24-hour clock</label>${card.wall?.fine || it.big ? '<label><input type="checkbox" data-k="big"> Only the time, as big as it fits (no weather)</label>' : ''}` : ''}
     ${kind === 'stocks' ? '<div class="row syms">Loading…</div>' : ''}
-    ${kind === 'stocks' && card.looks !== false && (card.stocks || it.view) ? `<label>Show <select data-k="view"><option value="">All on one screen, then each one</option><option value="board">All on one screen</option><option value="each">One at a time</option></select></label>` : ''}
+    ${kind === 'stocks' && card.looks !== false && !wallNarrow() && (card.stocks || it.view) ? `<label>Show <select data-k="view"><option value="">All on one screen, then each one</option><option value="board">All on one screen</option><option value="each">One at a time</option></select></label>` : ''}
     ${kind === 'weather' ? `<div class="flex"><input type="text" class="wq" placeholder="Your town" style="flex:1;min-width:0"><button class="chip wfind">Find</button></div>
       <button class="chip wauto">📍 Where the screen is</button>
       <div class="row wres"></div>

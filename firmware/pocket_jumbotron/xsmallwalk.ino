@@ -17,7 +17,7 @@ static uint32_t swInk(char c) {
   }
   return 0;
 }
-static bool swAll = false;                        // anywhere on the picture, not only in the small walk's rows (xstocks.ino)
+static bool swAll = false;                        // anywhere on the picture, not only in the small walk's rows (xstocks.ino, xsmclock.ino)
 static void swDot(int x, int y, uint32_t c) { if (swAll) { if ((unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H) px(x, y, c); } else if ((unsigned)x < 64u && y >= SW_TOP && y < SW_FLOOR) px(x, y, c); }
 static void swPut(int x, int y, uint32_t c, bool buddy, float light) {   // like wwPut: first a black edge, then the colors
   if (noBuddy) return;
