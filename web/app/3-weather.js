@@ -583,12 +583,12 @@ function wxRoundNote(it) {
 }
 // Every item key the checkboxes use (for loading a show from the card).
 const WX_KEYS = WX_PAGES.map(p => p[1]);
-// ---------- Stocks: the screen reads the same small files from the website (made hourly, tools/build-feeds.mjs) ----------
+// ---------- Stocks: the screen reads the same small files from the website (tools/build-feeds.mjs) ----------
 const FEEDS = SITE + 'feeds/';
 const feedCache = {};
 const feedText = (name) => feedCache[name] ??= fetch(FEEDS + name, { cache: 'no-cache' }).then(r => r.ok ? r.text() : '').catch(() => '');
 const tsv = (txt) => txt.split('\n').filter(l => l && l[0] !== '#').map(l => l.split('\t'));
-const SAMPLE_MKT = [['^GSPC', 'S&P 500', '6910', '-265', '-3.70', '13,15,13,11,10,10,9,7,8,6,6,5,3,2,0']];
+const SAMPLE_MKT = [['^GSPC', 'S&P 500', '6910', '38', '0.55', '1,0,2,3,3,5,7,6,8,8,10,9,11,13,12,15', String(Math.round(Date.now() / 1000) - 300), 'o', '100', ':<52=BGFKQPTVSXZ^\\aehgkmo']];
 const MKT_LABEL = { '^GSPC': 'S&P 500', '^DJI': 'DOW', '^IXIC': 'NASDAQ' };
 let MARKETS = null;
 const loadMarkets = () => MARKETS ??= fetch(FEEDS + 'index.json', { cache: 'no-cache' }).then(r => r.json()).then(j => j.markets)
@@ -596,10 +596,11 @@ const loadMarkets = () => MARKETS ??= fetch(FEEDS + 'index.json', { cache: 'no-c
   .then(l => { l.forEach(m => MKT_LABEL[m.sym] = m.label); return l; });
 async function stocksFetch(it) { const l = tsv(await feedText('markets.txt')); it.quotes = l.length ? l : null; }
 const commas = (n) => { const [a, b] = String(n).replace('-', '').split('.'); return a.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (b ? '.' + b : ''); };
-function drawStocks(it, t) {        // same as the card's playStocks: one symbol at a time
+function drawStocks(it, t) {        // one symbol at a time, as screens up to 1.6.0 play it
   const all = it.quotes || SAMPLE_MKT;
   const pick = it.syms.split(',').filter(Boolean).map(s => all.find(q => q[0] === s)).filter(Boolean);
   const list = pick.length ? pick : SAMPLE_MKT;
+  if (typeof stkShown === 'function' && stkShown()) { drawStocksNew(it, list, t); return; }   // the board and the buddy on the day's line (9-stocks.js, website copy only)
   const per = it.secs ? Math.max(3000, it.secs * 1000 / list.length) : 5000;
   const q = list[Math.floor(t / per) % list.length];
   const up = q[3][0] !== '-', col = up ? '#30dc6e' : '#ff4650';

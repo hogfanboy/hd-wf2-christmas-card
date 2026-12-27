@@ -160,7 +160,7 @@ static int wxKind(int c) {                       // WMO weather codes
   return WX_RAIN;
 }
 // ---------- Weather buddy (drawn by buddy.ino): which mood, and when ----------
-// Over the weather "now" screen, the clock and stocks, 1.2 s after the screen starts; everything under it keeps going.
+// Over the weather "now" screen, the clock and stocks on two P5, 1.2 s after the screen starts; everything under it keeps going.
 // Never over pictures or video. Weather screen: every time; clock and stocks: at most once every 2 minutes (shared).
 // One mood, first that fits: rain or storm = under a teal and white umbrella, rain splashing off it; snow = beanie and scarf,
 // holds a snowflake, catches one on its tongue; hot (feels like 85°F / 29°C or more) = sweatband, ice pop, sweating;
@@ -170,7 +170,7 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
+// 110..115 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
 static uint8_t budForce = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
@@ -182,6 +182,7 @@ void budTest(int k) {
   if (k == 50 || k == 51) { zsDemoAsk(k); return; }   // sunrise and sunset (xsun.ino)
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
+  if (k >= 110 && k <= 115) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
