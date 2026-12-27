@@ -376,6 +376,19 @@ static void smArt(const SmArt &a, int left, int top, int end, uint32_t lit, bool
   }
 }
 static void smDaySky(int kind, const String &note, uint32_t c, int cx, int k, uint32_t ms) {
+  if (kind == WX_FOG) {                            // two treetops over a rolling gray bank, and the word when no chance needs the room
+    const uint32_t f = ms / 40 + k * 7;
+    for (int x = -5; x <= 5; x++) {
+      const int top = 10 + ((int)sin8(x * 24 + f * 2) - 128) / 80;
+      for (int y = 8; y < 12; y++) {
+        const int half = (y - 7) / 2;
+        const bool tree = abs(x + 3) <= half || abs(x - 2) <= half;
+        if (y >= top) px(cx + x, y, y == top ? tree ? 0x55806A : 0x4B5160 : 0x9098A8); else if (tree) px(cx + x, y, 0x2E9658);
+      }
+    }
+    smNarrow(note.length() ? note : String("FOG"), cx, 13, note.length() ? c : 0xA0A8B8, true);
+    return;
+  }
   static const SmArt SUN = {9, "....o...." ".O.yyy.O." "..yyyyy.." "o.yyyyy.o" "..yyyyy.." ".O.yyy.O." "....o...."},
     PUFF = {9, "...###..." ".#######." "#########" "#########" ".-------."}, BACK = {8, "..ggg..." ".gggggg." "gggggggg" "gggggggg"},
     HALF = {9, "O..yyy..O" "..yyyyy.." "o.yyyyy.o" "..yyyyy.."}, FLAT = {9, "...###..." ".#######." "#########"}, WET = {10, "...####..." ".#######.." "##########" "##########"};
@@ -383,7 +396,6 @@ static void smDaySky(int kind, const String &note, uint32_t c, int cx, int k, ui
   const int wind = wgWind(ms) / 2;                 // -2..2: a column has room for that (the lower cloud goes to 1, or it touches the next day's "60%")
   const bool turn = f / 16 & 1, some = kind == WX_SUN || kind == WX_PARTLY, flash = kind == WX_STORM && f / 4 % 14 < 4;
   if (!note.length()) {
-    if (kind == WX_FOG) { smMini(kind, true, cx, 9, f); return; }
     if (kind == WX_SUN) { smArt(SUN, cx - 4, 9 + wgRise(ms, k, 8), 17, 0, turn); return; }
     if (some) smArt(SUN, cx - 4, 8 + wgRise(ms, k, 9), 17, 0, turn); else smArt(BACK, cx - 4 - wind, 9, 17, 0, turn);
     smArt(PUFF, cx - 4 + std::min(wind, 1), 12, 17, 0xE6EBF5, turn);

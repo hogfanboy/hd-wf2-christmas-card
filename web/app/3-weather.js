@@ -290,16 +290,29 @@ function wgFall(snow, cx, k, ms) {
     if (i % 3 === 0) { P(sx - 1, 24 + y, '#fff'); P(sx + 1, 24 + y, '#fff'); P(sx, 23 + y, '#fff'); if (y < 11) P(sx, 25 + y, '#fff'); }
   });
 }
+function wgFog(cx, f) {                           // two fir trees, their feet lost in a rolling gray bank
+  const HALF = [0, 0, 1, 1, 2, 1, 2, 2, 3, 3, 2, 3, 3, 4, 4, 3, 4, 4, 5, 5, 5, 5, 5];
+  for (let x = -11; x <= 11; x++) {
+    const top = 25 + tr((sin8(x * 18 + f * 2) - 128) / 50) + tr((sin8(x * 11 - f + 90) - 128) / 90);
+    for (let y = 13; y < 36; y++) {
+      const left = y >= 15 && Math.abs(x + 5) <= HALF[y - 15], right = Math.abs(x - 5) <= HALF[y - 13];
+      const tree = right ? [46, 150, 88] : left ? [31, 110, 64] : null;
+      if (y < top) { if (tree) P(cx + x, y, `rgb(${tree})`); continue; }
+      let a = Math.min(255, 90 + (y - top) * 40);
+      if (Math.abs(x) > 7) a = tr(a * (12 - Math.abs(x)) / 5);
+      const g = 140 + tr((sin8(x * 9 - f * 2 + y * 40) - 128) / 5);
+      P(cx + x, y, `rgb(${[g, g + 8, g + 22].map((v, i) => tr(((tree ? tree[i] : 0) * (255 - a) + v * a) / 255))})`);
+    }
+  }
+}
 function wgDaySky(kind, cx, k, ms) {
   const f = tr(ms / 40) + k * 7, wind = wgWind(ms), half = tr(wind / 2), sun = 'SUNM' + tr(f / 5) % 6, front = Math.min(cx + 1 + wind, W - 10);
   tctx.save(); tctx.beginPath(); tctx.rect(0, 0, W, 36); tctx.clip();
   if (kind === 'sun') wxSpr(sun, cx, 24 + wgRise(ms, k, 22));
   else if (kind === 'partly') { wxSpr(sun, cx - 1, 23 + wgRise(ms, k, 22)); wxSpr('MINI5', front, 33); }
   else if (kind === 'cloud') { wxSpr('MINI3', cx - half, 24); wxSpr('MINI5', front, 32); }
-  else if (kind === 'fog') {
-    wxSpr('MINI3', cx + half, 23);
-    for (let i = 0; i < 3; i++) { tctx.fillStyle = i === 1 ? '#a0a8b8' : '#8c94a4'; tctx.fillRect(cx - 8 + (i === 1 ? -half : half), 28 + i * 3, 16, 1); }
-  } else if (kind === 'snow') {
+  else if (kind === 'fog') wgFog(cx, f);
+  else if (kind === 'snow') {
     for (let x = -9; x <= 9; x++) for (let j = 0; j < Math.min(tr((90 - x * x) / 28), tr(ms / 1200)); j++) P(cx + x, 35 - j, j ? '#ffffff' : '#a0bee6');
     wgFall(true, cx, k, ms); wxSpr('MINI5', cx + 1 + half, 22);
   } else {
@@ -332,6 +345,7 @@ function drawDaysGraph(w, fr = 0, ms = fr * 40) {
       if (pic) s = s.replace('%', '');            // beside a picture there is room for the number only
       wgSmall(s, cx + (pic ? (k === 4 ? 4 : 6) : icon ? (amt ? 4 : 3) : 0), 47, amt ? (amt.snow ? '#ffffff' : WX_PCT) : wgChanceColor(pop));
     }
+    else if (kind === 'fog' && !pic) wgSmall('FOG', cx, 47, '#a0a8b8');
     wgSmall(dow[(today + k) % 7], cx, 57, WG_LABEL);
   });
 }

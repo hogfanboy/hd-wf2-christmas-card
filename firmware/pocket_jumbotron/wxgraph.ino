@@ -203,6 +203,23 @@ static void wgFall(bool snow, int cx, int k, uint32_t ms) {   // rows 24-35 unde
     if (i % 3 == 0) { wxPx(sx - 1, 24 + y, 0xFFFFFF); wxPx(sx + 1, 24 + y, 0xFFFFFF); wxPx(sx, 23 + y, 0xFFFFFF); if (y < 11) wxPx(sx, 25 + y, 0xFFFFFF); }
   }
 }
+// Fog: two fir trees, their feet lost in a gray bank whose top rolls along (Hog: a cloud with three lines looked odd).
+static void wgFog(int cx, uint32_t f) {
+  static const uint8_t HALF[] = {0, 0, 1, 1, 2, 1, 2, 2, 3, 3, 2, 3, 3, 4, 4, 3, 4, 4, 5, 5, 5, 5, 5};   // half a tree's width, from its tip down
+  for (int x = -11; x <= 11; x++) {
+    const int top = 25 + ((int)sin8(x * 18 + f * 2) - 128) / 50 + ((int)sin8(x * 11 - f + 90) - 128) / 90;
+    for (int y = 13; y < 36; y++) {
+      const bool left = y >= 15 && abs(x + 5) <= HALF[y - 15], right = abs(x - 5) <= HALF[y - 13];
+      const uint32_t tree = right ? 0x2E9658 : left ? 0x1F6E40 : 0;
+      if (y < top) { if (tree) wxPx(cx + x, y, tree); continue; }
+      int a = std::min(255, 90 + (y - top) * 40);  // thicker toward the ground, thin at the sides
+      if (abs(x) > 7) a = a * (12 - abs(x)) / 5;
+      const int g = 140 + ((int)sin8(x * 9 - f * 2 + y * 40) - 128) / 5;
+      const int r = ((tree >> 16) * (255 - a) + g * a) / 255, gr = ((tree >> 8 & 255) * (255 - a) + (g + 8) * a) / 255, bl = ((tree & 255) * (255 - a) + (g + 22) * a) / 255;
+      wxPx(cx + x, y, r << 16 | gr << 8 | bl);
+    }
+  }
+}
 static void wgDaySky(int kind, int cx, int k, uint32_t ms) {
   const uint32_t f = ms / 40 + k * 7;
   const int wind = wgWind(ms), sun = WXS_SUNM0 + f / 5 % 6, front = std::min(cx + 1 + wind, W - 10);   // the last cloud stays on the panel
@@ -217,10 +234,7 @@ static void wgDaySky(int kind, int cx, int k, uint32_t ms) {
       wxSprite(WXS_MINI3, cx - wind / 2, 24);
       wxSprite(WXS_MINI5, front, 32);
       break;
-    case WX_FOG:
-      wxSprite(WXS_MINI3, cx + wind / 2, 23);
-      for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 8 + (i == 1 ? -wind : wind) / 2, 28 + i * 3, 16, 0); }
-      break;
+    case WX_FOG: wgFog(cx, f); break;
     case WX_SNOW:
       for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
       wgFall(true, cx, k, ms);
@@ -243,6 +257,7 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
     wgDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, k, ms);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
+    const bool fog = wgKind(wx.fcCode[k], wx.fcHi[k], pop) == WX_FOG;
     bool snow, hol = wgHol[k] >= 0; String s = wgAmount(k, &snow);
     bool amt = s.length() > 0;                     // a snow day or a very wet one: how much, instead of the chance
     if (amt) s += wxF() ? "\"" : snow ? "CM" : ""; else s = wgChance(pop);
@@ -259,6 +274,7 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
       if (hol && !amt && s.endsWith("%")) s.remove(s.length() - 1);     // beside a picture there is room for the number only
       wgSmall(s, cx + (hol ? 6 - (k == 4) * 2 : icon ? 3 + amt : 0), 47, amt ? (snow ? 0xFFFFFF : WX_PCT) : wgChanceColor(pop));
     }
+    else if (fog && !hol) wgSmall("FOG", cx, 47, 0xA0A8B8);
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }
 }
