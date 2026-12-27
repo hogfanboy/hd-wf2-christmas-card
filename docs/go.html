@@ -31,6 +31,7 @@
   .hint { font-size: 14px; }
   .nearby { border-color: var(--gold); }
   .nearby b:first-child { color: var(--gold); }
+  p a { color: var(--cyan); }
   summary { color: var(--cyan); cursor: pointer; margin-top: 6px; }
   [hidden] { display: none !important; }
 </style>
@@ -64,7 +65,10 @@
       <p>Press the button on the back of your screen once. It shows a QR code: point your phone's camera at it.
         Or type the number it shows here:</p>
       <input id="addr" placeholder="e.g. 192.168.1.23" inputmode="decimal" autocomplete="off">
+      <p class="hint" id="badaddr" style="color:var(--red)" hidden>That doesn't look like a screen's address. It's four numbers with dots, like 192.168.1.23.</p>
       <button id="open">Open</button>
+      <p class="hint">The button shows no code and no "Pocket Jumbotron" logo? Then your screen still has the original software.
+        <a href="install.html">Switch it first</a>.</p>
     </div>
   </section>
 
@@ -137,7 +141,7 @@ if (new URLSearchParams(location.search).has('test')) {
 }
 $('open').onclick = () => {
   const a = $('addr').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  if (valid(a)) go(a); else { $('addr').focus(); $('addr').placeholder = 'That doesn\'t look like a screen address'; $('addr').value = ''; }
+  if (valid(a)) go(a); else { $('addr').focus(); $('badaddr').hidden = false; }
 };
 </script>
 </body>

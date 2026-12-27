@@ -22,7 +22,7 @@ enum { HM_NONE, HM_STAMP, HM_DROP, HM_RUN, HM_QUIET };   // how the minute chang
 static const int HL_TOP = 30, HL_CAP = 34, HL_N = 520;   // the digits' first row and height, the most crumbs
 static const uint8_t HL_X[4] = {9, 35, 72, 98};    // where the four digits stand
 struct HlBit { int16_t x, y; int8_t vx, vy; uint8_t c; };   // a crumb of 2x2 LEDs, in 1/8 LED
-static HlBit *hlBit = nullptr; static int hlBits = 0;   // only there while the buddy clock plays (4 KB)
+static HlBit *hlBit = nullptr; static int hlBits = 0, hlMost = 0;   // only there while the buddy clock plays (4 KB, one P5 1.3 KB); hlMost: room for so many
 // cur, nxt: the digits on the panel and the ones they change to; mv, j: how (HM_*) and the step it is at; ch: which
 // digits change, one bit each; n: step since the start (40 ms); bx: the buddy; snow: how deep it lies in each column (1/32 LED)
 static struct { char cur[5], nxt[5]; uint8_t mv, ch; int16_t j; int32_t n; float bx; uint8_t snow[W]; bool walk; int8_t shake; } hl;
@@ -38,7 +38,7 @@ static void hlDigit(char c, int x, int y, uint32_t col, int x0 = 0, int x1 = W) 
 }
 static void hlShatter(int slot, char c, bool snow) {
   for (int r = 0; r < HL_CAP; r += 2) for (int i = 0; i < 22; i += 2) if (hlLit(c, i, r) || hlLit(c, i + 1, r + 1)) {
-    if (!hlBit || hlBits >= HL_N) return;
+    if (!hlBit || hlBits >= hlMost) return;
     hlBit[hlBits++] = {(int16_t)((HL_X[slot] + i) * 8), (int16_t)((HL_TOP + r) * 8), (int8_t)((i - 10) * 6 / 5 + (int)rnd(9) - 4), (int8_t)(-(int)rnd(14) - (HL_CAP - r) / 5), (uint8_t)(snow && r < 4 ? 1 : 0)};
   }
   for (int x = HL_X[slot] - 1; x < HL_X[slot] + 22; x++) hl.snow[x] = 0;
@@ -66,7 +66,7 @@ static void hlBuddy(const HlIn &s, int x, int y, int eyes, int mouth, bool walk,
     if (s.sleep && !hat) wwPiece(BS_WALK_CAP, x, by);   // its nightcap
     wear(HC_SHADES, hl.n % 70 < 7 ? BS_WALK_SHADES_GLINT : BS_WALK_SHADES);
     wear(HC_UMB, BS_WALK_UMB);
-    if (s.sleep) for (int i = 0; i < 3; i++) { const int q = (hl.n + i * 20) % 60; wwZ(x - 6 - q * 3 / 10, 14 - q / 5, 4 + q / 24); }
+    if (s.sleep) for (int i = 0; i < 3; i++) { const int q = (hl.n + i * 20) % 60; wwZ(x - 6 - q * 3 / 10, y + 5 - q / 5, 4 + q / 24); }
   }
   wwWhole = false;
 }
@@ -149,7 +149,7 @@ static void hlFrameA(const HlIn &s) {
     else if (j < 47) { eyes = j < 40 ? BS_WALK_EYES_UP : BS_WALK_EYES_HAPPY; mouth = j < 40 ? BS_WALK_OH : BS_WALK_GRIN; }
     else { hl.bx = std::min(home, hl.bx + 1.3f); hl.walk = hl.bx < home; eyes = BS_WALK_EYES_RIGHT; }
     const int f = j - 24; float q = f <= 0 ? -99 : -64 + 0.62f * f * f; if (q > 0) q = 0;
-    if (f > 0) { nd[3] = q; dy[3] = std::max(0, (int)q + 34); if (dy[3] > 0 && hl.shake == 0 && q < 0) { hl.shake = 6; if (hlBit) for (int i = 0; i < 14 && hlBits < HL_N; i++) hlBit[hlBits++] = {(int16_t)((HL_X[3] + rnd(22)) * 8), (int16_t)(HL_TOP * 8), (int8_t)(rnd(41) - 20), (int8_t)(-(int)rnd(20) - 6), 0}; for (int x = HL_X[3] - 2; x < W; x++) hl.snow[x] = 0; } if (q >= 0) dy[3] = 99; }
+    if (f > 0) { nd[3] = q; dy[3] = std::max(0, (int)q + 34); if (dy[3] > 0 && hl.shake == 0 && q < 0) { hl.shake = 6; if (hlBit) for (int i = 0; i < 14 && hlBits < hlMost; i++) hlBit[hlBits++] = {(int16_t)((HL_X[3] + rnd(22)) * 8), (int16_t)(HL_TOP * 8), (int8_t)(rnd(41) - 20), (int8_t)(-(int)rnd(20) - 6), 0}; for (int x = HL_X[3] - 2; x < W; x++) hl.snow[x] = 0; } if (q >= 0) dy[3] = 99; }
     if (f >= 10 && f < 17) by -= 5 * sinf(PI * (f - 10) / 7.f);   // the bump throws it up
     if (hl.bx >= home && j > 50) { strcpy(hl.cur, hl.nxt); hl.mv = 0; }
   } else if (hl.mv == HM_RUN) {                    // runs on the spot, the next digit comes in under its feet
@@ -374,7 +374,8 @@ static bool playBig(const ShowItem &it, bool demo) {
   const bool again = ended && millis() - ended < 1500;   // this clock right after itself: carry on where it was
   const uint8_t look = hlPick(it.look, again && !demo);
   const bool h12 = it.extra != "24", on = again && was == look && !demo;
-  std::unique_ptr<HlBit[]> bits(look == LK_BUDDY ? new (std::nothrow) HlBit[HL_N] : nullptr);
+  hlMost = smOn() ? smTall() ? 300 : 160 : HL_N;
+  std::unique_ptr<HlBit[]> bits(look == LK_BUDDY ? new (std::nothrow) HlBit[hlMost] : nullptr);
   hlBit = bits.get(); hlBits = 0;
   HlIn s; std::vector<HlSay> say;
   FxGuard fxg; pjLabels = true; shownValid = false;

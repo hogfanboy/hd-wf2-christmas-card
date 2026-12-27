@@ -2,6 +2,7 @@
 // Part of the card app: tools/build-web.mjs joins web/app/*.js in name order into one <script> in web/index.html.
 const WALL_KIND = [{ n: 'P2.5', w: 128, h: 64 }, { n: 'P5', w: 64, h: 32 }];   // = WALL_P25, WALL_P5; both 320 x 160 mm
 const WALL_LAYOUTS = [[0, 1, 1], [1, 1, 1], [1, 1, 2], [1, 2, 2], [1, 4, 2], [1, 4, 4], [0, 2, 2]];   // kind, across, down
+const wallNarrow = () => { const w = card.wall; return !!w && WALL_KIND[w.kind]?.w * w.cols < W; };   // one P5, or two one above the other
 const wallName = (w) => { const k = WALL_KIND[w.kind], n = w.cols * w.rows;
   return `${n} ${k.n} panel${n > 1 ? 's' : ''}` + (n === 2 && w.rows === 2 ? ', one above the other' : n > 1 ? `, ${w.cols} across x ${w.rows} down` : ` (${k.w}x${k.h})`); };
 function wallPicked() {

@@ -38,10 +38,10 @@ static void smMoreBehind(int x, int y) {
     swPut(X, Y, c, false, 1); swPut(X, Y + 1, c, false, 1);
   }
   if (wmEve && !wwPass && ww.n > 60 && ww.n < 230) {   // the sleigh
-    static const char *const S = "........n.n." "r...r...nnnr" "rrwwrggnnn.." "rrrrr..n.n.." ;
-    const int X = lroundf(-12 + (ww.n - 60) * 0.47f), Y = 8 + (sinf(ww.n * 0.09f) > 0);
-    for (int i = 0; S[i]; i++) if (S[i] != '.') swDot(X + i % 12, Y + i / 12, wpColor(S[i]));
-    for (int i = 0; i < 5; i++) if ((i * 7 + ww.n / 2) % 4) swDot(X - 2 - i * 2, Y + 2 + (i * 5 + ww.n / 3) % 3 - 1, i < 2 ? 0xFFF0A0 : 0x967832);
+    static const char *const S = "...rrr.........." "..rrrrr........." ".wwwwww......n.n" "nn.sks.......nnr" "nnwwwww.ggnnnnn." "nnrwwwrsy.nnnn.." "yyyyyyyyy.n..n.." "RRRRRRRR........";
+    const int X = lroundf(-17 + (ww.n - 60) * 0.75f), Y = 8 + (sinf(ww.n * 0.09f) > 0);
+    for (int i = 0; S[i]; i++) if (S[i] != '.') swDot(X + i % 16, Y + i / 16, wpColor(S[i]));
+    for (int i = 0; i < 5; i++) if ((i * 7 + ww.n / 2) % 4) swDot(X - 2 - i * 2, Y + 6 + (i * 5 + ww.n / 3) % 3 - 1, i < 2 ? 0xFFF0A0 : 0x967832);
   }
   if (ww.toyOn == WT_BALLOON && ww.toyV > 0.05f) {
     const float t = ww.n * 0.05f, v = budSmooth(ww.toyV);

@@ -1,7 +1,7 @@
 // ---------- Air quality: the buddy walks the air of the next 12 hours ----------
 // On top the US AQI now, big, with a plain word; below it the numbers of the coming hours over a landscape that is the
 // chart: every hour's strip is as high as its AQI and has its color. Clean air is a low meadow with flowers and a
-// butterfly (fireflies at night), bad air a tall block under drifting smoke. The buddy walks past in front of it
+// butterfly (fireflies at night), fair air has dandelions and their seeds, bad air a tall block under drifting smoke. The buddy walks past in front of it
 // (wxwalk.ino, wwF.air): it takes a deep breath where the air is good, coughs from "poor" on (over 100) and puts on a mask
 // from "bad" on (over 150). Clothes, lantern and bedtime are the ones of the 12 hours.
 static const char *const XA_WORD[] = {"GOOD AIR", "FAIR AIR", "POOR AIR", "BAD AIR", "VERY BAD", "DANGER"};
@@ -42,7 +42,13 @@ static void xaGround() {
   }
   for (int i = 0; i < 12; i++) {                   // flowers, only in good air
     int x = 5 + i * 11 + (i * 7) % 5, h = xaAt(x), y = WW_FLOOR - 6 - wwF.bar[h] - i % 3;
-    if (wwF.lvl[h] || xaAt(x - 2) != h || xaAt(x + 2) != h) continue;
+    if (wwF.lvl[h] > 1 || xaAt(x - 2) != h || xaAt(x + 2) != h) continue;
+    if (wwF.lvl[h]) {                              // fair air has pollen in it: dandelion clocks, their seeds fly off (xaFloat)
+      if (i % 2 || !xaWarm(h, 41)) continue;
+      for (int k = y; k < WW_FLOOR - 3; k++) px(x, k, 0x8CA028);
+      for (int r = -3; r <= 3; r++) for (int c = -3; c <= 3; c++) { int d = r * r + c * c; if (d < 11 && (d > 4 || !((r + c) & 1))) px(x + c, y - 2 + r, !d ? 0xB48C46 : d > 7 ? 0xBEC8DC : 0xFFFFFF); }
+      continue;
+    }
     if (!xaWarm(h, 41)) {                          // little fir trees with snow on them in the cold
       int a = 10 + i % 3 * 2;
       for (int r = 0; r < a; r++) { int w = (r % 4 + 1) / 2 + r / 4; for (int c = -w; c <= w; c++) px(x + c, WW_FLOOR - 2 - wwF.bar[h] - a + r, r < 2 || (r % 4 == 3 && abs(c) == w) ? 0xFFFFFF : c < 0 ? 0x1EB45A : 0x0A6E3C); }
@@ -71,15 +77,15 @@ static void xaSmoke() {
     for (int i = 0; i < 4; i++) for (int x = (F[i][1] + (int)(t * 3)) % 150 - 150; x < W; x += 150) wwCloud(F[i][0], x, F[i][2], 1);
   }
 }
-static void xaFloat() {                            // what hangs in the air: seeds and fireflies, or dust
+static void xaFloat() {                            // what hangs in the air: dandelion seeds, fireflies, or dust
   float t = ww.n * 0.04f;
   for (int i = 0; i < 22; i++) {
     float p = fmodf(i * 37.7f + t * (2.5f + i % 3), W + 6) - 3; int h = xaAt(p), l = wwF.lvl[h];
     int x = lroundf(p), y = 28 + (i * 11) % 18 + lroundf(1.5f * sinf(t * 1.3f + i));
     if (l == 0 && !xaWarm(h, 41)) { if (i % 2 && sinf(t * 3 + i * 1.9f) > 0.6f) wwDot(x, y, 0xC8E6FF); }   // crisp cold air glitters
     else if (l == 0 && !wwF.day[h]) { if (i % 2 && sinf(t * 2.2f + i * 1.9f) > 0) { wwDot(x, y, 0xE6FF50); wwDot(x + 1, y, 0x647814); } }
-    else if (l == 0) { if (i % 4 == 0) { wwDot(x, y, 0xFFFFFF); wwDot(x - 1, y - 1, 0xA0AAC8); wwDot(x + 1, y - 1, 0xA0AAC8); wwDot(x, y + 1, 0x787878); } }
-    else if (l == 1) { if (i % 2) wwDot(x, y, 0xA08250); }
+    else if (l == 0) ;                             // nothing: that is what makes it good
+    else if (l == 1) { if (i % 3 == 0 && xaWarm(h, 41)) { for (int c = -1; c <= 1; c++) wwDot(x + c, y - 1 - !c, 0xFFFFFF); wwDot(x, y, 0xC8D2E6); wwDot(x, y + 1, 0xB48C46); } }
     else { wwDot(x, y + 6, mix(AQI_COLOR[l], 0xFFFFFF, 0.3f)); }
   }
 }

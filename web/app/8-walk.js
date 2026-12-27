@@ -373,6 +373,25 @@ function wwSky(s) {
   }
 }
 const wwBar = (h) => wwF.bar[h], wwBarTop = (s, h) => WW_FLOOR - 1 - wwBar(h) - (s.snowy[h] ? 1 : 0);
+// Fog: treetops along the way, then a rolling bank from there down to the bars.
+function wwFogBank(s) {
+  const f = s.n;
+  for (let h = 0; h < wwF.n; h++) if (s.kind[h] === K_FOG) {
+    const from = h; while (h + 1 < wwF.n && s.kind[h + 1] === K_FOG) h++;
+    const a = wwEdge(from), b = wwEdge(h + 1);
+    for (let x = a; x < b; x++) {
+      const side = Math.min(6, a ? x - a + 1 : 6, b < W ? b - x : 6), top = 38 + tr((sin8(x * 9 + f * 2) - 128) / 45) + tr((sin8(x * 5 - f + 90) - 128) / 70);
+      const n = tr((x + 7) / 17), tip = 27 + n * 5 % 4, dx = x - (n * 17 + 1), whole = n * 17 - 5 >= a && n * 17 + 7 < b;   // a fir every 17 LEDs
+      for (let y = 27; y < WW_FLOOR; y++) {
+        const d = y - tip, half = d < 2 ? 0 : Math.min(6, tr(d / 5) + tr((d % 5 + 1) / 2)), thick = y < top ? 0 : tr(Math.min(215, 70 + (y - top) * 22) * side / 6);
+        const tree = whole && d >= 0 && Math.abs(dx) <= half ? (dx > 0 ? 0x1C6E40 : 0x2E9658) : 0;
+        if (!tree && !thick) continue;
+        const g = 135 + tr((sin8(x * 7 - f * 2 + y * 34) - 128) / 6);
+        wwPx(x, y, mixC(tree, g << 16 | (g + 7) << 8 | (g + 20), thick / 255));
+      }
+    }
+  }
+}
 function wwBars(s) {
   const side = wwF.soon ? 0 : 4;
   for (let h = 0; h < wwF.n; h++) for (let x = Math.max(side, wwEdge(h)); x < Math.min(W - side, wwEdge(h + 1) - 1); x++) {
@@ -397,7 +416,10 @@ function wwWeather(s) {                           // what falls: onto the bars, 
         if (y2 < top) wwDot(X, y2, 0xB4C8F0);
       }
     }
-    if (k === K_FOG) for (let i = 0; i < 6; i++) for (let x = a; x < b; x++) if ((x + tr(4 * Math.sin(t * 0.7 + i * 1.7)) + i * 9 + 64) % 19 < 14) wwPx(x, 28 + i * 4, 0x8C96A8, 0.45);
+    if (k === K_FOG) for (let x = a; x < b; x++) {   // wisps around its feet, in front of it
+      const top = WW_FLOOR - 5 + tr((sin8(x * 11 + s.n * 3) - 128) / 50);
+      for (let y = top; y < wwBarTop(s, h); y++) wwPx(x, y, 0xA0A8BA, Math.min(0.75, 0.3 + (y - top) * 0.15));
+    }
     if (k === K_STORM && wwFlash(s) && s.kind[h - 1] !== K_STORM) {
       let e = h; while (e < wwLast() && s.kind[e + 1] === K_STORM) e++;
       const x = a + 4 + (s.bolt * 13) % Math.max(1, wwEdge(e + 1) - a - 4);
@@ -472,7 +494,7 @@ function drawHoursWalk(it, w, ms) {
   for (; it.wwDone < k; it.wwDone++) { wwNext(it.ww); if (it.ww.phase === 'done') it.ww = wwStart(w, it.dog); }
   const s = it.ww;
   wwF = s.f;
-  wwClear(); wwSky(s); wwBars(s); wwScene(s); wwWeather(s);
+  wwClear(); wwSky(s); wwFogBank(s); wwBars(s); wwScene(s); wwWeather(s);
   wwShow();
   for (let i = 0; i < 5; i++) {
     const t = w.hr[i * 3][0];

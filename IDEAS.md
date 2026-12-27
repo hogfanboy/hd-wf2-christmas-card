@@ -8,6 +8,15 @@ Pruned with Hog on 2026-12-12; dropped ideas are listed at the bottom so they do
 - **More walking buddy effects over time** (Hog, 2026-12-22): new little things for the buddy to do on the 12-hour screen (eight toys built 2026-12-23: coffee, kite, skateboard, bubbles, ice cream, puddles, sled, shooting star; ten more 2026-12-24: basketball, balloon, snowball, duck and boots, headphones, nightcap, fireflies, Christmas lights, sleigh, sparkler), on the big panels and one P5. Each needs both sizes and the app preview.
 - **"Show what matters right now"**: Hog is still thinking about it.
 
+## Stocks (Hog liked these 2026-12-26 and keeps them in mind; nothing may scroll or look like weather)
+- **Closing bell** (suggested first): once each trading day after 3 PM CT the buddy rings a bell, the best stock stands on a podium.
+- **Tug of war**: bull against bear, all your stocks pull on one rope; who wins the day shows from across the room.
+- **The week as a tennis match**: an up day is a point for the buddy, a down day one for the bear ("BUDDY 3, BEAR 2"). Needs daily prices in the feed.
+- **Five holes of golf**: Monday to Friday as a course, up days on the green, down days in the sand. Needs daily prices in the feed.
+- **The $100 jar**: "$100 a year ago is $118 today", coins fill a jar. Needs a year of prices in the feed.
+- **Overnight price** (Hog, 2026-12-26: hold on to it): a small overnight price next to the official close. Since 2026-12-06 Nasdaq and NYSE Arca trade 23 hours a day, Sunday 9 PM to Friday 8 PM ET (looked up, Sidley); the regular day and its closing price stay. Not checked: whether our price feed has overnight prices.
+- **Only speak up when it matters**: no stocks until one moves 3% or so, then the buddy runs in with that one.
+
 ## Panels and boards
 - **Giant clock wall** (Hog builds the hardware later): replace his 32 in x 7 ft WS2812 wall clock with a Waveshare driving P5 panels (64x32 each). 5x5 (320x160) and 6x4 (384x128) worth testing; start test = his 8 spare P5 as 4x2.
 - **Lean weather wall** (waiting until January 2027, Hog): 5x4 or 5x5 P5 at one LED per pixel, only clock, weather and countdown; no photos, video or sound. Leading option: a Raspberry Pi with a Colorlight receiver card instead of the Waveshare. Try it on the 8 spare P5 before buying parts.
@@ -24,6 +33,8 @@ A family kitchen display that feels alive and proactive, not a voice assistant: 
 - **Morning greeting and routines**: first sound in the morning (sound level only, nothing recorded) = greeting with today's weather and reminders; breakfast, after school, dinner, bedtime screens built from the show schedule.
 
 ## Housekeeping
+- **The card's own WiFi page (`web/wifi.html`), with the next firmware**: Enter/Go on the phone's keyboard does nothing (only the button works), and a password under 8 characters is sent and fails instead of being refused, as the installer now does.
+- **Stocks: type any symbol** (today a list of 21): the website's feed is the same file for every card, so it would need a longer list or a file per symbol.
 - **Waveshare: stop the panel's refresh before a restart**: it reads PSRAM while the chip shuts down, which may be the watchdog crash seen at restarts after a WiFi update. A guess; try after PR 79.
 
 ## Dropped (decided with Hog, don't re-propose)

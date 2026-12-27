@@ -40,9 +40,15 @@ function xaGround(s) {
       for (let y = 0; y < top; y++) wwPx(x + (y === top - 1 && sway), WW_FLOOR - 1 - y, y === top - 1 && !xaWarm(h, 41) ? 0xD2EBFF : y > top - 3 ? BLADE[l] : STEM[l]);
     } else if (x < wwEdge(h + 1) - 1) for (let y = 0; y < b; y++) wwPx(x, WW_FLOOR - 1 - y, mixC(0, XA_COLOR[l], y === b - 1 ? 1 : 0.7));
   }
-  for (let i = 0; i < 12; i++) {                  // flowers, or little fir trees with snow in the cold; only in good air
+  for (let i = 0; i < 12; i++) {                  // flowers, or little fir trees with snow in the cold; only in good air, dandelions in fair air
     const x = 5 + i * 11 + i * 7 % 5, h = xaAt(x), y = WW_FLOOR - 6 - wwF.bar[h] - i % 3;
-    if (wwF.lvl[h] || xaAt(x - 2) !== h || xaAt(x + 2) !== h) continue;
+    if (wwF.lvl[h] > 1 || xaAt(x - 2) !== h || xaAt(x + 2) !== h) continue;
+    if (wwF.lvl[h]) {                             // fair air has pollen in it: dandelion clocks, their seeds fly off (xaFloat)
+      if (i % 2 || !xaWarm(h, 41)) continue;
+      for (let k = y; k < WW_FLOOR - 3; k++) wwPx(x, k, 0x8CA028);
+      for (let r = -3; r <= 3; r++) for (let c = -3; c <= 3; c++) { const d = r * r + c * c; if (d < 11 && (d > 4 || !((r + c) & 1))) wwPx(x + c, y - 2 + r, !d ? 0xB48C46 : d > 7 ? 0xBEC8DC : 0xFFFFFF); }
+      continue;
+    }
     if (!xaWarm(h, 41)) {
       const a = 10 + i % 3 * 2;
       for (let r = 0; r < a; r++) { const w = tr((r % 4 + 1) / 2) + tr(r / 4); for (let c = -w; c <= w; c++) wwPx(x + c, WW_FLOOR - 2 - wwF.bar[h] - a + r, r < 2 || (r % 4 === 3 && Math.abs(c) === w) ? 0xFFFFFF : c < 0 ? 0x1EB45A : 0x0A6E3C); }
@@ -67,14 +73,14 @@ function xaSmoke(s) {
   layer([[1, 10, 26], [2, 62, 27], [0, 100, 26]], 1.3, 0.45);
   layer([[2, 0, 29], [0, 34, 28], [1, 78, 30], [3, 122, 31]], 3, 1);
 }
-function xaFloat(s) {                             // what hangs in the air: seeds, fireflies, glitter or dust
+function xaFloat(s) {                             // what hangs in the air: dandelion seeds, fireflies, glitter or dust
   const t = s.n * 0.04;
   for (let i = 0; i < 22; i++) {
     const p = (i * 37.7 + t * (2.5 + i % 3)) % (W + 6) - 3, h = xaAt(p), l = wwF.lvl[h], x = wwRound(p), y = 28 + i * 11 % 18 + wwRound(1.5 * Math.sin(t * 1.3 + i));
     if (l === 0 && !xaWarm(h, 41)) { if (i % 2 && Math.sin(t * 3 + i * 1.9) > 0.6) wwDot(x, y, 0xC8E6FF); }
     else if (l === 0 && !wwF.day[h]) { if (i % 2 && Math.sin(t * 2.2 + i * 1.9) > 0) { wwDot(x, y, 0xE6FF50); wwDot(x + 1, y, 0x647814); } }
-    else if (l === 0) { if (i % 4 === 0) { wwDot(x, y, 0xFFFFFF); wwDot(x - 1, y - 1, 0xA0AAC8); wwDot(x + 1, y - 1, 0xA0AAC8); wwDot(x, y + 1, 0x787878); } }
-    else if (l === 1) { if (i % 2) wwDot(x, y, 0xA08250); }
+    else if (l === 0) continue;                   // nothing: that is what makes it good
+    else if (l === 1) { if (i % 3 === 0 && xaWarm(h, 41)) { for (let c = -1; c <= 1; c++) wwDot(x + c, y - 1 - !c, 0xFFFFFF); wwDot(x, y, 0xC8D2E6); wwDot(x, y + 1, 0xB48C46); } }
     else wwDot(x, y + 6, mixC(XA_COLOR[l], 0xFFFFFF, 0.3));
   }
 }

@@ -135,7 +135,9 @@ static void swWind(const ShowItem &, uint32_t, uint32_t ms0) {
   swPine(9, 11, bend, snow); swPine(36, 9, bend, snow); swPine(54, 13, bend, snow);
   if (wnd.feel >= 3) for (int i = 0; i < 3; i++) { // streaks of wind
     int len = 5 + std::min<int>(12, now * 0.4f), x = (int)fmodf(blown * (1.6f + i * 0.4f) + i * 31, 94) - 15;
-    for (int k = 0; k < len; k++) { int X = x - k; if ((unsigned)X < 64u) budPx(dir > 0 ? X : 63 - X, 12 + i * 5, 0xA0C8F0, 0.8f * (1 - k / (float)len)); }
+    static const int8_t CX[] = {1, 2, 3, 3, 2, 1}, CY[] = {0, 0, -1, -2, -3, -2};   // ends in a curl
+    for (int k = 0; k < len; k++) { int X = x - k; if ((unsigned)X < 64u) budPx(dir > 0 ? X : 63 - X, 12 + i * 5, 0xBEDCFF, 0.9f * (1 - k / (float)len)); }
+    for (int k = 0; k < 6; k++) { int X = x + CX[k]; if ((unsigned)X < 64u) budPx(dir > 0 ? X : 63 - X, 12 + i * 5 + CY[k], 0xBEDCFF, 0.9f); }
   }
   if (wnd.rain) for (int i = 0; i < 18; i++) {     // rain or snow comes in at a slant
     int y = (int)fmodf(t * (snow ? 5 : 17) + i * 7.3f, 18), X = (int)fmodf(blown * (snow ? 1.2f : 0.5f) + dir * y * 0.3f + i * 23 + 512, 64);
@@ -178,6 +180,18 @@ static void swWind(const ShowItem &, uint32_t, uint32_t ms0) {
 }
 
 // ---------- Humidity ----------
+static void swFrog(int cx, float t) {              // like whFrog
+  static const char F[] = "www...www" "wkw...wkw" "ggggggggg" "gkgggggkg" "ggkkkkkgg" ".gyyyyyg." "dd.d.d.dd";
+  const bool shut = fmodf(t, 2.6f) < 0.16f; const int up = lroundf(5 * whHop(t));
+  for (int x = -8; x <= 8; x++) for (int y = 0; y < 2; y++) if (abs(x) < 7 + 2 * y) swDot(cx + x, SW_FLOOR - 2 + y, !y ? 0xAADCFF : (x + (int)(t * 6)) % 5 == 0 ? 0x96D2FF : 0x2878DC);
+  for (wwPass = 0; wwPass < 2; wwPass++) for (int i = 0; i < 9 * 7; i++) {
+    char c = F[i]; if (c == '.') continue;
+    if (shut && i < 18) c = i < 9 ? 'g' : 'k';
+    swPut(cx - 4 + i % 9, SW_FLOOR - 8 + i / 9 - up, c == 'w' ? 0xFFFFFF : c == 'k' ? 0 : c == 'y' ? 0xE6F0A0 : c == 'd' ? 0x148232 : 0x3CC846, false, 1);
+  }
+  const float z = whLand(t);
+  if (z >= 0) for (int k = 0; k < 6; k++) { float d = 5 + z * (0.3f + k / 2 * 0.15f), u = z * (1.6f - k / 2 * 0.25f) - z * z * 0.18f; if (u >= 0) swDot(lroundf(cx + (k & 1 ? d : -d)), SW_FLOOR - 1 - (int)u, 0xFFFFFF); }
+}
 static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
   const uint32_t P = WN_MS, ms = ms0 % P;
@@ -194,12 +208,8 @@ static void swHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
     uint32_t b = whColor(i / 15.0f);
     for (int y = SW_FLOOR - 2 - i / 3; y < SW_FLOOR; y++) for (int k = 0; k < 3; k++) px(i * 4 + k, y, i < lit ? b : mix(0, b, 0.2f));
   }
-  if (hum >= 40) for (int i = 0; i < (hum - 25) / 5; i++) {   // drops floating up
-    int X = (i * 23 + 11) % 64 + lroundf(sinf(t + i)), y = SW_FLOOR - 2 - (int)fmodf(t * (1.4f + i % 3 * 0.5f) + i * 7.7f, X < 26 ? 13 : 16);
-    swDot(X, y, 0x6EBEFF); swDot(X, y - 1, 0x2A64B4);
-  }
-  if (f == WH_DAMP) for (int i = 0; i < 3; i++) for (int X = 0; X < 64; X++)   // mist
-    if ((X + (int)(3 * sinf(t * 0.6f + i * 1.7f)) + i * 7 + 64) % 13 < 9) budPx(X, 12 + i * 4, 0x96A5BE, 0.35f);
+  const int by = spot > 30 ? -1 : 1;               // on which side of it there is room
+  if (whFrogDay(f)) swFrog(spot + by * 16, t); else if (tired) whFan(spot + by * 17, 5, t, -by);
   float weed = spot - (here - 1.2f) * 17, up = f == WH_DRY && !in ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
   if (up > 0) { ww.hop = 20; ww.by = lroundf(7 * up); }   // over the tumbleweed
   swStand();
@@ -229,14 +239,20 @@ static void swAirGround() {
   }
   for (int i = 0; i < 6; i++) {                    // flowers, or little fir trees in the cold: only in good air
     int x = 4 + i * 11 + i % 2 * 2, h = xaAt(x * 2), y = SW_FLOOR - 4 - swAirBar(h) - i % 2;
-    if (wwF.lvl[h]) continue;
+    if (wwF.lvl[h] > 1) continue;
+    if (wwF.lvl[h]) {                              // dandelion clocks
+      if (i % 2 || !xaWarm(h, 41)) continue;
+      for (int k = y; k < SW_FLOOR - swAirBar(h); k++) px(x, k, 0x8CA028);
+      for (int r = -2; r <= 2; r++) for (int c = -2; c <= 2; c++) if (r * r + c * c < 6) px(x + c, y - 1 + r, r || c ? 0xF0F5FF : 0xB48C46);
+      continue;
+    }
     if (!xaWarm(h, 41)) { for (int r = 0; r < 7; r++) for (int c = -(r + 1) / 3; c <= (r + 1) / 3; c++) px(x + c, SW_FLOOR - 8 - swAirBar(h) + r, r < 1 || (r % 3 == 2 && c) ? 0xFFFFFF : c < 0 ? 0x1EB45A : 0x0A6E3C); continue; }
     int s = sinf(t * 1.6f + x * 0.4f) > 0.35f;
     for (int k = y + 1; k < SW_FLOOR - swAirBar(h); k++) px(x, k, 0x28C83C);
     for (int k = 0; k < 5; k++) { static const int8_t F[5][2] = {{0, -1}, {-1, 0}, {1, 0}, {0, 1}, {0, 0}}; px(x + s + F[k][0], y + F[k][1], k == 4 ? 0xFFDC1E : HEAD[i % 4]); }
   }
 }
-static void swAirFloat() {                         // smoke over bad air; seeds, fireflies, glitter or dust
+static void swAirFloat() {                         // smoke over bad air; dandelion seeds, fireflies, glitter or dust
   float t = ww.n * 0.04f;
   for (int h = 0; h < 13;) {
     int e = h, a = swEdge(h);
@@ -250,10 +266,9 @@ static void swAirFloat() {                         // smoke over bad air; seeds,
   for (int i = 0; i < 12; i++) {
     float p = fmodf(i * 19.7f + t * (1.3f + i % 3 * 0.5f), 64); int x = p, h = xaAt(x * 2), l = wwF.lvl[h], y = 10 + (i * 7) % 11 + lroundf(sinf(t * 1.3f + i));
     if (l > 1) swDot(x, y + 5, mix(AQI_COLOR[l], 0xFFFFFF, 0.3f));
-    else if (l) { if (i % 2) swDot(x, y, 0xA08250); }
+    else if (l) { if (i % 3 == 0 && xaWarm(h, 41)) { swDot(x - 1, y - 1, 0xFFFFFF); swDot(x + 1, y - 1, 0xFFFFFF); swDot(x, y, 0xC8AA64); } }
     else if (!xaWarm(h, 41)) { if (sinf(t * 3 + i * 1.9f) > 0.4f) swDot(x, y, 0xC8E6FF); }
     else if (!wwF.day[h]) { if (sinf(t * 2.2f + i * 1.9f) > 0) swDot(x, y, 0xE6FF50); }
-    else if (i % 3 == 0) swDot(x, y, 0xFFFFFF);
   }
 }
 static void swAirWalk(const ShowItem &, uint32_t, uint32_t ms) {

@@ -39,7 +39,7 @@ function wmPart(s) {                              // how far it is through this 
   return wwClamp((s.h - a + 0.5) / (b - a + 1));
 }
 const WM_BALL = ['..qqq...qqQqq.qqqQqqqQQQQQQQqqqQqqq.qqQqq...qqq..', '..qqQ...Qqqqq.qqQqqQQqqqQQqqqQQqQqq.qqqqQ...Qqq..'], WM_PALM = 'hhh.hhhhHhh.', WM_STICK = '.....g....g....g..hhg...hhh...Hhh...';
-const WM_SLEIGH = '...................n.n....................nnn.rr........r........nknrrr.......rr..gggg..nnn.rrrwwrrrrrr.g..nnnnnn...rrrrrrrrr.....nnnnnn....g.....g......n.n.n.n.ggggggggggg....n.n.n.n.';
+const WM_SLEIGH = '..........rrr...........................rrrrrr.........................rrrrrrrr......................wwwwwwwwww..............n.n.NNN.ww..sssks...............nnnNnnnN...wwsssss.............nknrNnnnnN..wwwwwww..y..........nnn.NnnnnnNrrwwwwwr..yggg..nnnnnn...NnnnnnNrrrwwwrrssy....nnnnnnn...yyyyyyyyyyyyyyyyyy...n.nnnnnn...RrrrrrrrrrrrrrrrR......n.n.n.n...RRRRRRRRRRRRRRR.......n.n.n.n.....g.....g....g..g..............gggggggggggggggggg..............';
 const WM_BALLOON = '..rrrrr...rrwwrrr.rrwwrrrrrrrwrrrrrrrrrrrrrrRrrrrrrrrRrrrrrrrRR.rrrrrRR...rrrRR.....rRR.......R....';
 const WM_DUCK = '......yyy.......yyyyy......yykyqqy....yyyyq.yy..yyyyy..yyyyyyyyyy.yyyoooyyyy..yyyyyyyy..';
 const WM_BULBS = [0xFF1E1E, 0x1EE63C, 0xFFC814, 0x2878FF, 0xFF46C8], WM_NOTES = [0xFFDC32, 0x3CDCFF, 0xFF6EC8, 0x78FF64], WM_TWO = [31, 17, 17, 27, 27];
@@ -86,9 +86,9 @@ function wmBehind(s, x, y) {                      // behind the buddy
     if (on && wwPass) wwDot(X, Y + 1, 0xFFFFFF);
   }
   if (s.eve && !wwPass && n > 60 && n < 230) {    // the sleigh, one pass over the evening
-    const X = wwRound(-24 + (n - 60) * 0.95), Y = 13 + wwRound(1.6 * Math.sin(n * 0.09));
-    [...WM_SLEIGH].forEach((c, i) => { if (c !== '.') wwDot(X + i % 23, Y + tr(i / 23), WP_C[c]); });
-    for (let i = 0; i < 12; i++) if ((i * 7 + tr(n / 2)) % 4) wwDot(X - 2 - i * 2, Y + 5 + (i * 5 + tr(n / 3)) % 4 - 1, i < 5 ? 0xFFF0A0 : 0x967832);
+    const X = wwRound(-33 + (n - 60) * 0.95), Y = 14 + wwRound(1.6 * Math.sin(n * 0.09));
+    [...WM_SLEIGH].forEach((c, i) => { if (c !== '.') wwDot(X + i % 32, Y + tr(i / 32), WP_C[c]); });
+    for (let i = 0; i < 12; i++) if ((i * 7 + tr(n / 2)) % 4) wwDot(X - 2 - i * 2, Y + 11 + (i * 5 + tr(n / 3)) % 4 - 1, i < 5 ? 0xFFF0A0 : 0x967832);
   }
   if (s.toyOn === WT_BALLOON && s.toyV > 0.05) {
     const t = n * 0.05, v = wwSmooth(s.toyV), hx = x + 20, hy = y + 3, bx = hx + 5 + wwRound(1.5 * Math.sin(t * 1.3)), by = hy - 6 + wwRound(1.3 * Math.sin(t * 2.1)) - wwRound((1 - v) * 34);

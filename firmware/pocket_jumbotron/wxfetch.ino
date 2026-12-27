@@ -237,6 +237,9 @@ void wxService(const ShowItem &it) {
   if (it.type == 's' && !marketFresh() && marketDue()) return;   // the same for playStocks
   uint8_t parts = stock && marketDue() ? WJ_FEED : 0;
   if (town) parts |= wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0);
-  if (checkinDue()) parts |= WJ_CHECKIN;           // once a day (checkin.ino)
+  // Once a day (checkin.ino). It takes the most memory of all, so without PSRAM it goes alone and only while there is plenty,
+  // not next to the big clocks. A show that never leaves that much checks in at 3 am (checkinNight).
+  if (HAS_PSRAM) { if (checkinDue()) parts |= WJ_CHECKIN; }
+  else if (!parts && !(it.type == 'c' && it.look) && ESP.getFreeHeap() >= CHECKIN_ROOM && checkinDue()) parts = WJ_CHECKIN;
   wxAsk(key, parts, town ? town->rzoom : 0);
 }

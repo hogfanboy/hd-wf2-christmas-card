@@ -38,7 +38,7 @@ static void sendPage(const uint8_t *gz, size_t len) {
 static const char BUDDY_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Buddy effects</title>
 <style>body{font:18px system-ui;background:#14161c;color:#eee;max-width:420px;margin:0 auto;padding:20px}button{display:block;width:100%;margin:12px 0;padding:16px;font:600 18px system-ui;border:0;border-radius:12px;background:#ffc83c;color:#222}p{color:#aab}</style>
 <h2>Try the buddy</h2><p>Tap one and look at the display. It plays once with made-up weather, then your show goes on. Nothing is saved.</p>
-<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><h2>Things to play with</h2><button value="85">All five in a row</button><button value="80">Morning coffee, then kite, skateboard or bubbles (tap again: next one)</button><button value="81">Hot day: ice cream</button><button value="82">Rain: puddles</button><button value="83">Snow: the sled</button><button value="84">Clear evening: shooting star</button><h2>More to wear, play with and do</h2><button value="95">All nine in a row</button><button value="86">Basketball</button><button value="87">Balloon</button><button value="88">Headphones</button><button value="89">Rain: rubber boots and a duck</button><button value="90">Snow: the rolling snowball</button><button value="91">Summer night: fireflies, nightcap</button><button value="92">December evening: Christmas lights</button><button value="93">Christmas Eve: the sleigh</button><button value="94">New Year's Eve: the sparkler</button><h2>Rain and snow on the way</h2><button value="38">The nudge: rain is close</button><button value="39">The nudge: snow is close</button><button value="36">Rain screen</button><button value="37">Snow screen</button><h2>Wind and humidity</h2><button value="40">All six in a row</button><button value="41">Breezy day: the kite</button><button value="42">Strong cold wind</button><button value="43">Strong wind and rain</button><button value="44">Dry air</button><button value="45">Comfortable air</button><button value="46">Muggy air</button><h2>Sunrise and sunset</h2><button value="50">By day</button><button value="51">By night</button><h2>Air quality</h2><button value="60">Clean air</button><button value="61">Bad air that clears up</button><button value="62">Clean winter air</button><h2>The big clocks (a minute lasts 5 seconds)</h2><button value="100">The buddy runs the clock</button><button value="101">The sky in the numbers</button><button value="102">Clean</button><h2>Radar</h2><button value="70">The real radar, now</button><button value="71">Storms on the way (made up)</button><button value="72">Light rain (made up)</button><button value="73">Snow (made up)</button><p id="s"></p>
+<button value="35">All four in a row</button><button value="30">Cloudy day</button><button value="34">Cloudy day with snow</button><button value="31">Night</button><button value="32">Holiday (tap again: next outfit)</button><button value="33">Thunderstorm</button><h2>Things to play with</h2><button value="85">All five in a row</button><button value="80">Morning coffee, then kite, skateboard or bubbles (tap again: next one)</button><button value="81">Hot day: ice cream</button><button value="82">Rain: puddles</button><button value="83">Snow: the sled</button><button value="84">Clear evening: shooting star</button><h2>More to wear, play with and do</h2><button value="95">All nine in a row</button><button value="86">Basketball</button><button value="87">Balloon</button><button value="88">Headphones</button><button value="89">Rain: rubber boots and a duck</button><button value="90">Snow: the rolling snowball</button><button value="91">Summer night: fireflies, nightcap</button><button value="92">December evening: Christmas lights</button><button value="93">Christmas Eve: the sleigh</button><button value="94">New Year's Eve: the sparkler</button><h2>Rain and snow on the way</h2><button value="38">The nudge: rain is close</button><button value="39">The nudge: snow is close</button><button value="36">Rain screen</button><button value="37">Snow screen</button><h2>Wind and humidity</h2><button value="40">All seven in a row</button><button value="41">Breezy day: the kite</button><button value="42">Strong cold wind</button><button value="43">Strong wind and rain</button><button value="44">Dry air</button><button value="45">Comfortable air</button><button value="46">Muggy air</button><button value="47">Damp: the frog</button><h2>Sunrise and sunset</h2><button value="50">By day</button><button value="51">By night</button><h2>Air quality</h2><button value="60">Clean air</button><button value="61">Bad air that clears up</button><button value="62">Clean winter air</button><h2>The big clocks (a minute lasts 5 seconds)</h2><button value="100">The buddy runs the clock</button><button value="101">The sky in the numbers</button><button value="102">Clean</button><h2>Stocks (made up)</h2><button value="110">All on one screen</button><button value="112">Up: golf</button><button value="117">Up over 1%: coins</button><button value="111">Up over 2%: rocket</button><button value="116">No change: tennis</button><button value="113">Down: roller coaster</button><button value="114">Down over 2%: bear</button><button value="115">Weekend</button><button value="118">Today, week and year</button><button value="119">From today back to the year</button><h2>Radar</h2><button value="70">The real radar, now</button><button value="71">Storms on the way (made up)</button><button value="72">Light rain (made up)</button><button value="73">Snow (made up)</button><p id="s"></p>
 <script>document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{const s=document.getElementById('s');s.textContent='...';try{s.textContent=(await fetch('/api/buddy?k='+b.value,{method:'POST'})).ok?'Playing: '+b.textContent:'The display said no.'}catch(e){s.textContent='No answer from the display.'}})</script></html>)HTML";
 
 // ---------- Home-WiFi page + API ----------
@@ -57,9 +57,10 @@ static int countPictures() {
 // wxgraph: 12 hours and 5 days of weather are still graphs (older firmware slides them; the preview follows);
 // play: it has toys on that walk (xplay.ino); budwalk: the weather buddy walks the 12 hours, with the dog option; rainwalk: also the rain screen; nudge: it breaks into the show;
 // radarmap: radar with Auto range (rzoom=auto), and it knows city names on its maps;
+// stocks: the board, the buddy on the day's line and the time of each price (xstocks.ino);
 // wxturns: the shorter weather round, where wind, humidity, air and sun take turns (weather.ino).
 #define JB(x) ((x) ? "true" : "false")
-#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"play\":2,\"budwalk\":%s,\"rainwalk\":%s,\"nudge\":true,\"radarmap\":true,\"wxturns\":true"
+#define BOARD_JSON ",\"board\":\"" BOARD_NAME "\",\"h264\":true,\"x2\":%s,\"raw\":%s,\"sound\":%s,\"shake\":%s,\"pjv4\":%s,\"wxgraph\":true,\"play\":2,\"budwalk\":%s,\"rainwalk\":%s,\"nudge\":true,\"radarmap\":true,\"wxturns\":true,\"stocks\":3"
 #define BOARD_ARGS JB(HAS_PSRAM), JB(HAS_PSRAM), JB(HAS_SENSORS), JB(HAS_SENSORS), JB(HAS_PSRAM), JB(wwOn()), JB(wwOn() && !wallSmall())
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
@@ -119,12 +120,17 @@ static void handleInfo() {
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"looks\":%s,\"nobuddy\":%s}", JB(hlOn()), JB(noBuddy)); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"looks\":%s,\"nobuddy\":%s,\"stocksMs\":[%u,%u]}", JB(hlOn()), JB(noBuddy), stkSteps ? (unsigned)(stkMs / stkSteps) : 0, stkWorst); }
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d}", JB(checkIn), checkinCode); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
                                              netSilent, netRejoins, selfFails, itemsSkipped()); }
+#if HAS_CLOCK_CHIP
+  { size_t n = strlen(buf); char c[64];           // the clock chip (clockchip.ino)
+    clockChipJson(c, sizeof(c));
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"clock\":%s}", c); }
+#endif
 #ifdef SPIRAM_DMA_BUFFER
   { size_t n = strlen(buf);                       // the last load test (POST /api/panel-load)
     if (panelLoadKB && n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelLoad\":{\"on\":%s,\"kb\":%u}}", JB(panelLoadOn), (unsigned)panelLoadKB); }
@@ -409,9 +415,10 @@ static void handlePlay() {
   if (!touch()) return;
   if (LittleFS.exists("/show.old")) LittleFS.remove("/show.old");   // the new show is complete
   itemsForgive();
-  loadPlaylist();
-  playIdx = 0;
   holdPlayback = false;
+  // The app clears first, so nothing plays now. Without that (its clear was too long ago, so the old show came back) a video on
+  // a WF2 has the memory, and a long show would be cut short: the loop reads it as soon as the video has stopped.
+  if (playing) showNew = true; else showStart();
   panel->clearScreen();
   if (doubleBuffered) panel->flipDMABuffer();
   stoCount();                                      // now, before the show moves: the app asks right after this
@@ -661,11 +668,12 @@ static void handleUpdateData() {
   if (up.status == UPLOAD_FILE_START) {
     upError = "";
     if (!fromOwnPage()) { upError = "refused"; return; }
-#if !HAS_WEB_UPDATES
-    // The page's "Update" buttons send the website's (WF2) build: other boards only take a file named for them.
+#if UPDATE_NAMED
+    // The website has a build for each board: this one only takes a file named for it.
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
     holdPlayback = true;
+    markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
     Serial.printf("Firmware update: %s (%u bytes sent, slot %u)\n", up.filename.c_str(), (unsigned)web->clientContentLength(), (unsigned)ESP.getFreeSketchSpace());
     // The request is the file plus a few hundred bytes of form fields: more than 1 KB over the slot can't fit.
     if (web->clientContentLength() > 0 && (uint32_t)web->clientContentLength() > ESP.getFreeSketchSpace() + 1024) upError = UPD_TOO_BIG;

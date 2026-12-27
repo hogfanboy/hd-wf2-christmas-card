@@ -5,10 +5,11 @@
 //   pocket_jumbotron.ino  config, shared state, setup(), loop(), S1 button
 //   canvas.ino    drawing helpers (canvas text, fonts, pixels, panel text colors)
 //   effects.ino   effects library (snow, fireworks, fire...) and effect-only items
+//   clockchip.ino the board's clock chip: the time after a power cut and without WiFi
 //   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
-//   online.ino    HTTPS from the website, stocks, automatic location + time zone
+//   online.ino    HTTPS from the website, the market quotes, automatic location + time zone
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
 //   player.ino    GIF and full-color .pjm players, canvas push
 //   radar.ino     radar weather screen (RainViewer tiles + the page's map)
@@ -27,6 +28,7 @@
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xstocks.ino   stocks: all of them on one screen, each one with the buddy walking its day
 //   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
 //   xwsmall.ino   one P5: rain on the way, wind, humidity, air, sunrise and sunset with the small buddy
@@ -91,7 +93,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.0-beta1";
+static const char *FW_VERSION = "1.6.2";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -114,6 +116,7 @@ bool portalActive = false;                     // WiFi setup hotspot running
 uint32_t holdIdleMs = 2UL * 60 * 1000;           // resume playing after this long with no request (10 s after an interrupted upload)
 bool holdPlayback = false;                     // phone is replacing pictures: stop playing
 bool playing = false;                          // a GIF file is open
+bool showNew = false;                          // a new show was saved while a picture or video plays: loop() reads it once that has let go of its memory
 uint32_t addrUntil = 0;                        // showing the web address on the panel until then
 size_t playIdx = 0;
 WallPanel *panel = nullptr;
@@ -221,7 +224,7 @@ struct ShowItem {
   int16_t lead = -1;
   uint16_t wxPages = 0;
   uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
-  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one
+  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one. stocks: SV_*
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
@@ -253,6 +256,15 @@ struct HlIn {
   uint8_t kind = 0, clothes = 0; int8_t outfit = -1;            // the sky (WX_*), what the buddy wears (HC_*, HO_*)
 };
 struct ScFont { const uint8_t *bits; const PJGlyph *g; uint8_t cell, cap; };   // digits of live_font.h (xsmclock.ino)
+// One quote (xstocks.ino): the texts as shown, when the price was made, how much of the trading day is over, the day's line 0-63.
+struct StkQ {
+  String name, price, chg, pct; float p = 0; bool up = true, closed = false; time_t at = 0;
+  uint8_t part = 100, prev = 0, n = 0, v[60] = {};                // prev: the close before
+  bool more = false; float wk = 0, yt = 0, span[3] = {};          // the week and the year in %; span: how much of the price (in %) the 63 levels of the day's, week's, year's line are
+  uint8_t nw = 0, ny = 0, wv[40] = {}, yv[56] = {};
+};
+extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
+enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)
 struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
@@ -269,6 +281,7 @@ const char *const FX_NAMES[] = {"none", "snow", "sparkle", "hearts", "confetti",
 enum { FX_NONE, FX_SNOW, FX_SPARKLE, FX_HEARTS, FX_CONFETTI, FX_FIREWORKS, FX_STARS, FX_FIRE, FX_MATRIX,
        FX_SLEIGH, FX_BALLOONS, FX_FISH, FX_RAIN, FX_AUTO, FX_LIGHTS, FX_TURKEY, FX_BUNNY, FX_BATS, FX_SHAMROCKS, FX_FLAG, FX_BABY, FX_SNOWGLOBE, FX_COUNT };
 // ---------- Settings: time zone + night mode (NVS, see net.ino settingsLoad) ----------
+static Preferences prefs;
 String tzString = "UTC0";
 String geoTz;                                  // the time zone that goes with the card's location (online.ino)
 bool tzAuto = true;                           // no time zone from the page yet: guessed from the location (online.ino)
@@ -309,6 +322,7 @@ static void quietArm(uint8_t why) {             // the next software restart is 
 }
 static void quietRestart(uint8_t why) {
   quietArm(why);
+  if (why == BOOT_LOWMEM || why == BOOT_PANEL) esp_unregister_shutdown_handler(markAppValid);   // a fresh update that gets here in its first minute doesn't work: back to the old version
   Serial.printf("Quiet restart (%s): up %u s, free %u, largest block %u, lowest free %u\n", BOOT_NAME[why], (unsigned)upSec(),
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
   delay(100);
@@ -468,6 +482,7 @@ void setup() {
   panelRegInit();                  // every panel (FM6124C ignores these; RUL6024 needs them)
   applyBrightness();
   healthBoot();
+  clockChipBegin();                // the time, before the WiFi is up or without it
   if (quietBoot) forceNightCheck();           // the clock came along: dark at once if it is night
   panel->clearScreen();
   Serial.printf("Panel ok, %d-bit color, double buffer: %s, free heap %u\n", PIXEL_COLOR_DEPTH_BITS,
@@ -533,7 +548,7 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil) return true;
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
@@ -543,6 +558,7 @@ bool waitMs(uint32_t ms) {
 void loop() {
   hangItem = 0;
   pollButton();
+  clockChipService();
   netService();
   filePump(millis() + 10);
   if (buttonAction == BTN_LONG) { buttonAction = BTN_NONE; portalActive ? portalStop() : portalStart(); }
@@ -579,8 +595,9 @@ void loop() {
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (wxStuck()) quietRestart(BOOT_NET);
-  if (!wxBusy()) healthService();                    // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak)
+  if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in
   if (holdPlayback) { delay(5); return; }
+  if (showNew) showStart();
 #if HAS_SENSORS
   if (kTimerEnd || kTimerRinging) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
 #endif
@@ -597,6 +614,7 @@ void loop() {
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
   if (hlDemoPlay()) return;                          // trying out the big clocks (xlive.ino)
+  if (stkDemoPlay()) return;                         // trying out the stocks (xstocks.ino)
   if (zsDemoPlay()) return;                          // trying out sunrise and sunset (xsun.ino)
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
@@ -623,7 +641,7 @@ void loop() {
   playItem(it);
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
-  else if (!holdPlayback && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
+  else if (!holdPlayback && !showNew && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }

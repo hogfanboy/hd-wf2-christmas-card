@@ -73,7 +73,7 @@ static uint32_t wpColor(char c) {
     case 'r': return 0xFF2828; case 'R': return 0xAA0F14; case 'y': return 0xFFDC32; case 'o': return 0xFF9614;
     case 'w': return 0xFFFFFF; case 'g': return 0xAAB4C8; case 'b': return 0x28A0FF; case 'B': return 0x1450C8;
     case 'h': return bpColor(BP_HAND, 0xFFC81E); case 'H': return bpColor(BP_HAND2, 0xDC8C0A); case 'n': return 0xC87832; case 'N': return 0x7D411E;
-    case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E;
+    case 'p': return 0xFF6EAA; case 'P': return 0xD23C78; case 't': return 0x28DCBE; case 'k': return 0x32281E; case 's': return 0xFFB48C;
   }
   return 0;
 }
@@ -100,14 +100,14 @@ static void wpHand(int x, int y) {
 }
 // Under its feet, on the ground: x = the body's left, up = how high it jumps.
 static int wpLift() { return wpRides() ? lroundf(ww.toyV * (ww.toyOn == WT_BOARD ? 4 : 3)) : 0; }
+static const char *const WP_SLED = "....................rr.." "rrrrrrrrrrrrrrrrrrrr..r." "nnnnnnnnnnnnnnnnnnnnn.r." "..g....g.....g....g..g.." "ggggggggggggggggggggg...";
 static void wpRide(int x, int up) {
   static const char *const BOARD[] = {"t..................t" "bttttttttttttttttttb" ".BBBBBBBBBBBBBBBBBB." "...ywy........ywy..." "...yyy........yyy...",
                                       "t..................t" "bttttttttttttttttttb" ".BBBBBBBBBBBBBBBBBB." "...yyy........yyy..." "...yyw........yyw..."};
-  static const char *const SLED = "....................rr.." "rrrrrrrrrrrrrrrrrrrr..r." "nnnnnnnnnnnnnnnnnnnnn.r." "..g....g.....g....g..g.." "ggggggggggggggggggggg...";
   if (!wpRides()) return;
   int back = -lroundf((1 - ww.toyV) * 44);         // comes rolling from behind
   if (ww.toyOn == WT_BOARD) wpArt(BOARD[ww.n / 3 & 1], 20, x + back, WW_FLOOR - 5 - up);
-  else wpArt(SLED, 24, x - 1 + back, WW_FLOOR - 5 - up);
+  else wpArt(WP_SLED, 24, x - 1 + back, WW_FLOOR - 5 - up);
 }
 static void wpBehind(int x, int y) {               // behind the buddy: the shooting star, the kite on its string
   int bx = x + 10;

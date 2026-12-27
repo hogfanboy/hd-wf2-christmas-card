@@ -4,7 +4,8 @@
 // outside, and the buddy walks through it: whistling when it is calm, flying a kite in a breeze, leaning into a strong wind that blows
 // its hat off. A gust bends everything and lights up the gust number.
 // Humidity: the number and how it feels, over a scale from dry to humid. The buddy walks along the scale and stops at
-// today's spot, there until the screen ends. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats; damp: mist.
+// today's spot, there until the screen ends. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats
+// in front of a fan; damp: a frog hops in its puddle beside it.
 // The art and clothes are those of the 12 hours (wxwalk.ino). Everything is worked out from the time, nothing is kept.
 static bool wnOn() { return wwOn(); }             // one P5: the same two screens in xwsmall.ino
 static const uint32_t WN_MS = 4000;                // one walk (WW_QX out at the right, 1.24 LEDs a step), for a quick look
@@ -92,11 +93,12 @@ static void drawWind(const ShowItem &, uint32_t, uint32_t ms0) {
     if (x % 4 == 1) for (int i = 1; i < 4 + x % 3; i++) wwDot(x + lroundf(bend * i * i * 0.05f), WW_FLOOR - 1 - i, snow ? 0x8296BE : 0x3CA046);
   }
   wnPine(17, 25, bend, snow); wnPine(71, 19, bend, snow); wnPine(107, 26, bend, snow);
-  if (feel >= 3) for (int i = 0; i < 5; i++) {     // streaks of wind, the end of some curls up
-    int len = 10 + std::min<int>(24, now * 0.8f), span = W + 60, y = 29 + i * 5 + (i * 7) % 3;
+  if (feel >= 3) for (int i = 0; i < 4; i++) {     // gusts drawn the way everybody draws them: a line that ends in a curl
+    static const int8_t CX[] = {1, 2, 3, 4, 4, 4, 3, 2, 1, 1, 2}, CY[] = {0, 0, 0, -1, -2, -3, -4, -4, -3, -2, -2};
+    int len = 9 + std::min<int>(22, now * 0.7f), span = W + 60, y = 31 + i * 6, up = i == 3 ? 1 : i % 2 ? -1 : 1;   // (up: which way it curls)
     int x = (int)fmodf(blown * (1.6f + i % 3 * 0.4f) + i * 53, span) - 30;
-    for (int k = 0; k < len; k++) { int X = x - k; budPx(dir > 0 ? X : W - 1 - X, y, 0xA0C8F0, 0.75f * (1 - k / (float)len)); }
-    if (i % 2) { static const int8_t CX[] = {1, 2, 3, 3, 2, 1}, CY[] = {0, 0, -1, -2, -3, -3}; for (int k = 0; k < 6; k++) { int X = x + CX[k]; budPx(dir > 0 ? X : W - 1 - X, y + CY[k], 0xA0C8F0, 0.75f); } }
+    for (int k = 0; k < len; k++) { int X = x - k; budPx(dir > 0 ? X : W - 1 - X, y, 0xBEDCFF, 0.9f * (1 - k / (float)len)); }
+    for (int k = 0; k < 11; k++) { int X = x + CX[k]; budPx(dir > 0 ? X : W - 1 - X, y + up * CY[k], 0xBEDCFF, 0.9f); }
   }
   if (rain) for (int i = 0; i < 40; i++) {         // rain or snow comes in at a slant
     int y = (int)fmodf(t * (snow ? 9 : 34) + i * 7.3f, 28), X = (int)fmodf(blown * (snow ? 1.2f : 0.5f) + dir * y * 0.3f + i * 37 + 512, W);
@@ -152,6 +154,45 @@ static int whFeel() {
 static uint32_t whColor(float v) { return v < 0.5f ? mix(0xFF9632, 0x46D25A, std::max(0.f, v * 4 - 1)) : mix(0x46D25A, 0x2D82FF, v * 2 - 1); }   // tan, green, blue
 // Seconds on its spot, which it reaches at in; on a longer screen what happens there (a wave, the tumbleweed) comes again every WN_MS.
 static float whHere(float t, float in) { return fmodf(t, WN_MS / 1000.0f) - in; }
+// Who keeps the buddy company: a frog when it is damp (or warm and raining), a fan when it is sticky.
+static bool whWarm() { return wx.temp > (wxF() ? 33 : 0.5f); }
+static bool whFrogDay(int f) { return !noBuddy && whWarm() && (f == WH_DAMP || (f >= WH_STICKY && ww.val[WC_UMB] > 0)); }
+static float whHop(float t) { float q = fmodf(t + 0.4f, 2); return q < 0.5f ? sinf(PI * q * 2) : 0; }   // up and back, every 2 s
+static float whLand(float t) { float q = fmodf(t + 0.4f, 2) - 0.5f; return q > 0 && q < 0.36f ? q * 25 : -1; }   // steps since it landed
+static void whFrog(int cx, float t) {              // in its puddle; it blinks and its throat goes
+  static const char A[] = "..www.....www.." ".wwkww...wwkww." ".gwwwg...gwwwg." ".ggggggggggggg." "gGGgggggggggggg" "gggkgggggggkggg" "ggggkkkkkkkgggg"
+                          ".ggyyyyyyyyygg." "ggdyyyyyyyyydgg" "ggdgyyyyyyygdgg" "gggdgyyyyygdggg" ".ggg.gg.gg.ggg.";
+  const bool shut = fmodf(t, 2.6f) < 0.16f, puff = sinf(t * 6) > 0; const int up = lroundf(10 * whHop(t));
+  for (int x = -15; x <= 15; x++) for (int y = 0; y < 3; y++) if (abs(x) <= (y == 1 ? 15 : 12)) wwDot(cx + x, WW_FLOOR - 3 + y, !y ? 0xAADCFF : (x + (int)(t * 8) + y * 3) % 7 == 0 ? 0x96D2FF : 0x2878DC);
+  for (wwPass = 0; wwPass < 2; wwPass++) for (int i = 0; i < 15 * 12; i++) {
+    int x = i % 15, y = i / 15; char c = A[i]; if (c == '.') continue;
+    if (shut && y < 3) c = y == 1 ? 'k' : 'g';
+    if (puff && y == 7) c = 'y';
+    wwPut(cx - 7 + x, WW_FLOOR - 14 + y - up, c == 'w' ? 0xFFFFFF : c == 'k' ? 0x061E0A : c == 'G' ? 0xA0F078 : c == 'd' ? 0x148232 : c == 'y' ? 0xE6F0A0 : 0x3CC846, false, 1);
+  }
+  const float z = whLand(t);                       // splash
+  if (z >= 0) for (int k = 0; k < 8; k++) {
+    float d = 9 + k / 2 + z * (0.5f + k / 2 * 0.2f), u = z * (2.8f - k / 2 * 0.3f) - z * z * 0.33f; int X = lroundf(cx + (k & 1 ? d : -d)), y = WW_FLOOR - 2 - (int)u;
+    if (u >= 0) { wwDot(X, y, 0xFFFFFF); wwDot(X, y + 1, 0x82C8FF); }
+  }
+}
+static void whFan(int cx, int r, float t, int to) {   // a fan on its foot, r = its size; to = the way it blows
+  const int cy = (r > 5 ? WW_FLOOR : 26) - 5 - r; const float a = t * 9;
+  auto dot = [&](int x, int y, uint32_t c) { wwPut(cx + x, cy + y, c, false, 1); };
+  for (wwPass = 0; wwPass < 2; wwPass++) {
+    for (int y = r; y < r + 4; y++) for (int x = -(r > 5); x <= (r > 5); x++) dot(x, y, x < 0 ? 0xF0F5FF : 0x9BA5B9);
+    for (int x = -r + 2; x <= r - 2; x++) dot(x, r + 4, 0xC8D2E6);
+    for (int y = -r; y <= r; y++) for (int x = -r; x <= r; x++) {
+      const float d = sqrtf(x * x + y * y); if (d > r + 0.4f) continue;
+      const float s = fmodf(atan2f(y, x) - a + d * 0.12f + 100 * PI, 2 * PI / 3);   // three blades
+      dot(x, y, d > r - 0.6f ? 0xDCE6FF : d < 1.5f ? 0xFFDC46 : s < 1.15f ? (s < 0.4f ? 0x8CDCFF : 0x1E96F0) : 0x0A1E3C);
+    }
+  }
+  for (int i = 0; i < 3; i++) {                    // the breeze
+    int q = (int)(t * 14 + i * 3) % 9, x = cx + to * (r + 2 + q * r / 8), y = cy + (i - 1) * r / 2;
+    for (int k = 0; k < (r > 5 ? 3 : 2); k++) wwDot(x + to * k, y, 0xAADCFF);
+  }
+}
 static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
   static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
   const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * W / 100, 14.f, 114.f), t = ms0 / 1000.0f;
@@ -169,12 +210,8 @@ static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
     int h = 3 + i * 10 / 31; uint32_t b = whColor(i / 31.0f);
     for (int y = WW_FLOOR - h; y < WW_FLOOR; y++) for (int k = 0; k < 3; k++) px(i * 4 + k, y, i < lit ? b : mix(0, b, 0.2f));
   }
-  if (hum >= 40) for (int i = 0; i < (hum - 30) / 2; i++) {   // the water in the air: drops floating up
-    int X = (i * 37 + 11) % W + lroundf(1.5f * sinf(t + i)), y = 52 - (int)fmodf(t * (2.5f + i % 3) + i * 7.7f, 25);
-    wwDot(X, y, 0x6EBEFF); wwDot(X, y - 1, 0x2A64B4);
-  }
-  if (f == WH_DAMP) for (int i = 0; i < 5; i++) for (int X = 0; X < W; X++)
-    if ((X + (int)(5 * sinf(t * 0.6f + i * 1.7f)) + i * 13 + 64) % 23 < 16) { budPx(X, 30 + i * 5, 0x96A5BE, 0.3f); budPx(X + 3, 31 + i * 5, 0x96A5BE, 0.18f); }
+  const int by = spot > 60 ? -1 : 1;               // on which side of it there is room
+  if (whFrogDay(f)) whFrog(spot + by * 30, t); else if (tired) whFan(spot + by * 32, 9, t, -by);
   // the tumbleweed comes from the right, passing its spot after 1.2 s there
   float weed = spot - (here - 1.2f) * 34, up = f == WH_DRY && !in ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
   if (up > 0) ww.hop = 20;
@@ -184,9 +221,10 @@ static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
     float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
     if (r > 19 || fabsf(p) < 0.6f || fabsf(q - 2) < 0.6f || fabsf(p + q + 2) < 0.8f) wwDot(lroundf(weed) + X, WW_FLOOR - 6 + y - abs((int)(3 * sinf(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);
   }
-  if (tired && !in) for (int i = 0; i < 3; i++) {  // sweat
-    float q = fmodf(t * 0.9f + i * 0.37f, 1); int X = lroundf(ww.x) + (i == 1 ? 12 : -12 - i), y = WW_FLOOR - 17 + (int)(13 * q * q);
-    wwDot(X, y, 0x3C96FF); wwDot(X, y - 1, 0x8CD2FF);
+  if (tired && !in) for (int i = 0; i < 2; i++) {  // sweat
+    float q = fmodf(t * 0.8f + i * 0.5f, 1); int X = lroundf(ww.x) + (i ? 12 : -13), y = WW_FLOOR - 17 + (int)(13 * q * q);
+    for (int k = 0; k < 4; k++) wwDot(X + (k & 1), y + k / 2, k ? 0x46A0FF : 0xE6F5FF);
+    wwDot(X, y - 1, 0x46A0FF);
   }
   wnHead(wnNum(wx.hum) + "%", "HUMIDITY", WORD[f], c);
   wnSmall("DEW POINT " + wnNum(wx.dew), 1, WG_LABEL, false);
@@ -194,17 +232,17 @@ static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
 }
 // ---------- Trying them out: made-up weather ----------
 // POST /api/buddy?k=41 a breezy day, 42 strong cold wind from the east, 43 strong wind with rain, 44 dry, 45 comfortable,
-// 46 muggy, 40 = all six in a row (buttons on the card's page /buddy). Only in memory, like wwDemo (wxwalk.ino).
+// 46 muggy, 47 damp, 40 = all seven in a row (buttons on the card's page /buddy). Only in memory, like wwDemo (wxwalk.ino).
 static uint8_t wnDemo = 0;                         // waiting to play, one bit each
 static void wnDemoAsk(int k) {
   if (!wnOn()) return;
-  wnDemo = k == 40 ? 63 : 1 << (k - 41); buttonAction = BTN_NEXT;   // ends what is on now
+  wnDemo = k == 40 ? 127 : 1 << (k - 41); buttonAction = BTN_NEXT;   // ends what is on now
 }
 bool wnDemoPlay() {                                // loop(): true = it played one
   if (!wnDemo) return false;
   static const struct { int8_t temp; uint8_t code, wind, gust; int16_t dir; uint8_t hum, dew, uv; } D[] = {
     {24, 3, 14, 27, 315, 45, 6, 1}, {34, 2, 26, 41, 90, 50, 17, 1}, {58, 63, 24, 38, 270, 90, 55, 1},
-    {70, 1, 5, 9, 200, 18, 24, 5}, {68, 1, 5, 9, 200, 48, 48, 5}, {86, 2, 5, 9, 200, 82, 79, 8}};
+    {70, 1, 5, 9, 200, 18, 24, 5}, {68, 1, 5, 9, 200, 48, 48, 5}, {86, 2, 5, 9, 200, 82, 79, 8}, {52, 3, 5, 9, 200, 88, 48, 1}};
   int d = 0; while (!(wnDemo >> d & 1)) d++;
   wnDemo &= ~(1 << d);
   Weather *real = new (std::nothrow) Weather(wx);

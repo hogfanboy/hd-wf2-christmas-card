@@ -44,10 +44,23 @@ bool siteGet(const String &path, String &body, size_t maxLen) {   // stops the s
   return ok;
 }
 
-// The market quotes (~2 KB). A failed refresh keeps the last good copy.
+// The market quotes (~4 KB, ~3 KB kept). A failed refresh keeps the last good copy.
 static struct { String body; uint32_t at = 0, failAt = 0; } market;
 static String marketNew;                         // the task's answer, until the loop takes it over
-void marketGet() { siteFetch("feeds/markets.txt", marketNew, 8000); }   // runs in the task
+const String &marketText() { return market.body; }
+void marketGet() {                               // runs in the task
+  if (!siteFetch("feeds/markets.txt", marketNew, 8000)) return;
+  // Field 5 is the coarse line for firmware up to 1.6.0: not kept when there is a finer one (field 9), it would be 1 KB of memory.
+  String kept; kept.reserve(marketNew.length());
+  for (int a = 0; a < (int)marketNew.length();) {
+    int e = marketNew.indexOf('\n', a); if (e < 0) e = marketNew.length();
+    int f = 0, cut = 0, on = 0;
+    for (int i = a; i < e; i++) if (marketNew[i] == '\t') { f++; if (f == 5) cut = i + 1; if (f == 6) on = i; }
+    if (f >= 9) { kept += marketNew.substring(a, cut); kept += marketNew.substring(on, e); } else kept += marketNew.substring(a, e);
+    kept += '\n'; a = e + 1;
+  }
+  marketNew = kept;
+}
 void marketTake() {
   if (marketNew.length()) { market.body = marketNew; market.at = millis(); market.failAt = 0; }
   else market.failAt = millis() | 1;
@@ -59,15 +72,6 @@ bool marketDue() {                               // time to ask: after 20 minute
   return !(market.failAt && millis() - market.failAt < 5UL * 60 * 1000);
 }
 bool marketFresh() { return market.body.length() && millis() - market.at < 40UL * 60 * 1000; }   // good enough to show right away
-static void splitLines(const String &s, std::vector<String> &out) {
-  int a = 0;
-  while (a < (int)s.length()) {
-    int e = s.indexOf('\n', a); if (e < 0) e = s.length();
-    String l = s.substring(a, e); l.trim();
-    if (l.length() && l[0] != '#') out.push_back(l);
-    a = e + 1;
-  }
-}
 static String field(const String &line, int n) {           // n-th TAB field
   int a = 0;
   for (int i = 0; i < n; i++) { a = line.indexOf('\t', a); if (a < 0) return ""; a++; }
@@ -168,77 +172,13 @@ void geoTake() {                                 // drawing loop
 }
 bool geoUsesF() { return !geoOk || geoCountry == "US" || geoCountry == "LR" || geoCountry == "MM" || geoCountry == "PR"; }
 
-// ---------- Stocks: one symbol at a time: name, price, day change, today's line ----------
+// Stocks: the screens are in xstocks.ino.
 static String withCommas(const String &n) {
   int dot = n.indexOf('.'); if (dot < 0) dot = n.length();
   int start = n[0] == '-' ? 1 : 0;
   String s = n.substring(dot);
   for (int i = dot - 1, k = 0; i >= start; i--, k++) { if (k && k % 3 == 0) s = "," + s; s = n[i] + s; }
   return (start ? "-" : "") + s;
-}
-// it.extra = symbols separated by commas (Yahoo style: ^GSPC, AAPL, BTC-USD). sec 0 = 5 s each.
-static void playStocks(const ShowItem &it) {
-  SmallView sv;
-  // Normally fetched while an earlier item played. None yet, or old ones: a moving "getting stocks" until they are in.
-  if (!marketFresh() && marketDue() && !wxGetMarket(it)) return;
-  std::vector<String> lines, pick;
-  splitLines(market.body, lines);
-  for (int a = 0; a < (int)it.extra.length();) {
-    int e = it.extra.indexOf(',', a); if (e < 0) e = it.extra.length();
-    String sym = it.extra.substring(a, e); sym.trim(); a = e + 1;
-    for (auto &l : lines) if (l.startsWith(sym + "\t")) { pick.push_back(l); break; }
-  }
-  if (pick.empty()) return;
-  lines = std::vector<String>();                 // (its memory back)
-  pjLabels = isPJ(it.font);
-  effectInit(it); FxGuard fxg;
-  uint32_t per = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / pick.size()) : 5000, frame = 0;
-  uint8_t bud = budPick(false);                  // weather buddy cameo (weather.ino), once over the first symbols
-  uint32_t itemStart = millis();
-  shownValid = false;
-  for (auto &l : pick) {
-    String name = field(l, 1), price = withCommas(field(l, 2)), chg = field(l, 3), pct = field(l, 4), sp = field(l, 5);
-    bool up = chg[0] != '-';
-    if (!up) { chg.remove(0, 1); pct.remove(0, 1); }
-    uint32_t col = up ? 0x30DC6E : 0xFF4650;
-    String pctS = (up ? "+" : "-") + pct + "%", chgS = withCommas(chg);
-    uint8_t v[40]; int n = 0;
-    for (int a = 0; a < (int)sp.length() && n < 40;) { int e = sp.indexOf(',', a); if (e < 0) e = sp.length(); v[n++] = constrain((int)sp.substring(a, e).toInt(), 0, 15); a = e + 1; }
-    uint32_t start = millis();
-    while (millis() - start < per || (&l == &pick.back() && wxHold(millis() - start - per))) {
-      uint32_t t0 = millis();
-      paintBackground(it, frame);
-      if (smOn()) {                             // small walls (xsmall.ino)
-        smStock(it, name, price, pct + "%", up, v, n, millis() - start);
-        if (smTall()) budDraw(bud, millis() - itemStart);
-        pushCanvas();
-        frame++;
-        int32_t rest = 40 - (int32_t)(millis() - t0);
-        if (waitMs(rest > 0 ? rest : 1)) return;
-        continue;
-      }
-      ::label(name, 2, 1, th().acc);
-      ::label(pctS, W - 1 - labelW(pctS), 1, col);
-      uint8_t f = fitBig(std::min<uint8_t>(it.font, isPJ(it.font) ? 11 : 3), price, W - 2, 0);   // big would overflow the 64 rows
-      drawText(price, (W - textWidth(price)) / 2, textBaseline(f, 9, 30), it, t0);
-      int cw = labelW(chgS), cx = (W - cw - 9) / 2;
-      cg.rgb(col);
-      { FineMask fm; if (up) cg.fillTriangle(cx, 47, cx + 6, 47, cx + 3, 41, 0); else cg.fillTriangle(cx, 41, cx + 6, 41, cx + 3, 47, 0); }
-      ::label(chgS, cx + 9, pjLabels ? 40 : 41, col);
-      for (int i = 1; i < n; i++) {             // today's prices, rows 49-63
-        int x0 = 2 + (i - 1) * (W - 4) / (n - 1), x1 = 2 + i * (W - 4) / (n - 1);
-#if HAS_FINE
-        if (fineOn()) { fineLine(4 + (i - 1) * 247.f / (n - 1), 125 - v[i - 1] * 28 / 15.f, 4 + i * 247.f / (n - 1), 125 - v[i] * 28 / 15.f, 2.4f, col); continue; }
-#endif
-        cg.drawLine(x0, 63 - v[i - 1] * 14 / 15, x1, 63 - v[i] * 14 / 15, 0);
-      }
-      budDraw(bud, millis() - itemStart);
-      pushCanvas();
-      frame++;
-      int32_t wait = 40 - (int32_t)(millis() - t0);
-      if (waitMs(wait > 0 ? wait : 1)) return;
-    }
-  }
 }
 
 // ---------- Automatic updates ----------
@@ -295,6 +235,7 @@ static int updTries(const String &ver) { return prefs.getString("updver", "") ==
 static bool otaFromSite(const String &ver, const String &file, int size, const String &sha) {
   Serial.printf("Update: %s -> %s (%d bytes)\n", FW_VERSION, ver.c_str(), size);
   playerFree();
+  markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
   updateScreen(ver, 0);
   bool ok = false;
   String err;
@@ -349,13 +290,13 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
   shownValid = false;
   return false;
 }
-// Reads info.json; installs a newer app if there is one. Returns the website's version ("" if unreachable).
+// Reads the board's info file (UPDATE_INFO, board.h); installs a newer app if there is one. Returns the website's version ("" if unreachable).
 String updateCheck(bool install) {
 #if !HAS_WEB_UPDATES
-  return "";                                     // the website only has WF2 builds: never fetch one on this board
+  return "";                                     // no builds for this board on the website
 #endif
   String body;
-  if (!siteGet("firmware/info.json", body, 2000)) return "";
+  if (!siteGet(UPDATE_INFO, body, 2000)) return "";
   String ver = jsonStr(body, "version");
   int app = body.indexOf("\"app\"");
   if (!ver.length() || app < 0) return "";
@@ -383,12 +324,13 @@ static void updChecked(int day) { if (day != updDay) { updDay = day; prefs.putIn
 static bool updMissed(int day) {
   if (!updDay) updDay = prefs.getInt("updday", 0);
   if (!updDay || updDay > day) updChecked(day);    // counts from the first day with this software
-  return day - updDay >= UPD_MISSED && upSec() > 600;
+  return day - updDay >= UPD_MISSED && upSec() > 600 && millis() - lastActivity > 120000;   // (not while someone uses the app)
 }
 void updateService() {
   static int doneDay = -1;
   if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
-  if (!autoUpdate || WiFi.status() != WL_CONNECTED || !timeValid()) return;
+  if (kTimerEnd || kTimerRinging) return;        // the kitchen timer goes first (Waveshare)
+  if (!autoUpdate || holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);
   const int day = t / 86400;

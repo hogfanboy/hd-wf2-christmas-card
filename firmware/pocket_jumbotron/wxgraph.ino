@@ -50,6 +50,12 @@ static int wgKind(int code, float t, int pop) {
   if (pop < 50) return wet ? WX_CLOUD : kind;
   return wet ? kind : t <= (wxF() ? 32 : 0) ? WX_SNOW : WX_RAIN;
 }
+// How much of the sky is covered on day k: 0 sunny, 1 mostly sunny, 2 half and half, 3 mostly cloudy, 4 gray. A day with a
+// chance of rain on it is never just sunny.
+static int wgSky(int k) {
+  const int kind = wxKind(wx.fcCode[k]), sky = wx.fcSky[k] < 5 ? wx.fcSky[k] : kind == WX_SUN ? wx.fcCode[k] : kind == WX_PARTLY ? 2 : 4;
+  return !isnan(wx.fcRain[k]) && wx.fcRain[k] >= 30 ? std::max(sky, 2) : sky;
+}
 // How much snow ("3", "<1"), or on a really wet day rain (about 1 inch / 24 mm or more), day k is expected to bring: inches
 // with °F, else cm of snow and mm of rain. "" when it isn't likely (under 50%) or too little to matter (light rain:
 // the bar says enough). A whole day's total: today's includes what already fell.
@@ -141,27 +147,48 @@ static void drawHoursGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   }
   wgSuns();
 }
-// A little picture (9 x 11 LEDs) for a holiday, birthday or countdown day among the 5 days, one per HO_* outfit.
-// Letters are colors (holColor); 1-3 are the tree's lights, which take turns.
+// A little picture (9 or 11 LEDs wide, 11 high) for a holiday, birthday or countdown day among the 5 days, one per HO_*
+// outfit. Letters are colors (holColor); 1-3 are the tree's lights, which take turns. The fireworks are drawn by holBurst.
 static const char *const HOL_ART[HO_COUNT] = {
   "....Y....""....G....""...GGG...""..GG1GG..""...GGG...""..G2GGG.."".GGGGG3G.""..GGGGG.."".GG1GGGG.""GGGGGG2GG""....N....",   // Christmas tree
   "....Y....""....O....""....B....""....B....""..WWWWW.."".WPWPWPW."".PPPPPPP."".PYPYPYP."".PPPPPPP."".PPPPPPP.""WWWWWWWWW",   // birthday cake
-  ".........""....Y....""R...Y...B"".R..Y..B.""..R...B..""YYY.W.YYY""..B...R.."".B..Y..R.""B...Y...R""....Y...."".........",  // fireworks
+  nullptr,                                         // fireworks
   "S........""SBWBRRRRR""SWBWWWWWW""SBWBRRRRR""SWWWWWWWW""SRRRRRRRR""SWWWWWWWW""SRRRRRRRR""S........""S........""S........",   // flag
-  ".....G...""....G....""..OOOOO.."".OOOOOOO.""OOYOOOYOO""OYYYOYYYO""OOOOOOOOO""OYOYOYOYO""OOYYYYYOO"".OOOOOOO.""..OOOOO..",   // pumpkin
+  ".....GG...." ".....G....." "..OOoOoOO.." ".OOoOOOoOO." "OOKOOOOOKOO" "OKKKOOOKKKO" "OOOOOKOOOOO" "OKOOOOOOOKO" "OKKOKKKOKKO" ".OKKKKKKKO." "..OOOOOOO..",   // jack-o'-lantern
   "........."".RR...RR.""RRRR.RRRR""RWWRRRRRR""RWRRRRRRR""RRRRRRRRR"".RRRRRRR.""..RRRRR..""...RRR...""....R...."".........",  // heart
-  "...G.G...""..GGGGG..""..GGGGG..""...GGG..."".GG.G.GG.""GGGGGGGGG""GGGGGGGGG"".GG.G.GG.""....G....""....GG...""......G..",   // shamrock
+  "..lG.lG..""..GGGGG..""...GGG...""lG..G..lG""GGGgGgGGG"".GGGgGGG.""GGG.g.GGG"".G..g..G.""....g....""...gg....""...g.....",   // shamrock
   "...PPP...""..PPPPP..""..YYYYY.."".PYPYPYP."".BBBBBBB.""BWBBWBBWB""BBBBBBBBB""PYPYPYPYP""PPPPPPPPP"".PPPPPPP.""..PPPPP..",   // egg
-  "..R.O.R..""O.ROYOR.O""YOROYOROY""YOONNNOOY"".YNWNWNY.""..NNYNN.."".NNNRNNN."".NNNNNNN."".NNNNNNN.""..NNNNN..""..Y...Y..",   // turkey
-  "..BBBBB..""...BBB...""....B....""...BBB...""...BWB...""..BBBBB..""..BWBBB..""..BBBWB..""..BBBBB..""...BBB...""....B....",   // tie
+  "..RRR......" ".ROOORR...." "ROYYYOOR.TT" "ROYNNYYORTK" "ROYNNNNYTTY" ".ROYNNNNTR." "..RNNNNNNR." "...NNNTNN.." "...NNNNNN.." ".....Y.Y..." "....YY.YY..",   // turkey, from the side: fan, neck, red wattle
+  "WW.....WW""WWW...WWW"".WWBBBWW.""..WBBBW..""...BBB...""...YBB...""..BYYBB..""..BBYYB..""..YBBYB..""...YBB...""....B....",   // collar and tie
 };
 static uint32_t holColor(char c, uint32_t frame) {
   if (c >= '1' && c <= '3') c = "RYB"[(c - '1' + frame / 15) % 3];
   switch (c) {
     case 'G': return 0x1EC846; case 'R': return 0xFF2828; case 'Y': return 0xFFD23C; case 'B': return 0x3C78FF;
     case 'O': return 0xFF7814; case 'W': return 0xFFFFFF; case 'P': return 0xFF6EB4; case 'N': return 0x96501E;
-    case 'S': return 0xA0A0AA; default: return 0;
+    case 'S': return 0xA0A0AA; case 'T': return 0xDC965A; case 'K': return 0x140500; case 'o': return 0xC84600; case 'l': return 0x78F082; case 'g': return 0x0A7828;
+    default: return 0;
   }
+}
+// Fireworks, 11 x 11: a rocket climbs, bursts into eight rays and fades, each time in another color.
+static void holBurst(int x, int y, uint32_t frame) {
+  static const uint32_t C[] = {0xFF2828, 0xFFD23C, 0x3C78FF, 0x1EC846, 0xFF6EB4};
+  const int t = frame % 50, cx = x + 5, cy = y + 4;
+  const uint32_t c = C[frame / 50 % 5], c2 = C[(frame / 50 + 1) % 5];
+  if (t < 9) { px(cx, y + 10 - t * 2 / 3, 0xFFF0C0); if (t) px(cx, y + 11 - t * 2 / 3, 0xFF7814); return; }
+  const int r = std::min(5, 1 + (t - 9) / 2), from = t < 34 ? 1 : 1 + (t - 34) / 3;   // the rays grow, then go out from the middle
+  if (t < 32) px(cx, cy, 0xFFFFFF);
+  for (int i = 0; i < 8; i++) {
+    static const int8_t D[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+    for (int k = from; k <= (i & 1 ? r * 4 / 5 : r); k++) px(cx + D[i][0] * k, cy + D[i][1] * k, k == r && t < 24 ? 0xFFFFFF : i & 1 ? c2 : c);
+  }
+  if (r == 5 && t < 42 && t / 3 % 2) for (int i = 0; i < 8; i++) { static const int8_t E[8][2] = {{2, -4}, {4, -2}, {4, 2}, {2, 4}, {-2, 4}, {-4, 2}, {-4, -2}, {-2, -4}}; px(cx + E[i][0], cy + E[i][1], 0xFFF0C0); }
+}
+static int holW(int h) { return h == HO_NEWYEAR ? 11 : strlen(HOL_ART[h]) / 11; }
+static void holDraw(int h, int x, int y, uint32_t frame) {
+  const char *a = HOL_ART[h]; const int w = holW(h);
+  if (!a) { holBurst(x, y, frame); return; }
+  for (int i = 0; a[i]; i++) if (a[i] != '.') px(x + i % w, y + i / w, holColor(a[i], frame));
 }
 static int8_t wgHol[5];                            // each day's picture (HO_*), -1 = none
 static void wgFindHolidays() {                     // the same days as budOutfit, the buddy's outfits
@@ -185,20 +212,126 @@ static void wgFindHolidays() {                     // the same days as budOutfit
 // will rain"); 30-49% stays gray, from 50% it is blue, like the sky picture that turns to rain there.
 static String wgChance(int pop) { return pop < 30 ? String("") : pop < 100 ? String(pop) + "%" : String("100"); }
 static uint32_t wgChanceColor(int pop) { return pop < 50 ? 0x788CAA : pop < 90 ? 0x46AAFF : 0x96E1FF; }
+// The sky of day k, rows 13-35 around column cx, in motion (Hog: the still icons looked plain). Every day has its own
+// clouds (Hog: four cloudy days side by side looked like one picture moving in step): shape, arrangement, speed and
+// direction differ from the neighbors' and are new each time the screen comes up, and how much of the sky they cover is
+// how much of that day the sun is hidden (wxSky). Clouds are drawn from round puffs that swell and shrink a little.
+static uint8_t wgSeed = 0;
+static int wgSway(int amp, int id, uint32_t ms) {  // eighths of an LED, -amp..amp; neighboring days (id 3 apart) set off in opposite directions
+  const int a = (int)sin8(wgSeed * 3 + id * 40 + ms / (30 + (id * 7 + wgSeed) % 5 * 4)) - 128, b = (int)sin8(wgSeed + id * 77 + ms / 19) - 128;
+  return (a * 3 + b) * amp / 508;
+}
+// A cloud on a flat base; X, base in eighths of an LED, shape 0-7 (4-7 = mirrored), size 8 = about 18 x 11 LEDs.
+static void wgCloud(int X, int base, int shape, int size, int id, uint32_t ms, uint32_t top, uint32_t under, int lo, int hi) {
+  static const int8_t PUFF[4][4][3] = {{{-44, -26, 26}, {40, -30, 30}, {-6, -46, 40}, {14, -24, 24}}, {{46, -22, 22}, {8, -38, 34}, {-34, -36, 36}, {-4, -22, 22}},
+    {{-50, -20, 20}, {50, -18, 18}, {-18, -34, 30}, {20, -28, 26}}, {{-40, -32, 32}, {36, -40, 40}, {-2, -30, 26}, {14, -20, 20}}};
+  int p[4][3], x0 = 9999, x1 = -9999;
+  for (int i = 0; i < 4; i++) {
+    const int8_t *q = PUFF[shape & 3][i];
+    p[i][0] = X + (shape & 4 ? -q[0] : q[0]) * size / 8; p[i][1] = base + q[1] * size / 8;
+    p[i][2] = q[2] * size / 8 + ((int)sin8(id * 41 + i * 85 + ms / 14) - 128) * size / 256;
+    x0 = std::min(x0, p[i][0]); x1 = std::max(x1, p[i][0]);
+  }
+  const int u = fineOn() ? 4 : 8, body = base - 22 * size / 8;
+  for (int y = (base - 11 * size) / u; y * u + u / 2 < base; y++) for (int x = lo * 8 / u; x < (hi + 1) * 8 / u; x++) {
+    const int px8 = x * u + u / 2, py8 = y * u + u / 2;
+    int v = px8 >= x0 && px8 <= x1 && py8 >= body ? 220 : -1;   // how far into the shade, 0-255
+    for (int i = 0; i < 4; i++) {
+      const int dx = px8 - p[i][0], dy = py8 - p[i][1], r = p[i][2];
+      if (dx * dx + dy * dy <= r * r) v = constrain(110 + (dx * 2 + dy * 5) * 26 / r, 0, 255);
+    }
+    if (v < 0) continue;
+    uint32_t c = 0;
+    for (int s = 0; s < 24; s += 8) c |= (uint32_t)(((int)(top >> s & 255) * (255 - v) + (int)(under >> s & 255) * v) / 255) << s;
+#if HAS_FINE
+    if (u == 4) { fineBlend(x, y, c); continue; }
+#endif
+    wxPx(x, y, c);
+  }
+}
+static int wgRise(uint32_t ms, int k, int depth) {  // how far the sun of day k is still below its place
+  const int q = 900 + k * 120 - (int)std::min<uint32_t>(ms, 2000);
+  return q <= 0 ? 0 : q >= 900 ? depth : depth * q / 900 * q / 900;
+}
+static void wgFall(bool snow, int cx, int k, uint32_t ms) {   // rows 24-35 under the cloud: 3-LED streaks, or flakes large and small
+  static const uint8_t AT[7] = {0, 7, 3, 10, 5, 1, 8};
+  const uint32_t f = ms / 40 + k * 7;
+  for (int i = 0; i < 7; i++) {
+    const int y = (f / (snow ? 4 : 1) + AT[i]) % 12, x = cx - 7 + i * 5 / 2;
+    if (!snow) { for (int j = 0; j < 3; j++) if (y >= j) wxPx(x - (y - j) / 4, 24 + y - j, j < 2 ? 0x46AAFF : 0x2A6EB4); continue; }
+    const int sx = x - 1 + ((int)sin8(f * 3 + i * 50) - 128) / 64;
+    wxPx(sx, 24 + y, 0xFFFFFF);
+    if (i % 3 == 0) { wxPx(sx - 1, 24 + y, 0xFFFFFF); wxPx(sx + 1, 24 + y, 0xFFFFFF); wxPx(sx, 23 + y, 0xFFFFFF); if (y < 11) wxPx(sx, 25 + y, 0xFFFFFF); }
+  }
+}
+// Fog: two fir trees, their feet lost in a gray bank whose top rolls along (Hog: a cloud with three lines looked odd).
+static void wgFog(int cx, int y0, uint32_t f) {   // rows y0 to y0 + 22
+  static const uint8_t HALF[] = {0, 0, 1, 1, 2, 1, 2, 2, 3, 3, 2, 3, 3, 4, 4, 3, 4, 4, 5, 5, 5, 5, 5};   // half a tree's width, from its tip down
+  for (int x = -11; x <= 11; x++) {
+    const int top = 25 + ((int)sin8(x * 18 + f * 2) - 128) / 50 + ((int)sin8(x * 11 - f + 90) - 128) / 90;
+    for (int y = 13; y < 36; y++) {
+      const bool left = y >= 15 && abs(x + 5) <= HALF[y - 15], right = abs(x - 5) <= HALF[y - 13];
+      const uint32_t tree = right ? 0x2E9658 : left ? 0x1F6E40 : 0;
+      const int Y = y - 13 + y0;
+      if (y < top) { if (tree) wxPx(cx + x, Y, tree); continue; }
+      int a = std::min(255, 90 + (y - top) * 40);  // thicker toward the ground, thin at the sides
+      if (abs(x) > 7) a = a * (12 - abs(x)) / 5;
+      const int g = 140 + ((int)sin8(x * 9 - f * 2 + y * 40) - 128) / 5;
+      const int r = ((tree >> 16) * (255 - a) + g * a) / 255, gr = ((tree >> 8 & 255) * (255 - a) + (g + 8) * a) / 255, bl = ((tree & 255) * (255 - a) + (g + 22) * a) / 255;
+      wxPx(cx + x, Y, r << 16 | gr << 8 | bl);
+    }
+  }
+}
+static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
+  const uint32_t f = ms / 40 + k * 7;
+  const int sun = WXS_SUNM0 + f / 5 % 6, one = (wgSeed + k * 3) & 7, two = (wgSeed / 8 + k * 5 + 2) & 7, side = (wgSeed / 3 + k) & 1 ? 1 : -1;
+  const int lo = cx - 12, hi = cx + 12, X = cx * 8 + 4;
+  auto cloud = [&](int dx, int base, int shape, int size, int amp, int id, uint32_t top, uint32_t under) {
+    wgCloud(X + dx * 8 + wgSway(amp, k * 3 + id, ms), base * 8 + wgSway(5, k * 3 + id + 40, ms), shape, size, k * 3 + id, ms, top, under, lo, hi);
+  };
+  const uint32_t WT = 0xF8FAFF, WU = 0xA0AABE, GT = 0xB9C0CD, GU = 0x687084, DT = 0x868D9E, DU = 0x4A5163;
+  wxClipY = 36;
+  if (kind == WX_FOG) wgFog(cx, 13, f);
+  else if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) {
+    const bool storm = kind == WX_STORM, snow = kind == WX_SNOW, flash = storm && f / 4 % 12 < 2;
+    if (snow) for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
+    wgFall(snow, cx, k, ms);
+    if (flash) { FineMask fm; cg.rgb(0xFFF07A); for (int d = 0; d < 2; d++) { cg.drawLine(cx + 2 + d, 24, cx - 2 + d, 29, 0); cg.drawLine(cx - 2 + d, 29, cx + 2 + d, 29, 0); cg.drawLine(cx + 2 + d, 29, cx - 2 + d, 35, 0); } }
+    cloud(0, 24, one, 8, 20, 0, flash || snow ? WT : storm ? DT : GT, flash || snow ? WU : storm ? DU : GU);
+  } else if (sky == 0) wxSprite(sun, cx, 24 + wgRise(ms, k, 22));
+  else if (sky == 1) {                             // mostly sunny: a small cloud passes under the sun
+    wxSprite(sun, cx, 23 + wgRise(ms, k, 22));
+    cloud(side * 2, 35, one, 5, 44, 0, WT, WU);
+  } else if (sky == 2) {                           // half and half
+    wxSprite(sun, cx - side, 23 + wgRise(ms, k, 22));
+    cloud(side, 35, one, 8, 26, 0, WT, WU);
+  } else if (sky == 3) {                           // mostly cloudy: the sun looks out from behind
+    wxSprite(sun, cx + side * 2, 23 + wgRise(ms, k, 22));
+    cloud(-side, 28, two, 7, 24, 1, GT, GU);
+    cloud(side, 35, one, 8, 24, 0, WT, WU);
+  } else {                                         // gray all day
+    cloud(-side * 4, 25, two, 6, 24, 1, DT, DU);
+    cloud(side * 4, 29, two + 3, 6, 24, 2, DT, DU);
+    cloud(0, 35, one, 8, 24, 0, 0xCDD3DE, 0x7A8296);
+  }
+  wxClipY = H;
+}
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
-  if (!ms) wgFindHolidays();
+  if (!ms) { wgFindHolidays(); wgSeed = random(256); }
   int today = wxToday();
   for (int k = 0; k < 5; k++) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
-    wxMini(wgKind(wx.fcCode[k], wx.fcHi[k], pop), cx, 22, frame + k * 7);
+    wgDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), wgSky(k), cx, k, ms);
     wgBig(wx.fcHi[k], cx, 1, tempColor(wx.fcHi[k]));
     wgSmall(String((int)lroundf(wx.fcLo[k])), cx, 37, WX_LO);
+    const bool fog = wgKind(wx.fcCode[k], wx.fcHi[k], pop) == WX_FOG;
     bool snow, hol = wgHol[k] >= 0; String s = wgAmount(k, &snow);
     bool amt = s.length() > 0;                     // a snow day or a very wet one: how much, instead of the chance
     if (amt) s += wxF() ? "\"" : snow ? "CM" : ""; else s = wgChance(pop);
-    int x = cx - 4;                                // a holiday's picture is centered when it is alone
-    if (hol && s.length()) x = std::max(0, cx - 12 - (k == 4) * 4);
-    if (hol) for (int i = 0; i < 99; i++) if (HOL_ART[wgHol[k]][i] != '.') px(x + i % 9, 45 + i / 9, holColor(HOL_ART[wgHol[k]][i], frame));
+    if (hol) {                                     // a holiday's picture is centered when it is alone
+      const int w = holW(wgHol[k]);
+      holDraw(wgHol[k], s.length() ? std::max(0, cx - 3 - w - (k == 4) * 4) : cx - w / 2, 45, frame);
+    }
     if (s.length()) {
       static const uint8_t FL[] = {0x15, 0x0E, 0x1F, 0x0E, 0x15};
       bool flake = amt ? snow : wgKind(wx.fcCode[k], wx.fcHi[k], pop) == WX_SNOW;
@@ -209,6 +342,7 @@ static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
       if (hol && !amt && s.endsWith("%")) s.remove(s.length() - 1);     // beside a picture there is room for the number only
       wgSmall(s, cx + (hol ? 6 - (k == 4) * 2 : icon ? 3 + amt : 0), 47, amt ? (snow ? 0xFFFFFF : WX_PCT) : wgChanceColor(pop));
     }
+    else if (fog && !hol) wgSmall("FOG", cx, 47, 0xA0A8B8);
     wgSmall(WX_DOW[(today + k) % 7], cx, 57, WG_LABEL);
   }
 }

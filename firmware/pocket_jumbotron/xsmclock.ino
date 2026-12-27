@@ -25,7 +25,7 @@ static int scMini(const HlIn &s, int cx, int top) { smMini(s.kind, s.day, cx, to
 static const int SC_TEXT = 48;                     // the words' columns, left of the buddy
 static void scShatter(int k, char c, bool snow) {
   for (int r = 0; r < scF.cap; r += 2) for (int i = 0; i < scF.cell; i += 2) if (scLit(c, i, r) || scLit(c, i + 1, r + 1)) {
-    if (!hlBit || hlBits >= HL_N) return;
+    if (!hlBit || hlBits >= hlMost) return;
     hlBit[hlBits++] = {(int16_t)((SC_X[k] + i) * 8), (int16_t)((vH - scF.cap + r) * 8), (int8_t)((i - 6) + (int)rnd(7) - 3), (int8_t)(-(int)rnd(12) - (scF.cap - r) / 3), (uint8_t)(snow && r < 2 ? 1 : 0)};
   }
   for (int x = SC_X[k] - 1; x < SC_X[k] + 13; x++) hl.snow[x] = 0;
@@ -39,7 +39,7 @@ static int scSpring(float q) { return std::max(-1, (int)lroundf(scF.cap * (1 - b
 static void scBuddy(const HlIn &s, int x, int y, int eyes, const SmArt *mouth, bool walk, bool air) {   // eyes: 0 open, 1 up, 2 blink, 3 happy, 4 shut, 5 ahead
   const uint8_t c = s.clothes; const bool hat = (c & HC_HAT) || (s.outfit >= 0 && s.outfit != HO_FATHERS);
   const int step = (hl.n / 4) & 1, by = y + (s.sleep ? 2 : 0) - (walk && (hl.n / 2) & 1), look = eyes == 5; if (look) eyes = 0;
-  ww.light = s.sleep ? 0.6f : 1; wwLean = 0; swLo = 0; swHi = vH;
+  ww.light = s.sleep ? 0.6f : 1; wwLean = 0; swAll = true;
   for (wwPass = 0; wwPass < 2; wwPass++) {
     if (!s.sleep) for (int f = 0; f < 2; f++) for (int i = 0; i < 3; i++) {
       const int fx = walk ? (f ? (step ? 7 : 5) : (step ? 1 : 3)) : (f ? 6 : 2); const bool up = walk && (f == 0) == (step == 1);
@@ -64,7 +64,7 @@ static void scBuddy(const HlIn &s, int x, int y, int eyes, const SmArt *mouth, b
       for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) if (!r || r == 3 || k == 3 - r) swPut(X + k, Y + r, 0xB4C8FF, false, 1);
     }
   }
-  swLo = SW_TOP; swHi = SW_FLOOR;
+  swAll = false;
 }
 static int scEnd[4];                               // how far the words of each text row reach: no rain or confetti there
 static bool scFree(int x, int y) { const int r = smTall() ? (y < 13 ? 0 : y < 22 ? 1 : y < 31 ? 2 : 3) : y < 8 ? 0 : y < 15 ? 1 : 3; return x > scEnd[r]; }
@@ -133,7 +133,7 @@ static void scFrameA(const HlIn &s) {
     const int f = j - 24; const float q = std::min(0.f, -(top + cap) + 0.31f * f * f * vH / 32);
     if (f > 0) {
       nd[3] = q; dy[3] = std::max(0, (int)q + cap);
-      if (dy[3] > 0 && !hl.shake && q < 0) { hl.shake = 6; for (int i = 0; hlBit && i < 8 && hlBits < HL_N; i++) hlBit[hlBits++] = {(int16_t)((SC_X[3] + rnd(12)) * 8), (int16_t)(top * 8), (int8_t)(rnd(25) - 12), (int8_t)(-(int)rnd(14) - 5), 0}; for (int x = SC_X[3] - 1; x < 64; x++) hl.snow[x] = 0; }
+      if (dy[3] > 0 && !hl.shake && q < 0) { hl.shake = 6; for (int i = 0; hlBit && i < 8 && hlBits < hlMost; i++) hlBit[hlBits++] = {(int16_t)((SC_X[3] + rnd(12)) * 8), (int16_t)(top * 8), (int8_t)(rnd(25) - 12), (int8_t)(-(int)rnd(14) - 5), 0}; for (int x = SC_X[3] - 1; x < 64; x++) hl.snow[x] = 0; }
       if (q >= 0) dy[3] = 99;
     }
     if (f >= 8 && f < 15) by -= 3 * sinf(PI * (f - 8) / 7.f);

@@ -23,7 +23,6 @@ static const uint32_t HOLD_IDLE_MS = 2UL * 60 * 1000;      // resume playing if 
 
 static WebServer *web = nullptr;
 static DNSServer dns;
-static Preferences prefs;
 void checkinSave() { prefs.putUShort("ckday", checkinDay); }   // checkin.ino
 static String apSsid, apPass, hostName, staSsid, staPass;
 static String scanJson = "[]";

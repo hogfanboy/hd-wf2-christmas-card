@@ -168,7 +168,7 @@ void playOne(const String &name, uint16_t sec) {
     if (delayMs < 20) delayMs = 100;            // GIFs with 0 delay: browsers use ~100 ms
     int32_t wait = delayMs - (int32_t)(millis() - t0);
     if (waitMs(wait > 0 ? wait : 0)) break;        // button / phone / address screen interrupts
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    if (buttonAction || holdPlayback || showNew || addrUntil || tuneUntil) break;
     if (sec && millis() - start >= sec * 1000UL) break;
     if (more <= 0) {                             // end of one loop
       loops++;
@@ -288,7 +288,7 @@ void playPjm(const ShowItem &it) {
     if (!limit && el > MAX_SHOW_MS * 2) break;
     int32_t wait = delayMs - (int32_t)(millis() - t0);
     if (waitMs(wait > 0 ? wait : 0)) break;
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    if (buttonAction || holdPlayback || showNew || addrUntil || tuneUntil) break;
   }
   uint32_t ms = millis() - start;
   Serial.printf("  %-36s jpeg %4u frames %2u loops %5.1f fps\n", it.file.c_str(), (unsigned)frames, (unsigned)loops, frames * 1000.0f / (ms ? ms : 1));
@@ -479,7 +479,7 @@ static void playPjvRaw(const ShowItem &it, const uint8_t *h) {   // PJV1 / PJV2 
       else tNext = millis();
     }
     if (waitMs(wait > 0 ? wait : 0)) break;
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    if (buttonAction || holdPlayback || showNew || addrUntil || tuneUntil) break;
   }
   uint32_t ms = millis() - start;
   Serial.printf("  %-36s pjv %4u frames %2u loops %5.1f fps (target %.1f), %u late\n", it.file.c_str(), (unsigned)frames, (unsigned)loops,
@@ -632,7 +632,7 @@ static void playPjvH264(const ShowItem &it, const uint8_t *h) {
     if (limit && el >= limit) break;
     if (!limit && el > MAX_SHOW_MS && loops > 0) break;
     tNextUs += delayMs * 1000LL;
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    if (buttonAction || holdPlayback || showNew || addrUntil || tuneUntil) break;
   }
   D->stop = true;
   while (!D->done) delay(2);
@@ -826,7 +826,7 @@ static void playPjv4(const ShowItem &it, const uint8_t *h) {
     if (limit && el >= limit) break;
     if (!limit && el > MAX_SHOW_MS && loops > 0) break;
     tNextUs += frameUs;
-    if (buttonAction || holdPlayback || addrUntil || tuneUntil) break;
+    if (buttonAction || holdPlayback || showNew || addrUntil || tuneUntil) break;
   }
   D->stop = true;
   while (!D->done) delay(2);                              // (a task waiting for room in the sound ring sees stop too)

@@ -154,9 +154,10 @@ static bool noWifiScreen(uint32_t ms) {
 }
 // Nothing in the show can play right now. Without this the panel stayed black after a power cut with the internet down.
 void idleScreen(bool broken) {
+  bool online = !timeValid(), any = online;        // the time comes from the internet
+  for (auto &it : playlist) if (itemActive(it)) { any = true; online |= !itemSkipped(it) && (it.type == 'w' || it.type == 's'); }
+  if (!any) { panel->clearScreen(); shownValid = false; waitMs(1000); return; }   // nothing is meant to play now ("only from 7 to 22"): dark, whatever the network does
   if (staSsid.isEmpty() || WiFi.status() != WL_CONNECTED) { noWifiScreen(5000); return; }
-  bool online = !timeValid();                      // the time comes from the internet
-  for (auto &it : playlist) online |= it.type == 'w' || it.type == 's';
   if (online) noticeScreen(wallSmall() ? "NO INTERNET" : "No internet yet", NC_BAD, wallSmall() ? "TRYING" : "Your show starts", NC_SAY, wallSmall() ? "AGAIN..." : "by itself", NC_SAY, 5000);
   else if (broken) noticeScreen(wallSmall() ? "CAN'T PLAY" : "Can't play this", NC_BAD, wallSmall() ? "SEND YOUR" : "Send your show", NC_DO, wallSmall() ? "SHOW AGAIN" : "again from the app", NC_DO, 5000);
   else { panel->clearScreen(); shownValid = false; waitMs(1000); }
