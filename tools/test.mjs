@@ -88,6 +88,7 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
   const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs');
   check('update files per board', bh.includes('UPDATE_INFO "firmware/info.json"') && bh.includes('UPDATE_INFO "firmware/info-waveshare.json"')
     && pub.includes("'info-waveshare.json'") && pub.includes("'pocket-jumbotron-waveshare.bin'") && appJs.includes("'firmware/info-' + card.board + '.json'"));
+  check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() == 64') && /SELF_UPDATE = (true|false);/.test(pub));
 }
 
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
