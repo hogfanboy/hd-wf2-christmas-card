@@ -24,14 +24,73 @@ function wxStars(cx, cy, f) {
 // Moon phase from the date, like the card's moonPhase(): 0 new .. 4 full .. 7 waning crescent; mirrored south of the equator.
 const MOON_NAME = ['NEW MOON', 'WAXING CRESCENT', 'FIRST QUARTER', 'WAXING GIBBOUS', 'FULL MOON', 'WANING GIBBOUS', 'LAST QUARTER', 'WANING CRESCENT'];
 function moonPhase() { const SYN = 29.530588853, age = (((Date.now() / 1000 - 947182440) / 86400) % SYN + SYN) % SYN; return Math.floor(age / SYN * 8 + 0.5) % 8; }
-function wxIcon(kind, day, moon, f) {
-  const cx = 23, cy = 21, drift = tr((sin8(f * 2) - 128) / 64), sunF = tr(f / 5) % 6, flash = kind === 'storm' && tr(f / 4) % 12 < 2;
+// The big fog, rain, storm and snow of the "now" screen, LED by LED: copies of the card's wxFog, wxRainBig, wxSnowBig.
+const wxWave = (a) => sin8(a) - 128, wxI = (v) => Math.floor(v + 0.5);   // (wxI: like the card's lroundf)
+function wxFir(dx, d, lit, dark) {                // d rows under the tip, dx from the trunk; 0 = no tree here
+  if (d < 0) return 0;
+  const n = d % 7, w = d < 2 ? 0 : tr(d / 7) * 2 + tr((n * 5 + 3) / 7);
+  if (Math.abs(dx) > w || (n === 6 && (dx + w) & 1 && w > 2)) return 0;
+  return dx > 0 || n > 4 ? dark : lit;
+}
+function wxFog(cx, cy, f) {
+  const x0 = cx - 20, y0 = Math.max(0, cy - 20), img = tctx.getImageData(x0, y0, 41, cy + 22 - y0);
+  for (let x = -20; x <= 20; x++) {
+    const far = cy + tr(wxWave(x * 6 - f * 2) / 45) + tr(wxWave(x * 13 + f) / 80);
+    const near = cy + 9 + tr(wxWave(x * 10 - f * 2 + 120) / 45) + tr(wxWave(x * 11 + f + 180) / 80);
+    const side = Math.min(8, 21 - Math.abs(x));
+    for (let y = y0; y < cy + 22; y++) {
+      let c = 0, t;
+      const veil = (a, g) => {
+        a = tr(a * side / 8);
+        c = [g, g + 7, Math.min(255, g + 20)].reduce((o, v, i) => o << 8 | tr(((c >> (16 - 8 * i) & 255) * (255 - a) + v * a) / 255), 0);
+      };
+      if (t = wxFir(x + 12, y - cy + 11, 0x1E5A40, 0x143E2C)) c = t;
+      if (t = wxFir(x - 13, y - cy + 8, 0x1E5A40, 0x143E2C)) c = t;
+      if (y >= far) veil(Math.min(150, 60 + (y - far) * 30), 120 + tr(wxWave(x * 7 - f * 2 + y * 32) / 7));
+      if (t = wxFir(x + 1, y - cy + 20, 0x37B468, 0x1E7D46)) c = t;
+      if (y >= near) veil(Math.min(255, 60 + (y - near) * 30), 175 + tr(wxWave(x * 7 + f * 2 + y * 32) / 7));
+      if (c) img.data.set([c >> 16, c >> 8 & 255, c & 255, 255], ((y - y0) * 41 + x + 20) * 4);
+    }
+  }
+  tctx.putImageData(img, x0, y0);
+}
+const WX_BOLT = [5, 4, 4, 3, 2, 2, 1, 0, 0, -1, 3, 3, 2, 1, 1, 0, -1, -1, -2, -3, -3, -4];
+function wxRainBig(cx, cy, f, storm) {
+  const top = cy + 4, rows = 20, q = f % 50, bolt = storm && (q < 4 || (q > 5 && q < 18));
+  for (let i = 0; i < 15; i++) {
+    const lane = i * 7 % 15, near = i % 3, y = (tr(f * (near ? 5 : 3) / 4) + lane * 13) % (rows + 4), x = cx - 10 + i * 2;
+    for (let k = 0; k < (near ? 4 : 2); k++) if (y >= k && y - k < rows) P(x - tr((y - k) / 4), top + y - k, !near ? '#24589a' : k === 0 ? '#bee6ff' : k < 3 ? '#46aaff' : '#2a6eb4');
+    if (near && y >= rows) { const s = y - rows + 1; for (const e of [-1, 1]) P(x - 5 + e * s, top + rows - (s === 2), '#82c8ff'); }
+  }
+  if (bolt) {
+    const m = tr(f / 50) % 2 ? -1 : 1;
+    WX_BOLT.forEach((b, y) => { const x = cx + m * b; P(x - 1, top - 2 + y, '#ffc828'); P(x, top - 2 + y, '#ffffdc'); if (y < 17) P(x + 1, top - 2 + y, '#ffe650'); });
+    for (let x = -1; x < 4; x++) P(cx + m * x, top + 7, '#fff096');
+    for (let k = 0; k < 6; k++) P(cx + m * (3 + k), top + 9 + k, k < 4 ? '#ffe650' : '#ffc828');
+  }
+  wxSpr(bolt && q < 8 ? 'CLOUD_L' : storm ? 'CLOUD_D' : 'CLOUD_M', cx + 1, cy - 8);
+}
+function wxSnowBig(cx, cy, f) {
+  const top = cy + 3, bot = cy + 24;
+  for (let x = -18; x <= 18; x++) {
+    const h = Math.max(1, wxI((4.6 + 1.2 * Math.sin(x * 0.33 + 1)) * (1 - x * x / 380)));
+    for (let j = 0; j < h; j++) P(cx + x, bot - j, j === h - 1 ? '#ffffff' : j === h - 2 ? '#c8dcff' : '#8caadc');
+  }
+  for (let i = 0; i < 11; i++) {
+    const big = i % 4 === 0, y = top + (tr(f / (big ? 3 : 4)) + i * (big ? 6 : 5) + tr(i / 4)) % 20, x = cx - 13 + i * 10 % 29 + tr(wxWave(f * 2 + i * 50) / 60);
+    if (!big) { P(x, y, '#ffffff'); if (i & 1) P(x + 1, y, '#96b4e6'); continue; }
+    [0x15, 0x0E, 0x1B, 0x0E, 0x15].forEach((r, j) => { for (let k = 0; k < 5; k++) if (r >> k & 1) P(x + k - 2, y + j - 2, (j === 2) !== (k === 2) ? '#ffffff' : '#aad2ff'); });
+  }
+  wxSpr('CLOUD_L', cx + 1, cy - 8);
+}
+function wxIcon(kind, day, f) {
+  const cx = 23, cy = 21, drift = tr((sin8(f * 2) - 128) / 64), sunF = tr(f / 5) % 6;
   if (kind === 'sun') { if (day) wxSpr('SUN' + sunF, cx, cy); else { wxStars(cx, cy, f); wxSpr('MOON4', cx, cy); } }   // clear night: full moon
-  else if (kind === 'partly') { if (day) wxSpr('SUNS' + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, f); wxSpr('MOONS' + moon, cx - 7, cy - 7); } wxSpr('CLOUD_L', cx + 3 + drift, cy + 6); }
+  else if (kind === 'partly') { if (day) wxSpr('SUNS' + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, f); wxSpr('MOONS4', cx - 7, cy - 7); } wxSpr('CLOUD_L', cx + 3 + drift, cy + 6); }
   else if (kind === 'cloud') { wxSpr('CLOUD_B', cx - 4 - drift, cy - 6); wxSpr('CLOUD_L', cx + 3 + drift, cy + 5); }
-  else if (kind === 'fog') { wxSpr('CLOUD_M', cx + 1, cy - 5); for (let i = 0; i < 3; i++) { tctx.fillStyle = i === 1 ? '#a0a8b8' : '#8c94a4'; tctx.fillRect(cx - 15 + (tr(f / 6) + i * 3) % 6, cy + 10 + i * 4, 26, 1); } }
-  else if (kind === 'snow') { wxFall(true, cx - 13, 28, cy + 3, 20, 9, f); wxSpr('CLOUD_L', cx + 1, cy - 6); }
-  else { wxFall(false, cx - 12, 26, cy + 4, 20, 8, f); if (flash) wxSpr('BOLT', cx + 1, cy + 12); wxSpr(flash ? 'CLOUD_L' : kind === 'storm' ? 'CLOUD_D' : 'CLOUD_M', cx + 1, cy - 6); }
+  else if (kind === 'fog') wxFog(cx, cy + 2, f);
+  else if (kind === 'snow') wxSnowBig(cx, cy, f);
+  else wxRainBig(cx, cy, f, kind === 'storm');
 }
 const SAMPLE_WX = (() => {
   const off = -new Date().getTimezoneOffset() * 60, now = Math.floor(((Date.now() / 1000 + off) / 60) % 1440), h0 = Math.trunc(now / 60);
@@ -205,21 +264,36 @@ function wgAmount(w, k) {
   if (v >= 0.1) return { v: v < 1 ? '<1' : String(Math.round(v)), snow: true };
   return mm >= 24 ? { v: String(Math.round(mm / (w.F ? 25.4 : 1))), snow: false } : null;
 }
-// The little pictures (9 x 11 LEDs) for holidays, birthdays and countdown days, as in the card's HOL_ART: letters are
-// colors, 1-3 the tree's lights.
+// The little pictures (9 or 11 LEDs wide, 11 high) for holidays, birthdays and countdown days, as in the card's HOL_ART:
+// letters are colors, 1-3 the tree's lights.
 const HOL_ART = [
   '....Y........G.......GGG.....GG1GG.....GGG.....G2GGG...GGGGG3G...GGGGG...GG1GGGG.GGGGGG2GG....N....',   // Christmas tree
   '....Y........O........B........B......WWWWW...WPWPWPW..PPPPPPP..PYPYPYP..PPPPPPP..PPPPPPP.WWWWWWWWW',   // birthday cake
-  '.............Y....R...Y...B.R..Y..B...R...B..YYY.W.YYY..B...R...B..Y..R.B...Y...R....Y.............',   // fireworks
+  '',   // fireworks (holBurst)
   'S........SBWBRRRRRSWBWWWWWWSBWBRRRRRSWWWWWWWWSRRRRRRRRSWWWWWWWWSRRRRRRRRS........S........S........',   // flag
-  '.....G.......G......OOOOO...OOOOOOO.OOYOOOYOOOYYYOYYYOOOOOOOOOOOYOYOYOYOOOYYYYYOO.OOOOOOO...OOOOO..',   // pumpkin
+  '.....GG.........G.......OOoOoOO...OOoOOOoOO.OOKOOOOOKOOOKKKOOOKKKOOOOOOKOOOOOOKOOOOOOOKOOKKOKKKOKKO.OKKKKKKKO...OOOOOOO..',   // jack-o'-lantern
   '..........RR...RR.RRRR.RRRRRWWRRRRRRRWRRRRRRRRRRRRRRRR.RRRRRRR...RRRRR.....RRR.......R.............',   // heart
-  '...G.G.....GGGGG....GGGGG.....GGG....GG.G.GG.GGGGGGGGGGGGGGGGGG.GG.G.GG.....G........GG.........G..',   // shamrock
+  '..lG.lG....GGGGG.....GGG...lG..G..lGGGGgGgGGG.GGGgGGG.GGG.g.GGG.G..g..G.....g.......gg.......g.....',   // shamrock
   '...PPP.....PPPPP....YYYYY...PYPYPYP..BBBBBBB.BWBBWBBWBBBBBBBBBBPYPYPYPYPPPPPPPPPP.PPPPPPP...PPPPP..',   // egg
-  '..R.O.R..O.ROYOR.OYOROYOROYYOONNNOOY.YNWNWNY...NNYNN...NNNRNNN..NNNNNNN..NNNNNNN...NNNNN....Y...Y..',   // turkey
-  '..BBBBB.....BBB.......B.......BBB......BWB.....BBBBB....BWBBB....BBBWB....BBBBB.....BBB.......B....',   // tie
+  '..RRR.......ROOORR....ROYYYOOR.TTROYNNYYORTKROYNNNNYTTY.ROYNNNNTR...RNNNNNNR....NNNTNN.....NNNNNN.......Y.Y.......YY.YY..',   // turkey, from the side: fan, neck, red wattle
+  'WW.....WWWWW...WWW.WWBBBWW...WBBBW.....BBB......YBB.....BYYBB....BBYYB....YBBYB.....YBB.......B....',   // collar and tie
 ];
-const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa' };
+const HOL_COLOR = { G: '#1ec846', R: '#ff2828', Y: '#ffd23c', B: '#3c78ff', O: '#ff7814', W: '#ffffff', P: '#ff6eb4', N: '#96501e', S: '#a0a0aa', T: '#dc965a', K: '#140500', o: '#c84600', l: '#78f082', g: '#0a7828' };
+const holW = (h) => HOL_ART[h] ? HOL_ART[h].length / 11 : 11;
+function holBurst(x, y, fr) {                     // fireworks: a rocket climbs, bursts into eight rays and fades
+  const C = ['#ff2828', '#ffd23c', '#3c78ff', '#1ec846', '#ff6eb4'], t = fr % 50, n = tr(fr / 50), cx = x + 5, cy = y + 4;
+  if (t < 9) { P(cx, y + 10 - tr(t * 2 / 3), '#fff0c0'); if (t) P(cx, y + 11 - tr(t * 2 / 3), '#ff7814'); return; }
+  const r = Math.min(5, 1 + tr((t - 9) / 2)), from = t < 34 ? 1 : 1 + tr((t - 34) / 3);
+  if (t < 32) P(cx, cy, '#ffffff');
+  [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]].forEach(([dx, dy], i) => {
+    for (let k = from; k <= (i & 1 ? tr(r * 4 / 5) : r); k++) P(cx + dx * k, cy + dy * k, k === r && t < 24 ? '#ffffff' : C[(n + (i & 1)) % 5]);
+  });
+  if (r === 5 && t < 42 && tr(t / 3) % 2) for (const [dx, dy] of [[2, -4], [4, -2], [4, 2], [2, 4], [-2, 4], [-4, 2], [-4, -2], [-2, -4]]) P(cx + dx, cy + dy, '#fff0c0');
+}
+function holDraw(h, x, y, fr) {
+  const w = holW(h); if (!HOL_ART[h]) { holBurst(x, y, fr); return; }
+  [...HOL_ART[h]].forEach((ch, i) => { if (ch !== '.') P(x + i % w, y + tr(i / w), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+}
 const HOL_PIC = { christmas: 0, newyear: 2, halloween: 4, valentine: 5, mothers: 5, stpatrick: 6, easter: 7, thanksgiving: 8, fathers: 9 };   // the others: the flag (3)
 function wgHolidays() {                           // the picture for each of the 5 days (-1 = none), like the card's wgFindHolidays
   const pic = [-1, -1, -1, -1, -1], put = (n, p) => { if (n >= 0 && n < 5) pic[n] = p; };
@@ -363,8 +437,8 @@ function drawDaysGraph(w, fr = 0, ms = fr * 40) {
     const amt = wgAmount(w, k), pic = hol[k] >= 0;
     let s = amt ? amt.v + (w.F ? '"' : amt.snow ? 'CM' : '') : wgChance(pop);
     if (pic) {
-      const x = s ? Math.max(0, cx - 12 - (k === 4 ? 4 : 0)) : cx - 4;
-      [...HOL_ART[hol[k]]].forEach((ch, i) => { if (ch !== '.') P(x + i % 9, 45 + tr(i / 9), HOL_COLOR['123'.includes(ch) ? 'RYB'[(+ch - 1 + tr(fr / 15)) % 3] : ch]); });
+      const pw = holW(hol[k]);
+      holDraw(hol[k], s ? Math.max(0, cx - 3 - pw - (k === 4 ? 4 : 0)) : cx - tr(pw / 2), 45, fr);
     }
     if (s) {
       const icon = !pic && s.length < 4 && (w.F || !amt || !amt.snow), left = Math.max(0, cx - (amt ? 10 : 12));
@@ -869,8 +943,8 @@ function renderItem(it, t) {      // t = ms since the item started
     if (typeof scr !== 'string') { drawAlert(scr, tw0); return tctx.getImageData(0, 0, W, H); }
     if (scr !== 'now' && it.effect === 'auto' && WX_OWN[scr]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (scr !== 'now') { WX_DRAW[scr](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
-    const kind = wxKind(w.code), phase = moonPhase();
-    wxIcon(kind, w.day, +it.lat < 0 ? (8 - phase) % 8 : phase, f);
+    const kind = wxKind(w.code);
+    wxIcon(kind, w.day, f);
     if (al.some(a => a.level === 3) && Math.floor(t / 400) % 2 === 0) alertTriangle(5, 0, ALERT_COLOR[3], '#000');
     const temp = String(Math.round(w.temp)) + (curLabels ? '\x7f' : ''), deg = curLabels ? 0 : 8;   // Jumbo has a degree sign
     fitBig(it.font, temp, curLabels ? 78 : 70);
