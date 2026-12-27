@@ -375,6 +375,7 @@ static void stkOne(const ShowItem &it, const StkQ &q, uint32_t n) {
 }
 
 // ---------- The item ----------
+uint32_t stkMs = 0, stkSteps = 0; uint16_t stkWorst = 0;
 static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, bool each) {
   SmallView sv;
   pjLabels = isPJ(it.font);
@@ -385,7 +386,7 @@ static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, 
   uint32_t frame = 0; const uint32_t own = it.sec ? std::max<uint32_t>(3000, it.sec * 1000UL / all) : 0;
   const uint8_t bud = smOn() && smTall() ? budPick(false) : 0;   // two P5: the buddy looks in, once over the first ones
   const uint32_t first = millis();
-  shownValid = false;
+  shownValid = false; stkMs = stkSteps = stkWorst = 0;
   for (int k = 0; k < all; k++) {
     const uint32_t start = millis(), per = own ? own : k < pages ? STK_BOARD : STK_EACH;
     for (uint32_t n = 0; millis() - start < per || (k == all - 1 && wxHold(millis() - start - per)); n++) {
@@ -395,6 +396,7 @@ static void stkPlay(const ShowItem &it, const std::vector<StkQ> &q, bool board, 
       else if (k < pages) { const int from = k * N / pages; stkBoard(it, q, from, (k + 1) * N / pages - from, n); }
       else stkOne(it, q[k - pages], n);
       pushCanvas();
+      const uint32_t took = millis() - t0; stkMs += took; stkSteps++; stkWorst = std::max<uint32_t>(stkWorst, took);
       if (waitFrame(t0, 40)) return;
     }
   }
