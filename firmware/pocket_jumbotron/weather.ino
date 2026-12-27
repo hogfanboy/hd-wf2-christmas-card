@@ -3,6 +3,7 @@ struct Weather {
   bool ok = false; uint32_t at = 0; String key; float temp = 0, feels = 0, hi = 0, lo = 0; int code = 0; bool day = true;
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
   int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
+  uint8_t fcSky[16];                                   // how much of the day the sun is hidden: 0 sunny ... 4 gray, 255 = not known (wxSky)
   int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
@@ -53,6 +54,16 @@ static int jsonHM(const String &s, const char *key, int from) {
   if (t + 6 > (int)s.length() || s[t] != 'T') return -1;
   return s.substring(t + 1, t + 3).toInt() * 60 + s.substring(t + 4, t + 6).toInt();
 }
+// How much of a day the sun is hidden, 0 sunny ... 4 gray, from the hours of sunshine and daylight. The day's weather code
+// can't tell: it is the worst moment of the 24 hours, so one gray hour in the night made a sunny day "cloudy", and mist
+// at dawn made it "fog". Such a code is put right here too, for every screen that shows the day.
+static uint8_t wxSky(int &code, float sun, float light) {
+  if (isnan(sun) || isnan(light) || light < 1800) return 255;   // not known, or a polar night
+  const float s = sun / light;
+  const uint8_t sky = s >= 0.75f ? 0 : s >= 0.55f ? 1 : s >= 0.3f ? 2 : s >= 0.1f ? 3 : 4;
+  if (code <= 3 || ((code == 45 || code == 48) && sky < 3)) code = std::min((int)sky, 3);
+  return sky;
+}
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
 static bool forecastGet(const String &extra) {
@@ -63,7 +74,7 @@ static bool forecastGet(const String &extra) {
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
-               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset,sunshine_duration,daylight_duration"
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
   http.setConnectTimeout(3000);
@@ -102,6 +113,9 @@ static bool forecastGet(const String &extra) {
   jsonArr(body, "\"precipitation_sum\":[", day, wx.fcWet, 16);
   jsonArr(body, "\"snowfall_sum\":[", day, wx.fcSnow, 16);
   jsonArr(body, "\"precipitation_probability_max\":[", day, wx.fcRain, 16);
+  float *light = wx.hrT;                           // scratch: the hours are read below
+  const int ns = std::min(jsonArr(body, "\"sunshine_duration\":[", day, tmp, 16), jsonArr(body, "\"daylight_duration\":[", day, light, 16));
+  for (int i = 0; i < 16; i++) wx.fcSky[i] = i < ns && i < n ? wxSky(wx.fcCode[i], tmp[i], light[i]) : 255;
   wx.fcN = n;
   wx.sunrise = jsonHM(body, "\"sunrise\":[\"", day);
   wx.sunset = jsonHM(body, "\"sunset\":[\"", day);
