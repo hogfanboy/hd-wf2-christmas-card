@@ -174,6 +174,8 @@ static void koTag(uint32_t left, int in) {
   int w = 11; for (const char *c = t; *c; c++) w += *c == ':' ? 2 : dw + 1;
   const int x0 = koW - 1 - w, y0 = std::min(1, 1 + in - h);   // one LED in from the edge: the fuse runs there
   const auto dot = [&](int x, int y, uint32_t c) { if (y0 + y >= 1) koPut(x0 + x, y0 + y, c); };
+  for (int x = x0; x < koW; x++) koPut(x, 0, 0);         // no scraps of the screen between it and the edge
+  for (int y = 1; y < y0 + h; y++) koPut(koW - 1, y, 0);
   for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
     const char c = x >= 2 && x < 9 && y >= 1 + (small ? 0 : 1) && y < 9 + (small ? 0 : 1) ? WATCH[y - 1 - (small ? 0 : 1)][x - 2] : '.';
     dot(x, y, c == 'r' ? 0xFF461E : c == 'w' ? 0xFFF0E1 : c == 'k' ? 0x1E1414 : y == h - 1 || !x ? 0x691B09 : 0);
