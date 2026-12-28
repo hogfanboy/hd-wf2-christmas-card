@@ -19,10 +19,12 @@ function stkAsOf(q, room) {                       // when the price was made, th
   return forms.find(f => hlLineW(f) <= room) || '';
 }
 const stkOld = (q) => q.at && q.closed && stkDays(q) > 0, stkShort = (s) => s.length > 10 ? s.split(' ')[0] : s;
-function stkSameTime(q) {
-  if (q.some(k => !k.at || k.closed !== q[0].closed)) return null;
-  const s = q.slice().sort((a, b) => a.at - b.at), a = s[0], b = s[s.length - 1];
-  return (a.closed ? stkDays(a) === stkDays(b) : b.at - a.at < 900) ? a : null;
+const stkSame = (a, k) => a.at && k.at && a.closed === k.closed && (a.closed ? stkDays(a) === stkDays(k) : k.at >= a.at && k.at - a.at < 450);
+const stkOwn = (q) => q.closed || stkDays(q) ? stkAsOf(q, 25) : stkAsOf({ ...q }, 99).replace(/^AS OF | .M$/g, '');   // "2:05": the header says the rest
+function stkMain(q) {                             // the time at the top of the list: the one most of them have
+  let m = null, most = 0;
+  for (const a of q) { const n = q.filter(k => stkSame(a, k)).length; if (n > most || (n && n === most && a.at > m.at)) { most = n; m = a; } }
+  return m;
 }
 const stkGrab = () => wwBuf.set(tctx.getImageData(0, 0, W, H).data);
 const stkLabel = (s, x, y, c) => L(s, x, y, hexC(c));
@@ -63,9 +65,9 @@ function stkCub(x, foot, step) {                  // the small bear
   stkArt(STK_CUB, 11, x, foot - 9); stkArt(step ? '..bb.bb..bb..kk.kk..kk' : '..bb..bb.bb..kk..kk.kk', 11, x, foot - 2);
 }
 function stkBoard(it, all, q, f, t) {             // a race: green bars grow to the right, red ones to the left
-  const n = q.length, one = stkSameTime(all), two = n < 3, tall = n < 4, rh = two ? 26 : tall ? 18 : n === 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n === 4 ? 11 : 9, big = (s) => { setF(9); return M(s); };
+  const n = q.length, one = stkMain(all), own = (s) => s.at && !stkSame(one, s), two = n < 3, tall = n < 4, rh = two ? 26 : tall ? 18 : n === 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n === 4 ? 11 : 9, big = (s) => { setF(9); return M(s); };
   const nameW = Math.max(...q.map(s => Math.max(two ? LW(s.name) : hlLineW(stkShort(s.name)), tall ? hlLineW(s.price) : 0))), pctW = Math.max(...q.map(s => tall ? big(s.pct) : LW(s.pct)));
-  const right = W - pctW - 4, room = Math.max(4, right - nameW - 18), most = Math.max(0.5, ...q.map(s => Math.abs(s.p))), hi = Math.max(...q.map(s => s.p)), lo = Math.min(...q.map(s => s.p));
+  const right = W - pctW - 4, room = Math.max(4, right - nameW - (q.some(own) ? 28 : 18)), most = Math.max(0.5, ...q.map(s => Math.abs(s.p))), hi = Math.max(...q.map(s => s.p)), lo = Math.min(...q.map(s => s.p));
   const best = hi > 0.05 ? q.findIndex(s => s.p === hi) : -1, worst = lo < -0.05 ? q.findIndex(s => s.p === lo) : -1;
   const bar = q.map((s, k) => { const go = budSpring((f - 4 - k * 3) * 0.028), len = Math.max(0, wwRound((2 + (room - 2) * Math.abs(s.p) / most) * go)); return { go, y: y0 + k * rh, a: s.up ? 0 : right - len, b: s.up ? nameW + 4 + len : right }; });
   stkGrab();
@@ -79,18 +81,18 @@ function stkBoard(it, all, q, f, t) {             // a race: green bars grow to 
       }
     }
     if (b > a) for (let r = 0; r < bh; r++) for (let j = 0; j < 2; j++) wwPx(s.up ? b - 1 - j : a + j, y + r, j ? s.c : mixC(s.c, 0xFFFFFF, 0.55));
-    if (!one || noBud()) return;
+    if (noBud() || own(s)) return;
     if (k === best) { const walk = go < 0.97 && f < 34 + k * 3; stkMini(b + 1, y + bh - 12 - (walk ? 0 : tr(2.4 * Math.abs(Math.sin(f * 0.2)))), f, walk); }
   });
-  if (one && worst >= 0) { const { go, y, a } = bar[worst]; stkCub(a - 12, y + bh, tr(f / 4) & 1 && go < 0.97); }
+  if (worst >= 0 && !own(q[worst])) { const { go, y, a } = bar[worst]; stkCub(a - 12, y + bh, tr(f / 4) & 1 && go < 0.97); }
   wwShow();
   L('STOCKS', 1, 0, TH().acc);
-  if (one) { const s = stkAsOf(one, 80); hlLine(s, W - 1 - hlLineW(s), 1, TH().dim); }
+  if (one) { const s = stkAsOf(one, best === 0 && bh < 12 && !noBud() ? 40 : 80); hlLine(s, W - 1 - hlLineW(s), 1, TH().dim); }
   q.forEach((s, i) => {
     const { y } = bar[i], [r, g, b] = hsvRGB(tr(f * 10 + i * 240) % 1536), ink = it.rainbow ? hexC(r << 16 | g << 8 | b) : it.fg;
     if (two) L(s.name, 2, y + 2, ink); else hlLine(stkShort(s.name), 2, y + 1 + (n === 4), ink);
     if (tall) hlLine(s.price, 2, y + 9 + two * 4, '#DCE1F0');
-    if (!one && s.at) { const a = stkAsOf(s, room + 12); hlLine(a, right - 2 - hlLineW(a), y + tr(bh / 2) - 3, TH().dim); }
+    if (own(s)) { const a = stkOwn(s), full = wwRound(2 + (room - 2) * Math.abs(s.p) / most); hlLine(a, s.up ? nameW + 7 + full : right - full - 3 - hlLineW(a), y + tr(bh / 2) - 3, TH().dim); }
     if (tall) hlFont(9, s.pct, W - 1 - big(s.pct), y + tr(bh / 2) + 6, hexC(s.c)); else stkLabel(s.pct, W - 1 - LW(s.pct), y + tr(bh / 2) - 4 + !curLabels, s.c);
   });
 }
