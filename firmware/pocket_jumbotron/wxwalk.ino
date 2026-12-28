@@ -455,7 +455,7 @@ static void wwSky() {                              // the sky of all 13 hours
       layer(BACK, 4, 156, 1.2f, 0.42f);
       layer(FRONT, 5, 152, 2.6f, 1);
     } else if ((k & 15) == WX_SUN) {               // clear: the sun (or moon) moves along over the buddy
-      int cx = constrain(wwF.soon ? (from ? W : 0) : (int)lroundf(ww.x), std::min(mid, a + 8), std::max(mid, b - 9));
+      int cx = constrain(wwF.soon ? (from ? W : 0) : (int)lroundf(ww.x), std::min(mid, a ? a + 11 : 8), std::max(mid, b < W ? b - 12 : b - 9));   // (not touching the hours beside it)
       if (k == WX_SUN) wxMini(WX_SUN, cx, 21, ww.n); else wwDisc(cx, 20);
     } else {                                       // partly: clouds, each with the sun (or moon) looking out behind it
       int n = std::max(1, (b - a + 8) / 27);
@@ -463,7 +463,7 @@ static void wwSky() {                              // the sky of all 13 hours
       memset(wwFade, 255, sizeof(wwFade));
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
-        if (k == WX_PARTLY) skSunCalm(c - 3.5f, 19.5f + i % 2, 4.4f, t + i * 5, 0); else if (!moon) wwDisc(c - 4, 18 + i % 2);
+        if (k == WX_PARTLY) skSunCalm(c - 3.5f, 19.5f + i % 2, 4.2f, t + i * 5, 0.55f); else if (!moon) wwDisc(c - 4, 18 + i % 2);
         wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1, -W, 2 * W);
       }
     }

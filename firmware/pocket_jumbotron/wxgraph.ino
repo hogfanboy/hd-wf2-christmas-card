@@ -327,7 +327,7 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
   auto cloud = [&](float dx, float base, int shape, float size, int amp, int id, uint8_t tone, bool lit) {
     skCloud(cx + 0.5f + dx + wgSway(amp, k * 3 + id, ms) / 8.f, base, shape, size, k * 3 + id + wgSeed, t, tone, lo, hi, lit ? at : nullptr);
   };
-  if (!wet && sky < 4) skSunCalm(at[0], at[1], at[2], t + 40, 0.6f);
+  if (!wet && sky < 4) skSunCalm(at[0], at[1], at[2], t + 40, 0.69f);
   if (wet) cloud(0, 25, one, 0.62f, 12, 0, flash ? SK_FLASH : snow ? SK_WHITE : storm ? SK_STORM : SK_RAIN, false);
   else if (sky == 1) cloud(side * 2, 36, one, 0.4f, 44, 0, SK_WHITE, true);    // mostly sunny: a small cloud passes under the sun
   else if (sky == 2) cloud(side * 2, 36, one, 0.58f, 20, 0, SK_WHITE, true);   // half and half

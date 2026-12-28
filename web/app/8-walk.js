@@ -315,7 +315,7 @@ function wwDisc(cx, cy) {                          // the moon
     wwDot(cx + x, cy + y, mixC(0x96875F, 0xFFF8DC, spot ? v * 0.45 : v));
   }
 }
-const wwSun = (cx, cy = 21) => skSunCalm(cx + 0.5, cy + 1.5, 4.9, wwN * 0.04 + 40, 0.6, wwPx);   // the clear hour's sun: the small weather icon
+const wwSun = (cx, cy = 21) => skSunCalm(cx + 0.5, cy + 1.5, 4.9, wwN * 0.04 + 40, 0.69, wwPx);   // the clear hour's sun: the small weather icon
 const wwFlash = (s) => s.zap >= 0 && (s.zap < 3 || (s.zap > 5 && s.zap < 8));
 function wwSky(s) {
   const hour = [], t = s.n * 0.04, lit = wwFlash(s);
@@ -349,13 +349,13 @@ function wwSky(s) {
       layer([[1, 14, 12], [3, 53, 13], [0, 80, 12], [2, 126, 13]], 156, 1.2, 0.42);
       layer([[0, 0, 14], [3, 42, 18], [2, 66, 14], [1, 94, 16], [3, 129, 13]], 152, 2.6, 1);
     } else if ((k & 15) === K_SUN) {
-      const cx = wwClamp(wwF.soon ? (from ? W : 0) : wwRound(s.x), Math.min(mid, a + 8), Math.max(mid, b - 9));
+      const cx = wwClamp(wwF.soon ? (from ? W : 0) : wwRound(s.x), Math.min(mid, a ? a + 11 : 8), Math.max(mid, b < W ? b - 12 : b - 9));   // (not touching the hours beside it)
       if (k === K_SUN) wwSun(cx); else wwDisc(cx, 20);
     } else {
       const n = Math.max(1, tr((b - a + 8) / 27)), moon = s.kind[from - 1] === K_SUN + WW_NIGHT || s.kind[e] === K_SUN + WW_NIGHT;
       for (let i = 0; i < n; i++) {
         const c = a + tr((b - a) * (2 * i + 1) / (2 * n)), id = n === 1 || i % 2 ? 3 : 2;
-        if (k === K_PARTLY) skSunCalm(c - 3.5, 19.5 + i % 2, 4.4, t + i * 5, 0, wwPx); else if (!moon) wwDisc(c - 4, 18 + i % 2);
+        if (k === K_PARTLY) skSunCalm(c - 3.5, 19.5 + i % 2, 4.2, t + i * 5, 0.55, wwPx); else if (!moon) wwDisc(c - 4, 18 + i % 2);
         wwCloud(id, c - (id === 2 ? 8 : 5) + wwRound(1.6 * Math.sin(t * 0.7 + i * 2.1 + a)), id === 2 ? 17 : 18 + i % 2, 1);
       }
     }

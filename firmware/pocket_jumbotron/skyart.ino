@@ -20,10 +20,10 @@ static uint32_t skRamp(const uint32_t *c, int n, float v) {   // v 0..1 along n 
 static void skSunDraw(float cx, float cy, float R, float t, float rays, bool calm) {
   static const uint32_t BALL[] = {0xE65000, 0xFF7D00, 0xFFA514, 0xFFC832, 0xFFE66E, 0xFFFAC8}, RAY[] = {0xFFD746, 0xFFBE28, 0xFF9600, 0xFF6E00};
   const bool small = R < 7; const int N = small ? 8 : 12;
-  const float seg = 2 * PI / N, ct = cosf(t * 0.15f), st = sinf(t * 0.15f), f = R / 3.1f, reach = R * (small ? 1.05f : 0.98f) * rays, sway = calm ? 0 : small ? 0.07f : 0.13f;
+  const float seg = 2 * PI / N, spin = calm ? 0.56f : 0.15f, boil = calm ? 0.64f : 0.4f, ct = cosf(t * spin), st = sinf(t * spin), f = R / 3.1f, reach = R * (small ? 1.05f : 0.98f) * rays, sway = calm ? 0 : small ? 0.07f : 0.13f;
   float len[12], far = 0;
   for (int i = 0; i < N; i++) {
-    len[i] = calm ? reach * (0.88f + 0.12f * sinf(t * 1.6f + (i & 1) * PI)) : reach * (i & 1 ? 0.56f : 0.95f) * (1 + 0.13f * sinf(t * 2.6f + i * 2.4f) + 0.09f * sinf(t * 4.1f + i * 4));
+    len[i] = calm ? reach * (0.86f + 0.14f * sinf(t * 2.4f + (i & 1) * PI)) : reach * (i & 1 ? 0.56f : 0.95f) * (1 + 0.13f * sinf(t * 2.6f + i * 2.4f) + 0.09f * sinf(t * 4.1f + i * 4));
     far = std::max(far, len[i]);
   }
   far += R; const int M = far + 1;
@@ -32,19 +32,19 @@ static void skSunDraw(float cx, float cy, float R, float t, float rays, bool cal
     if (dd >= far * far) continue;
     if (dd <= R * R) {                             // the ball turns, its surface boils, the rim is a deeper orange
       const float u = x / R, v = y / R, z = sqrtf(1 - dd / (R * R)), a = (u * ct + z * st) * f, b = v * f, c = (z * ct - u * st) * f;
-      const float n = skNoise(a + 9, b + 9, c + t * 0.4f + 9) * 0.55f + skNoise(a * 1.9f + 30, b * 1.9f + 30, c * 1.9f + t * 0.8f + 30) * 0.45f;
+      const float n = skNoise(a + 9, b + 9, c + t * boil + 9) * 0.55f + skNoise(a * 1.9f + 30, b * 1.9f + 30, c * 1.9f + t * boil * 2 + 30) * 0.45f;
       wxPx(X, Y, skRamp(BALL, 6, (n - 0.5f) * 1.35f + (small ? 0.02f + 0.8f * z : 0.1f + 0.68f * z)));
       continue;
     }
-    const float d = sqrtf(dd), e = d - R, k = e / reach, a = atan2f(y, x) + (calm ? 0 : t * 0.12f) + sway * sinf(k * 4 - t * 3.2f) * k + 20 * PI;   // the rays sway like flames
+    const float d = sqrtf(dd), e = d - R, k = e / reach, a = atan2f(y, x) + t * (calm ? 0.4f : 0.12f) + sway * sinf(k * 4 - t * 3.2f) * k + 20 * PI;   // the rays sway like flames
     const int i = (int)(a / seg + 0.5f); const float l = len[i % N], q = 1 - e / l;
     if (q <= 0) continue;
-    const float hw = PI * (R + 0.5f) / N * (calm ? 0.6f : small ? (i & 1 ? 0.55f : 0.75f) : i & 1 ? 0.8f : 1.0f) * q * (1.25f - 0.25f * q) + 0.3f;
+    const float hw = PI * (R + 0.5f) / N * (calm ? 0.6f : small ? (i & 1 ? 0.55f : 0.75f) : i & 1 ? 0.8f : 1.0f) * q * (1.25f - 0.25f * q) + (calm ? 0.5f : 0.3f);
     if (fabsf(a - i * seg) * d < hw) wxPx(X, Y, skRamp(RAY, 4, 1 - q));
   }
 }
 static void skSun(float cx, float cy, float R, float t, float rays) { skSunDraw(cx, cy, R, t, rays, false); }
-// For small places next to other pictures (12 hours, 5 days): eight short, even rays that stand still; rays 0 = only the ball.
+// For small places next to other pictures (12 hours, 5 days): eight short, even rays that turn slowly.
 static void skSunCalm(float cx, float cy, float R, float t, float rays) { skSunDraw(cx, cy, R, t, rays, true); }
 // ---- Clouds ----
 // A cloud's billows: about 40 x 20 LEDs at size 1, shape 0-3 (4-7 = mirrored), its flat bottom at row base, only columns lo to

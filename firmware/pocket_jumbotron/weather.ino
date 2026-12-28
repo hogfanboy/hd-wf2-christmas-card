@@ -494,9 +494,9 @@ static void wxMini(int kind, int cx, int cy, uint32_t frame) {
   const float t = frame * 0.04f;
   const bool fine = fineOn();                      // (256x128 walls keep their sprites)
   if (!fine) switch (kind) {
-    case WX_SUN: skSunCalm(cx + 0.5f, cy + 1.5f, 4.9f, t + 40, 0.6f); return;
+    case WX_SUN: skSunCalm(cx + 0.5f, cy + 1.5f, 4.9f, t + 40, 0.69f); return;
     case WX_CLOUD: skCloud(cx - 3 - 0.8f * sinf(t * 0.5f), cy + 2, 2, 0.4f, 5, t, SK_GRAY, 0, W - 1, nullptr); skCloud(cx + 1 + 0.8f * sinf(t * 0.5f), cy + 7, 3, 0.52f, 1, t, SK_WHITE, 0, W - 1, nullptr); return;
-    case WX_PARTLY: { const float at[] = {cx - 2.5f, cy - 0.5f, 4.4f}; skSunCalm(at[0], at[1], at[2], t + 40, 0); skCloud(cx + 1.5f + 0.8f * sinf(t * 0.5f), cy + 7, 3, 0.5f, 1, t, SK_WHITE, 0, W - 1, at); return; }
+    case WX_PARTLY: { const float at[] = {cx - 2.5f, cy - 0.5f, 4.2f}; skSunCalm(at[0], at[1], at[2], t + 40, 0.55f); skCloud(cx + 1.5f + 0.8f * sinf(t * 0.5f), cy + 7, 3, 0.5f, 1, t, SK_WHITE, 0, W - 1, at); return; }
     default: skCloud(cx + 1.5f, cy + 3, kind & 3, 0.52f, kind, t, kind == WX_SNOW ? SK_WHITE : kind == WX_STORM ? wxAlpha == 255 && (frame / 4) % 12 < 2 ? SK_FLASH : SK_STORM : SK_RAIN, 0, W - 1, nullptr); return;
   }
   wxSprite(WXS_MINI0 + kind, kind == WX_SUN || kind == WX_PARTLY || kind == WX_CLOUD ? cx : cx + 2, cy + 1);

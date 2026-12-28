@@ -13,24 +13,24 @@ function skRamp(c, v) { v = Math.max(0, Math.min(1, v)) * (c.length - 1); const 
 const skP = (x, y, c) => P(x, y, hexC(c));
 const SK_BALL = [0xE65000, 0xFF7D00, 0xFFA514, 0xFFC832, 0xFFE66E, 0xFFFAC8], SK_RAY = [0xFFD746, 0xFFBE28, 0xFF9600, 0xFF6E00];
 function skSun(cx, cy, R, t, rays = 1, put = skP, clipY = H, calm = false) {   // R = its ball; t in seconds; calm: see skSunCalm
-  const small = R < 7, N = small ? 8 : 12, seg = 2 * Math.PI / N, ct = Math.cos(t * 0.15), st = Math.sin(t * 0.15), f = R / 3.1, reach = R * (small ? 1.05 : 0.98) * rays, sway = calm ? 0 : small ? 0.07 : 0.13;
-  const len = Array.from({ length: N }, (_, i) => calm ? reach * (0.88 + 0.12 * Math.sin(t * 1.6 + (i & 1) * Math.PI)) : reach * (i & 1 ? 0.56 : 0.95) * (1 + 0.13 * Math.sin(t * 2.6 + i * 2.4) + 0.09 * Math.sin(t * 4.1 + i * 4))), far = Math.max(...len) + R, m = tr(far + 1);
+  const small = R < 7, N = small ? 8 : 12, seg = 2 * Math.PI / N, spin = calm ? 0.56 : 0.15, boil = calm ? 0.64 : 0.4, ct = Math.cos(t * spin), st = Math.sin(t * spin), f = R / 3.1, reach = R * (small ? 1.05 : 0.98) * rays, sway = calm ? 0 : small ? 0.07 : 0.13;
+  const len = Array.from({ length: N }, (_, i) => calm ? reach * (0.86 + 0.14 * Math.sin(t * 2.4 + (i & 1) * Math.PI)) : reach * (i & 1 ? 0.56 : 0.95) * (1 + 0.13 * Math.sin(t * 2.6 + i * 2.4) + 0.09 * Math.sin(t * 4.1 + i * 4))), far = Math.max(...len) + R, m = tr(far + 1);
   for (let Y = Math.max(0, Math.floor(cy) - m); Y <= cy + m && Y < clipY; Y++) for (let X = Math.max(0, Math.floor(cx) - m); X <= cx + m && X < W; X++) {
     const x = X + 0.5 - cx, y = Y + 0.5 - cy, dd = x * x + y * y;
     if (dd >= far * far) continue;
     if (dd <= R * R) {                            // the ball turns, its surface boils, the rim is a deeper orange
       const u = x / R, v = y / R, z = Math.sqrt(1 - dd / (R * R)), a = (u * ct + z * st) * f, b = v * f, c = (z * ct - u * st) * f;
-      const n = skNoise(a + 9, b + 9, c + t * 0.4 + 9) * 0.55 + skNoise(a * 1.9 + 30, b * 1.9 + 30, c * 1.9 + t * 0.8 + 30) * 0.45;
+      const n = skNoise(a + 9, b + 9, c + t * boil + 9) * 0.55 + skNoise(a * 1.9 + 30, b * 1.9 + 30, c * 1.9 + t * boil * 2 + 30) * 0.45;
       put(X, Y, skRamp(SK_BALL, (n - 0.5) * 1.35 + (small ? 0.02 + 0.8 * z : 0.1 + 0.68 * z)));
       continue;
     }
-    const d = Math.sqrt(dd), e = d - R, k = e / reach, a = Math.atan2(y, x) + (calm ? 0 : t * 0.12) + sway * Math.sin(k * 4 - t * 3.2) * k + 20 * Math.PI, i = tr(a / seg + 0.5), q = 1 - e / len[i % N];
+    const d = Math.sqrt(dd), e = d - R, k = e / reach, a = Math.atan2(y, x) + t * (calm ? 0.4 : 0.12) + sway * Math.sin(k * 4 - t * 3.2) * k + 20 * Math.PI, i = tr(a / seg + 0.5), q = 1 - e / len[i % N];
     if (q <= 0) continue;
-    const hw = Math.PI * (R + 0.5) / N * (calm ? 0.6 : small ? (i & 1 ? 0.55 : 0.75) : i & 1 ? 0.8 : 1) * q * (1.25 - 0.25 * q) + 0.3;
+    const hw = Math.PI * (R + 0.5) / N * (calm ? 0.6 : small ? (i & 1 ? 0.55 : 0.75) : i & 1 ? 0.8 : 1) * q * (1.25 - 0.25 * q) + (calm ? 0.5 : 0.3);
     if (Math.abs(a - i * seg) * d < hw) put(X, Y, skRamp(SK_RAY, 1 - q));
   }
 }
-// For small places next to other pictures (12 hours, 5 days): eight short, even rays that stand still; rays 0 = only the ball.
+// For small places next to other pictures (12 hours, 5 days): eight short, even rays that turn slowly.
 const skSunCalm = (cx, cy, R, t, rays, put = skP, clipY = H) => skSun(cx, cy, R, t, rays, put, clipY, true);
 const SK_DOME = [[[-27, 8, 11], [-12, 18, 14], [8, 23, 16], [25, 11, 12], [4, 8, 13]], [[-28, 9, 10], [-14, 15, 13], [6, 20, 16], [22, 14, 12], [32, 6, 8]],
   [[-29, 8, 10], [-15, 18, 13], [2, 13, 14], [16, 22, 15], [30, 9, 10]], [[-25, 11, 13], [-7, 22, 15], [12, 18, 13], [27, 9, 11], [2, 7, 13]]];
