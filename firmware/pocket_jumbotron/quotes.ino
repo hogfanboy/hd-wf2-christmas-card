@@ -75,6 +75,7 @@ void liveGet() {                                 // runs in the task, after mark
       // The second request goes over the same connection: another handshake would be another dip in the free memory.
       if (!(i ? http.setURL(u.substring(u.indexOf('/', 8))) : http.begin(secure ? (WiFiClient &)tls : tcp, u))) { liveCode = -1; break; }
       liveCode = http.GET();
+      if (liveCode < 0 && secure) { char why[64]; const int e = tls.lastError(why, sizeof(why)); if (e) liveCode = e; }   // -32512: no memory for the connection
       if (liveCode != 200 || http.getSize() > 12000) break;
       const String body = http.getString();
       LiveQ q; for (size_t k = i; k < end; k++) if (liveRead(body, syms[k], q)) liveNew.push_back(q);

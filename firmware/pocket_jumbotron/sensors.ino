@@ -5,8 +5,8 @@
 // (chime on every shake, not saved), POST /api/sensors?tap=0.15 (knock threshold in g, not saved; for tuning),
 // ?top=0.6 (top-tap threshold in g, not saved).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
-// Motion controls (gestureService has the tap matrix): taps by face, right = next, left = previous, top = mute,
-// double on top = kitchen timer, front = weather now, double on front = hold this item. Laid flat = screen off, standing
+// Motion controls (gestureService has the tap matrix): double taps by face, right = next, left = previous, top = kitchen
+// timer, front = weather now; then single taps on the sides work for 10 s. Three on top = sound. Laid flat = screen off, standing
 // up = on (only after it stood up once, so a loose board on a desk never sleeps). On its side = tall clock. Picked up = hi.
 #if HAS_SENSORS
 #include <Wire.h>
@@ -29,6 +29,7 @@ static float tapG = 0.3f;                         // a knock = the reading jumps
 // A tap on top (sound on/off, timer) needs a harder knock: a glass or cup set down on the counter also arrives as a top
 // tap (0.22 g measured, more on a hard counter; Hog 2026-12-22: the kitchen board kept switching sound). 0.6 g = a firm tap.
 static float topG = 0.6f;
+static const float TAP_EVEN = 0.35f;              // (a guess, not measured on a board yet: the serial log shows both knocks)
 static volatile uint8_t gestureEv = 0;            // set by the IMU task, handled by gestureService(): GE_* bits
 enum { GE_DOWN = 4, GE_UP = 8, GE_SIDE = 32, GE_LEVEL = 64, GE_PICKUP = 128 };
 static volatile int8_t sideDir = 0;               // GE_SIDE: which way it was turned
@@ -95,6 +96,20 @@ static bool es8311Init() {
   return true;
 }
 
+// Everything the speaker plays goes through here, so the tap sensing knows when the speaker itself may shake the board.
+static volatile float sndJoltNow = 0;             // for tuning (/api/sensors): the jolt (g) the speaker gives at full loudness
+static volatile uint32_t sndHeardAt = 0;          // millis() when something louder than a whisper last went out (0 = never)
+static volatile float sndLevel = 0;               // how loud the low notes (they do the shaking) are now: 0..1, fading in ~0.2 s
+static volatile uint32_t duckAt = 0, duckN = 0;   // a first knock during a video: its sound is turned down for a moment (0 = not)
+static void sndWrite(uint8_t *b, size_t n) {
+  const int16_t *v = (const int16_t *)b;
+  static float lp = 0; float top = 0; bool heard = false;
+  for (size_t i = 0; i < n / 2; i += 2) { lp += (v[i] - lp) / 16; top = std::max(top, fabsf(lp)); heard |= v[i] > 1500 || v[i] < -1500; }
+  sndLevel = std::max(top / 32768, sndLevel * expf(-(float)(n / 4) / (SND_RATE / 5)));
+  if (heard) sndHeardAt = std::max<uint32_t>(1, millis());
+  i2s.write(b, n);
+}
+
 // One note with a short fade in and out, written as 16-bit stereo frames.
 static void sndNote(float hz, int ms, float vol) {
   const int total = SND_RATE * ms / 1000, fade = SND_RATE / 200;     // 5 ms fades: no clicks
@@ -110,7 +125,7 @@ static void sndNote(float hz, int ms, float vol) {
       buf[2 * k] = buf[2 * k + 1] = s;
       ph += step; if (ph > 2 * PI) ph -= 2 * PI;
     }
-    i2s.write((uint8_t *)buf, k * 4);
+    sndWrite((uint8_t *)buf, k * 4);
   }
 }
 
@@ -140,7 +155,7 @@ static bool sndClip(uint8_t c, uint32_t from) {
       for (int j = 0; j < 3; j++) { int16_t v = (int16_t)(prev + (cur - prev) * (j + 1) / 3); out[6 * k + 2 * j] = out[6 * k + 2 * j + 1] = v; }
       prev = cur;
     }
-    i2s.write((uint8_t *)out, k * 12);
+    sndWrite((uint8_t *)out, k * 12);
   }
   if (i >= n) return false;
   mixClip = c; mixD = d; mixN = n * 3; mixPos = i * 3;   // a video started: the mixer says the rest over it
@@ -157,8 +172,12 @@ static void mixStart() {
     mixPos = sayFrom * 3; sayFrom = 0; if (mixPos >= mixN) mixN = 0;
   }
 }
+static int duckGain = 256;                        // the video's sound, 0..256: down and up again in 2 ms, without a click
+static bool duckOn = false; static const int DUCK_TO = 40;   // a sixth: too little to be felt as a knock
 static inline int16_t mixOne(int16_t v) {
   if (soundMuted) v = 0;
+  if (duckOn ? duckGain > DUCK_TO : duckGain < 256) duckGain += duckOn ? -2 : 2;
+  v = v * duckGain / 256;
   if (!mixN) return v;
   int o = v / 3 + ulaw(mixD[mixPos / 3]) * 15 / 16;
   if (++mixPos >= mixN) mixN = 0;
@@ -175,12 +194,15 @@ static void mixLeftover() {
 // A video is starting: a prompt still waiting in sndReq would be overwritten, so it moves to the mixer.
 static void sayOverVideo() { uint8_t q = sndReq; if (q >= 0x80) mixReq = q - 0x80; }
 
+// A video asking for its sound just as the task finished the sound before could lose pcmBusy: then closing the video
+// freed the sound the task was still reading (a crash). So the task says itself that it is busy, before it looks at pcmStop.
+static void sndFilmStart() { pcmBusy = true; __sync_synchronize(); }
 static void soundTask(void *) {
   bool ampWarm = false;                            // the amp is still on from the sound just before
   for (;;) {
     if (!sndReq && !pcmBusy && mixReq >= 0) { sndReq = 0x80 + mixReq; mixReq = -1; }   // asked for just as a video ended
     uint8_t r = sndReq;
-    if (!r) { if (ampWarm) { ampWarm = false; digitalWrite(PIN_AMP, LOW); } vTaskDelay(20); continue; }
+    if (!r) { timerRing(); if (sndReq) continue; if (ampWarm) { ampWarm = false; digitalWrite(PIN_AMP, LOW); } vTaskDelay(20); continue; }
     sndReq = 0;
     // Tap feedback (ticks, mute blips, spoken prompts) and the timer alarm ignore mute (Hog): mute is for content sound.
     bool always = r >= 6 && r != 12;               // (12 = the rain nudge, content sound: mute silences it)
@@ -188,14 +210,16 @@ static void soundTask(void *) {
     bool ampOn = always || !soundMuted || mixN || mixReq >= 0;   // a prompt carries on over muted video
     if (ampOn && !ampWarm) {                       // amp waking up: 120 ms of silence first so the first word isn't lost
       digitalWrite(PIN_AMP, HIGH); delay(30);
-      int16_t z[128 * 2] = {0}; for (int i = 0; i < 23; i++) i2s.write((uint8_t *)z, sizeof(z));
+      int16_t z[128 * 2] = {0}; for (int i = 0; i < 23; i++) sndWrite((uint8_t *)z, sizeof(z));
     } else if (!ampOn) digitalWrite(PIN_AMP, LOW);
     ampWarm = false;
     auto ampFollow = [&ampOn]() {                  // tap during a video: mute / unmute, or a prompt to speak
+      duckOn = duckAt != 0;
       mixStart();
       bool want = !soundMuted || mixN;
       if (want != ampOn) { ampOn = want; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); }
     };
+    if (r == 3 || r == 5) sndFilmStart();
     if (r >= 0x80) {                                                               // spoken prompt
       uint32_t from = sayFrom; sayFrom = 0;
       if (sndClip(r - 0x80, from)) { ampWarm = ampOn; continue; }                  // a video took over: it says the rest
@@ -221,7 +245,7 @@ static void soundTask(void *) {
           int16_t a = d[i], b = (i + 1 < n) ? d[i + 1] : a, m = (int16_t)(((int)a + b) / 2);
           out[4 * k] = out[4 * k + 1] = mixOne(a); out[4 * k + 2] = out[4 * k + 3] = mixOne(m);
         }
-        i2s.write((uint8_t *)out, k * 8);
+        sndWrite((uint8_t *)out, k * 8);
       }
       mixLeftover();
     } else if (r == 5) {                           // streamed video sound: same doubling, from the ring; silence while it is empty
@@ -232,7 +256,7 @@ static void soundTask(void *) {
         uint32_t have = pcmWr - pcmRd;
         if (have && owed) { const uint32_t cut = have < owed ? have : owed; pcmRd += cut; owed -= cut; continue; }
         const uint32_t k = have < 128 ? have : 128;
-        if (!k) { owed += 128; for (int j = 0; j < 128 * 2; j++) out[2 * j] = out[2 * j + 1] = mixOne(0); i2s.write((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
+        if (!k) { owed += 128; for (int j = 0; j < 128 * 2; j++) out[2 * j] = out[2 * j + 1] = mixOne(0); sndWrite((uint8_t *)out, 128 * 8); pcmUnder++; continue; }
         for (uint32_t j = 0; j < k; j++) {
           uint32_t i = pcmRd + j;
           int16_t a = pcmRing[i % pcmRingN], b = j + 1 < k ? pcmRing[(i + 1) % pcmRingN] : a, m = (int16_t)(((int)a + b) / 2);
@@ -240,12 +264,12 @@ static void soundTask(void *) {
         }
         __sync_synchronize();
         pcmRd += k;
-        i2s.write((uint8_t *)out, k * 8);
+        sndWrite((uint8_t *)out, k * 8);
       }
       mixLeftover();
     } else if (r == 1) { sndNote(1318.5f, 160, 0.5f); sndNote(1760.0f, 160, 0.5f); sndNote(2093.0f, 320, 0.5f); }   // E6 A6 C7
     else sndNote(880.0f, 250, 0.5f);
-    int16_t z[128 * 2] = {0}; i2s.write((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
+    int16_t z[128 * 2] = {0}; sndWrite((uint8_t *)z, sizeof(z));   // a little silence before the amp goes off
     delay(20);
     if (sndReq != 3 && sndReq != 5) pcmBusy = false;   // a video asked to start meanwhile: it is still busy
     if (sndReq && ampOn) ampWarm = true;           // another sound is waiting: keep the amp on (no lost start)
@@ -254,7 +278,7 @@ static void soundTask(void *) {
 }
 
 // Video sound (the player calls these). The buffer must stay valid until soundStopPcm() returns.
-void soundStopPcm() { pcmStop = true; uint32_t t = millis(); while (pcmBusy && millis() - t < 400) delay(2); }
+void soundStopPcm() { pcmStop = true; __sync_synchronize(); uint32_t t = millis(); while (pcmBusy && millis() - t < 400) delay(2); }
 void soundPlayPcm(const int16_t *d, uint32_t n) {
   if (!soundOk || !d || !n) return;
   soundStopPcm();
@@ -292,6 +316,7 @@ void soundAlarm() {
 }
 static void sndAck(uint8_t r) { if (soundOk && !pcmBusy) { if (r >= 0x80) sayFrom = 0; sndReq = r; } }   // tap acknowledgement (silent during a video)
 static void sndSay(uint8_t c) { if (soundOk && pcmBusy) mixReq = c; else sndAck(0x80 + c); }   // spoken prompt (voice_clips.h); over a video: mixed in
+void timerSayPaused() { sndSay(SAY_PAUSED); }                                  // reminder (timer.ino)
 static void sayMinutesLeft(uint32_t ms) {                                     // "7 minutes" after a timer change
   uint32_t m = (ms + 30000) / 60000; if (!m) m = 1;
   sndSay(m > 60 ? SAY_OVER_HOUR : SAY_MIN_1 + m - 1);
@@ -324,9 +349,19 @@ static bool imuRead(float &x, float &y, float &z) {
 // 1000 Hz. A shake = the total acceleration jumps more than 0.7 g away from 1 g, at most twice a second.
 // Taps: a knock starts when the reading jumps more than tapG away from the slow gravity (a sharp jolt; tilting or carrying
 // it changes slowly). The case rings after a knock: the next knock counts after 100 ms if it stands out from the ringing.
-// Knocks less than 0.45 s apart group: 1 = tap, 2 = double tap, more = ignored (a shake). The group's face is the first knock's. A group is ignored if the
+// Knocks less than 0.45 s apart group (acted on sooner when more knocks would change nothing: tapsWanted); gestureService decides what 1, 2, 3 or more mean. A double tap's second knock must be
+// at least TAP_EVEN of the first: something set down bounces weaker and weaker, a finger knocks about the same twice. The group's face is the one most of its first three knocks agree on, else the first's. A group is ignored if the
 // board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
 // Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
+// How many knocks on this face are enough to act on at once (3 = the most any face uses). While a video's sound plays the
+// sides always need two: a single one could be the speaker.
+static bool filmSound() { return pcmBusy && !soundMuted; }   // a video's sound is on
+static uint8_t tapsWanted(char face) {
+  if (kTimerRinging || helloUntil) return 1;
+  if (face == 'L' || face == 'R') return tapsAwake() && !filmSound() ? 1 : 2;
+  return face == 'F' ? 2 : 3;
+}
+
 static void imuTask(void *) {
   float gx = 0, gy = 0, gz = 0, px = 0, py = 0, pz = 0, peak = 0;
   float hist[3][6] = {};                              // g* every 100 ms for the last 0.6 s (moving check)
@@ -337,6 +372,17 @@ static void imuTask(void *) {
   int8_t side = 0, sideSeen = 0;
   float lift = 0;
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
+  uint32_t gap = 0;                                   // between the last two knocks
+  bool ticked = false;
+  char kf[3] = {}; bool ku[3] = {};                   // the first three knocks' faces, and whether each was a close call
+  // The speaker shakes the board too (measured on Hog's spare 2026-12-28: jolts of 0.39 to 0.77 g on the front and the
+  // sides, even two in a row; the show jumped to the weather). A high bar for the whole video meant very hard taps (Hog).
+  // So: 1. the bar for the first knock follows how loud the video is just now: sndJolt (the hardest the speaker shook the
+  // board so far, reckoned for full loudness, fading by half in a minute) x sndLevel and a quarter more, at most FILM_MAX_G. 2. That first
+  // knock turns the video down to a sixth for as long as a second one may follow: the speaker can't make that one, so a light one will do.
+  // The last 0.8 s don't count for sndJolt, or a tap would raise the bar for itself. Spoken prompts: SAY_KNOCK_G.
+  const float FILM_MIN_G = 0.25f, FILM_MAX_G = 0.7f, SAY_KNOCK_G = 0.4f;
+  float sndJolt = 0.8f, slot[8] = {}; int slotI = 0; uint32_t slotAt = 0;
   for (;;) {
     float x, y, z;
     if (imuRead(x, y, z)) {
@@ -362,13 +408,23 @@ static void imuTask(void *) {
       if (now - histAt >= 100) { histAt = now; hi = (hi + 1) % 6; hist[0][hi] = gx; hist[1][hi] = gy; hist[2][hi] = gz; }
       float mv = 0;                                   // how far g* moved in the last 0.5 s
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
+      const uint32_t heard = sndHeardAt;
+      const bool film = filmSound(), loud = film || (heard && (int32_t)(now - heard) < 250);   // (signed: it may be a moment newer than now)
+      const float level = sndLevel;
+      if (film && !duckAt && level > 0.15f) slot[slotI] = std::max(slot[slotI], j / level);
+      if (now - slotAt >= 100) {
+        slotAt = now; slotI = (slotI + 1) % 8;
+        if (film) sndJolt = std::min(2.0f, std::max({0.4f, sndJolt * 0.99885f, slot[slotI]}));   // (the oldest one)
+        slot[slotI] = 0; sndJoltNow = sndJolt;
+      }
+      const float knockG = std::max(tapG * 0.6f, !loud || (film && knocks) ? 0 : film ? std::min(FILM_MAX_G, std::max(FILM_MIN_G, sndJolt * level * 1.25f)) : SAY_KNOCK_G);
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
       // Knocks
       if (!armed && now - lastKnock >= 100) armed = true;
       // Sides and front are stiffer (the panel stands on its base): they need 0.6 x tapG. The top needs topG (checked
       // when the group ends), because a knock on the counter also arrives as a top tap.
-      if (armed && j > tapG * 0.6f && j > envPrev * 1.6f) {
-        armed = false; lastKnock = now; peak = j; knockN++;
+      if (armed && j > knockG && j > envPrev * 1.6f) {
+        gap = now - lastKnock; armed = false; lastKnock = now; peak = j; knockN++;
         // Which face: the jolt pushes the panel away from the tapped face. Measured against how it stands now (up =
         // slow gravity), so left/right follow the viewer when it is on its side. faceR flips left/right.
         float un = sqrtf(gx * gx + gy * gy + gz * gz); if (un < 0.1f) un = 1;
@@ -386,28 +442,43 @@ static void imuTask(void *) {
         memmove(faceLog, faceLog + 1, sizeof(faceLog) - 2); faceLog[sizeof(faceLog) - 2] = f;
         memmove(rawLog, rawLog + 3, sizeof(rawLog) - 4); rawLog[sizeof(rawLog) - 4] = ax < 0 ? '-' : '+'; rawLog[sizeof(rawLog) - 3] = rawA; rawLog[sizeof(rawLog) - 2] = ' ';
         if (!knocks) { groupFace = f; groupUnsure = unsure; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
-        if (!knocks) moved = false;
+        if (!knocks) { moved = false; ticked = false; }
+        if (knocks < 3) { kf[knocks] = f; ku[knocks] = unsure; }
+        // One knock can be read on the wrong side: of three, the side two of them agree on counts (else the first one's).
+        if (knocks == 2 && kf[1] == kf[2] && kf[0] != kf[1]) { groupFace = kf[1]; groupUnsure = ku[1] && ku[2]; }
         if (knocks < 99) knocks++;
+        if (film) { if (!duckAt) duckN++; duckAt = now ? now : 1; }
         }
       } else if (!armed && now - lastKnock < 60) { peak = std::max(peak, j); if (knocks == 1) peak1 = peak; }
       if (knocks) moved |= moving;
-      if (knocks && now - lastKnock > 450 && armed) {
+      // Act as soon as the group can't mean anything else (Hog, 2026-12-28: taps lag). The sides and the front have no triple tap, so
+      // their second knock acts at once, and so does every single one while single taps count. The top has to wait
+      // for a third knock, but only about as long as the first two were apart. (70 ms: the knock's own peak is in.)
+      uint8_t want = knocks ? tapsWanted(groupFace) : 0;
+      if (knocks == 2 && want == 2 && kf[0] != kf[1]) want = 3;   // two that disagree: a third one may settle it
+      if (knocks == 2 && !ticked && !moved && want == 3 && now - lastKnock >= 70 && (groupFace != 'T' || peak1 > topG) && peak >= peak1 * TAP_EVEN) { ticked = true; sndAck(9); }   // felt it
+      const uint32_t rest = knocks >= want && !(moved && kTimerRinging) ? 70 : knocks == 2 ? std::min<uint32_t>(450, std::max<uint32_t>(250, gap + 120)) : 450;
+      if (knocks && now - lastKnock > rest && (armed || rest == 70)) {
         knockLastG = peak;
         // The top needs topG (its first knock's peak), because a knock on the counter also arrives as a top tap
         // (a glass set down); sides and front only 0.6 x tapG.
         if (groupFace == 'T' && peak1 <= topG) moved = true;
-        Serial.printf("Knocks: %d (last %.2f g)%s\n", knocks, peak, moved ? " ignored: moving" : "");
+        if (kTimerRinging && knocks >= 2) moved = false;   // slapped to stop the alarm: that rocks it, and it counts
+        Serial.printf("Knocks: %d (first %.2f, last %.2f g)%s\n", knocks, peak1, peak, moved ? " ignored: moving" : "");
+        if (knocks == 2 && peak < peak1 * TAP_EVEN && !kTimerRinging) { knocks = 1; Serial.println("  the second is only a bounce"); }
         uint8_t fi = groupFace == 'T' ? FACE_TOP : groupFace == 'L' ? FACE_LEFT : groupFace == 'R' ? FACE_RIGHT : FACE_FRONT;
         uint8_t us = groupUnsure ? TAP_UNSURE : 0;
         if (!moved && knocks == 1) { tapEv = 0x10 | us | fi; tapN++; }
         else if (!moved && knocks == 2) { tapEv = 0x20 | us | fi; doubleN++; }
-        knocks = 0;
+        else if (!moved) tapEv = std::min(knocks, 15) << 4 | us | fi;   // three or more: minutes on the timer, or to stop the alarm
+        if (!moved && (knocks > 1 || !film)) memset(slot, 0, sizeof(slot));   // that was a finger, not the speaker
+        knocks = 0; duckAt = 0;
       }
       // Picked up: it was still for 10 s, then it tilts or is lifted (the jolt averaged over ~0.1 s, so a tap's short
       // spike doesn't count). At most every 30 s.
       lift += 0.01f * (a - lift);
       if (mv > 0.05f || lift > 0.03f) {
-        if ((mv > 0.15f || lift > 0.08f) && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) {
+        if ((mv > 0.15f || (lift > 0.08f && !loud)) && now - stillSince2 > 10000 && now - helloAt > 30000 && !asleep) {
           helloAt = now; gestureEv |= GE_PICKUP; Serial.printf("Picked up (tilt %.2f, lift %.2f)\n", mv, lift);
         }
         stillSince2 = now;
@@ -434,67 +505,64 @@ static void imuTask(void *) {
 
 // Runs on the main loop (from pollButton): turns the IMU task's gestures into actions.
 void gestureService() {
+  timerService();                                    // timer.ino
   uint8_t e = __atomic_exchange_n(&gestureEv, 0, __ATOMIC_SEQ_CST);
   if (!e && !tapEv) return;
   if (e & GE_DOWN) { motionAsleep = true; buttonAction = BTN_NEXT; applyBrightness(); }
   if (e & GE_UP) { motionAsleep = false; applyBrightness(); }
   if (e & GE_SIDE) { motionSideways = sideDir; helloUntil = 0; buttonAction = BTN_NEXT; }
   if (e & GE_LEVEL) { motionSideways = 0; buttonAction = BTN_NEXT; }
-  if (motionAsleep || portalActive || tuneUntil) return;
-  if ((e & GE_PICKUP) && !noBuddy && !motionSideways && !kTimerEnd && !kTimerRinging) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   uint8_t t = __atomic_exchange_n(&tapEv, 0, __ATOMIC_SEQ_CST);
+  if (kTimerRinging && (t || (e & (GE_DOWN | GE_UP)))) { timerClear(); tapsAt = 0; buttonAction = BTN_NEXT; return; }   // any tap stops the alarm, on every screen; so does laying it down or picking it up from the table
+  if (motionAsleep || portalActive || tuneUntil) return;
+  if ((e & GE_PICKUP) && !noBuddy && !motionSideways && !timerOn()) { helloUntil = millis() + 4000; if (!helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; }
   if (!t) return;
   uint8_t face = t & 7, n = t >> 4;
   bool unsure = t & TAP_UNSURE;
   static uint8_t lastSide = 0; static uint32_t lastSideAt = 0;   // the last side tap on the timer
   Serial.printf("Tap x%u on %s%s\n", n, unsure ? "(unsure) " : "", face == FACE_TOP ? "top" : face == FACE_LEFT ? "left" : face == FACE_RIGHT ? "right" : "front");
-  // The tap matrix (Hog, 2026-12-11): right = forward / more, left = back / less, top = sound, front = hold this one.
-  if (kTimerRinging || helloUntil) { kTimerRinging = false; if (helloUntil) helloUntil = 1; buttonAction = BTN_NEXT; return; }   // any tap stops these
-  if (face == FACE_TOP && n == 1) {
+  if (helloUntil) { helloUntil = 1; buttonAction = BTN_NEXT; return; }   // any tap stops it
+  // Double tap first (Hog, 2026-12-24: single taps went off by accident): a bump is one knock, so one knock does nothing.
+  // A double tap opens 10 seconds in which every tap on the sides counts; each one starts the 10 seconds again.
+  //   right / left: next / previous (weather: its screens); timer: a minute more / less
+  //   front: weather now; timer: pause / resume
+  //   top: start a 5-minute timer; the show over a running timer: the timer; timer: cancel. Three = sound on / off
+  const uint32_t now = millis();
+  const bool side = face == FACE_LEFT || face == FACE_RIGHT, awake = tapsAwake() && !filmSound();
+  if (n == 1 && !(side && awake)) return;
+  if (face == FACE_TOP && n == 3) {
     soundMuted = !soundMuted; prefs.putBool("mute", soundMuted);
     sndSay(soundMuted ? SAY_SOUND_OFF : SAY_SOUND_ON);
     return;
   }
-  uint32_t now = millis();
-  if (kTimerEnd) {                                   // kitchen timer running
-    // Double tap on top or front: cancel. Sides: every tap is a minute, so two quick taps = 2 minutes (Hog).
-    if (face == FACE_LEFT || face == FACE_RIGHT) {
+  if (kTimerEnd && !timerBig()) {                    // the show plays on while the timer runs: taps are the show's, the top calls the timer up
+    if (face == FACE_TOP && n == 2) { timerShow(); tapsOpen(); sndAck(9); buttonAction = BTN_NEXT; return; }
+  } else if (kTimerEnd) {                            // kitchen timer on the screen
+    if (side) {
       // Taps in a row on the timer go the same way: an unsure side tap within 2.5 s of the last one repeats its side.
       if (unsure && lastSide && face != lastSide && now - lastSideAt < 2500) { Serial.println("  same side as the last tap"); face = lastSide; }
       lastSide = face; lastSideAt = now;
-    }
-    if (n == 2 && (face == FACE_TOP || face == FACE_FRONT)) { kTimerEnd = 0; kTimerPaused = 0; sndSay(SAY_CANCELED); buttonAction = BTN_NEXT; }
-    else if (face == FACE_TOP) {}                    // single on top: mute, above
-    else if (face == FACE_RIGHT) { uint32_t add = 60000UL * n; if (kTimerPaused) kTimerPaused += add; else kTimerEnd += add; sayMinutesLeft(kTimerPaused ? kTimerPaused : kTimerEnd - now); }
-    else if (face == FACE_LEFT) {
-      for (uint8_t k = 0; k < n; k++) {
-        uint32_t left = kTimerPaused ? kTimerPaused : kTimerEnd - now;
-        if (left > 61000UL) { if (kTimerPaused) kTimerPaused -= 60000UL; else kTimerEnd -= 60000UL; }
-      }
-      sayMinutesLeft(kTimerPaused ? kTimerPaused : kTimerEnd - now);
-    } else if (face == FACE_FRONT) {                 // pause / resume
-      if (kTimerPaused) { kTimerEnd = now + kTimerPaused; kTimerPaused = 0; sndSay(SAY_RESUMED); }
-      else { kTimerPaused = kTimerEnd - now; if (!kTimerPaused) kTimerPaused = 1; sndSay(SAY_PAUSED); }
-    }
-    if (!kTimerEnd && kTimerPaused) kTimerEnd = 1;
+      const int m = awake ? n : n - 1;               // the double tap that opens it is one minute; after that every tap is (Hog)
+      timerAdd(face == FACE_RIGHT ? m : -m); sayMinutesLeft(timerLeft());
+      tapsOpen();
+    } else if (n != 2 && !(n == 3 && face == FACE_FRONT)) {}
+    else if (face == FACE_TOP) { timerClear(); tapsAt = 0; sndSay(SAY_CANCELED); buttonAction = BTN_NEXT; }
+    else { if (kTimerPaused) { timerResume(); sndSay(SAY_RESUMED); } else { timerPause(); sndSay(SAY_PAUSED); } tapsOpen(); }
     return;
   }
-  if (face == FACE_TOP) {                            // double: start a 5-minute timer
-    kTimerEnd = now + 5 * 60000UL; if (!kTimerEnd) kTimerEnd = 1; kTimerPaused = 0;
-    sndSay(SAY_TIMER_SET); buttonAction = BTN_NEXT; return;
-  }
-  if (face == FACE_FRONT && n == 2) { holdItem = !holdItem; sndSay(holdItem ? SAY_HOLDING : SAY_BACK_TO_SHOW); return; }   // double: hold this one
-  if (face == FACE_FRONT) {                          // single: weather now (Hog: people love the weather)
+  if (n > (face == FACE_FRONT ? 3 : 2)) return;                                 // rattling
+  tapsOpen();
+  if (face == FACE_TOP) { timerStart(5 * 60000UL); sndSay(SAY_TIMER_SET); buttonAction = BTN_NEXT; return; }
+  if (face == FACE_FRONT) {                          // weather now (Hog: people love the weather)
     bool any = false; for (const ShowItem &w : playlist) any |= w.type == 'w';
     if (any) { weatherPeek = true; sndSay(SAY_WEATHER); buttonAction = BTN_NEXT; } else sndSay(SAY_NO_WEATHER);
     return;
   }
   if (motionSideways) return;                        // tall clock: left / right do nothing yet
-  if (inWeather && (face == FACE_RIGHT || face == FACE_LEFT)) {   // weather: step its screens (Hog)
-    wxNav = face == FACE_RIGHT ? 1 : -1; sndAck(face == FACE_RIGHT ? 9 : 10); buttonAction = BTN_NEXT; return;
-  }
-  if (face == FACE_RIGHT) { sndAck(9); buttonAction = BTN_NEXT; }
-  if (face == FACE_LEFT) { sndAck(10); goBack = true; buttonAction = BTN_NEXT; }
+  sndAck(face == FACE_RIGHT ? 9 : 10);
+  if (inWeather) wxNav = face == FACE_RIGHT ? 1 : -1;   // weather: step its screens (Hog)
+  else if (face == FACE_LEFT) goBack = true;
+  buttonAction = BTN_NEXT;
 }
 
 void sensorsBegin() {
@@ -514,11 +582,11 @@ void sensorsBegin() {
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
   snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
-           "\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"topG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"sideways\":%d}",
+           "\"sndJolt\":%.2f,\"sndLevel\":%.2f,\"ducks\":%u,\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"topG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"faceR\":%.0f,\"timerLeft\":%u,\"timer\":\"%s\",\"sideways\":%d}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
-           sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false",
-           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, topG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
-           kTimerEnd ? (unsigned)((kTimerEnd - millis()) / 1000) : 0u, (int)motionSideways);
+           sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false", sndJoltNow, (float)sndLevel, (unsigned)duckN,
+           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, topG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, faceR,
+           (unsigned)(timerLeft() / 1000), kTimerRinging ? "ringing" : kTimerPaused ? "paused" : kTimerEnd ? "running" : "off", (int)motionSideways);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }
 void sensorsSetTap(float g) { if (g >= 0.1f && g <= 3.0f) tapG = g; }

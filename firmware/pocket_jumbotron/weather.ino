@@ -194,7 +194,7 @@ static uint8_t budForce = 0, skDemo = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
 #if HAS_SENSORS
-  if (k == 9) { kTimerEnd = millis() + 5000; kTimerPaused = 0; buttonAction = BTN_NEXT; return; }
+  if (k == 9) { timerStart(5000); buttonAction = BTN_NEXT; return; }
 #endif
   if (k >= 36 && k <= 39) { wsDemoAsk(k); return; }   // the rain screen and the nudge (xrain.ino)
   if (k >= 40 && k <= 47) { wnDemoAsk(k); return; }   // wind and humidity (xwind.ino)
@@ -669,6 +669,9 @@ static uint32_t wxMinMs = 0;                     // a strip's length: the screen
 static uint32_t wxTick = 40;                    // ms per frame of the next wxScreen
 static void drawTook(uint32_t t0) { const uint32_t ms = millis() - t0; drawn.ms += ms; drawn.n++; drawn.worst = std::max(drawn.worst, ms); }
 static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // true = interrupted (button, new show)
+#if HAS_SENSORS
+  timerTag();                                      // timer.ino
+#endif
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
   const uint32_t tick = wxTick;
   wxMinMs = 0; wxTick = 40;
