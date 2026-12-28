@@ -120,9 +120,9 @@ function wxMini(kind, cx, cy, f) {
   if (kind === 'rain' || kind === 'storm' || kind === 'snow') wxFall(kind === 'snow', cx - 6, 13, cy + 2, 8, 3, f);
   if (kind === 'storm' && tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
   const t = f * 0.04, sway = 0.8 * Math.sin(t * 0.5), sky = (x, base, size, id, tone, shape = 3, sun) => skCloud(cx + x, cy + base, shape, size, id, t, tone, 0, W - 1, sun);
-  if (kind === 'sun') skSun(cx + 0.5, cy + 1.5, 5.2, t + 40);
+  if (kind === 'sun') skSunCalm(cx + 0.5, cy + 1.5, 4.9, t + 40, 0.6);
   else if (kind === 'cloud') { sky(-3 - sway, 2, 0.4, 5, 'gray', 2); sky(1 + sway, 7, 0.52, 1, 'white'); }
-  else if (kind === 'partly') { const at = [cx - 2.5, cy - 0.5, 4.4]; skSun(...at, t + 40, 0.9); sky(1.5 + sway, 7, 0.5, 1, 'white', 3, at); }
+  else if (kind === 'partly') { const at = [cx - 2.5, cy - 0.5, 4.4]; skSunCalm(...at, t + 40, 0); sky(1.5 + sway, 7, 0.5, 1, 'white', 3, at); }
   else sky(1.5, 3, 0.52, MINI_IX[kind], kind === 'snow' ? 'white' : kind !== 'storm' ? 'rain' : tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2 ? 'flash' : 'storm', MINI_IX[kind] & 3);
 }
 function wxMiniNight(kind, cx, cy, f) {             // a clear or partly cloudy hour of the night: the moon
@@ -405,7 +405,7 @@ function wgFog(cx, f) {                           // two fir trees, their feet l
 function wgDaySky(kind, sky, cx, k, ms) {
   const f = tr(ms / 40) + k * 7, one = (wgSeed + k * 3) & 7, two = (tr(wgSeed / 8) + k * 5 + 2) & 7, side = (tr(wgSeed / 3) + k) & 1 ? 1 : -1, t = ms / 1000 + k * 5;
   if (kind === 'fog') { wgFog(cx, f); return; }
-  const at = [cx + 0.5 - (sky === 3 ? side * 3 : sky === 2 ? side * 2 : 0), (sky ? 22.5 : 24.5) + wgRise(ms, k, 22), sky ? 5.4 : 5.8];
+  const at = [cx + 0.5 - (sky === 3 ? side * 3 : sky === 2 ? side * 2 : 0), (sky ? 22.5 : 24.5) + wgRise(ms, k, 22), sky ? 5.3 : 5.5];
   const cloud = (dx, base, shape, size, amp, id, tone, lit) => skCloud(cx + 0.5 + dx + wgSway(amp, k * 3 + id, ms) / 8, base, shape, size, k * 3 + id + wgSeed, t, tone, cx - 12, Math.min(W - 1, cx + 12), lit && at, skP, 36);
   if (['rain', 'storm', 'snow'].includes(kind)) {
     const storm = kind === 'storm', snow = kind === 'snow', flash = storm && tr(f / 4) % 12 < 2;
@@ -414,7 +414,7 @@ function wgDaySky(kind, sky, cx, k, ms) {
     if (flash) for (let d = 0; d < 2; d++) { line(cx + 2 + d, 24, cx - 2 + d, 29, '#fff07a'); line(cx - 2 + d, 29, cx + 2 + d, 29, '#fff07a'); line(cx + 2 + d, 29, cx - 2 + d, 35, '#fff07a'); }
     cloud(0, 25, one, 0.62, 12, 0, flash ? 'flash' : snow ? 'white' : storm ? 'storm' : 'rain'); return;
   }
-  if (sky < 4) skSun(...at, t + 40, 1, skP, 36);
+  if (sky < 4) skSunCalm(...at, t + 40, 0.6, skP, 36);
   if (sky === 1) cloud(side * 2, 36, one, 0.4, 44, 0, 'white', true);
   else if (sky === 2) cloud(side * 2, 36, one, 0.58, 20, 0, 'white', true);
   else if (sky === 3) { cloud(side * 4, 29, two, 0.42, 20, 1, 'gray'); cloud(0, 36, one, 0.62, 12, 0, 'white', true); }

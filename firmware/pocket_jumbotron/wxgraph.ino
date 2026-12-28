@@ -323,11 +323,11 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
 #if HAS_FINE
   if (fineOn()) { wgDaySkyFine(kind, sky, cx, k, ms); wxClipY = H; return; }
 #endif
-  const float at[] = {cx + 0.5f - (sky == 3 ? side * 3 : sky == 2 ? side * 2 : 0), (sky ? 22.5f : 24.5f) + wgRise(ms, k, 22), sky ? 5.4f : 5.8f}, t = ms / 1000.f + k * 5;
+  const float at[] = {cx + 0.5f - (sky == 3 ? side * 3 : sky == 2 ? side * 2 : 0), (sky ? 22.5f : 24.5f) + wgRise(ms, k, 22), sky ? 5.3f : 5.5f}, t = ms / 1000.f + k * 5;
   auto cloud = [&](float dx, float base, int shape, float size, int amp, int id, uint8_t tone, bool lit) {
     skCloud(cx + 0.5f + dx + wgSway(amp, k * 3 + id, ms) / 8.f, base, shape, size, k * 3 + id + wgSeed, t, tone, lo, hi, lit ? at : nullptr);
   };
-  if (!wet && sky < 4) skSun(at[0], at[1], at[2], t + 40, 1);
+  if (!wet && sky < 4) skSunCalm(at[0], at[1], at[2], t + 40, 0.6f);
   if (wet) cloud(0, 25, one, 0.62f, 12, 0, flash ? SK_FLASH : snow ? SK_WHITE : storm ? SK_STORM : SK_RAIN, false);
   else if (sky == 1) cloud(side * 2, 36, one, 0.4f, 44, 0, SK_WHITE, true);    // mostly sunny: a small cloud passes under the sun
   else if (sky == 2) cloud(side * 2, 36, one, 0.58f, 20, 0, SK_WHITE, true);   // half and half

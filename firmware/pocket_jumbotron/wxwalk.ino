@@ -463,7 +463,7 @@ static void wwSky() {                              // the sky of all 13 hours
       memset(wwFade, 255, sizeof(wwFade));
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
-        if (k == WX_PARTLY) skSun(c - 3.5f, 19.5f + i % 2, 4.4f, t + i * 5, 0.8f); else if (!moon) wwDisc(c - 4, 18 + i % 2);
+        if (k == WX_PARTLY) skSunCalm(c - 3.5f, 19.5f + i % 2, 4.4f, t + i * 5, 0); else if (!moon) wwDisc(c - 4, 18 + i % 2);
         wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1, -W, 2 * W);
       }
     }
