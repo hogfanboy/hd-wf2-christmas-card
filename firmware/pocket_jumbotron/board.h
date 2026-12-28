@@ -19,7 +19,7 @@
 #define UPDATE_INFO "firmware/info-waveshare.json"   // its own list (tools/publish-waveshare.mjs)
 #define UPDATE_NAMED 1         // an uploaded file must have the board's name in it: a WF2 build would fit the slot
 #define HAS_75EX2 0            // second panel header: none (those GPIOs are address, colour and I2S lines here)
-#define WALL_MAX_LEDS 32768    // wall.h: 4 panels of 128x64 or 16 of 64x32 in one chain (panel buffers in PSRAM)
+#define WALL_MAX_LEDS 49152    // wall.h: 6 panels of 128x64 or 24 of 64x32 in one chain (panel buffers in PSRAM)
 #define HAS_FINE 1             // fine.h: walls of 256x128 LEDs in full detail (needs PSRAM)
 #define HAS_LOCAL_APP 1        // a built-in copy of the app at /local, for phones without internet (~120 KB)
 #define HAS_RGB_LED 1          // keep the core's RGB LED driver (noled.cpp)

@@ -4,7 +4,6 @@
 // on the wall is known by a checksum per row of LEDs instead of a copy of the picture.
 #include "fine.h"
 #if HAS_FINE
-#include <esp_async_memcpy.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <string.h>
@@ -21,7 +20,7 @@ template <typename Tag, typename Tag::type M> struct FineReach { friend typename
 struct FineFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(FineFbTag); };
 template struct FineReach<FineFbTag, &MatrixPanel_I2S_DMA::fb>;
 
-static int half, cw, pw, nSeg;                     // rows per address half, chain width, panel width, panels
+static int half, cw, pw, nSeg, ww, edge;           // rows per address half, chain width, panel width, panels, wall width, black LEDs left of the picture
 static uint8_t *lineBuf = nullptr;                 // the rows of LEDs one chain row shows (two per row of panels), fast RAM
 static uint32_t *rowOut = nullptr;                 // one chain row, 8 planes, fast RAM
 static uint8_t (*ditherLv)[3][256] = nullptr;      // [step 0-15 of the 4x4 pattern][color][value] = level 0-255, fast RAM (12 KB)
@@ -32,9 +31,9 @@ static std::vector<uint32_t> runAt;                // first run of [row * 8 + pl
 
 bool fineBegin() {
   if (!wallFine()) return true;
-  half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg;
-  lineBuf = (uint8_t *)heap_caps_malloc(FINE_H / half * FINE_W * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  rowOut = (uint32_t *)heap_caps_aligned_alloc(64, cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg; ww = pw * wall.cols; edge = (ww - FINE_W) / 2;
+  lineBuf = (uint8_t *)heap_caps_calloc(FINE_H / half, ww * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  rowOut = (uint32_t *)heap_caps_aligned_alloc(64, cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ditherLv = (uint8_t (*)[3][256])heap_caps_malloc(16 * 3 * 256, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   FineLayer *f = (FineLayer *)heap_caps_calloc(1, sizeof(FineLayer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!lineBuf || !rowOut || !ditherLv || !f) { free(f); fineEnd(); return false; }
@@ -44,46 +43,30 @@ bool fineBegin() {
 
 void fineEnd() { free(fine); free(lineBuf); free(rowOut); free(ditherLv); fine = nullptr; lineBuf = nullptr; rowOut = nullptr; ditherLv = nullptr; }
 
-// A finished row goes to PSRAM by DMA while the next one is being worked out; the processor's own copy took 12 ms of every
-// picture (it first reads each piece of PSRAM it is about to overwrite). No DMA channel, or a copy that never ends: the
-// processor does it, for good.
-static async_memcpy_handle_t mover = nullptr;
-static bool moverBad = false;
-static volatile bool moving = false;
-static IRAM_ATTR bool moved(async_memcpy_handle_t, async_memcpy_event_t *, void *) { moving = false; return false; }
-static void rowWait() {
-  if (!moving) return;
-  for (int64_t t = esp_timer_get_time(); moving && esp_timer_get_time() - t < 20000;) {}
-  if (moving) { moverBad = true; moving = false; }
-}
-static void rowSend(void *dma, size_t n) {
-  if (!mover && !moverBad) {
-    async_memcpy_config_t c = ASYNC_MEMCPY_DEFAULT_CONFIG();
-    c.backlog = 2; c.dma_burst_size = 64;
-    moverBad = esp_async_memcpy_install(&c, &mover) != ESP_OK;
-  }
-  if (!moverBad) {                                             // (the driver drops the cache's old copy of these bytes)
-    static bool proven = false;
-    moving = true;
-    if (esp_async_memcpy(mover, dma, rowOut, n, moved, nullptr) != ESP_OK) moving = false;
-    else if (proven) return;
-    else {                                                     // the very first row: look if it really arrived
-      rowWait();
-      if (!moverBad && !memcmp(dma, rowOut, n)) { proven = true; return; }
-      moverBad = true;
-    }
-  }
-  memcpy(dma, rowOut, n);
-  dmaFlush(dma, n);
-}
+// A finished row goes to PSRAM by the processor, never by DMA (esp_async_memcpy): that is 13 ms a picture quicker, but it
+// keeps the panel's own DMA waiting for the same PSRAM until the LCD unit runs dry and stops. Measured on a 4x4 P5
+// (2026-12-27): 4 stops a second in a video with any piece size or burst, 0 in a whole 5-minute video this way.
+static void rowSend(void *dma, size_t n) { memcpy(dma, rowOut, n); dmaFlush(dma, n); }
 
+// Bit planes and light: the library shows the planes up to its "transition bit" equally long, so on a long chain (5 of 8:
+// 4x4 P5) level 1 is as bright as level 32. The light of those planes is cut to its half, quarter... here, which makes the
+// shades right at any refresh rate; the price is a darker full white (4x4: 2/3). A plane is latched at the end of its own
+// words, so it shines while the next one is sent: the light of plane d - 1 is in the words of plane d, that of the last
+// plane in those of plane 0 (cutting plane d's own words took the light from the brightest plane: rainbows in the clouds).
+struct FineBitTag { typedef int MatrixPanel_I2S_DMA::*type; friend type get(FineBitTag); };
+template struct FineReach<FineBitTag, &MatrixPanel_I2S_DMA::lsbMsbTransitionBit>;
 static void readControl(frameStruct *f) {
+  const int even = panel->*get(FineBitTag());
   runs.clear(); runAt.clear();
   for (int r = 0; r < half; r++) for (int d = 0; d < 8; d++) {
     const uint16_t *p = f->rowBits[r]->getDataPtr(d);
+    int on0 = 0, on1 = cw;                         // the lit part of the row (OE low) and what stays of it
+    while (on0 < cw && p[on0] & BIT_OE) on0++;
+    while (on1 > on0 && p[on1 - 1] & BIT_OE) on1--;
+    if (d >= 1 && d <= even && on1 > on0) { const int n = std::max(1, (on1 - on0) >> (even - (d - 1))); on0 += (on1 - on0 - n) / 2; on1 = on0 + n; }
     runAt.push_back(runs.size());
     for (int x = 0; x < cw; x++) {
-      uint16_t v = p[x] & 0xFFC0;
+      uint16_t v = (p[x] & 0xFFC0 & ~BIT_OE) | (x < on0 || x >= on1 ? BIT_OE : 0);
       if (!x || v != runs.back().v) runs.push_back({0, v});
       runs.back().n++;
     }
@@ -137,28 +120,27 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
   frameStruct *f = panel ? panel->*get(FineFbTag()) : nullptr;
   if (!fine || !f || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
   int64_t t0 = esp_timer_get_time();
-  if (wallControlNew) { wallControlNew = false; readControl(f); }
+  if (wallControlNew) { wallControlNew = false; readControl(f); full = true; }
   const uint32_t *S = (const uint32_t *)panelSpread(true);     // [level * 2]: planes 0-3 (bit d in byte d), [+1]: planes 4-7
   const bool dither = l.linR;
   static uint8_t L[3][256];
   if (!dither) for (int i = 0; i < 256; i++) { L[0][i] = lumConvTab[l.r[i]]; L[1][i] = lumConvTab[l.g[i]]; L[2][i] = lumConvTab[l.b[i]]; }
   const uint16_t *lin[3] = {l.linR, l.linG, l.linB};
   if (dither) ditherTables(lin);
-  const int LB = FINE_W * 3;
+  const int LB = ww * 3;
   for (int r = 0; r < half; r++) {
     bool changed = full;
     for (int s = 0; s < nSeg; s++) {                           // the rows of LEDs this chain row shows
       const WallSeg &g = wallSegs[r * nSeg + s];
       if (g.x != 0 && g.x != pw - 1) continue;                 // one panel of each row is enough
       for (int y : {(int)g.yTop, (int)g.yBot}) {
-        uint8_t *b = lineBuf + y / half * LB;
+        uint8_t *b = lineBuf + y / half * LB + edge * 3;
         line(src, y, b);
         uint32_t h = sum(b);
         if (h != sums[y]) { sums[y] = h; changed = true; }
       }
     }
     if (!changed) continue;
-    rowWait();                                                 // the row before this one is on its way from rowOut
     for (int s = 0; s < nSeg; s++) {
       const WallSeg &g = wallSegs[r * nSeg + s];
       const uint8_t *t = lineBuf + g.yTop / half * LB + g.x * 3, *b = lineBuf + g.yBot / half * LB + g.x * 3;
@@ -201,7 +183,6 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
     }
     rowSend(f->rowBits[r]->getDataPtr(0), cw * 16);
   }
-  rowWait();
   finePushUs = esp_timer_get_time() - t0;
   return true;
 }

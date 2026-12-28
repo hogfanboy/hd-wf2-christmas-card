@@ -16,6 +16,9 @@ struct WallCfg {
   uint8_t cols = 1, rows = 1;                    // panels across and down, seen from the front
   uint8_t first = 0;                             // row the card's cable goes to: 0 top, 1 bottom. Always its right end from the front.
   uint8_t snake = 0;                             // 1: every second row is mounted upside down (short cables)
+                                                 // 2: blocks two panels wide (cabinets), each one cabled row by row, the right one first
+                                                 // 3-6: to try a big wall with only its first four panels (2x2): they show its
+                                                 // middle, top left, bottom right or bottom left (with 2: top right)
   uint8_t turn = 0;                              // 1: turn the whole picture 180 degrees
 };
 extern WallCfg wall;
@@ -38,7 +41,7 @@ extern WallPanel *panel;
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
 extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
-bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board: full detail (fine.h)
+bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board, or wider (picture in the middle, black beside it): full detail (fine.h)
 struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again

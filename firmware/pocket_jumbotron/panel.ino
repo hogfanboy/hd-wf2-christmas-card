@@ -91,11 +91,21 @@ static void panelDmaPrio(uint32_t prio) {
 #endif
 }
 
+// Walls of more than 256x128 (6x4 P5, 3x2 P2.5): the bit planes up to WALL_BIT are shown once, the rest longer (fine.cpp
+// readControl), and the panel clock is 16 MHz instead of 13.3 = 73 pictures a second at 4/9 of the light. 5 = 54 at 2/3,
+// 7 = 81 at 1/4: all the same to Hog's eye at the same light, no flicker (2026-12-27).
+static const int WALL_BIT = 6, WALL_CLOCK_DIV = 10;   // 160 MHz / 10
+static bool wallLong() { return wallPanelW() * wallChain() * wallPanelH() > 32768; }
+static int wallHz(int bit) {                      // what the library works out for this plane (it counts with 8 MHz)
+  return 1000000000L / ((8 + (1 << (7 - bit)) - 1) * (wallPanelW() * wallChain() * 125L) * (wallPanelH() / 2)) - 1;
+}
+
 bool startPanel(bool dbl, bool fast) {
   HUB75_I2S_CFG cfg(wallPanelW(), wallPanelH(), wallChain(), PINS);
   // A long chain takes longer per row. The library counts with 8 MHz, but PSRAM boards run at 13.3 MHz, so 40 here is
   // ~74 Hz for four 128x64 panels, with more gray steps than at the default 60.
-  if (!fast && wallPanelW() * wallChain() * wallPanelH() > 16384) cfg.min_refresh_rate = 40;
+  if (!fast && wallLong()) cfg.min_refresh_rate = wallHz(WALL_BIT);
+  else if (!fast && wallPanelW() * wallChain() * wallPanelH() > 16384) cfg.min_refresh_rate = 40;
   // A small wall is sent out in a quarter or half of the time. Left at 60, the library would spend all of that on more
   // gray steps and the rows would light up ~9 ms apart, which shows as rows moving late in a slide. Asked for this, one
   // P5 runs at ~340 Hz and two at ~170 Hz with the same gray steps as a 128x64 panel (~85 Hz).
@@ -110,6 +120,7 @@ bool startPanel(bool dbl, bool fast) {
   panel = new WallPanel(cfg);
   if (panel->begin()) {
     GPIO.func_out_sel_cfg[PINS.clk].inv_sel = 0;
+    if (wallLong()) { LCD_CAM.lcd_clock.lcd_clkm_div_num = WALL_CLOCK_DIV; LCD_CAM.lcd_user.lcd_update = 1; }
     panelMirrorX2();
     panelDmaPrio(PANEL_DMA_PRIO);
     doubleBuffered = dbl;
