@@ -25,7 +25,8 @@ bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <=
 bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols == 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
-  if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 1 || c.turn > 1) return false;
+  if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 6 || c.turn > 1) return false;
+  if (c.snake >= 2 && (c.first || c.cols < 2 || c.rows < 2)) return false;
   return (int)c.cols * c.rows * KIND_W[c.kind] * KIND_H[c.kind] <= WALL_MAX_LEDS;
 }
 
@@ -72,13 +73,21 @@ static uint64_t *rowNeeds = nullptr;              // [half]: picture rows this c
 static uint8_t *halfPic = nullptr;                // 64x32 copy of the picture
 static uint16_t *rowBuf = nullptr;                // PSRAM panel buffers: one chain row in fast RAM
 
-// Wall -> chain. Panels are counted from the card: along the first row, then the next one.
+// Wall -> chain. Panels are counted from the card: along the first row, then the next one (snake 2-6: block by block).
 static void wallToChain(int x, int y, int &cx, int &cy) {
   if (wall.turn) { x = ww - 1 - x; y = wh - 1 - y; }
   int c = x / pw, r = y / ph, lx = x % pw, ly = y % ph;
   int n = wall.first ? wall.rows - 1 - r : r;       // rows counted along the cable
-  bool upsideDown = wall.snake && (n & 1);
+  bool upsideDown = wall.snake == 1 && (n & 1);
   int k = n * wall.cols + (upsideDown ? c : wall.cols - 1 - c);
+  if (wall.snake >= 2) {                            // block, row in it, right panel first (an odd number across: the last block is one wide)
+    int x0 = wall.cols - 2, y0 = 0;                 // top left panel of the four that are tried: the rest of the wall moves around with them
+    if (wall.snake == 3) { x0 /= 2; y0 = (wall.rows - 2) / 2; }
+    if (wall.snake == 4 || wall.snake == 6) x0 = 0;
+    if (wall.snake >= 5) y0 = wall.rows - 2;
+    int a = (x0 + 1 - c + wall.cols) % wall.cols, b = (r - y0 + wall.rows) % wall.rows, left = wall.cols - a / 2 * 2;
+    k = a / 2 * 2 * wall.rows + b * (left < 2 ? 1 : 2) + a % 2;
+  }
   if (upsideDown) { lx = pw - 1 - lx; ly = ph - 1 - ly; }
   cx = (wallChain() - 1 - k) * pw + lx; cy = ly;
 }

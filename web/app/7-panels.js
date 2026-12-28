@@ -6,13 +6,18 @@ const wallName = (w) => { const k = WALL_KIND[w.kind], n = w.cols * w.rows;
   return `${n} ${k.n} panel${n > 1 ? 's' : ''}` + (n === 2 && w.rows === 2 ? ', one above the other' : n > 1 ? `, ${w.cols} across x ${w.rows} down` : ` (${k.w}x${k.h})`); };
 function wallPicked() {
   const [kind, cols, rows] = $('wallLay').value.split(',').map(Number), [first, snake] = $('wallRun').value.split(',').map(Number);
-  return { kind, cols, rows, first: rows > 1 ? first : 0, snake: rows > 1 ? snake : 0, turn: $('wallTurn').checked ? 1 : 0 };
+  return { kind, cols, rows, first: rows > 1 ? first : 0, snake: rows > 1 && (snake < 2 || cols > 3) ? snake : 0, turn: $('wallTurn').checked ? 1 : 0 };
 }
 // The panel at column c, row r from the front: its number along the cable and whether it hangs upside down.
 // Same rule as the card's wallToChain(); with the picture turned the numbers turn with it.
 function wallPanelAt(w, c, r) {
   if (w.turn) { c = w.cols - 1 - c; r = w.rows - 1 - r; }
-  const n = w.first ? w.rows - 1 - r : r, flip = !!(w.snake && n & 1);
+  const n = w.first ? w.rows - 1 - r : r, flip = w.snake === 1 && !!(n & 1);
+  if (w.snake >= 2) {                                         // blocks two panels wide; 3-6: four panels try the middle or a corner
+    const x0 = w.snake === 3 ? w.cols - 2 >> 1 : w.snake === 4 || w.snake === 6 ? 0 : w.cols - 2, y0 = w.snake === 3 ? w.rows - 2 >> 1 : w.snake >= 5 ? w.rows - 2 : 0;
+    const a = (x0 + 1 - c + w.cols) % w.cols, b = (r - y0 + w.rows) % w.rows, left = w.cols - (a >> 1) * 2;
+    return { k: (a >> 1) * 2 * w.rows + b * (left < 2 ? 1 : 2) + a % 2 + 1, flip: !!w.turn };
+  }
   return { k: n * w.cols + (flip ? c : w.cols - 1 - c) + 1, flip: flip !== !!w.turn };
 }
 function wallDraw() {
@@ -20,15 +25,17 @@ function wallDraw() {
   let h = '';
   for (let r = 0; r < w.rows; r++) for (let c = 0; c < w.cols; c++) {
     const p = wallPanelAt(w, c, r);
-    h += `<div style="aspect-ratio:2;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line,#555);border-radius:4px;${p.k === 1 ? 'outline:2px solid var(--gold,#ffbe3c);' : ''}"><b>${p.k}</b>${p.flip ? '<span class="muted" style="font-size:11px">upside down</span>' : ''}</div>`;
+    h += `<div style="aspect-ratio:2;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid var(--line,#555);border-radius:4px;${w.snake > 2 && p.k > 4 ? 'opacity:.3;' : ''}${p.k === 1 ? 'outline:2px solid var(--gold,#ffbe3c);' : ''}"><b>${p.k}</b>${p.flip ? '<span class="muted" style="font-size:11px">upside down</span>' : ''}</div>`;
   }
   $('wallMap').style.cssText = `display:grid;gap:3px;max-width:${Math.min(w.cols * 110, 440)}px;grid-template-columns:repeat(${w.cols},1fr)`;
   $('wallMap').innerHTML = h;
   $('wallCable').hidden = w.rows < 2;
+  for (const o of $('wallRun').options) if (+o.value.split(',')[1] >= 2) o.hidden = o.disabled = w.cols < 4 || (card.wall && !card.wall.blocks);
+  if ($('wallRun').selectedOptions[0]?.disabled) $('wallRun').value = w.first + ',0';
   const copies = Math.floor(ww / 128) * Math.floor(wh / 64) / Math.max(1, Math.min(Math.floor(ww / 128), Math.floor(wh / 64))) ** 2;
   $('wallInfo').textContent = `${(w.cols * 12.6).toFixed(0)} x ${(w.rows * 6.3).toFixed(0)} inches, ${ww} x ${wh} LEDs. ` +
     (ww < 128 ? 'Clock, weather, countdown and text have their own big-letter layout for this size. Photos and videos are shown at half size. ' : copies > 1 ? 'Shows the picture twice, side by side. ' : ww === 256 ? 'Letters, icons, photos and videos use every LED. Pictures already on the screen stay blocky: add them again to make them sharp. ' : '') +
-    (n > 1 ? `Power: a 5 V supply of at least ${n * 4} A, with its own power lead to every panel. Never power the panels through the card.` : '');
+    (w.snake > 2 ? 'Connect only panels 1 to 4, wired like a 2 across x 2 down wall. They show their part of the big picture; the dim ones are not there.' : n > 1 ? `Power: a 5 V supply of at least ${n * 4} A, with its own power lead to every panel. Never power the panels through the card.` : '');
 }
 function wallLoad() {
   const w = card.wall;

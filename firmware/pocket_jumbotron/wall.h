@@ -16,6 +16,9 @@ struct WallCfg {
   uint8_t cols = 1, rows = 1;                    // panels across and down, seen from the front
   uint8_t first = 0;                             // row the card's cable goes to: 0 top, 1 bottom. Always its right end from the front.
   uint8_t snake = 0;                             // 1: every second row is mounted upside down (short cables)
+                                                 // 2: blocks two panels wide (cabinets), each one cabled row by row, the right one first
+                                                 // 3-6: to try a big wall with only its first four panels (2x2): they show its
+                                                 // middle, top left, bottom right or bottom left (with 2: top right)
   uint8_t turn = 0;                              // 1: turn the whole picture 180 degrees
 };
 extern WallCfg wall;
