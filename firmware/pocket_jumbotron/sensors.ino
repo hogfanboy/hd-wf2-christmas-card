@@ -471,7 +471,7 @@ static void imuTask(void *) {
         if (!moved && knocks == 1) { tapEv = 0x10 | us | fi; tapN++; }
         else if (!moved && knocks == 2) { tapEv = 0x20 | us | fi; doubleN++; }
         else if (!moved) tapEv = std::min(knocks, 15) << 4 | us | fi;   // three or more: minutes on the timer, or to stop the alarm
-        if (tapEv) memset(slot, 0, sizeof(slot));       // that was a finger, not the speaker
+        if (!moved && (knocks > 1 || !film)) memset(slot, 0, sizeof(slot));   // that was a finger, not the speaker
         knocks = 0; duckAt = 0;
       }
       // Picked up: it was still for 10 s, then it tilts or is lifted (the jolt averaged over ~0.1 s, so a tap's short
