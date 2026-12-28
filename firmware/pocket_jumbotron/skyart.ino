@@ -49,13 +49,13 @@ static void skSunCalm(float cx, float cy, float R, float t, float rays) { skSunD
 // ---- Clouds ----
 // A cloud's billows: about 40 x 20 LEDs at size 1, shape 0-3 (4-7 = mirrored), its flat bottom at row base, only columns lo to
 // hi. put gets every LED with how much light falls on it (0 = deep shade, 1 = full light); lx: the side the light is on;
-// tall: under 1 = flatter.
-static void skBillows(float cx, float base, int shape, float size, float tall, int id, float t, int lo, int hi, float lx, const std::function<void(int, int, float)> &put) {
+// tall: under 1 = flatter; kids: small billows on each big one (0 = as many as suit the size, -1 = none: quick to draw).
+static void skBillows(float cx, float base, int shape, float size, float tall, int id, float t, int lo, int hi, float lx, const std::function<void(int, int, float)> &put, int kids = 0) {
   static const int8_t DOME[4][5][3] = {              // half LEDs: middle, height above the bottom, radius
     {{-27, 8, 11}, {-12, 18, 14}, {8, 23, 16}, {25, 11, 12}, {4, 8, 13}}, {{-28, 9, 10}, {-14, 15, 13}, {6, 20, 16}, {22, 14, 12}, {32, 6, 8}},
     {{-29, 8, 10}, {-15, 18, 13}, {2, 13, 14}, {16, 22, 15}, {30, 9, 10}}, {{-25, 11, 13}, {-7, 22, 15}, {12, 18, 13}, {27, 9, 11}, {2, 7, 13}}};
   struct Puff { float x, y, z, r; } p[50]; int n = 0;
-  float top = 0; const int kids = size < 0.7f ? 5 : 9;
+  float top = 0; if (!kids) kids = size < 0.7f ? 5 : 9;
   for (int i = 0; i < 5; i++) {
     const int8_t *q = DOME[shape & 3][i];
     const float r = q[2] * size / 2 * (1 + 0.04f * sinf(t * 2 + i * 2 + id)), x = cx + (shape & 4 ? -q[0] : q[0]) * size / 2, y = -q[1] * size / 2;
