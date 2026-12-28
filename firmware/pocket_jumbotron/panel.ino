@@ -94,7 +94,7 @@ static void panelDmaPrio(uint32_t prio) {
 // Walls of more than 256x128 (6x4 P5, 3x2 P2.5): the bit planes up to WALL_BIT are shown once, the rest longer (fine.cpp
 // readControl), and the panel clock is 16 MHz instead of 13.3 = 54 pictures a second. 6 and 7 are quicker (73, 81) but looked
 // "much worse" to Hog at the same light (2026-12-27).
-static const int WALL_BIT = 5, WALL_CLOCK_DIV = 10;   // 160 MHz / 10
+static int WALL_BIT = 5, WALL_CLOCK_DIV = 10;  // TEST BUILD: POST /api/wall-look changes them.   // 160 MHz / 10
 static bool wallLong() { return wallPanelW() * wallChain() * wallPanelH() > 32768; }
 static int wallHz(int bit) {                      // what the library works out for this plane (it counts with 8 MHz)
   return 1000000000L / ((8 + (1 << (7 - bit)) - 1) * (wallPanelW() * wallChain() * 125L) * (wallPanelH() / 2)) - 1;

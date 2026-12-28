@@ -797,10 +797,15 @@ static void startHomeWeb() {
     if (web->hasArg("icons")) testIcons = web->arg("icons").toInt();
     if (web->hasArg("shades")) testShades = web->arg("shades").toInt();
     if (web->hasArg("smooth")) testSmooth = web->arg("smooth").toInt();
+    if (web->hasArg("bit") || web->hasArg("div")) {
+      if (web->hasArg("bit")) WALL_BIT = constrain(web->arg("bit").toInt(), 5, 7);
+      if (web->hasArg("div")) WALL_CLOCK_DIV = constrain(web->arg("div").toInt(), 10, 16);
+      panelSetFast(true); panelSetFast(false);
+    }
     applyBrightness();                             // the library's control bits again, then readControl's
     shownValid = false;
-    char b[100];
-    snprintf(b, sizeof(b), "{\"icons\":%d,\"shades\":%d,\"smooth\":%d,\"stops\":%u,\"pushUs\":%u}", testIcons, testShades, testSmooth, (unsigned)panelStops, (unsigned)finePushUs);
+    char b[140];
+    snprintf(b, sizeof(b), "{\"bit\":%d,\"div\":%u,\"hzLib\":%d,\"icons\":%d,\"shades\":%d,\"smooth\":%d,\"stops\":%u,\"pushUs\":%u}", WALL_BIT, (unsigned)LCD_CAM.lcd_clock.lcd_clkm_div_num, panel ? panel->calculated_refresh_rate : 0, testIcons, testShades, testSmooth, (unsigned)panelStops, (unsigned)finePushUs);
     sendJson(b);
   });
 #endif

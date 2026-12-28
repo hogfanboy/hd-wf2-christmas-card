@@ -51,7 +51,9 @@ static void rowSend(void *dma, size_t n) { memcpy(dma, rowOut, n); dmaFlush(dma,
 
 // Bit planes and light: the library shows the planes up to its "transition bit" equally long, so on a long chain (5 of 8:
 // 4x4 P5) level 1 is as bright as level 32. The light of those planes is cut to its half, quarter... here, which makes the
-// shades right at any refresh rate; the price is a darker full white (4x4: 2/3).
+// shades right at any refresh rate; the price is a darker full white (4x4: 2/3). A plane is latched at the end of its own
+// words, so it shines while the next one is sent: the light of plane d - 1 is in the words of plane d, that of the last
+// plane in those of plane 0 (cutting plane d's own words took the light from the brightest plane: rainbows in the clouds).
 struct FineBitTag { typedef int MatrixPanel_I2S_DMA::*type; friend type get(FineBitTag); };
 template struct FineReach<FineBitTag, &MatrixPanel_I2S_DMA::lsbMsbTransitionBit>;
 static void readControl(frameStruct *f) {
@@ -62,7 +64,7 @@ static void readControl(frameStruct *f) {
     int on0 = 0, on1 = cw;                         // the lit part of the row (OE low) and what stays of it
     while (on0 < cw && p[on0] & BIT_OE) on0++;
     while (on1 > on0 && p[on1 - 1] & BIT_OE) on1--;
-    if (d < even && on1 > on0) { const int n = std::max(1, (on1 - on0) >> (even - d)); on0 += (on1 - on0 - n) / 2; on1 = on0 + n; }
+    if (d >= 1 && d <= even && on1 > on0) { const int n = std::max(1, (on1 - on0) >> (even - (d - 1))); on0 += (on1 - on0 - n) / 2; on1 = on0 + n; }
     runAt.push_back(runs.size());
     for (int x = 0; x < cw; x++) {
       uint16_t v = (p[x] & 0xFFC0 & ~BIT_OE) | (x < on0 || x >= on1 ? BIT_OE : 0);
