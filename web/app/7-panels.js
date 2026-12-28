@@ -51,10 +51,27 @@ function wallLoad() {
 $('wallLay').onchange = $('wallRun').onchange = $('wallTurn').onchange = wallDraw;
 async function wallCall(path, msg) {
   const st = $('wallStatus'); st.className = 'status'; st.textContent = '';
-  try { await api(path, { method: 'POST' }); st.className = 'status ok'; st.textContent = msg; }
+  try { await api(path, { method: 'POST' }); st.className = 'status ok'; st.textContent = msg; return true; }
   catch (err) { st.className = 'status err'; st.textContent = 'Didn\'t work: ' + err.message; }
 }
-$('wallSave').onclick = () => wallCall('/api/wall?' + new URLSearchParams(wallPicked()), 'Saved. The screen is restarting. If you are changing panels, unplug the power now, connect them, and plug it back in.');
+// Other panels, other choices (the clock's Look, sharper pictures): once the screen has restarted, open the page again.
+// With changes that aren't sent yet it stays, so they aren't lost. People may be changing panels: it waits 15 minutes.
+let wallWait = 0;
+async function wallBack() {
+  const run = ++wallWait, t0 = performance.now();
+  while (performance.now() - t0 < 900000) {
+    await wait(3000);
+    if (run !== wallWait) return;
+    const c = await api('/api/info', { ms: 4000 }).catch(() => null);
+    if (!c || c.up > (performance.now() - t0) / 1000 + 2) continue;   // away, or not restarted yet
+    if (!sending && !unsent()) { leaving = true; location.reload(); return; }
+    $('wallStatus').textContent = 'The screen is back with the new panels. Send your changes, then open this page again: some choices depend on the panels.';
+    return;
+  }
+}
+$('wallSave').onclick = async () => {
+  if (await wallCall('/api/wall?' + new URLSearchParams(wallPicked()), 'Saved. The screen is restarting. If you are changing panels, unplug the power now, connect them, and plug it back in.')) wallBack();
+};
 $('wallTest').onclick = () => wallCall('/api/cal?level=-1&pattern=5', 'The test is on the panels for 10 minutes, or until you press Stop test.');
 $('wallStop').onclick = () => wallCall('/api/cal?pattern=0', '');
 $('wallBox').ontoggle = () => { if ($('wallBox').open) wallDraw(); };
