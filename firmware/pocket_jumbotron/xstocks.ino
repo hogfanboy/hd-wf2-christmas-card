@@ -74,17 +74,30 @@ static String stkAsOf(const StkQ &q, int room, int (*w)(const String &)) {
 static String stkShort(const String &name) { const int e = name.indexOf(' '); return e > 0 && name.length() > 10 ? name.substring(0, e) : name; }   // where it is narrow
 static bool stkOld(const StkQ &q) { struct tm lt; return q.at && q.closed && stkDays(q, lt) > 0; }
 
+static bool stkWalks() { return hlOn() && !noBuddy; }   // the buddy is there
+
 // ---------- The board ----------
-// Do all of them have the same time? Prices of the same close, or of the same quarter of an hour, count as one.
-static const StkQ *stkSameTime(const std::vector<StkQ> &q) {
-  const StkQ *old = &q[0]; time_t lo = q[0].at, hi = lo;
-  for (auto &k : q) {
-    if (!k.at || k.closed != q[0].closed) return nullptr;
-    if (k.at < old->at) old = &k;
-    lo = std::min(lo, k.at); hi = std::max(hi, k.at);
+// One time for the whole list, at the top: the one most of them have (up to 7.5 minutes apart: the oldest of those; or the
+// same close). Only a price from another time says its own next to it (gold and oil come 10 minutes late, the Russell 15).
+static bool stkSame(const StkQ &a, const StkQ &k) {
+  if (!a.at || !k.at || a.closed != k.closed) return false;
+  if (!a.closed) return k.at >= a.at && k.at - a.at < 450;
+  struct tm x, y; localtime_r(&a.at, &x); localtime_r(&k.at, &y);
+  return x.tm_yday == y.tm_yday;
+}
+// The short time next to such a price: "2:05", the header says the rest; "MON", "CLOSE" when it is from another day or the close.
+static String stkOwn(const StkQ &q, int room) {
+  struct tm lt; if (q.closed || stkDays(q, lt)) return stkAsOf(q, room, hlLineW);
+  const String c = stkClock(lt, false); const int e = c.indexOf(' ');
+  return e > 0 ? c.substring(0, e) : c;
+}
+static const StkQ *stkMain(const std::vector<StkQ> &q) {
+  const StkQ *m = nullptr; int most = 0;
+  for (auto &a : q) {
+    int n = 0; for (auto &k : q) n += stkSame(a, k);
+    if (n > most || (n && n == most && a.at > m->at)) { most = n; m = &a; }
   }
-  struct tm a, b; localtime_r(&lo, &a); localtime_r(&hi, &b);
-  return (q[0].closed ? a.tm_yday == b.tm_yday : hi - lo < 900) ? old : nullptr;
+  return m;
 }
 // The small buddy (the one of the P5 panels) with its body's top left at x, y.
 static void stkMini(int x, int y, uint32_t n, bool walk) {
@@ -122,21 +135,23 @@ static void stkCub(int x, int foot, bool step) {   // the small bear
   stkArt(step ? "..bb.bb..bb" "..kk.kk..kk" : "..bb..bb.bb" "..kk..kk.kk", 11, x, foot - 2);
 }
 static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, int n, uint32_t f) {
-  const StkQ *one = stkSameTime(q);
+  const StkQ *one = stkMain(q);
   label("STOCKS", 1, 0, th().acc);
-  if (one) { const String t = stkAsOf(*one, 80, hlLineW); FineMask fm; hlLine(t, W - 1 - hlLineW(t), 1, th().dim); }
   const bool two = n < 3, tall = n < 4;            // tall: room for the price under the name; two: and for bigger names
   const int rh = two ? 26 : tall ? 18 : n == 4 ? 13 : 11, y0 = 65 - n * rh, bh = two ? 22 : tall ? 16 : n == 4 ? 11 : 9;   // bh: a bar's height
-  int nameW = 0, pctW = 0, best = -1, worst = -1; float most = 0.5f;
+  int nameW = 0, pctW = 0, best = -1, worst = -1; float most = 0.5f; bool late = false;
   for (int i = from; i < from + n; i++) {
     nameW = std::max(nameW, std::max(two ? labelW(q[i].name) : hlLineW(stkShort(q[i].name)), tall ? hlLineW(q[i].price) : 0));
     if (tall) setFont(9); else labelFont();
     pctW = std::max(pctW, textWidth(q[i].pct));
-    most = std::max(most, fabsf(q[i].p));
+    most = std::max(most, fabsf(q[i].p)); late |= q[i].at && !stkSame(*one, q[i]);
     if (q[i].p > 0.05f && (best < 0 || q[i].p > q[best].p)) best = i;
     if (q[i].p < -0.05f && (worst < 0 || q[i].p < q[worst].p)) worst = i;
   }
-  const int right = W - pctW - 4, room = std::max(4, right - nameW - 18);   // the bars end here; what one can grow by
+  if (one) {                                       // the buddy's head reaches up into it from the first row: the short wording then
+    const String t = stkAsOf(*one, best == from && bh < 12 && stkWalks() ? 40 : 80, hlLineW); FineMask fm; hlLine(t, W - 1 - hlLineW(t), 1, th().dim);
+  }
+  const int right = W - pctW - 4, room = std::max(4, right - nameW - (late ? 28 : 18));   // the bars end here; what one can grow by
   for (int i = from; i < from + n; i++) {
     const StkQ &s = q[i]; const int k = i - from, y = y0 + k * rh; const uint32_t c = stkColor(s);
     const float go = budSpring(((int)f - 4 - k * 3) * 0.028f); const int len = std::max(0, (int)lroundf((2 + (room - 2) * fabsf(s.p) / most) * go));
@@ -152,10 +167,14 @@ static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, i
     const uint32_t ink = it.rainbow ? hsv((f * 10 + i * 240) % 1536) : it.fg;
     if (two) label(s.name, 2, y + 2, ink); else { FineMask fm; hlLine(stkShort(s.name), 2, y + 1 + (n == 4), ink); }
     if (tall) { FineMask fm; hlLine(s.price, 2, y + 9 + two * 4, 0xDCE1F0); }
-    if (!one && s.at) { const String t = stkAsOf(s, room + 12, hlLineW); FineMask fm; hlLine(t, right - 2 - hlLineW(t), y + bh / 2 - 3, th().dim); }   // not all from the same time: each says its own
+    const bool own = s.at && !stkSame(*one, s);
+    if (own) {                                     // where the bar ends, on the free side
+      const int full = (int)lroundf(2 + (room - 2) * fabsf(s.p) / most); const String t = stkOwn(s, 25); FineMask fm;
+      hlLine(t, s.up ? nameW + 7 + full : right - full - 3 - hlLineW(t), y + bh / 2 - 3, th().dim);
+    }
     if (tall) { setFont(9); printAt(s.pct, W - 1 - textWidth(s.pct), y + bh / 2 - 5 + pjf->cap, c); }
     else label(s.pct, W - 1 - labelW(s.pct), y + bh / 2 - 4 + !pjLabels, c);
-    if (!one || !hlOn()) continue;
+    if (own || !hlOn()) continue;
     if (i == best) { const bool walk = go < 0.97f && f < 34 + k * 3u; stkMini(b + 1, y + bh - 12 - (walk ? 0 : (int)(2.4f * fabsf(sinf(f * 0.2f)))), f, walk); }
     if (i == worst) stkCub(a - 12, y + bh, f / 4 & 1 && go < 0.97f);
   }
@@ -172,7 +191,6 @@ static void stkBoard(const ShowItem &it, const std::vector<StkQ> &q, int from, i
 //   flat     nobody wins: two of them play tennis, the line is on the court
 //   An earlier day's price: the same in the dark, the buddy asleep (in the rocket, the car, else in its bed).
 enum { SS_UP, SS_GREAT, SS_DOWN, SS_BEAR, SS_FLAT };
-static bool stkWalks() { return hlOn() && !noBuddy; }   // the buddy is there
 static int stkKind(const StkQ &q) { return fabsf(q.p) < 0.1f ? SS_FLAT : q.p >= 2 ? SS_GREAT : q.p <= -2 ? SS_BEAR : q.up ? SS_UP : SS_DOWN; }
 static int stkHash(int i) { i = i * 7919 + 1301; return (i ^ i >> 7) & 1023; }
 static void stkDisc(float cx, float cy, float r, uint32_t c, int below) {
