@@ -73,8 +73,8 @@ static void xaSmoke() {
   }
   if (any) {
     static const uint8_t B[][3] = {{1, 10, 26}, {2, 62, 27}, {0, 100, 26}}, F[][3] = {{2, 0, 29}, {0, 34, 28}, {1, 78, 30}, {3, 122, 31}};
-    for (int i = 0; i < 3; i++) for (int x = (B[i][1] + (int)(t * 1.3f)) % 150 - 150; x < W; x += 150) wwCloud(B[i][0], x, B[i][2], 0.45f, -W, 2 * W);
-    for (int i = 0; i < 4; i++) for (int x = (F[i][1] + (int)(t * 3)) % 150 - 150; x < W; x += 150) wwCloud(F[i][0], x, F[i][2], 1, -W, 2 * W);
+    for (int i = 0; i < 3; i++) for (int x = (B[i][1] + (int)(t * 1.3f)) % 150 - 150; x < W; x += 150) wwCloud(B[i][0], x, B[i][2], 0.45f);
+    for (int i = 0; i < 4; i++) for (int x = (F[i][1] + (int)(t * 3)) % 150 - 150; x < W; x += 150) wwCloud(F[i][0], x, F[i][2], 1);
   }
 }
 static void xaFloat() {                            // what hangs in the air: dandelion seeds, fireflies, or dust

@@ -21,6 +21,7 @@ static struct { bool soon, sun, air; uint8_t n; float t[13]; uint8_t kind[13], p
 // (xsmall.ino), 256x128 walls the graph in full detail.
 static bool wwOn() { return !(HAS_FINE && wallFine()) && !(wallSmall() && wallH() == 64); }
 static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the row under the feet and the bars
+static uint32_t wwSteps = 1;                       // steps in one walk (wwMs)
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
 static const float WW_STEP = 0.72f, WW_HSTEP = 0.6f, WW_QSTEP = 1.24f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
@@ -250,7 +251,8 @@ static uint32_t wwMs(uint32_t sec, bool dog, uint8_t what) {   // how long the s
   if (!what) wpTurn++;                             // another toy each time
   uint32_t n = 0;
   for (wwStart(); ww.phase != WW_DONE && n < 2000; n++) wwNext();
-  uint32_t one = std::max<uint32_t>(n, 1) * 40;
+  wwSteps = std::max<uint32_t>(n, 1);
+  uint32_t one = wwSteps * 40;
   ww.n = 0; ww.phase = WW_DONE;                    // the first picture starts a new walk
   if (wwQuick()) return wwWalks(sec, one) * one;
   return (sec * 1000 + one - 1) / one * one;
@@ -390,25 +392,81 @@ static bool wwFlash() { return ww.zap >= 0 && (ww.zap < 3 || (ww.zap > 5 && ww.z
 static const uint8_t WW_SHAPE[][2] = {{35, 14}, {28, 12}, {22, 11}, {17, 9}};   // width, height
 static uint8_t wwTone[W][2][3];                    // each column's cloud color: shaded and lit
 static uint8_t wwFade[W];                          // 0..255: how thick the clouds are in each column (bad air)
-static void wwCloud(int id, int x0, int y0, float dim, int from, int to) {   // its top left at x0, y0; smaller where columns from..to leave it less room
-  const uint8_t w = WW_SHAPE[id][0], h = WW_SHAPE[id][1];
-  const int l = std::max(x0, from), r = std::min(x0 + w, to);
-  if (l >= W || r < 0 || r - l < 6) return;
-  const float size = (w + 1) / 40.0f, grow = (r - l) / (float)w;
-  skBillows((l + r) / 2.0f, y0 + h - (1 - grow) * h * 0.4f, id, size * grow, h / (19.5f * size), id + y0 * 5, ww.n * 0.04f, std::max(0, l - 2), std::min(W - 1, r + 2), -0.25f, [&](int X, int Y, float v) {
+// The one sun or moon of the 12 hours: its middle; glow = how much it lights the clouds around it, dusk = the colors of
+// sunrise and sunset on them. Both are 0 outside wwSky.
+static struct { float x, y, glow, dusk; bool day; } wwOrb;
+static void wwCloudAt(float cx, float base, int shape, float size, float tall, int id, float dim, int lo, int hi) {   // as skBillows
+  skBillows(cx, base, shape, size, tall, id, ww.n * 0.04f, std::max(0, lo), std::min(W - 1, hi), -0.25f, [&](int X, int Y, float v) {
     const float f = wwFade[X] / 255.0f * dim; if (f <= 0.05f) return;
     const uint8_t (*c2)[3] = wwTone[X]; uint32_t rgb = 0; v = budClamp(v * 1.3f);
     for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)((c2[0][j] + (c2[1][j] - c2[0][j]) * v) * f);
+    if (wwOrb.glow > 0) {
+      const float g = wwOrb.glow * (1 - hypotf(X + 0.5f - wwOrb.x, Y + 0.5f - wwOrb.y) / 13);
+      if (g > 0) rgb = mix(rgb, !wwOrb.day ? 0xE1E6FF : v > 0.5f ? 0xFFE696 : 0xFFA046, g * (0.35f + 0.65f * f));
+    }
+    if (wwOrb.dusk > 0) {                          // the undersides glow orange, further away pink
+      const float d = fabsf(X + 0.5f - wwOrb.x) / 34, g = wwOrb.dusk * (1 - d) * budClamp(1.15f - v);
+      if (g > 0) rgb = mix(rgb, mix(0xFF8C28, 0xFF4682, budClamp(d * 1.8f)), std::min(0.85f, g * 1.2f));
+    }
     px(X, Y, rgb);
   });
 }
+static void wwCloud(int id, int x0, int y0, float dim) {   // its top left at x0, y0
+  const uint8_t w = WW_SHAPE[id][0], h = WW_SHAPE[id][1]; const float size = (w + 1) / 40.0f;
+  if (x0 < W && x0 + w >= 0) wwCloudAt(x0 + w / 2.0f, y0 + h, id, size, h / (19.5f * size), id + y0 * 5, dim, x0 - 2, x0 + w + 2);
+}
+// The cloudy hours in columns a to b - 1 of the 12 hours: one row of clouds that is tall and wide enough to hide the sun.
+static void wwOvercast(int a, int b) {
+  const int n = std::max(1, (b - a + 5) / 15); const float t = ww.n * 0.04f, step = (b - a) / (float)n, w = std::max(25.0f, step + 13);
+  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) {   // gray ones behind, white ones in front
+    const float cx = a + step * (i + 0.5f) + (pass ? -1 : 2) + 1.3f * sinf(t * (pass ? 0.6f : 0.45f) + i * 2.3f + a), size = w * (pass ? 1 : 1.12f) / 40, h = pass ? 15 + (i * 2 + a) % 3 : 16.5f;
+    wwCloudAt(cx, 30, i + a + (pass ? 0 : 2), size, h / (19.5f * size), i * 3 + pass, pass ? 1 : 0.42f, -1, W);
+  }
+}
 // The moon, 11 LEDs wide, lit from the top left.
-static void wwDisc(int cx, int cy) {
+static void wwDisc(int cx, int cy) {               // the moon
   for (int y = -5; y <= 5; y++) for (int x = -5; x <= 5; x++) if (x * x + y * y <= 29) {
     const bool spot = (x + 2) * (x + 2) + (y - 2) * (y - 2) < 3 || (x - 2) * (x - 2) + (y + 1) * (y + 1) < 2 || (x == -1 && y == -3);
     const float v = budClamp(0.6f - 0.09f * (x + y));
     wwDot(cx + x, cy + y, mix(0x96875F, 0xFFF8DC, spot ? v * 0.45f : v));
   }
+}
+static void wwStars(int a, int b) {                // in columns a to b - 1
+  for (int i = 0; i < 18; i++) {
+    int x = 3 + i * 7 + (i * 5) % 5, y = 13 + (i * 7) % 24; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
+    if (x >= a && x < b) wwDot(x, y, v << 16 | v << 8 | v);
+  }
+}
+// The 12 hours have one sun and one moon. They cross the sky at a steady pace just ahead of the buddy (and don't wait when it
+// stops), rise from the ground by its feet where the day or the night begins and sink back where it ends. They keep their
+// size: the clouds are drawn over them, and those of a cloudy hour hide them.
+static void wwOrbDraw() {
+  const float t = ww.n * 0.04f, x = 1 + 162.0f * ww.n / wwSteps;
+  auto at = [](float x) { int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++; return h; };
+  auto wet = [](int h) { return wwBank(ww.kind[h]) && ww.kind[h] != WX_CLOUD; };   // fog, rain, snow, storm
+  const int h = at(x); int p = h, q = h + 1;
+  const bool day = wwF.day[h];
+  while (p > 0 && wwF.day[p - 1] == day) p--;
+  while (q < 13 && wwF.day[q] == day) q++;
+  const int a = wwEdge(p), b = wwEdge(q);          // this day's (or night's) columns
+  const bool rise = p && !wet(p), set = q < 13 && !wet(q - 1);   // nobody sees it come up or go down in the rain
+  if ((p && !rise && x < a + 5) || (q < 13 && !set && x > b - 5)) return;
+  auto dry = [&](int from, int dir) {              // columns until it rains, 9 to 20: it is up by then
+    int n = 9; while (n < 20 && !wet(at(from + dir * n))) n++;
+    return std::min((float)n, (b - a) / 2.0f);
+  };
+  const float up = std::min(rise ? budClamp((x - a) / dry(a, 1)) : 1, set ? budClamp((b - x) / dry(b - 1, -1)) : 1);
+  wwOrb.day = day; wwOrb.x = x; wwOrb.y = 61 - 39.5f * sinf(up * PI / 2);
+  float clear = 1;
+  for (int i = -4; i <= 4; i++) clear -= wet(at(x + i)) / 9.0f;
+  wwOrb.glow = clear * 0.75f * budClamp((40 - wwOrb.y) / 12);
+  wwOrb.dusk = day && up < 1 ? clear * budClamp(1.6f * sinf(up * PI)) : 0;
+  if (up == 1 && wwBank(ww.kind[at(x - 5)]) && wwBank(ww.kind[h]) && wwBank(ww.kind[at(x + 5)])) return;   // right behind the clouds: no tips of rays looking out
+  const int cx = lroundf(x), cy = lroundf(wwOrb.y);
+  if (!day) { wwDisc(cx, cy); return; }
+  wxClipY = WW_FLOOR;
+  skSunCalm(cx + 0.5f, cy + 0.5f, 4.9f, t + 40, 0.69f);
+  wxClipY = H;
 }
 static void wwSky() {                              // the sky of all 13 hours
   // shaded and lit color under each sky: (sun), partly, cloud, fog, rain, snow, storm
@@ -431,31 +489,33 @@ static void wwSky() {                              // the sky of all 13 hours
     }
     for (int q = 0; q < 2; q++) for (int j = 0; j < 3; j++) wwTone[x][q][j] = s[q][j] / n;
   }
+  const bool one = !wwF.soon;                      // the 12 hours: one sun or moon for the whole screen
+  if (one) {
+    for (int h = 0; h < wwF.n; h++) if (ww.kind[h] >= WW_NIGHT) wwStars(wwEdge(h), wwEdge(h + 1));
+    wwOrbDraw();
+  }
   for (int pass = 0; pass < 2; pass++) for (int h = 0; h < wwF.n;) {   // one stretch of the same kind of sky at a time, cloudy ones first
     int k = ww.kind[h], e = h + 1; bool bank = wwBank(k);
     while (e < wwF.n && (bank ? wwBank(ww.kind[e]) : ww.kind[e] == k)) e++;
     int a = wwEdge(h), b = wwEdge(e), mid = (a + b) / 2;
     int from = h; h = e;
     if (bank != !pass) continue;
-    if (k >= WW_NIGHT) for (int i = 0; i < 18; i++) {                  // stars
-      int x = 3 + i * 7 + (i * 5) % 5, y = 13 + (i * 7) % 24; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
-      if (x >= a && x < b) wwDot(x, y, v << 16 | v << 8 | v);
-    }
-    if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
+    if (!one && k >= WW_NIGHT) wwStars(a, b);
+    if (bank && one) { memset(wwFade, 255, sizeof(wwFade)); wwOvercast(a, b); }
+    else if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
       memset(wwFade, 255, sizeof(wwFade));
-      wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1, -W, 2 * W);
-    } else if (bank && wwF.soon) wsClouds(a, b);
-    else if (bank) {                               // clouds of all sizes in two layers, drifting at their own speeds
+      wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1);
+    } else if (bank) wsClouds(a, b);
+    else if (one) {                                // partly: small clouds the sun goes behind; clear: nothing more
+      if ((k & 15) != WX_PARTLY) continue;
+      const int n = std::max(1, (b - a + 6) / 30);
       memset(wwFade, 255, sizeof(wwFade));
-      static const uint8_t BACK[][3] = {{1, 14, 12}, {3, 53, 13}, {0, 80, 12}, {2, 126, 13}}, FRONT[][3] = {{0, 0, 14}, {3, 42, 18}, {2, 66, 14}, {1, 94, 16}, {3, 129, 13}};
-      auto layer = [&](const uint8_t (*L)[3], int n, int len, float speed, float dim) {
-        int off = (int)(t * speed + 1000 * len) % len;
-        for (int i = 0; i < n; i++) for (int x = (L[i][1] + off) % len - len; x < W; x += len) wwCloud(L[i][0], x, L[i][2], dim, a ? a - 1 : -W, b < W ? b + 1 : 2 * W);   // they form and melt away where a clear sky begins
-      };
-      layer(BACK, 4, 156, 1.2f, 0.42f);
-      layer(FRONT, 5, 152, 2.6f, 1);
-    } else if ((k & 15) == WX_SUN) {               // clear: the sun (or moon) moves along over the buddy
-      int cx = constrain(wwF.soon ? (from ? W : 0) : (int)lroundf(ww.x), std::min(mid, a ? a + 11 : 8), std::max(mid, b < W ? b - 12 : b - 9));   // (not touching the hours beside it)
+      for (int i = 0; i < n; i++) {
+        const int id = b - a < 18 || i % 2 ? 3 : 2;
+        wwCloud(id, a + (b - a) * (2 * i + 1) / (2 * n) - WW_SHAPE[id][0] / 2 + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 18 : 20, 1);
+      }
+    } else if ((k & 15) == WX_SUN) {               // clear: the sun (or moon)
+      int cx = constrain(from ? W : 0, std::min(mid, a ? a + 11 : 8), std::max(mid, b < W ? b - 12 : b - 9));   // (not touching the hours beside it)
       if (k == WX_SUN) wxMini(WX_SUN, cx, 21, ww.n); else wwDisc(cx, 20);
     } else {                                       // partly: clouds, each with the sun (or moon) looking out behind it
       int n = std::max(1, (b - a + 8) / 27);
@@ -464,10 +524,11 @@ static void wwSky() {                              // the sky of all 13 hours
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
         if (k == WX_PARTLY) skSunCalm(c - 3.5f, 19.5f + i % 2, 4.2f, t + i * 5, 0.55f); else if (!moon) wwDisc(c - 4, 18 + i % 2);
-        wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1, -W, 2 * W);
+        wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1);
       }
     }
   }
+  wwOrb.glow = wwOrb.dusk = 0;
 }
 static int wwBar(int h) { return wwF.bar[h]; }
 static int wwBarTop(int h) { return WW_FLOOR - 1 - wwBar(h) - (ww.snowy[h] ? 1 : 0); }   // the first row of hour h's bar (or the snow on it)
@@ -640,7 +701,7 @@ bool wwDemoPlay() {                                // loop(): true = it played o
     {6, {2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 48, 68}, {10, {0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2}, 86, 96},
     {8, {3, 61, 63, 63, 63, 63, 61, 61, 61, 61, 3, 3, 3}, 52, 60}, {8, {3, 3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 3, 3}, 30, 24},
     {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 52, 40},
-    // xplaymore.ino: basketball, balloon, headphones, duck and boots, snowball, fireflies and nightcap, December, Christmas Eve, New Year's Eve
+    // xplaymore.ino: basketball, balloon, headphones, duck and boots, snowball, nightcap, December, Christmas Eve, New Year's Eve
     {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {9, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 64, 74}, {8, {3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}, 52, 60},
     {8, {3, 61, 63, 63, 63, 63, 63, 63, 63, 61, 61, 3, 3}, 52, 60}, {8, {3, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73, 73}, 30, 24}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 80, 68},
     {17, {0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}, 36, 28}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 34, 26}, {17, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 44, 36}};
