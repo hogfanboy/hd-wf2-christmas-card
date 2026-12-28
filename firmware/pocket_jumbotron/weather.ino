@@ -669,6 +669,9 @@ static uint32_t wxMinMs = 0;                     // a strip's length: the screen
 static uint32_t wxTick = 40;                    // ms per frame of the next wxScreen
 static void drawTook(uint32_t t0) { const uint32_t ms = millis() - t0; drawn.ms += ms; drawn.n++; drawn.worst = std::max(drawn.worst, ms); }
 static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // true = interrupted (button, new show)
+#if HAS_SENSORS
+  timerTag();                                      // timer.ino
+#endif
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
   const uint32_t tick = wxTick;
   wxMinMs = 0; wxTick = 40;

@@ -557,6 +557,9 @@ bool waitMs(uint32_t ms) {
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
     if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil) return true;
+#if HAS_SENSORS
+    timerTick();                                     // timer.ino
+#endif
     const int32_t left = (int32_t)(end - millis());
     if (left > 0) delay(std::min<int32_t>(3, left));   // never past the end: every step of an animation takes the same time
   } while ((int32_t)(end - millis()) > 0);
@@ -607,7 +610,7 @@ void loop() {
   if (holdPlayback) { delay(5); return; }
   if (showNew) showStart();
 #if HAS_SENSORS
-  if (timerOn()) { playTimer(); return; }   // the kitchen timer takes the screen (screens.ino); rings even laid down
+  if (timerBig()) { playTimer(); return; }  // the kitchen timer takes the screen (screens.ino); rings even laid down. Otherwise the show goes on under it (timerOverlay)
 #endif
   if (motionAsleep) { delay(5); return; }
 #if HAS_SENSORS

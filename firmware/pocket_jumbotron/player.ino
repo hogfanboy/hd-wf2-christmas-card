@@ -93,7 +93,7 @@ void gifDraw(GIFDRAW *d) {
 // Single-buffered: only rows that changed since the last push are redrawn, which keeps each update
 // short (less chance of a visible half-drawn frame). rowsChanged (panel_rows.cpp) knows them by a checksum per row.
 // panelPushFast (panel_rows.cpp) builds whole panel rows at once; pixel by pixel is the fallback.
-void pushCanvas() {
+static void pushCanvasNow() {
   pushes++;
   ditherCheck();
   { static uint32_t last = 0; const uint32_t now = millis();   // does a radar load hold up the screen? (/api/info radar gapMs)
@@ -119,8 +119,17 @@ void pushCanvas() {
   dmaWriteBackEnd();
   if (doubleBuffered) panel->flipDMABuffer();
 }
+void pushCanvas() {
+#if HAS_SENSORS
+  if (timerOverlay()) { pushCanvasNow(); timerOverlayUndo(); return; }   // the kitchen timer on top of the show (timer.ino)
+#endif
+  pushCanvasNow();
+}
 
 void showMessage(const char *line1, const char *line2) {
+#if HAS_SENSORS
+  timerOverlayOff();
+#endif
   if (wallSmall()) { smNote(upcase(line1), SM_GOLD, upcase(line2), SM_SKY, "", 0, true); return; }
   panel->clearScreen();
   panel->setTextColor(panel->color565(255, 190, 60));

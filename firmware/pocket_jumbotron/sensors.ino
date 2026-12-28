@@ -526,7 +526,7 @@ void gestureService() {
   // A double tap opens 10 seconds in which every tap on the sides counts; each one starts the 10 seconds again.
   //   right / left: next / previous (weather: its screens); timer: a minute more / less
   //   front: weather now; timer: pause / resume
-  //   top: start a 5-minute timer; timer: cancel. Three = sound on / off
+  //   top: start a 5-minute timer; the show over a running timer: the timer; timer: cancel. Three = sound on / off
   const uint32_t now = millis();
   const bool side = face == FACE_LEFT || face == FACE_RIGHT, awake = tapsAwake() && !filmSound();
   if (n == 1 && !(side && awake)) return;
@@ -535,7 +535,9 @@ void gestureService() {
     sndSay(soundMuted ? SAY_SOUND_OFF : SAY_SOUND_ON);
     return;
   }
-  if (kTimerEnd) {                                   // kitchen timer running
+  if (kTimerEnd && !timerBig()) {                    // the show plays on while the timer runs: taps are the show's, the top calls the timer up
+    if (face == FACE_TOP && n == 2) { timerShow(); tapsOpen(); sndAck(9); buttonAction = BTN_NEXT; return; }
+  } else if (kTimerEnd) {                            // kitchen timer on the screen
     if (side) {
       // Taps in a row on the timer go the same way: an unsure side tap within 2.5 s of the last one repeats its side.
       if (unsure && lastSide && face != lastSide && now - lastSideAt < 2500) { Serial.println("  same side as the last tap"); face = lastSide; }

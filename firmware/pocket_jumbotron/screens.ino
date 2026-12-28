@@ -82,7 +82,7 @@ static void playTimer() {
   uint32_t total = kTimerTotal, frame = 0, hintFrom = millis();
   pjLabels = true;
   shownValid = false;
-  while (timerOn()) {                              // timer.ino counts, rings and ends it
+  while (timerBig()) {                             // timer.ino counts, rings and ends it, and says when the show goes on
     uint32_t t0 = millis();
     paintBackground(it, frame);
     if (kTimerRinging) {
