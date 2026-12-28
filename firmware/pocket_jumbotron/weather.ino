@@ -282,8 +282,6 @@ static int moonIcon(int phase, float lat) { return lat < 0 ? (8 - phase) % 8 : p
 static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c < 0 ? 0 : it.extra.substring(c + 1).toFloat(); }
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
-static uint8_t wxAlpha = 255;                      // under 255: icons are drawn see-through (one sky melting into the next)
-static int wxClipY = H;                            // icons draw nothing from this row down (a sun coming up from behind it)
 static void wxPx(int x, int y, uint32_t c) {
   if (wxAlpha == 255) { px(x, y, c); return; }
   if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
@@ -411,7 +409,7 @@ static void wxRainBig(int cx, int cy, uint32_t f, bool storm) {
     for (int x = -1; x < 4; x++) wxPx(cx + m * x, top + 7, 0xFFF096);
     for (int k = 0; k < 6; k++) wxPx(cx + m * (3 + k), top + 9 + k, k < 4 ? 0xFFE650 : 0xFFC828);
   }
-  wxSprite(bolt && q < 8 ? WXS_CLOUD_L : storm ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 5, storm ? 1 : 0, 1.05f, storm ? 4 : 2, f * 0.04f, bolt && q < 8 ? SK_FLASH : storm ? SK_STORM : SK_RAIN, 0, 47, nullptr);
 }
 // Snow: a few big crystals among small flakes, onto a drift.
 static void wxSnowBig(int cx, int cy, uint32_t f) {
@@ -427,10 +425,23 @@ static void wxSnowBig(int cx, int cy, uint32_t f) {
     if (!big) { wxPx(x, y, 0xFFFFFF); if (i & 1) wxPx(x + 1, y, 0x96B4E6); continue; }
     for (int j = 0; j < 5; j++) for (int k = 0; k < 5; k++) if (FL[j] >> k & 1) wxPx(x + k - 2, y + j - 2, (j == 2) != (k == 2) ? 0xFFFFFF : 0xAAD2FF);
   }
-  wxSprite(WXS_CLOUD_L, cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 4, 2, 1.05f, 3, f * 0.04f, SK_WHITE, 0, 47, nullptr);
 }
 static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy) {
   if (!fineOn() && !smOn()) switch (kind) {        // (256x128 and two P5 keep the pictures below)
+    case WX_SUN: if (!day) break; skSun(cx, cy, 10.5f, frame * 0.04f + 40); return;
+    case WX_PARTLY: {
+      const float t = frame * 0.04f; const float at[] = {cx - 7.f, cy - 6.f, 8.5f};
+      if (day) skSun(at[0], at[1], at[2], t + 40); else { wxStars(cx, cy, frame); wxSprite(WXS_MOONS4, cx - 7, cy - 7); }
+      skCloud(cx + 3 + 1.5f * sinf(t * 0.5f), cy + 19, 3, 1.05f, 1, t, SK_WHITE, 0, 47, day ? at : nullptr);
+      return;
+    }
+    case WX_CLOUD: {
+      const float t = frame * 0.04f;
+      skCloud(cx - 4 - 1.5f * sinf(t * 0.5f), cy + 6, 2, 0.85f, 5, t + 9, SK_GRAY, 0, 47, nullptr);
+      skCloud(cx + 2 + 1.5f * sinf(t * 0.5f), cy + 21, 3, 1.05f, 1, t, SK_WHITE, 0, 47, nullptr);
+      return;
+    }
     case WX_FOG: wxFog(cx, cy + 2, frame); return;
     case WX_RAIN: case WX_STORM: wxRainBig(cx, cy, frame, kind == WX_STORM); return;
     case WX_SNOW: wxSnowBig(cx, cy, frame); return;

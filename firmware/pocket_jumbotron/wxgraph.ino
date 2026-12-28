@@ -286,6 +286,28 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
   const uint32_t f = ms / 40 + k * 7;
   const int sun = WXS_SUNM0 + f / 5 % 6, one = (wgSeed + k * 3) & 7, two = (wgSeed / 8 + k * 5 + 2) & 7, side = (wgSeed / 3 + k) & 1 ? 1 : -1;
   const int lo = cx - 12, hi = cx + 12, X = cx * 8 + 4;
+  const float t = ms / 1000.f;
+  if (!fineOn() && kind != WX_FOG) {               // one 128x64 picture: the sun and clouds of skyart.ino
+    wxClipY = 36;
+    const bool wet = kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW, storm = kind == WX_STORM, snow = kind == WX_SNOW, flash = storm && f / 4 % 12 < 2;
+    const float at[] = {cx + 0.5f - (sky == 3 ? side * 3 : sky == 2 ? side * 2 : 0), (sky ? 22.5f : 24.5f) + wgRise(ms, k, 22), sky ? 5.4f : 5.8f};
+    auto cl = [&](float dx, float base, int shape, float size, int amp, int id, uint8_t tone, bool lit = false) {
+      skCloud(cx + 0.5f + dx + wgSway(amp, k * 3 + id, ms) / 8.f, base, shape, size, k * 3 + id + wgSeed, t + k * 3, tone, lo, hi, lit ? at : nullptr);
+    };
+    if (wet) {
+      if (snow) for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
+      wgFall(snow, cx, k, ms);
+      if (flash) { cg.rgb(0xFFF07A); for (int d = 0; d < 2; d++) { cg.drawLine(cx + 2 + d, 24, cx - 2 + d, 29, 0); cg.drawLine(cx - 2 + d, 29, cx + 2 + d, 29, 0); cg.drawLine(cx + 2 + d, 29, cx - 2 + d, 35, 0); } }
+      cl(0, 25, one, 0.62f, 12, 0, flash ? SK_FLASH : snow ? SK_WHITE : storm ? SK_STORM : SK_RAIN);
+    } else {
+      if (sky < 4) skSun(at[0], at[1], at[2], t + k * 5 + 40);
+      if (sky == 1) cl(side * 2, 36, one, 0.4f, 44, 0, SK_WHITE, true);
+      else if (sky == 2) cl(side * 2, 36, one, 0.58f, 20, 0, SK_WHITE, true);
+      else if (sky == 3) { cl(side * 4, 29, two, 0.42f, 20, 1, SK_GRAY); cl(0, 36, one, 0.62f, 12, 0, SK_WHITE, true); }
+      else if (sky > 3) { cl(-side * 3, 29, two, 0.55f, 20, 1, SK_GRAY); cl(0, 36, one, 0.62f, 12, 0, SK_RAIN); }
+    }
+    wxClipY = H; return;
+  }
   auto cloud = [&](int dx, int base, int shape, int size, int amp, int id, uint32_t top, uint32_t under) {
     wgCloud(X + dx * 8 + wgSway(amp, k * 3 + id, ms), base * 8 + wgSway(5, k * 3 + id + 40, ms), shape, size, k * 3 + id, ms, top, under, lo, hi);
   };
