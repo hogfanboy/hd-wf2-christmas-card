@@ -101,23 +101,12 @@ static void smCount(const ShowItem &it, const String &big, const String &l1, con
 static void smDisc(int cx, int cy, float r, uint32_t c) {
   for (int y = -(int)r; y <= (int)r; y++) for (int x = -(int)r; x <= (int)r; x++) if (x * x + y * y <= r * r + 0.5f) px(cx + x, cy + y, c);
 }
-static void smSunIcon(int cx, int cy, int r, int ray, uint32_t frame) {   // the rays (ray LEDs long) grow and shrink in turn
-  for (int i = 0; i < 8; i++) {
-    static const int8_t D[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
-    bool diag = i & 1, lng = ((frame / 12 + i) & 1);
-    int from = diag ? (r * 7 + 18) / 10 : r + 2;
-    for (int k = 0; k < ray - !lng; k++) px(cx + D[i][0] * (from + k), cy + D[i][1] * (from + k), 0xFFA000);
-  }
-  smDisc(cx, cy, r, 0xFFC828);
-}
-static void smCloud(int x, int y, uint32_t c, bool low) {            // 17 x 10 (low: 13 x 8), top left at x, y
-  static const uint8_t LS[8] = {5, 4, 2, 1, 0, 0, 0, 1}, ES[8] = {7, 9, 10, 11, 12, 12, 12, 11};
-  if (low) { for (int r = 0; r < 8; r++) for (int i = LS[r]; i <= ES[r]; i++) px(x + i, y + r, c); return; }
-  static const uint8_t L[10] = {6, 5, 4, 2, 1, 0, 0, 0, 0, 1}, E[10] = {9, 11, 12, 13, 15, 16, 16, 16, 16, 15};   // first and last LED of each row
-  for (int r = 0; r < 10; r++) for (int i = L[r]; i <= E[r]; i++) px(x + i, y + r, c);
+static void smSunIcon(int cx, int cy, int r, int ray, uint32_t frame) { skSun(cx + 0.5f, cy + 0.5f, r + 0.4f, frame * 0.04f + 40, (ray + 2.0f) / r); }   // the rays are about ray LEDs long
+static void smCloud(int x, int y, uint8_t tone, bool low, uint32_t frame) {   // 17 x 10 (low: 13 x 8), top left at x, y
+  skCloud(x + (low ? 6.5f : 8.5f), y + (low ? 8 : 10), 3, low ? 0.36f : 0.47f, tone, frame * 0.04f, tone, 0, 63, nullptr);
 }
 static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint32_t frame) {
-  const uint32_t WHITE = 0xE6EBF5, GREY = 0x8C96AA, DARK = 0x5F697D;
+  const uint8_t WHITE = SK_WHITE, GREY = SK_RAIN, DARK = SK_STORM;
   int drift = (sin8(frame * 2) - 128) / 100;
   switch (kind) {
     case WX_SUN:
@@ -136,16 +125,16 @@ static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint3
           px(mx + x, my + y, lit ? 0xFFF0B4 : 0x1E2332);
         }
       }
-      if (kind == WX_PARTLY) smCloud(cx - (low ? 5 : 6) + drift, cy - (low ? 0 : 1), WHITE, low);
+      if (kind == WX_PARTLY) smCloud(cx - (low ? 5 : 6) + drift, cy - (low ? 0 : 1), WHITE, low, frame);
       break;
     case WX_CLOUD:
-      if (low) { smCloud(cx - 8, cy - 6, GREY, true); smCloud(cx - 5 + drift, cy - 1, WHITE, true); }
-      else { smCloud(cx - 11 - drift, cy - 7, GREY, false); smCloud(cx - 6 + drift, cy - 2, WHITE, false); }
+      if (low) { smCloud(cx - 8, cy - 6, GREY, true, frame); smCloud(cx - 5 + drift, cy - 1, WHITE, true, frame); }
+      else { smCloud(cx - 11 - drift, cy - 7, GREY, false, frame); smCloud(cx - 6 + drift, cy - 2, WHITE, false, frame); }
       break;
     case WX_FOG:
       if (!low) { wgFog(cx, cy - 11, frame); break; }
-      smCloud(cx - (low ? 6 : 8), cy - (low ? 7 : 9), GREY, low);
-      for (int i = 0; i < 3; i++) for (int x = 0; x < (low ? 13 : 17); x++) px(cx - (low ? 8 : 10) + x + (frame / 8 + i * 3) % 5, cy + 3 + i * 3, i == 1 ? WHITE : GREY);
+      smCloud(cx - (low ? 6 : 8), cy - (low ? 7 : 9), GREY, low, frame);
+      for (int i = 0; i < 3; i++) for (int x = 0; x < (low ? 13 : 17); x++) px(cx - (low ? 8 : 10) + x + (frame / 8 + i * 3) % 5, cy + 3 + i * 3, i == 1 ? 0xE6EBF5 : 0x8C96AA);
       break;
     default: {                                     // rain, storm, snow
       const int fall = low ? 8 : 11;               // rows below the cloud
@@ -156,7 +145,7 @@ static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint3
         for (int k = 0; k < 3; k++) if (y - k >= 0) px(x, cy + y - k, 0x3C96FF);
       }
       if (flash) for (int k = 0; k < fall - 2; k++) { static const int8_t B[9] = {2, 1, 0, -1, 2, 1, 0, -1, -2}; for (int d = 0; d < 2; d++) px(cx + B[k] + d, cy + 1 + k, 0xFFE628); }
-      smCloud(cx - (low ? 6 : 8), cy - (low ? 8 : 9), kind == WX_STORM && !flash ? DARK : snow || flash ? WHITE : GREY, low);
+      smCloud(cx - (low ? 6 : 8), cy - (low ? 8 : 9), kind == WX_STORM && !flash ? DARK : flash ? SK_FLASH : snow ? WHITE : GREY, low, frame);
     }
   }
 }
@@ -180,9 +169,7 @@ static int smHiLoW() { return std::max(smW("H" + String((int)lroundf(wx.hi))), s
 static void smNow(const ShowItem &it, int kind, int moon, bool icon, const String &line, uint32_t lineC, uint32_t lineFrame, uint32_t frame) {
   String t = String((int)lroundf(wx.temp)) + "\x7f";
   if (smTall()) {
-    if (icon && wx.day && kind == WX_SUN) smSunIcon(32, 17, 9, 5, frame);
-    else if (icon && wx.day && kind == WX_PARTLY) { smSunIcon(24, 12, 7, 3, frame); wxSprite(WXS_CLOUD_L, 36 + (sin8(frame * 2) - 128) / 64, 22); }
-    else if (icon) wxIcon(kind, wx.day, moon, frame, 32, 17);
+    if (icon) wxIcon(kind, wx.day, moon, frame, 32, 17);
     int hw = smHiLoW();
     smFit(t, vW - 7 - hw, {13, 10, 9});
     int tw = textWidth(t), x = (vW - tw - 5 - hw) / 2;
