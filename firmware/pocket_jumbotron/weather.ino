@@ -305,7 +305,11 @@ static void fineBlend(int X, int Y, uint32_t c) { fineBlend(X, Y, c >> 16, c >> 
 static void fineSprite(const WxSprite2 &s2, int X, int Y) {   // X, Y = the sprite's center, in LEDs of a 256x128 wall
   const uint16_t *q = s2.px;
   for (int j = 0; j < s2.h && Y + s2.oy + j < 2 * wxClipY; j++) for (int i = 0; i < s2.w; i++, q++)
-    if (*q) fineBlend(X + s2.ox + i, Y + s2.oy + j, WX_PAL2[*q]);
+    if (*q) {
+      uint32_t c = WX_PAL2[*q];
+      if (!testIcons) c = (c & 0xF80000) | (c >> 5 & 0x070000) | (c & 0x00FC00) | (c >> 6 & 0x000300) | (c & 0xF8) | (c >> 5 & 7);   // TEST: rounded as RGB565
+      fineBlend(X + s2.ox + i, Y + s2.oy + j, c);
+    }
 }
 // The fall below with every LED (positions in LEDs): thin slanted streaks, small six-armed flakes.
 static void fineFall(bool snow, int X0, int w, int Y0, int h, int n, uint32_t frame) {

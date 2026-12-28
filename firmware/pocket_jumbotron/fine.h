@@ -36,6 +36,7 @@ void fineEnd();                                    // the wall didn't start: one
 bool finePushCanvas(const uint8_t *canvas, bool full, const FineLut &l);   // canvas + fine layer, then empties the layer
 bool finePushRgb(const uint8_t *rgb, bool full, const FineLut &l);         // a 256x128 picture
 bool finePushYuv(const uint8_t *i420, bool full, const FineLut &l);        // a decoded 256x128 video picture
+extern bool testIcons, testShades, testSmooth;       // TEST BUILD ONLY: POST /api/wall-look
 extern uint32_t finePushUs;                        // time the last push took (/api/info)
 #else
 static inline bool fineOn() { return false; }

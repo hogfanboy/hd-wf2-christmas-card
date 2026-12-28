@@ -790,6 +790,20 @@ static void startHomeWeb() {
   });
   web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
 #ifdef SPIRAM_DMA_BUFFER
+#if HAS_FINE
+  // TEST BUILD ONLY: what makes the clouds colorful? icons=0 RGB565 as before, shades=0 bit planes as the library lights them, smooth=1 the dark-shade pattern of pictures
+  web->on("/api/wall-look", HTTP_POST, []() {
+    if (!touch()) return;
+    if (web->hasArg("icons")) testIcons = web->arg("icons").toInt();
+    if (web->hasArg("shades")) testShades = web->arg("shades").toInt();
+    if (web->hasArg("smooth")) testSmooth = web->arg("smooth").toInt();
+    applyBrightness();                             // the library's control bits again, then readControl's
+    shownValid = false;
+    char b[100];
+    snprintf(b, sizeof(b), "{\"icons\":%d,\"shades\":%d,\"smooth\":%d,\"stops\":%u,\"pushUs\":%u}", testIcons, testShades, testSmooth, (unsigned)panelStops, (unsigned)finePushUs);
+    sendJson(b);
+  });
+#endif
   web->on("/api/panel-load", HTTP_POST, []() {      // keeps PSRAM busy: does the refresh hold? (panel.ino)
     if (!touch()) return;
     bool ok = panelLoad(web->arg("what")[0], web->hasArg("sec") ? web->arg("sec").toInt() : 20, web->hasArg("prio") ? web->arg("prio").toInt() : PANEL_DMA_PRIO);

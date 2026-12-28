@@ -30,7 +30,7 @@ int32_t gifSeek(GIFFILE *f, int32_t pos) {
 struct PendingDisposal { uint8_t method; int x, y, w, h; } pending = {0, 0, 0, 0, 0};
 
 #if HAS_FINE
-static FineLut fineLut() { return {gammaLutR, gammaLutG, gammaLutB, pushDither ? linR : nullptr, linG, linB}; }
+static FineLut fineLut() { return {gammaLutR, gammaLutG, gammaLutB, pushDither || testSmooth ? linR : nullptr, linG, linB}; }
 #endif
 static void ditherCheck() {                        // dark-shade smoothing switched on or off: draw everything again
   static bool last = false;

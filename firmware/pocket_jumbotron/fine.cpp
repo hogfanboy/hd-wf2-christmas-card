@@ -16,6 +16,7 @@ const uint64_t *panelSpread(bool raw);
 
 FineLayer *fine = nullptr;
 uint32_t finePushUs = 0;
+bool testIcons = true, testShades = true, testSmooth = false;
 template <typename Tag, typename Tag::type M> struct FineReach { friend typename Tag::type get(Tag) { return M; } };
 struct FineFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(FineFbTag); };
 template struct FineReach<FineFbTag, &MatrixPanel_I2S_DMA::fb>;
@@ -54,7 +55,7 @@ static void rowSend(void *dma, size_t n) { memcpy(dma, rowOut, n); dmaFlush(dma,
 struct FineBitTag { typedef int MatrixPanel_I2S_DMA::*type; friend type get(FineBitTag); };
 template struct FineReach<FineBitTag, &MatrixPanel_I2S_DMA::lsbMsbTransitionBit>;
 static void readControl(frameStruct *f) {
-  const int even = panel->*get(FineBitTag());
+  const int even = testShades ? panel->*get(FineBitTag()) : 0;
   runs.clear(); runAt.clear();
   for (int r = 0; r < half; r++) for (int d = 0; d < 8; d++) {
     const uint16_t *p = f->rowBits[r]->getDataPtr(d);
