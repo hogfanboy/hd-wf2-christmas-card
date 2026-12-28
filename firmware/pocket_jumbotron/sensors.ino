@@ -6,7 +6,7 @@
 // ?top=0.6 (top-tap threshold in g, not saved).
 // A shake is also a firmware event: sensorShakeCount / sensorShakeMs (the snow globe reads imuAgit).
 // Motion controls (gestureService has the tap matrix): double taps by face, right = next, left = previous, top = kitchen
-// timer, front = weather now; then single taps on the sides work for 10 s. Three: top = sound, front = hold. Laid flat = screen off, standing
+// timer, front = weather now; then single taps on the sides work for 10 s. Three on top = sound. Laid flat = screen off, standing
 // up = on (only after it stood up once, so a loose board on a desk never sleeps). On its side = tall clock. Picked up = hi.
 #if HAS_SENSORS
 #include <Wire.h>
@@ -345,7 +345,7 @@ static bool filmSound() { return pcmBusy && !soundMuted; }   // a video's sound 
 static uint8_t tapsWanted(char face) {
   if (kTimerRinging || helloUntil) return 1;
   if (face == 'L' || face == 'R') return tapsAwake() && !filmSound() ? 1 : 2;
-  return face == 'F' && kTimerEnd ? 2 : 3;
+  return face == 'F' ? 2 : 3;
 }
 
 static void imuTask(void *) {
@@ -434,8 +434,8 @@ static void imuTask(void *) {
         }
       } else if (!armed && now - lastKnock < 60) { peak = std::max(peak, j); if (knocks == 1) peak1 = peak; }
       if (knocks) moved |= moving;
-      // Act as soon as the group can't mean anything else (Hog, 2026-12-28: taps lag). The sides have no triple tap, so
-      // their second knock acts at once, and so does every single one while single taps count. Top and front have to wait
+      // Act as soon as the group can't mean anything else (Hog, 2026-12-28: taps lag). The sides and the front have no triple tap, so
+      // their second knock acts at once, and so does every single one while single taps count. The top has to wait
       // for a third knock, but only about as long as the first two were apart. (70 ms: the knock's own peak is in.)
       uint8_t want = knocks ? tapsWanted(groupFace) : 0;
       if (knocks == 2 && want == 2 && kf[0] != kf[1]) want = 3;   // two that disagree: a third one may settle it
@@ -508,7 +508,7 @@ void gestureService() {
   // Double tap first (Hog, 2026-12-24: single taps went off by accident): a bump is one knock, so one knock does nothing.
   // A double tap opens 10 seconds in which every tap on the sides counts; each one starts the 10 seconds again.
   //   right / left: next / previous (weather: its screens); timer: a minute more / less
-  //   front: weather now, three = hold this item; timer: pause / resume
+  //   front: weather now; timer: pause / resume
   //   top: start a 5-minute timer; timer: cancel. Three = sound on / off
   const uint32_t now = millis();
   const bool side = face == FACE_LEFT || face == FACE_RIGHT, awake = tapsAwake() && !filmSound();
@@ -526,13 +526,12 @@ void gestureService() {
       const int m = awake ? n : n - 1;               // the double tap that opens it is one minute; after that every tap is (Hog)
       timerAdd(face == FACE_RIGHT ? m : -m); sayMinutesLeft(timerLeft());
       tapsOpen();
-    } else if (n != 2) {}
+    } else if (n != 2 && !(n == 3 && face == FACE_FRONT)) {}
     else if (face == FACE_TOP) { timerClear(); tapsAt = 0; sndSay(SAY_CANCELED); buttonAction = BTN_NEXT; }
     else { if (kTimerPaused) { timerResume(); sndSay(SAY_RESUMED); } else { timerPause(); sndSay(SAY_PAUSED); } tapsOpen(); }
     return;
   }
-  if (face == FACE_FRONT && n == 3) { holdItem = !holdItem; sndSay(holdItem ? SAY_HOLDING : SAY_BACK_TO_SHOW); return; }
-  if (n > 2) return;                                 // rattling
+  if (n > (face == FACE_FRONT ? 3 : 2)) return;                                 // rattling
   tapsOpen();
   if (face == FACE_TOP) { timerStart(5 * 60000UL); sndSay(SAY_TIMER_SET); buttonAction = BTN_NEXT; return; }
   if (face == FACE_FRONT) {                          // weather now (Hog: people love the weather)
@@ -564,10 +563,10 @@ void sensorsBegin() {
 // Read by the web handlers (web.ino).
 void sensorsJson(char *b, size_t n) {
   snprintf(b, n, "{\"imu\":%s,\"imuAddr\":%u,\"ax\":%.2f,\"ay\":%.2f,\"az\":%.2f,\"shakes\":%u,\"shakeAgoMs\":%u,\"shakeG\":%.1f,\"sound\":%s,\"chimeOnShake\":%s,"
-           "\"sndJolt\":%.2f,\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"topG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"hold\":%s,\"faceR\":%.0f,\"timerLeft\":%u,\"timer\":\"%s\",\"sideways\":%d}",
+           "\"sndJolt\":%.2f,\"muted\":%s,\"asleep\":%s,\"tapG\":%.2f,\"topG\":%.2f,\"knocks\":%u,\"knockG\":%.2f,\"taps\":%u,\"doubleTaps\":%u,\"faces\":\"%s\",\"raw\":\"%s\",\"faceR\":%.0f,\"timerLeft\":%u,\"timer\":\"%s\",\"sideways\":%d}",
            imuOk ? "true" : "false", imuAddr, imuAx, imuAy, imuAz, (unsigned)sensorShakeCount,
            sensorShakeCount ? (unsigned)(millis() - sensorShakeMs) : 0u, sensorShakeG, soundOk ? "true" : "false", chimeOnShake ? "true" : "false", sndJoltNow,
-           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, topG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, holdItem ? "true" : "false", faceR,
+           soundMuted ? "true" : "false", motionAsleep ? "true" : "false", tapG, topG, (unsigned)knockN, knockLastG, (unsigned)tapN, (unsigned)doubleN, faceLog, rawLog, faceR,
            (unsigned)(timerLeft() / 1000), kTimerRinging ? "ringing" : kTimerPaused ? "paused" : kTimerEnd ? "running" : "off", (int)motionSideways);
 }
 void sensorsSetChime(bool on) { chimeOnShake = on; }

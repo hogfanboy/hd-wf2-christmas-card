@@ -170,7 +170,6 @@ uint32_t kTimerPaused = 0;                             // timer paused: ms that 
 uint32_t kTimerTotal = 0;                              // the full bar: ms
 uint32_t kTimerRangAt = 0, kTimerDoneAt = 0;           // millis() when the ringing began, and when the time was up (earlier after a restart)
 uint32_t tapsAt = 0;                                   // the last tap that counted (0 = none): single taps on the sides work for 10 s after it
-bool holdItem = false;                                 // three front taps: keep playing this item (left/right still move)
 bool weatherPeek = false;                              // front double tap: show the show's weather now, then carry on
 bool noBuddy = false;                                 // no cartoon buddy anywhere: the same screens with nobody in them (settings nobud, NVS "nobud")
 bool inWeather = false;                                // a weather item is playing: right/left taps step its screens
@@ -178,7 +177,6 @@ int8_t wxNav = 0;                                      // +1 / -1: the tap's ste
 bool weatherQuick = false;                             // the peek: use the cached forecast (up to 3 h old), no waiting
 void tlsMemBegin();                                    // tls_mem.cpp: big HTTPS buffers in PSRAM (PSRAM boards)
 void dmaWriteBackBegin(); void dmaWriteBackEnd();   // dma_writeback.cpp: one cache flush per picture (PSRAM panel buffers)
-bool navMoved = false;                                 // a tap moved the show while this item played
 bool goBack = false;                                   // left tap: BTN_NEXT goes to the previous item instead                             // it rang: DONE screen until a tap, the button or 2 minutes
 bool soundStreamOpen(uint32_t n);                      // streamed video sound (long PJV4 videos): ring of n samples
 uint32_t soundStreamRoom();
@@ -580,7 +578,7 @@ void loop() {
       size_t n = playlist.size();                    // playIdx is one past the item that just played: find the active one before it
       for (size_t k = 2; k <= n + 1; k++) { size_t i = (playIdx + 2 * n - k) % n; if (itemActive(playlist[playOrder[i]])) { playIdx = i; break; } }
     }
-    goBack = false; navMoved = true;
+    goBack = false;
   }
   if (buttonAction == BTN_SHORT && motionAsleep) {   // laid down but someone pressed the button: wake up
     buttonAction = BTN_NONE; motionAsleep = false; applyBrightness();
@@ -645,7 +643,6 @@ void loop() {
   }
   wxService(it);                                     // new weather in the background while this item plays (wxfetch.ino)
   char type = it.type;                               // (the show may be replaced while it plays)
-  navMoved = false;
   hangItem = type;
   const uint32_t before = pushes;
   itemBegins(it);
@@ -656,6 +653,5 @@ void loop() {
     broken |= type == 'p';
     if (++skipped >= playlist.size()) { idleScreen(broken); skipped = 0; broken = false; }
   }
-  if (holdItem && !navMoved && buttonAction != BTN_NEXT && playIdx) playIdx--;   // held: play it again
   if (type != 'w') alertsBetweenItems();
 }
