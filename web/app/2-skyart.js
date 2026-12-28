@@ -34,8 +34,8 @@ function skSun(cx, cy, R, t, rays = 1, put = skP, clipY = H, calm = false) {   /
 const skSunCalm = (cx, cy, R, t, rays, put = skP, clipY = H) => skSun(cx, cy, R, t, rays, put, clipY, true);
 const SK_DOME = [[[-27, 8, 11], [-12, 18, 14], [8, 23, 16], [25, 11, 12], [4, 8, 13]], [[-28, 9, 10], [-14, 15, 13], [6, 20, 16], [22, 14, 12], [32, 6, 8]],
   [[-29, 8, 10], [-15, 18, 13], [2, 13, 14], [16, 22, 15], [30, 9, 10]], [[-25, 11, 13], [-7, 22, 15], [12, 18, 13], [27, 9, 11], [2, 7, 13]]];
-function skBillows(cx, base, shape, size, tall, id, t, lo, hi, lx, put, clipY = H) {   // put(x, y, light): 0 = deep shade, 1 = full light
-  const p = [], kids = size < 0.7 ? 5 : 9; let top = 0;
+function skBillows(cx, base, shape, size, tall, id, t, lo, hi, lx, put, clipY = H, kids = size < 0.7 ? 5 : 9) {   // put(x, y, light): 0 = deep shade, 1 = full light
+  const p = []; let top = 0;
   SK_DOME[shape & 3].forEach((q, i) => {
     const r = q[2] * size / 2 * (1 + 0.04 * Math.sin(t * 2 + i * 2 + id)), x = cx + (shape & 4 ? -q[0] : q[0]) * size / 2, y = -q[1] * size / 2, out = r * 0.8;
     p.push([x, y, 0, r * 0.93]); top = Math.min(top, (y - r) * tall);

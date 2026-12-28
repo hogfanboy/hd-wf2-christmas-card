@@ -395,7 +395,7 @@ static uint8_t wwFade[W];                          // 0..255: how thick the clou
 // The one sun or moon of the 12 hours: its middle; glow = how much it lights the clouds around it, dusk = the colors of
 // sunrise and sunset on them. Both are 0 outside wwSky.
 static struct { float x, y, glow, dusk; bool day; } wwOrb;
-static void wwCloudAt(float cx, float base, int shape, float size, float tall, int id, float dim, int lo, int hi) {   // as skBillows
+static void wwCloudAt(float cx, float base, int shape, float size, float tall, int id, float dim, int lo, int hi, int kids = 0) {   // as skBillows
   skBillows(cx, base, shape, size, tall, id, ww.n * 0.04f, std::max(0, lo), std::min(W - 1, hi), -0.25f, [&](int X, int Y, float v) {
     const float f = wwFade[X] / 255.0f * dim; if (f <= 0.05f) return;
     const uint8_t (*c2)[3] = wwTone[X]; uint32_t rgb = 0; v = budClamp(v * 1.3f);
@@ -409,7 +409,7 @@ static void wwCloudAt(float cx, float base, int shape, float size, float tall, i
       if (g > 0) rgb = mix(rgb, mix(0xFF8C28, 0xFF4682, budClamp(d * 1.8f)), std::min(0.85f, g * 1.2f));
     }
     px(X, Y, rgb);
-  });
+  }, kids);
 }
 static void wwCloud(int id, int x0, int y0, float dim) {   // its top left at x0, y0
   const uint8_t w = WW_SHAPE[id][0], h = WW_SHAPE[id][1]; const float size = (w + 1) / 40.0f;
@@ -418,9 +418,9 @@ static void wwCloud(int id, int x0, int y0, float dim) {   // its top left at x0
 // The cloudy hours in columns a to b - 1 of the 12 hours: one row of clouds that is tall and wide enough to hide the sun.
 static void wwOvercast(int a, int b) {
   const int n = std::max(1, (b - a + 5) / 15); const float t = ww.n * 0.04f, step = (b - a) / (float)n, w = std::max(25.0f, step + 13);
-  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) {   // gray ones behind, white ones in front
+  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) {   // plain gray ones behind, white ones in front (more billows would take a WF2 over 40 ms)
     const float cx = a + step * (i + 0.5f) + (pass ? -1 : 2) + 1.3f * sinf(t * (pass ? 0.6f : 0.45f) + i * 2.3f + a), size = w * (pass ? 1 : 1.12f) / 40, h = pass ? 15 + (i * 2 + a) % 3 : 16.5f;
-    wwCloudAt(cx, 30, i + a + (pass ? 0 : 2), size, h / (19.5f * size), i * 3 + pass, pass ? 1 : 0.42f, -1, W);
+    wwCloudAt(cx, 30, i + a + (pass ? 0 : 2), size, h / (19.5f * size), i * 3 + pass, pass ? 1 : 0.42f, -1, W, pass ? 5 : -1);
   }
 }
 // The moon, 11 LEDs wide, lit from the top left.

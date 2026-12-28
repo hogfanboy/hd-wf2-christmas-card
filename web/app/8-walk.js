@@ -304,7 +304,7 @@ let wwSteps = 1;                                  // steps in one walk
 // The one sun or moon of the 12 hours: its middle; glow = how much it lights the clouds around it, dusk = the colors of
 // sunrise and sunset on them. Both are 0 outside wwSky.
 const wwOrb = { x: 0, y: 0, glow: 0, dusk: 0, day: true };
-function wwCloudAt(cx, base, shape, size, tall, id, dim, lo = 0, hi = W - 1) {   // as skBillows
+function wwCloudAt(cx, base, shape, size, tall, id, dim, lo = 0, hi = W - 1, kids) {   // as skBillows
   skBillows(cx, base, shape, size, tall, id, wwN * 0.04, Math.max(0, lo), Math.min(W - 1, hi), -0.25, (X, Y, v) => {
     const f = wwFade[X] * dim, [lo, hi] = wwTone[X], o = (Y * W + X) * 4; if (f <= 0.05) return;
     v = wwClamp(v * 1.3);
@@ -319,7 +319,7 @@ function wwCloudAt(cx, base, shape, size, tall, id, dim, lo = 0, hi = W - 1) {  
       if (g > 0) c = mixC(c, mixC(0xFF8C28, 0xFF4682, wwClamp(d * 1.8)), Math.min(0.85, g * 1.2));
     }
     for (let j = 0; j < 3; j++) wwBuf[o + j] = c >> (16 - 8 * j) & 255;
-  });
+  }, H, kids);
 }
 function wwCloud(id, x0, y0, dim) {                // its top left at x0, y0
   const [w, h] = WW_SHAPE[id], size = (w + 1) / 40;
@@ -330,7 +330,7 @@ function wwOvercast(a, b) {
   const n = Math.max(1, tr((b - a + 5) / 15)), t = wwN * 0.04, step = (b - a) / n, w = Math.max(25, step + 13);
   for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {   // gray ones behind, white ones in front
     const cx = a + step * (i + 0.5) + (pass ? -1 : 2) + 1.3 * Math.sin(t * (pass ? 0.6 : 0.45) + i * 2.3 + a), size = w * (pass ? 1 : 1.12) / 40, h = pass ? 15 + (i * 2 + a) % 3 : 16.5;
-    wwCloudAt(cx, 30, i + a + (pass ? 0 : 2), size, h / (19.5 * size), i * 3 + pass, pass ? 1 : 0.42);
+    wwCloudAt(cx, 30, i + a + (pass ? 0 : 2), size, h / (19.5 * size), i * 3 + pass, pass ? 1 : 0.42, 0, W - 1, pass ? 5 : 0);
   }
 }
 function wwDisc(cx, cy) {                          // the moon
