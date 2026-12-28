@@ -1,0 +1,49 @@
+# Fresh stock prices every 15 minutes while the US market is open.
+# GitHub skips most timed runs (12-28-2026: none between 2:19 AM and 12:45 PM CT), so this run starts its own successor:
+# wait 15 minutes, publish the prices if the market is open, start again. The wait is the "wait timer" of the
+# environment "stock-clock" (Settings > Environments), which uses no computer time.
+# To stop it: Actions > Stock clock > ... > Disable workflow.
+name: Stock clock
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 * * * *'   # only to start it again if it ever broke off
+
+permissions:
+  actions: write
+
+concurrency:
+  group: stock-clock   # one at a time: an extra start waits its turn and is replaced by the next
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    environment: stock-clock
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      API: repos/${{ github.repository }}/actions
+    steps:
+      # Without the environment's timer this would start itself again and again without a pause.
+      - name: Was there a wait?
+        run: |
+          made=$(gh api "$API/runs/$GITHUB_RUN_ID" --jq .created_at)
+          waited=$(( $(date +%s) - $(date -d "$made" +%s) ))
+          echo "waited $waited s"
+          [ "$waited" -ge 600 ] || { echo "::error::The environment stock-clock has no 15 minute wait timer"; exit 1; }
+
+      - name: Next round
+        run: gh api -X POST "$API/workflows/stock-clock.yml/dispatches" -f ref=main
+
+      # Until 4:30 PM New York time, for the closing prices. A build that is already running (a release) is left alone.
+      - name: New prices while the market is open
+        run: |
+          now=$(TZ=America/New_York date +%H%M); day=$(TZ=America/New_York date +%u)
+          if [ "$day" -gt 5 ] || [ "$now" \< 0930 ] || [ "$now" \> 1630 ]; then echo "market closed"; exit 0; fi
+          busy=$(gh api "$API/workflows/build-and-publish.yml/runs?per_page=10" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" != 0 ]; then echo "a build is already running"; exit 0; fi
+          gh api -X POST "$API/workflows/build-and-publish.yml/dispatches" -f ref=main -F 'inputs[feeds_only]=true'

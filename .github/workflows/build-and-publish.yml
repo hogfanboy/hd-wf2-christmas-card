@@ -6,9 +6,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      feeds_only:
+        description: Only new stock prices (skips the app tests)
+        type: boolean
+        default: false
   schedule:
-    - cron: '23 * * * *'   # hourly: picks up changes in the private content repo
-    - cron: '3,43 13-21 * * 1-5'   # while the US stock market is open (summer and winter time): fresh prices every 20 minutes
+    - cron: '23 * * * *'   # hourly at best (GitHub skips many): picks up changes in the private content repo; stock prices: stock-clock.yml
 
 permissions:
   contents: read
@@ -71,9 +75,9 @@ jobs:
       - name: Checks
         run: node tools/test.mjs
 
-      # The app in a real browser against a made-up card, with WiFi drops (not hourly: nothing in the app changed then).
+      # The app in a real browser against a made-up card, with WiFi drops (not hourly or for prices: nothing in the app changed then).
       - name: App tests
-        if: github.event_name != 'schedule'
+        if: github.event_name != 'schedule' && !inputs.feeds_only
         run: node tools/test-app.mjs && node tools/test-install.mjs
 
       # The pictures live in a private repo, so they aren't browsable on GitHub; the packs on the website and the
