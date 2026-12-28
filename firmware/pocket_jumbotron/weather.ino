@@ -189,8 +189,8 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 110..119 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
-static uint8_t budForce = 0;
+// 110..119 = stocks (xstocks.ino), 120, 121 = the sun and the clouds (skDemoPlay), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
+static uint8_t budForce = 0, skDemo = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
 #if HAS_SENSORS
@@ -202,6 +202,7 @@ void budTest(int k) {
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
+  if (k == 120 || k == 121) { skDemo = k; buttonAction = BTN_NEXT; return; }   // the sun and the clouds (skDemoPlay)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -282,8 +283,6 @@ static int moonIcon(int phase, float lat) { return lat < 0 ? (8 - phase) % 8 : p
 static float wxLat(const ShowItem &it) { int c = it.extra.indexOf(','); return c < 0 ? 0 : it.extra.substring(c + 1).toFloat(); }
 // Icons: shaded sprites with hard edges drawn by tools/make-wxicons.mjs (wx_icons.h), animated here with drifting clouds, a turning
 // sun, rain streaks, swaying snowflakes, twinkling stars and lightning flashes.
-static uint8_t wxAlpha = 255;                      // under 255: icons are drawn see-through (one sky melting into the next)
-static int wxClipY = H;                            // icons draw nothing from this row down (a sun coming up from behind it)
 static void wxPx(int x, int y, uint32_t c) {
   if (wxAlpha == 255) { px(x, y, c); return; }
   if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H) return;
@@ -411,7 +410,7 @@ static void wxRainBig(int cx, int cy, uint32_t f, bool storm) {
     for (int x = -1; x < 4; x++) wxPx(cx + m * x, top + 7, 0xFFF096);
     for (int k = 0; k < 6; k++) wxPx(cx + m * (3 + k), top + 9 + k, k < 4 ? 0xFFE650 : 0xFFC828);
   }
-  wxSprite(bolt && q < 8 ? WXS_CLOUD_L : storm ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 5, storm ? 1 : 0, 1.05f, storm ? 4 : 2, f * 0.04f, bolt && q < 8 ? SK_FLASH : storm ? SK_STORM : SK_RAIN, 0, 47, nullptr);
 }
 // Snow: a few big crystals among small flakes, onto a drift.
 static void wxSnowBig(int cx, int cy, uint32_t f) {
@@ -427,38 +426,64 @@ static void wxSnowBig(int cx, int cy, uint32_t f) {
     if (!big) { wxPx(x, y, 0xFFFFFF); if (i & 1) wxPx(x + 1, y, 0x96B4E6); continue; }
     for (int j = 0; j < 5; j++) for (int k = 0; k < 5; k++) if (FL[j] >> k & 1) wxPx(x + k - 2, y + j - 2, (j == 2) != (k == 2) ? 0xFFFFFF : 0xAAD2FF);
   }
-  wxSprite(WXS_CLOUD_L, cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 4, 2, 1.05f, 3, f * 0.04f, SK_WHITE, 0, 47, nullptr);
 }
 static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy) {
-  if (!fineOn() && !smOn()) switch (kind) {        // (256x128 and two P5 keep the pictures below)
-    case WX_FOG: wxFog(cx, cy + 2, frame); return;
-    case WX_RAIN: case WX_STORM: wxRainBig(cx, cy, frame, kind == WX_STORM); return;
-    case WX_SNOW: wxSnowBig(cx, cy, frame); return;
+  const bool flash = kind == WX_STORM && (frame / 4) % 12 < 2;
+#if HAS_FINE
+  if (fineOn()) {                                  // 256x128 walls: sprites with every LED
+    const int drift = (sin8(frame * 2) - 128) / 64, sunF = (frame / 5) % 6;
+    switch (kind) {
+      case WX_SUN:
+        if (day) wxSprite(WXS_SUN0 + sunF, cx, cy); else { wxStars(cx, cy, frame); wxSprite(WXS_MOON4, cx, cy); }   // clear night: full moon
+        break;
+      case WX_PARTLY:
+        if (day) wxSprite(WXS_SUNS0 + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, frame); wxSprite(WXS_MOONS0 + moon, cx - 7, cy - 7); }
+        wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 6);
+        break;
+      case WX_CLOUD: wxSprite(WXS_CLOUD_B, cx - 4 - drift, cy - 6); wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 5); break;
+      case WX_FOG:
+        wxSprite(WXS_CLOUD_M, cx + 1, cy - 5);
+        for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 15 + ((frame / 6 + i * 3) % 6), cy + 10 + i * 4, 26, 0); }
+        break;
+      case WX_RAIN: case WX_STORM:
+        wxFall(false, cx - 12, 26, cy + 4, cy < 20 ? 13 : 20, 8, frame);   // the fuller screen: something is right below
+        if (flash) wxSprite(WXS_BOLT, cx + 1, cy + 12);
+        wxSprite(flash ? WXS_CLOUD_L : kind == WX_STORM ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 6);
+        break;
+      case WX_SNOW:
+        wxFall(true, cx - 13, 28, cy + 3, cy < 20 ? 13 : 20, 9, frame);
+        wxSprite(WXS_CLOUD_L, cx + 1, cy - 6);
+        break;
+    }
+    return;
   }
-  int drift = (sin8(frame * 2) - 128) / 64;
-  int sunF = (frame / 5) % 6;
-  bool flash = kind == WX_STORM && (frame / 4) % 12 < 2;
+#endif
+  const bool two = smOn();                         // two stacked P5: the temperature is close below
+  const float t = frame * 0.04f, sway = 1.5f * sinf(t * 0.5f); const int lo = std::max(0, cx - 24), hi = cx + 24;
   switch (kind) {
-    case WX_SUN:
-      if (day) wxSprite(WXS_SUN0 + sunF, cx, cy); else { wxStars(cx, cy, frame); wxSprite(WXS_MOON4, cx, cy); }   // clear night: full moon
+    case WX_SUN: if (day) skSun(cx, cy, two ? 9 : 10.5f, t + 40, two ? 0.95f : 1); else { wxStars(cx, cy, frame); wxSprite(WXS_MOON4, cx, cy); } break;   // clear night: full moon
+    case WX_PARTLY: {
+      const float at[] = {cx - 7.f, cy - (two ? 5.f : 6.f), two ? 7.5f : 8.5f};
+      if (day) skSun(at[0], at[1], at[2], t + 40, two ? 0.8f : 1); else { wxStars(cx, cy, frame); wxSprite(WXS_MOONS4, cx - 7, cy - 7); }   // full: a half one behind a cloud reads as a chimney
+      skCloud(cx + 3 + sway, cy + (two ? 16 : 19), 3, two ? 0.95f : 1.05f, 1, t, SK_WHITE, lo, hi, day ? at : nullptr);
       break;
-    case WX_PARTLY:
-      if (day) wxSprite(WXS_SUNS0 + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, frame); wxSprite(fineOn() ? WXS_MOONS0 + moon : WXS_MOONS4, cx - 7, cy - 7); }   // full: a half one behind a cloud reads as a chimney
-      wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 6);
+    }
+    case WX_CLOUD:
+      skCloud(cx - 4 - sway, cy + (two ? 3 : 6), 2, 0.85f, 5, t + 9, SK_GRAY, lo, hi, nullptr);
+      skCloud(cx + 2 + sway, cy + (two ? 16 : 21), 3, two ? 0.95f : 1.05f, 1, t, SK_WHITE, lo, hi, nullptr);
       break;
-    case WX_CLOUD: wxSprite(WXS_CLOUD_B, cx - 4 - drift, cy - 6); wxSprite(WXS_CLOUD_L, cx + 3 + drift, cy + 5); break;
-    case WX_FOG:
-      wxSprite(WXS_CLOUD_M, cx + 1, cy - 5);
-      for (int i = 0; i < 3; i++) { cg.rgb(i == 1 ? 0xA0A8B8 : 0x8C94A4); cg.drawFastHLine(cx - 15 + ((frame / 6 + i * 3) % 6), cy + 10 + i * 4, 26, 0); }
-      break;
+    case WX_FOG: if (two) wgFog(cx, 9, frame); else wxFog(cx, cy + 2, frame); break;
     case WX_RAIN: case WX_STORM:
-      wxFall(false, cx - 12, 26, cy + 4, smOn() || cy < 20 ? 13 : 20, 8, frame);   // small walls and the fuller screen: something is right below
+      if (!two) { wxRainBig(cx, cy, frame, kind == WX_STORM); break; }
+      wxFall(false, cx - 12, 26, cy + 4, 13, 8, frame);
       if (flash) wxSprite(WXS_BOLT, cx + 1, cy + 12);
-      wxSprite(flash ? WXS_CLOUD_L : kind == WX_STORM ? WXS_CLOUD_D : WXS_CLOUD_M, cx + 1, cy - 6);
+      skCloud(cx + 1, cy + 5, kind == WX_STORM ? 1 : 0, 1, kind, t, flash ? SK_FLASH : kind == WX_STORM ? SK_STORM : SK_RAIN, lo, hi, nullptr);
       break;
     case WX_SNOW:
-      wxFall(true, cx - 13, 28, cy + 3, smOn() || cy < 20 ? 13 : 20, 9, frame);
-      wxSprite(WXS_CLOUD_L, cx + 1, cy - 6);
+      if (!two) { wxSnowBig(cx, cy, frame); break; }
+      wxFall(true, cx - 13, 28, cy + 3, 13, 9, frame);
+      skCloud(cx + 1, cy + 4, 2, 1, 3, t, SK_WHITE, lo, hi, nullptr);
       break;
   }
 }
@@ -466,6 +491,14 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
 static void wxMini(int kind, int cx, int cy, uint32_t frame) {
   if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) wxFall(kind == WX_SNOW, cx - 6, 13, cy + 2, 8, 3, frame);
   if (kind == WX_STORM && wxAlpha == 255 && (frame / 4) % 12 < 2) { FineMask fm; cg.rgb(0xFFF07A); cg.drawLine(cx + 1, cy + 2, cx - 2, cy + 6, 0); cg.drawLine(cx - 2, cy + 6, cx + 1, cy + 6, 0); cg.drawLine(cx + 1, cy + 6, cx - 2, cy + 10, 0); }
+  const float t = frame * 0.04f;
+  const bool fine = fineOn();                      // (256x128 walls keep their sprites)
+  if (!fine) switch (kind) {
+    case WX_SUN: skSunCalm(cx + 0.5f, cy + 1.5f, 4.9f, t + 40, 0.69f); return;
+    case WX_CLOUD: skCloud(cx - 3 - 0.8f * sinf(t * 0.5f), cy + 2, 2, 0.4f, 5, t, SK_GRAY, 0, W - 1, nullptr); skCloud(cx + 1 + 0.8f * sinf(t * 0.5f), cy + 7, 3, 0.52f, 1, t, SK_WHITE, 0, W - 1, nullptr); return;
+    case WX_PARTLY: { const float at[] = {cx - 2.5f, cy - 0.5f, 4.2f}; skSunCalm(at[0], at[1], at[2], t + 40, 0.55f); skCloud(cx + 1.5f + 0.8f * sinf(t * 0.5f), cy + 7, 3, 0.5f, 1, t, SK_WHITE, 0, W - 1, at); return; }
+    default: skCloud(cx + 1.5f, cy + 3, kind & 3, 0.52f, kind, t, kind == WX_SNOW ? SK_WHITE : kind == WX_STORM ? wxAlpha == 255 && (frame / 4) % 12 < 2 ? SK_FLASH : SK_STORM : SK_RAIN, 0, W - 1, nullptr); return;
+  }
   wxSprite(WXS_MINI0 + kind, kind == WX_SUN || kind == WX_PARTLY || kind == WX_CLOUD ? cx : cx + 2, cy + 1);
 }
 static const uint32_t WX_DROP = 0x46AAFF, WX_PCT = 0xC8E6FF;
@@ -561,7 +594,9 @@ static int stripMax(int w) { return std::max(0, w - vW); }                    //
 static uint32_t stripMs(int w) { int m = stripMax(w); return m ? STRIP_HOLD0 + m * STRIP_PXMS + STRIP_HOLD1 : 0; }
 static int stripOff(uint32_t ms, int w) { return ms < STRIP_HOLD0 ? 0 : std::min(stripMax(w), (int)((ms - STRIP_HOLD0) / STRIP_PXMS)); }
 static void wxMiniDN(int kind, bool day, int cx, int cy, uint32_t frame) {   // moon icons at night
-  if (!day && (kind == WX_SUN || kind == WX_PARTLY)) wxSprite(kind == WX_SUN ? WXS_MINI7 : WXS_MINI8, cx, cy + 1);
+  if (!day && kind == WX_PARTLY && !fineOn()) {
+    wxSprite(WXS_MINI7, cx - 3, cy - 1); skCloud(cx + 1.5f, cy + 7, 3, 0.5f, 1, frame * 0.04f, SK_WHITE, 0, W - 1, nullptr);
+  } else if (!day && (kind == WX_SUN || kind == WX_PARTLY)) wxSprite(kind == WX_SUN ? WXS_MINI7 : WXS_MINI8, cx, cy + 1);
   else wxMini(kind, cx, cy, frame);
 }
 static const char *const WX_DOW[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
@@ -632,16 +667,19 @@ static void drawSun(const ShowItem &it, uint32_t frame, uint32_t) {
 }
 static uint32_t wxMinMs = 0;                     // a strip's length: the screen lasts at least this long
 static uint32_t wxTick = 40;                    // ms per frame of the next wxScreen
+static void drawTook(uint32_t t0) { const uint32_t ms = millis() - t0; drawn.ms += ms; drawn.n++; drawn.worst = std::max(drawn.worst, ms); }
 static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // true = interrupted (button, new show)
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
   const uint32_t tick = wxTick;
   wxMinMs = 0; wxTick = 40;
   shownValid = false;
+  drawn = {};
   uint32_t lateSteps = 0; int32_t worst = 0;      // steps that missed their 40-ms slot (logged: scroll hiccups)
   for (uint32_t k = 0; k * tick < total; k++) {   // fixed clock (40 ms); draw gets the frame's ideal time, so slides step evenly
+    const uint32_t t0 = millis();
     paintBackground(it, frame);
     draw(it, frame, k * tick);
-    pushCanvas();
+    pushCanvas(); drawTook(t0);
     frame++;
     int32_t wait = (int32_t)(start + (k + 1) * tick - millis());
     if (wait <= 0) { lateSteps++; if (-wait > worst) worst = -wait; }
@@ -942,7 +980,7 @@ static void playWeather(const ShowItem &item) {
   uint8_t bud = budPick(true);
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
-  shownValid = false;
+  shownValid = false; drawn = {};
   size_t sayWas = 99; uint32_t sayFrom = 0;
   while (millis() - start < total) {
     uint32_t t0 = millis();
@@ -1063,4 +1101,29 @@ static void playWeather(const ShowItem &item) {
   }
   inWeather = false;
   wxNav = 0;
+}
+// ---------- Trying out the sun and the clouds ----------
+// 120: the picture of the now screen for every weather, by day and by night, then the five skies of the 5 days.
+// 121: the sky clock, partly cloudy at noon. Made-up weather, the real one is back afterwards.
+static void skDemoIcon(const ShowItem &, uint32_t frame, uint32_t ms) {
+  static const struct { uint8_t kind; bool day; const char *a, *b; } S[] = {{WX_SUN, true, "SUNNY", ""}, {WX_PARTLY, true, "PARTLY", "CLOUDY"}, {WX_CLOUD, true, "CLOUDY", ""},
+    {WX_RAIN, true, "RAIN", ""}, {WX_STORM, true, "THUNDER", "STORM"}, {WX_SNOW, true, "SNOW", ""}, {WX_PARTLY, false, "CLOUDS", "AT NIGHT"}};
+  const auto &s = S[std::min<uint32_t>(ms / 4000, 6)];
+  wxIcon(s.kind, s.day, 4, frame, 23, 21);
+  label(s.a, 88 - labelW(s.a) / 2, 20, th().main); label(s.b, 88 - labelW(s.b) / 2, 31, th().main);
+}
+bool skDemoPlay() {                                // loop(): true = it played one
+  const int k = skDemo; skDemo = 0;
+  if (!k || !hlOn() || !timeValid()) return false;
+  std::unique_ptr<Weather> real(new (std::nothrow) Weather(wx));
+  if (!real) return false;
+  if (!wx.key.length()) wx.key = "F";
+  const bool f = wxF(); uint32_t frame = 0; pjLabels = true;
+  ShowItem it; it.type = 'w'; it.font = 12; it.fg = th().main; it.effect = FX_NONE;
+  wx.ok = true; wx.at = millis(); wx.temp = f ? 72 : 22; wx.code = 2; wx.day = true; wx.fcN = 5; wx.mnN = 0;
+  for (int i = 0; i < 5; i++) { wx.fcHi[i] = f ? 72 - i * 3 : 22 - i; wx.fcLo[i] = wx.fcHi[i] - (f ? 14 : 8); wx.fcCode[i] = i > 2 ? 3 : i; wx.fcSky[i] = i; wx.fcRain[i] = wx.fcSnow[i] = wx.fcWet[i] = 0; }
+  if (k == 121) { wx.sunrise = 0; wx.sunset = nowMin() * 5 / 2 + 1; it.type = 'c'; it.look = LK_SKY; it.sec = 15; playBig(it, true); }
+  else { it.sec = 28; if (!wxScreen(it, frame, skDemoIcon)) { it.sec = 12; frame = 0; wxScreen(it, frame, drawDaysGraph); } }
+  wx = *real;
+  return true;
 }

@@ -61,9 +61,4 @@ static void smMoreExtras(int bx, int y) {
     const int q = (ww.n + i * 18) % 36, X = bx + (i ? 9 + q / 8 : -11 - q / 8), Y = y + 4 - q / 4; const uint32_t c = (ww.n + i * 18) / 36 & 1 ? i ? 0x3CDCFF : 0xFFDC32 : i ? 0x78FF64 : 0xFF6EC8;
     if (q > 2 && q < 32) { swDot(X + 1, Y, c); swDot(X + 2, Y, c); swDot(X + 1, Y + 1, c); swDot(X, Y + 2, c); swDot(X + 1, Y + 2, c); }
   }
-  if (wmFire > 0.05f) for (int i = 0; i < 9; i++) {   // fireflies
-    const float t = ww.n * 0.03f + i * 2.4f, p = budClamp(0.35f + 1.5f * sinf(t * 1.7f + i)) * wmFire;
-    const int X = bx - 22 + i * 5 + lroundf(3 * sinf(t * 0.9f + i)), Y = 16 + lroundf(7 * sinf(t * 0.63f + i * 1.9f));
-    if (p > 0.08f && !((unsigned)X < 64u && wwTopRow[X] <= Y)) swDot(X, Y, mix(0, 0xE6FF50, p));
-  }
 }

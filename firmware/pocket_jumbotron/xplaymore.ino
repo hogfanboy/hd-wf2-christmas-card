@@ -2,11 +2,11 @@
 // To wear: a nightcap while it sleepwalks, headphones on a cloudy stretch (every other time, else it whistles), rubber
 // boots under the umbrella. To play with: a basketball and a balloon on sunny stretches, in snow a snowball that grows as
 // it rolls (every other time, else the sled), in the rain a rubber duck on a string (every other time). To do: December
-// evenings a string of Christmas lights trails behind it, on Christmas Eve Santa crosses the sky in his sleigh, warm clear nights
-// have fireflies, and on the evenings of July 4th and New Year it holds a sparkler (on New Year's Eve it stays up).
-static uint16_t wmLights, wmFlies; static bool wmEve;   // one bit per hour; is Christmas Eve's night among them
+// evenings a string of Christmas lights trails behind it, on Christmas Eve Santa crosses the sky in his sleigh,
+// and on the evenings of July 4th and New Year it holds a sparkler (on New Year's Eve it stays up).
+static uint16_t wmLights; static bool wmEve;   // one bit per hour; is Christmas Eve's night among them
 static void wmPlan() {                             // before the toys: which evening is it?
-  wmLights = wmFlies = 0; wmEve = false;
+  wmLights = 0; wmEve = false;
   time_t now = time(nullptr); struct tm lt; localtime_r(&now, &lt);
   if (wmDate) { lt.tm_mon = wmDate / 100 - 1; lt.tm_mday = wmDate % 100; }
   for (int h = 0; h < 13; h++) {
@@ -17,11 +17,10 @@ static void wmPlan() {                             // before the toys: which eve
     if (wwHolTest < 0 && ((mon == 12 && day == 31 && clock >= 17) || (mon == 1 && day == 1 && !clock))) { ww.hol[h] = HO_NEWYEAR; ww.sleep &= ~(1 << h); }
     if (dry && !wwDogOn && !(ww.sleep >> h & 1) && (ww.hol[h] == HO_NEWYEAR || ww.hol[h] == HO_FLAG)) ww.toy[h] = WT_SPARK;
     if (dry && mon == 12 && day < 27) { wmLights |= 1 << h; wmEve |= day == 24; }
-    if (wwKind(h) <= WX_PARTLY && wwF.t[h] >= (wxF() ? 62 : 17)) wmFlies |= 1 << h;
   }
   ww.hat = std::max<int>(0, ww.hol[0]);
 }
-static uint8_t wmSunny() { static const uint8_t T[] = {WT_KITE, WT_BALL, WT_BOARD, WT_BALLOON, WT_BUBBLES}; return T[wpTurn % 5]; }
+static uint8_t wmSunny() { static const uint8_t T[] = {WT_KITE, WT_BALL, WT_BOARD, WT_BALLOON, WT_BUBBLES}; const uint8_t t = T[wpTurn % 5]; return t == WT_BALLOON && !wwF.soon && !wwF.air && !smOn() ? WT_BUBBLES : t; }   // (in the 12 hours a balloon would hide the sun, except on one P5)
 static void wmPlan2() {                            // after them: the duck, on a long rain
   if (wwDogOn || !(wpTurn % 2)) return;
   for (int h = 0, n; h < 13; h += std::max(1, n)) {
@@ -80,12 +79,11 @@ static void wmHand(int x, int y, int dx, int dy) {
     if (wwPass) for (int i = -1; i < 2; i++) for (int j = -1; j < 2; j++) if (!i || !j) wwDot(tx + i, ty + j, 0xFFFFFF);
   }
 }
-static float wmLit, wmFire;                       // how bright the Christmas lights and the fireflies are
+static float wmLit;                               // how bright the Christmas lights are
 static bool wmNow(uint16_t hours) { return hours >> std::min(12, (int)(ww.h + 0.5f)) & 1; }
 static void wmGlow() {                             // once a picture
-  if (!ww.n) wmLit = wmFire = 0;
+  if (!ww.n) wmLit = 0;
   wmLit = budClamp(wmLit + (wmNow(wmLights) && ww.phase != WW_ENTER ? 0.03f : -0.06f));
-  wmFire = budClamp(wmFire + (wmNow(wmFlies) ? 0.03f : -0.05f));
 }
 static void wmBehind(int x, int y) {               // behind the buddy
   if (!wwPass) wmGlow();
@@ -128,12 +126,5 @@ static void wmExtras(int bx, int y) {              // around it
     const int q = (ww.n + i * 11) % 44, right = i & 1, X = bx + (right ? 14 + q / 5 : -18 - q / 5) + (q / 7 & 1), Y = y + 7 - q * 2 / 5;
     const uint8_t *a = i & 2 ? TWO : ONE;
     if (q > 2 && q < 38) for (int r = 0; r < 5; r++) for (int c = 0; c < 5; c++) if (a[r] >> c & 1) wwDot(X + c, Y + r, C[(ww.n + i * 11) / 44 % 2 * 2 + right]);
-  }
-  if (wmFire > 0.05f) for (int i = 0; i < 14; i++) { // fireflies, each blinking in its own time
-    float t = ww.n * 0.03f + i * 2.4f, p = budClamp(0.35f + 1.5f * sinf(t * 1.7f + i)) * wmFire;
-    int X = bx - 45 + i * 7 + lroundf(6 * sinf(t * 0.9f + i)), Y = 37 + lroundf(13 * sinf(t * 0.63f + i * 1.9f));
-    if (p < 0.08f || (X >= 0 && X < W && wwTopRow[X] <= Y + 1)) continue;   // (not in front of the buddy)
-    if (p > 0.5f) for (int e = -1; e < 2; e += 2) { wwDot(X + e, Y, mix(0, 0x78BE14, p)); wwDot(X, Y + e, mix(0, 0x78BE14, p)); }
-    wwDot(X, Y, mix(0, 0xE6FF50, p));
   }
 }

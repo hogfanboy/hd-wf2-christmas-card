@@ -68,7 +68,7 @@ function wxRainBig(cx, cy, f, storm) {
     for (let x = -1; x < 4; x++) P(cx + m * x, top + 7, '#fff096');
     for (let k = 0; k < 6; k++) P(cx + m * (3 + k), top + 9 + k, k < 4 ? '#ffe650' : '#ffc828');
   }
-  wxSpr(bolt && q < 8 ? 'CLOUD_L' : storm ? 'CLOUD_D' : 'CLOUD_M', cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 5, storm ? 1 : 0, 1.05, storm ? 4 : 2, f * 0.04, bolt && q < 8 ? 'flash' : storm ? 'storm' : 'rain', 0, 47);
 }
 function wxSnowBig(cx, cy, f) {
   const top = cy + 3, bot = cy + 24;
@@ -81,13 +81,17 @@ function wxSnowBig(cx, cy, f) {
     if (!big) { P(x, y, '#ffffff'); if (i & 1) P(x + 1, y, '#96b4e6'); continue; }
     [0x15, 0x0E, 0x1B, 0x0E, 0x15].forEach((r, j) => { for (let k = 0; k < 5; k++) if (r >> k & 1) P(x + k - 2, y + j - 2, (j === 2) !== (k === 2) ? '#ffffff' : '#aad2ff'); });
   }
-  wxSpr('CLOUD_L', cx + 1, cy - 8);
+  skCloud(cx + 1, cy + 4, 2, 1.05, 3, f * 0.04, 'white', 0, 47);
 }
 function wxIcon(kind, day, f) {
-  const cx = 23, cy = 21, drift = tr((sin8(f * 2) - 128) / 64), sunF = tr(f / 5) % 6;
-  if (kind === 'sun') { if (day) wxSpr('SUN' + sunF, cx, cy); else { wxStars(cx, cy, f); wxSpr('MOON4', cx, cy); } }   // clear night: full moon
-  else if (kind === 'partly') { if (day) wxSpr('SUNS' + sunF, cx - 7, cy - 7); else { wxStars(cx, cy, f); wxSpr('MOONS4', cx - 7, cy - 7); } wxSpr('CLOUD_L', cx + 3 + drift, cy + 6); }
-  else if (kind === 'cloud') { wxSpr('CLOUD_B', cx - 4 - drift, cy - 6); wxSpr('CLOUD_L', cx + 3 + drift, cy + 5); }
+  const cx = 23, cy = 21, t = f * 0.04, sway = 1.5 * Math.sin(t * 0.5);
+  if (kind === 'sun') { if (day) skSun(cx, cy, 10.5, t + 40); else { wxStars(cx, cy, f); wxSpr('MOON4', cx, cy); } }   // clear night: full moon
+  else if (kind === 'partly') {
+    const at = [cx - 7, cy - 6, 8.5];
+    if (day) skSun(...at, t + 40); else { wxStars(cx, cy, f); wxSpr('MOONS4', cx - 7, cy - 7); }
+    skCloud(cx + 3 + sway, cy + 19, 3, 1.05, 1, t, 'white', 0, 47, day && at);
+  }
+  else if (kind === 'cloud') { skCloud(cx - 4 - sway, cy + 6, 2, 0.85, 5, t + 9, 'gray', 0, 47); skCloud(cx + 2 + sway, cy + 21, 3, 1.05, 1, t, 'white', 0, 47); }
   else if (kind === 'fog') wxFog(cx, cy + 2, f);
   else if (kind === 'snow') wxSnowBig(cx, cy, f);
   else wxRainBig(cx, cy, f, kind === 'storm');
@@ -111,11 +115,19 @@ function wxRainPct(pct, cx, top) {          // a drop and the chance, like the c
   tightL(s, x + drop, top, WX_PCT);
 }
 // 5-day forecast screen (copy of playForecast/wxMini in show.ino).
-const MINI_IX = { sun: 0, partly: 1, cloud: 2, fog: 3, rain: 4, snow: 5, storm: 6 };
+const MINI_IX = { fog: 3, rain: 4, snow: 5, storm: 6 };
 function wxMini(kind, cx, cy, f) {
   if (kind === 'rain' || kind === 'storm' || kind === 'snow') wxFall(kind === 'snow', cx - 6, 13, cy + 2, 8, 3, f);
   if (kind === 'storm' && tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2) { tctx.strokeStyle = '#fff07a'; tctx.lineWidth = 1; tctx.beginPath(); tctx.moveTo(cx + 1.5, cy + 2.5); tctx.lineTo(cx - 1.5, cy + 6.5); tctx.lineTo(cx + 1.5, cy + 6.5); tctx.lineTo(cx - 1.5, cy + 10.5); tctx.stroke(); }
-  wxSpr('MINI' + MINI_IX[kind], ['sun', 'partly', 'cloud'].includes(kind) ? cx : cx + 2, cy + 1);
+  const t = f * 0.04, sway = 0.8 * Math.sin(t * 0.5), sky = (x, base, size, id, tone, shape = 3, sun) => skCloud(cx + x, cy + base, shape, size, id, t, tone, 0, W - 1, sun);
+  if (kind === 'sun') skSunCalm(cx + 0.5, cy + 1.5, 4.9, t + 40, 0.69);
+  else if (kind === 'cloud') { sky(-3 - sway, 2, 0.4, 5, 'gray', 2); sky(1 + sway, 7, 0.52, 1, 'white'); }
+  else if (kind === 'partly') { const at = [cx - 2.5, cy - 0.5, 4.2]; skSunCalm(...at, t + 40, 0.55); sky(1.5 + sway, 7, 0.5, 1, 'white', 3, at); }
+  else sky(1.5, 3, 0.52, MINI_IX[kind], kind === 'snow' ? 'white' : kind !== 'storm' ? 'rain' : tctx.globalAlpha === 1 && tr(f / 4) % 12 < 2 ? 'flash' : 'storm', MINI_IX[kind] & 3);
+}
+function wxMiniNight(kind, cx, cy, f) {             // a clear or partly cloudy hour of the night: the moon
+  if (kind === 'sun') { wxSpr('MINI7', cx, cy + 1); return; }
+  wxSpr('MINI7', cx - 3, cy - 1); skCloud(cx + 1.5, cy + 7, 3, 0.5, 1, f * 0.04, 'white', 0, W - 1);
 }
 // Hourly and daily strips (copies of the card's stripMs/stripOff): hold 3 s, slide left at 25 px/s, hold 2 s.
 const stripMs = (w) => { const m = Math.max(0, w - W); return m ? 3000 + m * 40 + 2000 : 0; };
@@ -218,7 +230,7 @@ function drawHourStrip(it, w, ms, f, t) {   // screens before fw 1.2.0: one 32-p
     const mid = c && hr % 24 === 0;
     if (mid) for (let y = 0; y < H; y += 2) P(x0, y, '#404040');
     LC(c === 0 ? 'NOW' : mid ? dow[(today + Math.trunc(hr / 24)) % 7] : wxHourName(hr, w.F), cx, 3, mid ? '#ffffff' : TH().acc);
-    if (!day && (k === 'sun' || k === 'partly')) wxSpr(k === 'sun' ? 'MINI7' : 'MINI8', cx, 22); else wxMini(k, cx, 21, f + c * 7);
+    if (!day && (k === 'sun' || k === 'partly')) wxMiniNight(k, cx, 21, f + c * 7); else wxMini(k, cx, 21, f + c * 7);
     const s = String(Math.round(temp)); tctx.fillStyle = it.rainbow ? hue(t / 8 + c * 300) : tempColor(temp, w.F);
     if (curLabels) { setF(9); tctx.textBaseline = 'top'; T(s, cx - Math.trunc(M(s) / 2), 35); } else LC(s, cx, 35, tctx.fillStyle);
     if (pop >= 10) { smallF(); tctx.textBaseline = 'top'; wxRainPct(pop, cx, 49); }
@@ -306,8 +318,8 @@ function wgHolidays() {                           // the picture for each of the
 const WG_PASS = W + 26, wgSkyMs = (it) => Math.ceil((it.secs || 10) * 1000 / (WG_PASS * 40)) * WG_PASS * 40;   // whole passes only
 function wgSky(w, f, ms) {
   const x = tr(ms / 40) % WG_PASS - 13, h = Math.max(0, Math.min(12, (x - 4) / 119 * 12)), i = Math.min(11, tr(h)), u = h - i;
-  const sky = (n) => { const [t, code, pop, day] = w.hr[n], k = wgKind(code, t, w.F, pop); return !day && k === 'sun' ? 'MINI7' : !day && k === 'partly' ? 'MINI8' : k; };
-  const draw = (s, alpha) => { tctx.globalAlpha = Math.min(1, alpha); if (s.startsWith('MINI')) wxSpr(s, x, 22); else wxMini(s, x, 21, f); tctx.globalAlpha = 1; };
+  const sky = (n) => { const [t, code, pop, day] = w.hr[n], k = wgKind(code, t, w.F, pop); return !day && (k === 'sun' || k === 'partly') ? '!' + k : k; };
+  const draw = (s, alpha) => { tctx.globalAlpha = Math.min(1, alpha); if (s[0] === '!') wxMiniNight(s.slice(1), x, 21, f); else wxMini(s, x, 21, f); tctx.globalAlpha = 1; };
   const a = sky(i), b = sky(i + 1);
   draw(a, a === b ? 1 : 2 * (1 - u));
   if (a !== b) draw(b, 2 * u);
@@ -364,18 +376,6 @@ function wgSky5(w, k) {                           // the card's wgSky
 // The sky of day k in motion, rows 13-35 (copy of the card's wgDaySky): every day has its own clouds, new each time.
 let wgSeed = 0;
 const wgSway = (amp, id, ms) => { const a = sin8(wgSeed * 3 + id * 40 + tr(ms / (30 + (id * 7 + wgSeed) % 5 * 4))) - 128, b = sin8(wgSeed + id * 77 + tr(ms / 19)) - 128; return tr((a * 3 + b) * amp / 508); };
-const WG_PUFF = [[[-44, -26, 26], [40, -30, 30], [-6, -46, 40], [14, -24, 24]], [[46, -22, 22], [8, -38, 34], [-34, -36, 36], [-4, -22, 22]],
-  [[-50, -20, 20], [50, -18, 18], [-18, -34, 30], [20, -28, 26]], [[-40, -32, 32], [36, -40, 40], [-2, -30, 26], [14, -20, 20]]];
-function wgCloud(X, base, shape, size, id, ms, top, under, lo, hi) {
-  const p = WG_PUFF[shape & 3].map(([x, y, r], i) => [X + tr((shape & 4 ? -x : x) * size / 8), base + tr(y * size / 8), tr(r * size / 8) + tr((sin8(id * 41 + i * 85 + tr(ms / 14)) - 128) * size / 256)]);
-  const x0 = Math.min(...p.map(q => q[0])), x1 = Math.max(...p.map(q => q[0])), body = base - tr(22 * size / 8);
-  for (let y = tr((base - 11 * size) / 8); y * 8 + 4 < base; y++) for (let x = lo; x <= hi; x++) {
-    const X8 = x * 8 + 4, Y8 = y * 8 + 4;
-    let v = X8 >= x0 && X8 <= x1 && Y8 >= body ? 220 : -1;
-    for (const [px, py, r] of p) { const dx = X8 - px, dy = Y8 - py; if (dx * dx + dy * dy <= r * r) v = Math.max(0, Math.min(255, 110 + tr((dx * 2 + dy * 5) * 26 / r))); }
-    if (v >= 0) P(x, y, `rgb(${[16, 8, 0].map(s => tr(((top >> s & 255) * (255 - v) + (under >> s & 255) * v) / 255))})`);
-  }
-}
 const wgRise = (ms, k, depth) => { const q = 900 + k * 120 - tr(ms); return q <= 0 ? 0 : q >= 900 ? depth : tr(tr(depth * q / 900) * q / 900); };
 function wgFall(snow, cx, k, ms) {
   const f = tr(ms / 40) + k * 7;
@@ -403,24 +403,22 @@ function wgFog(cx, f) {                           // two fir trees, their feet l
   }
 }
 function wgDaySky(kind, sky, cx, k, ms) {
-  const f = tr(ms / 40) + k * 7, sun = 'SUNM' + tr(f / 5) % 6, one = (wgSeed + k * 3) & 7, two = (tr(wgSeed / 8) + k * 5 + 2) & 7, side = (tr(wgSeed / 3) + k) & 1 ? 1 : -1;
-  const cloud = (dx, base, shape, size, amp, id, top, under) =>
-    wgCloud(cx * 8 + 4 + dx * 8 + wgSway(amp, k * 3 + id, ms), base * 8 + wgSway(5, k * 3 + id + 40, ms), shape, size, k * 3 + id, ms, top, under, cx - 12, cx + 12);
-  const WT = 0xF8FAFF, WU = 0xA0AABE, GT = 0xB9C0CD, GU = 0x687084, DT = 0x868D9E, DU = 0x4A5163;
-  tctx.save(); tctx.beginPath(); tctx.rect(0, 0, W, 36); tctx.clip();
-  if (kind === 'fog') wgFog(cx, f);
-  else if (['rain', 'storm', 'snow'].includes(kind)) {
+  const f = tr(ms / 40) + k * 7, one = (wgSeed + k * 3) & 7, two = (tr(wgSeed / 8) + k * 5 + 2) & 7, side = (tr(wgSeed / 3) + k) & 1 ? 1 : -1, t = ms / 1000 + k * 5;
+  if (kind === 'fog') { wgFog(cx, f); return; }
+  const at = [cx + 0.5 - (sky === 3 ? side * 3 : sky === 2 ? side * 2 : 0), (sky ? 22.5 : 24.5) + wgRise(ms, k, 22), sky ? 5.3 : 5.5];
+  const cloud = (dx, base, shape, size, amp, id, tone, lit) => skCloud(cx + 0.5 + dx + wgSway(amp, k * 3 + id, ms) / 8, base, shape, size, k * 3 + id + wgSeed, t, tone, cx - 12, Math.min(W - 1, cx + 12), lit && at, skP, 36);
+  if (['rain', 'storm', 'snow'].includes(kind)) {
     const storm = kind === 'storm', snow = kind === 'snow', flash = storm && tr(f / 4) % 12 < 2;
     if (snow) for (let x = -9; x <= 9; x++) for (let j = 0; j < Math.min(tr((90 - x * x) / 28), tr(ms / 1200)); j++) P(cx + x, 35 - j, j ? '#ffffff' : '#a0bee6');
     wgFall(snow, cx, k, ms);
     if (flash) for (let d = 0; d < 2; d++) { line(cx + 2 + d, 24, cx - 2 + d, 29, '#fff07a'); line(cx - 2 + d, 29, cx + 2 + d, 29, '#fff07a'); line(cx + 2 + d, 29, cx - 2 + d, 35, '#fff07a'); }
-    cloud(0, 24, one, 8, 20, 0, flash || snow ? WT : storm ? DT : GT, flash || snow ? WU : storm ? DU : GU);
-  } else if (!sky) wxSpr(sun, cx, 24 + wgRise(ms, k, 22));
-  else if (sky === 1) { wxSpr(sun, cx, 23 + wgRise(ms, k, 22)); cloud(side * 2, 35, one, 5, 44, 0, WT, WU); }
-  else if (sky === 2) { wxSpr(sun, cx - side, 23 + wgRise(ms, k, 22)); cloud(side, 35, one, 8, 26, 0, WT, WU); }
-  else if (sky === 3) { wxSpr(sun, cx + side * 2, 23 + wgRise(ms, k, 22)); cloud(-side, 28, two, 7, 24, 1, GT, GU); cloud(side, 35, one, 8, 24, 0, WT, WU); }
-  else { cloud(-side * 4, 25, two, 6, 24, 1, DT, DU); cloud(side * 4, 29, two + 3, 6, 24, 2, DT, DU); cloud(0, 35, one, 8, 24, 0, 0xCDD3DE, 0x7A8296); }
-  tctx.restore();
+    cloud(0, 25, one, 0.62, 12, 0, flash ? 'flash' : snow ? 'white' : storm ? 'storm' : 'rain'); return;
+  }
+  if (sky < 4) skSunCalm(...at, t + 40, 0.69, skP, 36);
+  if (sky === 1) cloud(side * 2, 36, one, 0.4, 44, 0, 'white', true);
+  else if (sky === 2) cloud(side * 2, 36, one, 0.58, 20, 0, 'white', true);
+  else if (sky === 3) { cloud(side * 4, 29, two, 0.42, 20, 1, 'gray'); cloud(0, 36, one, 0.62, 12, 0, 'white', true); }
+  else if (sky > 3) { cloud(-side * 3, 29, two, 0.55, 20, 1, 'gray'); cloud(0, 36, one, 0.62, 12, 0, 'rain'); }
 }
 let wgLast = 0;                                   // when the days were last drawn: a new round of them gets new clouds
 function drawDaysGraph(w, fr = 0, ms = fr * 40) {

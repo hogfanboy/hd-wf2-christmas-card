@@ -3,7 +3,7 @@
 const wmOn = () => card.play >= 2 || card.fw === '?';
 const wmNow = (hours, s) => !!hours && hours.has(wpNow(s));
 function wmPlan(s) {                              // before the toys: which evening is it?
-  s.lights = new Set(); s.flies = new Set(); s.eve = false; s.lit = s.fire = 0;
+  s.lights = new Set(); s.eve = false; s.lit = 0;
   if (!wmOn()) return;
   const now = new Date(Date.now());
   for (let h = 0; h < 13; h++) {
@@ -13,11 +13,10 @@ function wmPlan(s) {                              // before the toys: which even
     if ((mon === 12 && day === 31 && clock >= 17) || (mon === 1 && day === 1 && !clock)) { s.hol[h] = WW_HATS.indexOf('NEWYEAR'); s.sleep.delete(h); }
     if (dry && !s.dogOn && !s.sleep.has(h) && party()) s.toy[h] = WT_SPARK;
     if (dry && mon === 12 && day < 27) { s.lights.add(h); if (day === 24) s.eve = true; }
-    if (k <= K_PARTLY && wwF.t[h] >= (s.w.F ? 62 : 17)) s.flies.add(h);
   }
   s.hat = Math.max(0, s.hol[0]);
 }
-const wmSunny = () => wmOn() ? [WT_KITE, WT_BALL, WT_BOARD, WT_BALLOON, WT_BUBBLES][wpTurn % 5] : WT_KITE + wpTurn % 3;
+const wmSunny = () => wmOn() ? [WT_KITE, WT_BALL, WT_BOARD, wwF.soon || wwF.air ? WT_BALLOON : WT_BUBBLES, WT_BUBBLES][wpTurn % 5] : WT_KITE + wpTurn % 3;
 function wmPlan2(s, runs) {                       // after them: the duck, on a long rain
   if (!wmOn() || s.dogOn || !(wpTurn % 2)) return;
   runs((h) => { let n = 0; while (h + n < 13 && wwF.kind[h + n] === K_RAIN) n++; return n; }, (h, n) => { if (n >= 3) s.toy.fill(WT_DUCK, h, h + n); });
@@ -73,10 +72,9 @@ function wmHand(s, x, y, dx, dy) {
 }
 function wmBehind(s, x, y) {                      // behind the buddy
   const n = s.n;
-  if (!wwPass && s.glow !== n) {                  // (once a step: how bright the Christmas lights and the fireflies are)
+  if (!wwPass && s.glow !== n) {                  // (once a step: how bright the Christmas lights are)
     s.glow = n;
     s.lit = wwClamp(s.lit + (wmNow(s.lights, s) && s.phase !== 'enter' ? 0.03 : -0.06));
-    s.fire = wwClamp(s.fire + (wmNow(s.flies, s) ? 0.03 : -0.05));
   }
   if (s.lit > 0.02) for (let i = 0; i < tr(46 * s.lit); i++) {   // a wire in arcs, a bulb every 5 LEDs
     const X = x + 2 - i, Y = y + 9 + wwRound(3.2 * Math.abs(Math.sin(i * Math.PI / 15)) + 1.5 * Math.sin(n * 0.12 - i * 0.12) * i / 46);
@@ -107,12 +105,5 @@ function wmExtras(s, bx, y) {                     // around it
   if (s.val[C_PHONES] > 0.9) for (let i = 0; i < 4; i++) {   // the music comes out of both ears
     const q = (n + i * 11) % 44, right = i & 1, X = bx + (right ? 14 + tr(q / 5) : -18 - tr(q / 5)) + (tr(q / 7) & 1), Y = y + 7 - tr(q * 2 / 5);
     if (q > 2 && q < 38) (i & 2 ? WM_TWO : WW_NOTE).forEach((bits, r) => { for (let c = 0; c < 5; c++) if (bits >> c & 1) wwDot(X + c, Y + r, WM_NOTES[tr((n + i * 11) / 44) % 2 * 2 + right]); });
-  }
-  if (s.fire > 0.05) for (let i = 0; i < 14; i++) {   // fireflies, each blinking in its own time
-    const t = n * 0.03 + i * 2.4, p = wwClamp(0.35 + 1.5 * Math.sin(t * 1.7 + i)) * s.fire;
-    const X = bx - 45 + i * 7 + wwRound(6 * Math.sin(t * 0.9 + i)), Y = 37 + wwRound(13 * Math.sin(t * 0.63 + i * 1.9));
-    if (p < 0.08 || (X >= 0 && X < W && wwTopRow[X] <= Y + 1)) continue;   // (not in front of the buddy)
-    if (p > 0.5) for (const e of [-1, 1]) { wwDot(X + e, Y, mixC(0, 0x78BE14, p)); wwDot(X, Y + e, mixC(0, 0x78BE14, p)); }
-    wwDot(X, Y, mixC(0, 0xE6FF50, p));
   }
 }

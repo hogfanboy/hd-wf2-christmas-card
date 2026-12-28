@@ -215,39 +215,11 @@ static uint32_t wgChanceColor(int pop) { return pop < 50 ? 0x788CAA : pop < 90 ?
 // The sky of day k, rows 13-35 around column cx, in motion (Hog: the still icons looked plain). Every day has its own
 // clouds (Hog: four cloudy days side by side looked like one picture moving in step): shape, arrangement, speed and
 // direction differ from the neighbors' and are new each time the screen comes up, and how much of the sky they cover is
-// how much of that day the sun is hidden (wxSky). Clouds are drawn from round puffs that swell and shrink a little.
+// how much of that day the sun is hidden (wxSky). Suns and clouds: skyart.ino.
 static uint8_t wgSeed = 0;
 static int wgSway(int amp, int id, uint32_t ms) {  // eighths of an LED, -amp..amp; neighboring days (id 3 apart) set off in opposite directions
   const int a = (int)sin8(wgSeed * 3 + id * 40 + ms / (30 + (id * 7 + wgSeed) % 5 * 4)) - 128, b = (int)sin8(wgSeed + id * 77 + ms / 19) - 128;
   return (a * 3 + b) * amp / 508;
-}
-// A cloud on a flat base; X, base in eighths of an LED, shape 0-7 (4-7 = mirrored), size 8 = about 18 x 11 LEDs.
-static void wgCloud(int X, int base, int shape, int size, int id, uint32_t ms, uint32_t top, uint32_t under, int lo, int hi) {
-  static const int8_t PUFF[4][4][3] = {{{-44, -26, 26}, {40, -30, 30}, {-6, -46, 40}, {14, -24, 24}}, {{46, -22, 22}, {8, -38, 34}, {-34, -36, 36}, {-4, -22, 22}},
-    {{-50, -20, 20}, {50, -18, 18}, {-18, -34, 30}, {20, -28, 26}}, {{-40, -32, 32}, {36, -40, 40}, {-2, -30, 26}, {14, -20, 20}}};
-  int p[4][3], x0 = 9999, x1 = -9999;
-  for (int i = 0; i < 4; i++) {
-    const int8_t *q = PUFF[shape & 3][i];
-    p[i][0] = X + (shape & 4 ? -q[0] : q[0]) * size / 8; p[i][1] = base + q[1] * size / 8;
-    p[i][2] = q[2] * size / 8 + ((int)sin8(id * 41 + i * 85 + ms / 14) - 128) * size / 256;
-    x0 = std::min(x0, p[i][0]); x1 = std::max(x1, p[i][0]);
-  }
-  const int u = fineOn() ? 4 : 8, body = base - 22 * size / 8;
-  for (int y = (base - 11 * size) / u; y * u + u / 2 < base; y++) for (int x = lo * 8 / u; x < (hi + 1) * 8 / u; x++) {
-    const int px8 = x * u + u / 2, py8 = y * u + u / 2;
-    int v = px8 >= x0 && px8 <= x1 && py8 >= body ? 220 : -1;   // how far into the shade, 0-255
-    for (int i = 0; i < 4; i++) {
-      const int dx = px8 - p[i][0], dy = py8 - p[i][1], r = p[i][2];
-      if (dx * dx + dy * dy <= r * r) v = constrain(110 + (dx * 2 + dy * 5) * 26 / r, 0, 255);
-    }
-    if (v < 0) continue;
-    uint32_t c = 0;
-    for (int s = 0; s < 24; s += 8) c |= (uint32_t)(((int)(top >> s & 255) * (255 - v) + (int)(under >> s & 255) * v) / 255) << s;
-#if HAS_FINE
-    if (u == 4) { fineBlend(x, y, c); continue; }
-#endif
-    wxPx(x, y, c);
-  }
 }
 static int wgRise(uint32_t ms, int k, int depth) {  // how far the sun of day k is still below its place
   const int q = 900 + k * 120 - (int)std::min<uint32_t>(ms, 2000);
@@ -282,7 +254,33 @@ static void wgFog(int cx, int y0, uint32_t f) {   // rows y0 to y0 + 22
     }
   }
 }
-static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
+#if HAS_FINE
+// A cloud on a flat base; X, base in eighths of an LED, shape 0-7 (4-7 = mirrored), size 8 = about 18 x 11 LEDs.
+static void wgCloud(int X, int base, int shape, int size, int id, uint32_t ms, uint32_t top, uint32_t under, int lo, int hi) {
+  static const int8_t PUFF[4][4][3] = {{{-44, -26, 26}, {40, -30, 30}, {-6, -46, 40}, {14, -24, 24}}, {{46, -22, 22}, {8, -38, 34}, {-34, -36, 36}, {-4, -22, 22}},
+    {{-50, -20, 20}, {50, -18, 18}, {-18, -34, 30}, {20, -28, 26}}, {{-40, -32, 32}, {36, -40, 40}, {-2, -30, 26}, {14, -20, 20}}};
+  int p[4][3], x0 = 9999, x1 = -9999;
+  for (int i = 0; i < 4; i++) {
+    const int8_t *q = PUFF[shape & 3][i];
+    p[i][0] = X + (shape & 4 ? -q[0] : q[0]) * size / 8; p[i][1] = base + q[1] * size / 8;
+    p[i][2] = q[2] * size / 8 + ((int)sin8(id * 41 + i * 85 + ms / 14) - 128) * size / 256;
+    x0 = std::min(x0, p[i][0]); x1 = std::max(x1, p[i][0]);
+  }
+  const int u = 4, body = base - 22 * size / 8;
+  for (int y = (base - 11 * size) / u; y * u + u / 2 < base; y++) for (int x = lo * 8 / u; x < (hi + 1) * 8 / u; x++) {
+    const int px8 = x * u + u / 2, py8 = y * u + u / 2;
+    int v = px8 >= x0 && px8 <= x1 && py8 >= body ? 220 : -1;   // how far into the shade, 0-255
+    for (int i = 0; i < 4; i++) {
+      const int dx = px8 - p[i][0], dy = py8 - p[i][1], r = p[i][2];
+      if (dx * dx + dy * dy <= r * r) v = constrain(110 + (dx * 2 + dy * 5) * 26 / r, 0, 255);
+    }
+    if (v < 0) continue;
+    uint32_t c = 0;
+    for (int s = 0; s < 24; s += 8) c |= (uint32_t)(((int)(top >> s & 255) * (255 - v) + (int)(under >> s & 255) * v) / 255) << s;
+    fineBlend(x, y, c);
+  }
+}
+static void wgDaySkyFine(int kind, int sky, int cx, int k, uint32_t ms) {   // the suns and clouds of 256x128 walls
   const uint32_t f = ms / 40 + k * 7;
   const int sun = WXS_SUNM0 + f / 5 % 6, one = (wgSeed + k * 3) & 7, two = (wgSeed / 8 + k * 5 + 2) & 7, side = (wgSeed / 3 + k) & 1 ? 1 : -1;
   const int lo = cx - 12, hi = cx + 12, X = cx * 8 + 4;
@@ -290,13 +288,8 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
     wgCloud(X + dx * 8 + wgSway(amp, k * 3 + id, ms), base * 8 + wgSway(5, k * 3 + id + 40, ms), shape, size, k * 3 + id, ms, top, under, lo, hi);
   };
   const uint32_t WT = 0xF8FAFF, WU = 0xA0AABE, GT = 0xB9C0CD, GU = 0x687084, DT = 0x868D9E, DU = 0x4A5163;
-  wxClipY = 36;
-  if (kind == WX_FOG) wgFog(cx, 13, f);
-  else if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) {
+  if (kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW) {
     const bool storm = kind == WX_STORM, snow = kind == WX_SNOW, flash = storm && f / 4 % 12 < 2;
-    if (snow) for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
-    wgFall(snow, cx, k, ms);
-    if (flash) { FineMask fm; cg.rgb(0xFFF07A); for (int d = 0; d < 2; d++) { cg.drawLine(cx + 2 + d, 24, cx - 2 + d, 29, 0); cg.drawLine(cx - 2 + d, 29, cx + 2 + d, 29, 0); cg.drawLine(cx + 2 + d, 29, cx - 2 + d, 35, 0); } }
     cloud(0, 24, one, 8, 20, 0, flash || snow ? WT : storm ? DT : GT, flash || snow ? WU : storm ? DU : GU);
   } else if (sky == 0) wxSprite(sun, cx, 24 + wgRise(ms, k, 22));
   else if (sky == 1) {                             // mostly sunny: a small cloud passes under the sun
@@ -314,6 +307,32 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
     cloud(side * 4, 29, two + 3, 6, 24, 2, DT, DU);
     cloud(0, 35, one, 8, 24, 0, 0xCDD3DE, 0x7A8296);
   }
+}
+#endif
+static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
+  const uint32_t f = ms / 40 + k * 7;
+  const bool wet = kind == WX_RAIN || kind == WX_STORM || kind == WX_SNOW, storm = kind == WX_STORM, snow = kind == WX_SNOW, flash = storm && f / 4 % 12 < 2;
+  const int one = (wgSeed + k * 3) & 7, two = (wgSeed / 8 + k * 5 + 2) & 7, side = (wgSeed / 3 + k) & 1 ? 1 : -1, lo = cx - 12, hi = cx + 12;
+  if (kind == WX_FOG) { wgFog(cx, 13, f); return; }
+  wxClipY = 36;
+  if (wet) {
+    if (snow) for (int x = -9; x <= 9; x++) for (int j = 0; j < std::min((90 - x * x) / 28, (int)(ms / 1200)); j++) wxPx(cx + x, 35 - j, j ? 0xFFFFFF : 0xA0BEE6);
+    wgFall(snow, cx, k, ms);
+    if (flash) { FineMask fm; cg.rgb(0xFFF07A); for (int d = 0; d < 2; d++) { cg.drawLine(cx + 2 + d, 24, cx - 2 + d, 29, 0); cg.drawLine(cx - 2 + d, 29, cx + 2 + d, 29, 0); cg.drawLine(cx + 2 + d, 29, cx - 2 + d, 35, 0); } }
+  }
+#if HAS_FINE
+  if (fineOn()) { wgDaySkyFine(kind, sky, cx, k, ms); wxClipY = H; return; }
+#endif
+  const float at[] = {cx + 0.5f - (sky == 3 ? side * 3 : sky == 2 ? side * 2 : 0), (sky ? 22.5f : 24.5f) + wgRise(ms, k, 22), sky ? 5.3f : 5.5f}, t = ms / 1000.f + k * 5;
+  auto cloud = [&](float dx, float base, int shape, float size, int amp, int id, uint8_t tone, bool lit) {
+    skCloud(cx + 0.5f + dx + wgSway(amp, k * 3 + id, ms) / 8.f, base, shape, size, k * 3 + id + wgSeed, t, tone, lo, hi, lit ? at : nullptr);
+  };
+  if (!wet && sky < 4) skSunCalm(at[0], at[1], at[2], t + 40, 0.69f);
+  if (wet) cloud(0, 25, one, 0.62f, 12, 0, flash ? SK_FLASH : snow ? SK_WHITE : storm ? SK_STORM : SK_RAIN, false);
+  else if (sky == 1) cloud(side * 2, 36, one, 0.4f, 44, 0, SK_WHITE, true);    // mostly sunny: a small cloud passes under the sun
+  else if (sky == 2) cloud(side * 2, 36, one, 0.58f, 20, 0, SK_WHITE, true);   // half and half
+  else if (sky == 3) { cloud(side * 4, 29, two, 0.42f, 20, 1, SK_GRAY, false); cloud(0, 36, one, 0.62f, 12, 0, SK_WHITE, true); }   // the sun looks out from behind
+  else if (sky > 3) { cloud(-side * 3, 29, two, 0.55f, 20, 1, SK_GRAY, false); cloud(0, 36, one, 0.62f, 12, 0, SK_RAIN, false); }   // gray all day
   wxClipY = H;
 }
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {

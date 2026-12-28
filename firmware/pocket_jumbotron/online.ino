@@ -44,16 +44,26 @@ bool siteGet(const String &path, String &body, size_t maxLen) {   // stops the s
   return ok;
 }
 
-// The market quotes (~4 KB, ~3 KB kept). A failed refresh keeps the last good copy.
-static struct { String body; uint32_t at = 0, failAt = 0; } market;
+// The market quotes (~5 KB; only the lines of the show's own symbols are kept, ~150 B each). A failed refresh keeps the last good copy.
+static struct { String body, want; uint32_t at = 0, failAt = 0; } market;   // want: the symbols it was kept for
+static String marketWant;                        // the same for the download that is on its way (set before the task starts)
+static String marketSyms() {                     // every symbol in the show: ",^GSPC,AAPL,"
+  String s = ",";
+  for (const ShowItem &it : playlist) if (it.type == 's') { s += it.extra; s += ','; }
+  s.replace(" ", "");
+  return s;
+}
+void marketAsked() { marketWant = marketSyms(); }
 static String marketNew;                         // the task's answer, until the loop takes it over
 const String &marketText() { return market.body; }
 void marketGet() {                               // runs in the task
   if (!siteFetch("feeds/markets.txt", marketNew, 8000)) return;
   // Field 5 is the coarse line for firmware up to 1.6.0: not kept when there is a finer one (field 9), it would be 1 KB of memory.
-  String kept; kept.reserve(marketNew.length());
+  String kept = "\n";                            // (never empty: the show's symbols may all be unknown, that is no failure)
   for (int a = 0; a < (int)marketNew.length();) {
     int e = marketNew.indexOf('\n', a); if (e < 0) e = marketNew.length();
+    const int tab = marketNew.indexOf('\t', a);
+    if (tab < 0 || tab > e || marketWant.indexOf("," + marketNew.substring(a, tab) + ",") < 0) { a = e + 1; continue; }
     int f = 0, cut = 0, on = 0;
     for (int i = a; i < e; i++) if (marketNew[i] == '\t') { f++; if (f == 5) cut = i + 1; if (f == 6) on = i; }
     if (f >= 9) { kept += marketNew.substring(a, cut); kept += marketNew.substring(on, e); } else kept += marketNew.substring(a, e);
@@ -62,16 +72,17 @@ void marketGet() {                               // runs in the task
   marketNew = kept;
 }
 void marketTake() {
-  if (marketNew.length()) { market.body = marketNew; market.at = millis(); market.failAt = 0; }
+  if (marketNew.length()) { market.body = marketNew; market.want = marketWant; market.at = millis(); market.failAt = 0; }
   else market.failAt = millis() | 1;
   marketNew = String();
 }
+static bool marketHas() { return market.body.length() && market.want == marketSyms(); }   // false: none yet, or a new show with other symbols
 bool marketDue() {                               // time to ask: after 20 minutes, 5 after a failure
   if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;
-  if (market.body.length() && millis() - market.at < 20UL * 60 * 1000) return false;
+  if (marketHas() && millis() - market.at < 20UL * 60 * 1000) return false;
   return !(market.failAt && millis() - market.failAt < 5UL * 60 * 1000);
 }
-bool marketFresh() { return market.body.length() && millis() - market.at < 40UL * 60 * 1000; }   // good enough to show right away
+bool marketFresh() { return marketHas() && millis() - market.at < 40UL * 60 * 1000; }   // good enough to show right away
 static String field(const String &line, int n) {           // n-th TAB field
   int a = 0;
   for (int i = 0; i < n; i++) { a = line.indexOf('\t', a); if (a < 0) return ""; a++; }

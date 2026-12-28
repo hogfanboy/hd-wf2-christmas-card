@@ -51,7 +51,7 @@ static void wsClouds(int a, int b) {
   int n = std::max(1, (b - a + 6) / 21); float t = ww.n * 0.04f, step = (b - a) / (float)n;
   memset(wwFade, 255, sizeof(wwFade));
   auto one = [&](int id, float mid, int y, float sway, float dim) {
-    int w = WW_SHAPE[id].w, x = lroundf(mid - w / 2.0f + sway);
+    int w = WW_SHAPE[id][0], x = lroundf(mid - w / 2.0f + sway);
     if (a > 0) x = std::max(x, a - 3);
     if (b < W) x = std::min(x, b + 3 - w);
     wwCloud(id, x, y, dim);

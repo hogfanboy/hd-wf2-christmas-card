@@ -188,49 +188,45 @@ static void hlFrameA(const HlIn &s) {
 
 // ---------- The sky shows through the digits ----------
 // What is the same for a whole frame, worked out once: this runs for every lit LED.
-static struct { uint32_t row[LIVE_CAP]; float sx, sy; float cx[6]; int8_t drop[W]; int8_t flake[W / 4 + 1][2]; int sway; } hb;
-static const uint8_t HB_CLOUD[6][3] = {{0, 9, 13}, {34, 20, 10}, {62, 7, 12}, {92, 17, 14}, {124, 9, 10}, {150, 24, 12}};
+static struct { int8_t drop[W]; int8_t flake[W / 4 + 1][2]; int sway; uint8_t lit[LIVE_CAP][W / 8]; } hb;
+static const uint8_t HB_CLOUD[6][3] = {{0, 17, 13}, {34, 28, 10}, {62, 15, 12}, {92, 25, 14}, {124, 17, 10}, {150, 32, 12}};   // middle, bottom, how big
+// The whole sky, painted into the picture before the digits: what no digit shows is wiped afterwards (hbWipe).
 static void hbFrame(const HlIn &s) {
   const float t = hl.n * 0.04f;
-  const bool wet = s.kind == WX_RAIN || s.kind == WX_STORM;
+  const bool wet = s.kind == WX_RAIN || s.kind == WX_STORM, low = s.sun >= 0 && (s.sun < 0.12f || s.sun > 0.88f);
   for (int y = 0; y < LIVE_CAP; y++) {
-    const float v = y / (LIVE_CAP - 1.f); uint32_t a, b;
+    const float v = y / (LIVE_CAP - 1.f); uint32_t a, b, c;
     if (s.sun < 0) { a = 0x1E2D9B; b = 0x5A5AE6; }                             // night
     else if (wet) { a = 0x32508C; b = 0x5A8CC8; } else if (s.kind == WX_SNOW) { a = 0x46649B; b = 0x82AAE1; }
-    else if (s.kind == WX_CLOUD || s.kind == WX_FOG) { a = 0x5A78B4; b = 0xA0BEE6; }
-    else if (s.sun < 0.12f || s.sun > 0.88f) { hb.row[y] = v > 0.45f ? mix(0xFF3C64, 0xFF8C1E, (v - 0.45f) / 0.55f) : mix(0x7828C8, 0xFF3C64, v / 0.45f); continue; }   // the sun is low
+    else if (s.kind == WX_CLOUD || s.kind == WX_FOG) { a = 0x3C64B4; b = 0x82B4F0; }
     else { a = 0x0064FF; b = 0x50D2FF; }
-    hb.row[y] = mix(a, b, v);
+    if (low && s.kind <= WX_PARTLY) c = v > 0.45f ? mix(0xFF3C64, 0xFF8C1E, (v - 0.45f) / 0.55f) : mix(0x7828C8, 0xFF3C64, v / 0.45f); else c = mix(a, b, v);   // the sun is low
+    for (int x = 0; x < W; x++) px(x, y, !s.day && (x * 73 + y * 151) % 97 == 5 ? mix(c, 0xFFFFFF, 0.4f + 0.6f * sin8(hl.n * 3 + x * 9) / 255.f) : c);   // stars
   }
-  hb.sx = s.sun < 0 ? 100 : 8 + s.sun * 112; hb.sy = s.sun < 0 ? 13 : 40 - 32 * sinf(PI * constrain(s.sun, 0.f, 1.f));
-  for (int i = 0; i < 6; i++) hb.cx[i] = fmodf(HB_CLOUD[i][0] + t * 5, 176) - 24;
+  wxClipY = LIVE_CAP;
+  const float at[] = {s.sun < 0 ? 100 : 8 + s.sun * 112, s.sun < 0 ? 13 : 40 - 32 * sinf(PI * constrain(s.sun, 0.f, 1.f)), 9.5f};
+  if (s.kind <= WX_PARTLY) { if (s.sun < 0) wxSprite(WXS_MOON4, 100, 13); else skSun(at[0], at[1], at[2], t + 40, 1); }
+  if (s.kind >= WX_PARTLY && s.kind != WX_FOG) for (int i = s.kind == WX_PARTLY; i < 6; i += s.kind == WX_PARTLY ? 2 : 1)   // clouds, drifting
+    skCloud(fmodf(HB_CLOUD[i][0] + t * 5, 176) - 24, HB_CLOUD[i][1], i & 3, HB_CLOUD[i][2] / 13.0f, i, t, !s.day ? SK_NIGHT : wet ? SK_SKYRAIN : SK_SKY, 0, W - 1, s.day && s.kind == WX_PARTLY ? at : nullptr);
+  wxClipY = H;
   if (wet) for (int x = 0; x < W; x++) { const int seed = (x * x * 7 + x * 31 + 5) % 23; hb.drop[x] = fmodf(t * (50 + seed) + seed * 7.7f, 60); }
   if (s.kind == WX_SNOW) for (int x = 0; x <= W / 4; x++) for (int k = 0; k < 2; k++) { const int seed = (x * 37 + k * 11) % 23; hb.flake[x][k] = fmodf(t * (9 + seed % 5) + seed * 5.3f + k * 27, 54); }
   hb.sway = (int)(t * 1.4f) & 1;
+  memset(hb.lit, 0, sizeof(hb.lit));
 }
-static uint32_t hbAt(const HlIn &s, int x, int y) {   // the sky with everything in it
-  uint32_t c = hb.row[y];
-  if (!s.day && (x * 73 + y * 151) % 97 == 5) c = mix(c, 0xFFFFFF, 0.4f + 0.6f * sin8(hl.n * 3 + x * 9) / 255.f);   // stars
-  if (s.kind <= WX_PARTLY) {                       // the sun with an orange rim, or the moon
-    const float d2 = (x - hb.sx) * (x - hb.sx) + (y - hb.sy) * (y - hb.sy), R = s.sun < 0 ? 64 : 100;
-    if (d2 < R) c = s.sun < 0 ? 0xFFF5C8 : 0xFFF078; else if (d2 < R * 1.9f && s.sun >= 0) c = 0xFFB428;
+static void hbShow(const HlIn &s, int x, int y) {   // LED x, y belongs to a digit: rain and snow over the sky there
+  if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)LIVE_CAP) return;
+  hb.lit[y][x >> 3] |= 1 << (x & 7);
+  if ((s.kind == WX_RAIN || s.kind == WX_STORM) && x % 2 && y <= hb.drop[x] && y > hb.drop[x] - 6) {
+    const uint8_t *q = canvas[y][x]; px(x, y, mix(q[0] << 16 | q[1] << 8 | q[2], 0xE6F5FF, 0.35f + 0.65f * (1 - (hb.drop[x] - y) / 6.f)));
   }
-  if (s.kind >= WX_PARTLY && s.kind != WX_FOG) for (int i = s.kind == WX_PARTLY; i < 6; i += s.kind == WX_PARTLY ? 2 : 1) {   // clouds, drifting
-    const float r = HB_CLOUD[i][2], dx = x - hb.cx[i]; if (dx > r * 1.75f || dx < -r * 1.7f) continue;
-    const float dy = (y - HB_CLOUD[i][1]) * 1.7f; if (dy >= r * 0.55f || dy <= -r) continue;
-    const float r2 = r * r - dy * dy;
-    if (dx * dx >= r2 && (dx - r) * (dx - r) >= r2 - r * r * 0.5f && (dx + r) * (dx + r) >= r2 - r * r * 0.6f) continue;
-    const float k = budClamp(0.6f - dy / r * 0.6f);
-    c = s.day ? (s.kind >= WX_RAIN ? mix(0x6E82A5, 0xB4C8E6, k) : mix(0xB4C8EB, 0xFFFFFF, k)) : mix(0x5064AA, 0x8CA0DC, k);
-  }
-  if ((s.kind == WX_RAIN || s.kind == WX_STORM) && x % 2 && y <= hb.drop[x] && y > hb.drop[x] - 6) c = mix(c, 0xE6F5FF, 0.35f + 0.65f * (1 - (hb.drop[x] - y) / 6.f));
   if (s.kind == WX_SNOW) {
     const int X = x + hb.sway; const int8_t *f = hb.flake[X / 4];
-    if (X % 4 < 2 && (y == f[0] || y == f[0] + 1 || y == f[1] || y == f[1] + 1)) c = 0xFFFFFF;
-    if (y > LIVE_CAP - 1 - hl.snow[0] / 8 - sin8(x * 5) / 90) c = 0xFFFFFF;   // it lies at the bottom
+    if (X % 4 < 2 && (y == f[0] || y == f[0] + 1 || y == f[1] || y == f[1] + 1)) px(x, y, 0xFFFFFF);
+    if (y > LIVE_CAP - 1 - hl.snow[0] / 8 - sin8(x * 5) / 90) px(x, y, 0xFFFFFF);   // it lies at the bottom
   }
-  return c;
 }
+static void hbWipe() { for (int y = 0; y < LIVE_CAP; y++) for (int x = 0; x < W; x++) if (!(hb.lit[y][x >> 3] >> (x & 7) & 1)) px(x, y, 0); }
 static bool hlBitAt(const uint8_t *bits, const PJGlyph &g, int x, int y) {   // is this LED of the digit's cell lit?
   x -= g.dx; if (x < 0 || x >= g.w || y < 0 || y >= g.h) return false;
   const int i = y * g.w + x; return bits[g.off + (i >> 3)] << (i & 7) & 128;
@@ -241,7 +237,7 @@ static void hlRoll(const HlIn &s, int k, const uint8_t *bits, const PJGlyph *G, 
   const int e = ch ? lroundf((cap + 4) * budSmooth(hl.j / 26.f)) : 0;
   for (int y = 0; y < cap; y++) for (int x = 0; x < cell; x++)
     if ((a >= '0' && hlBitAt(bits, G[a - '0'], x, y + e)) || (ch && b >= '0' && hlBitAt(bits, G[b - '0'], x, y - cap - 4 + e)))
-      px(x0 + x, y0 + y, sky ? hbAt(s, constrain(x0 + x, 0, W - 1), y) : s.ink);
+      { if (sky) hbShow(s, x0 + x, y); else px(x0 + x, y0 + y, s.ink); }
 }
 static void hlRolled() { if (hl.mv && hl.j > 27) { strcpy(hl.cur, hl.nxt); hl.mv = 0; } }
 static void hlFrameB(const HlIn &s) {
@@ -251,8 +247,8 @@ static void hlFrameB(const HlIn &s) {
   static const uint8_t X[4] = {0, 29, 70, 99};
   const int off = hl.cur[0] == ' ' ? -14 : 0;      // one-digit hours: in the middle
   for (int k = 0; k < 4; k++) hlRoll(s, k, LIVE_BITS, LIVE_G, 28, LIVE_CAP, X[k] + off, 0, true);
-  for (int k = 0; k < 2; k++) for (int y = 0; y < 7; y++) for (int x = 0; x < 6; x++) px(61 + off + x, 13 + k * 18 + y, hbAt(s, 61 + off + x, 13 + k * 18 + y));
-  hlRolled();
+  for (int k = 0; k < 2; k++) for (int y = 0; y < 7; y++) for (int x = 0; x < 6; x++) hbShow(s, 61 + off + x, 13 + k * 18 + y);
+  hbWipe(); hlRolled();
   int e = -3;
   if (s.wx) { setFont(9); e = printAt(String(s.temp) + "\x7f", 1, 64, tempColor(s.temp)); }
   else { const String d = String(MONTH3[s.mon]) + " " + String(s.date); hlLine(d, 1, 55, 0xB49C78); e = hlLineW(d); }
@@ -354,10 +350,10 @@ static bool playBig(const ShowItem &it, bool demo) {
   const bool again = ended && millis() - ended < 1500;   // this clock right after itself: carry on where it was
   const uint8_t look = hlPick(it.look, again && !demo);
   const bool h12 = it.extra != "24", on = again && was == look && !demo;
-  std::unique_ptr<HlBit[]> bits(look == LK_BUDDY ? new (std::nothrow) HlBit[HL_N] : nullptr);
-  hlBit = bits.get(); hlBits = 0;
+  std::unique_ptr<HlBit[]> bits;                   // the crumbs, as soon as no HTTPS download needs the memory
+  hlBit = nullptr; hlBits = 0;
   HlIn s; std::vector<HlSay> say;
-  FxGuard fxg; pjLabels = true; shownValid = false;
+  FxGuard fxg; pjLabels = true; shownValid = false; drawn = {};
   if (!on) memset(&hl, 0, sizeof(hl)); else { if (hl.mv) strcpy(hl.cur, hl.nxt); hl.mv = 0; if (hl.n > 90000) hl.n = 0; }   // (an hour: the rain's sums stay exact)
   const uint32_t total = demo ? 21000 : (it.sec ? it.sec : 20) * 1000UL, start = millis();
   const time_t first = time(nullptr);
@@ -365,6 +361,7 @@ static bool playBig(const ShowItem &it, bool demo) {
   for (uint32_t t0;;) {
     t0 = millis(); const uint32_t ms = t0 - start;
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+    if (look == LK_BUDDY && !hlBit && !wxTight()) { bits.reset(new (std::nothrow) HlBit[HL_N]); hlBit = bits.get(); }
     // until its time is over; a minute about to change is worth staying for
     if (ms >= total && !hl.mv && !(lt.tm_sec >= (it.sec ? 57 : 52) && ms < total + 12000 && !demo) && !wxHold(ms - total)) break;
     if ((int)(ms / 1000) / 20 != seen) { seen = ms / 20000; hlRead(s, it, look); hlLines(say, look == LK_BUDDY ? 71 : look == LK_SKY ? 92 : 120 - hlLineW("WED 24"), look == LK_CLEAN || (look == LK_BUDDY && h12 && s.wx && (lt.tm_hour + 11) % 12 < 9)); }
@@ -380,7 +377,7 @@ static bool playBig(const ShowItem &it, bool demo) {
     if (say.empty()) s.line = ""; else { const HlSay &l = say[ms / 5000 % say.size()]; s.line = l.s; s.lineC = s.sleep ? mix(0x3C4678, l.c, 0.35f) : l.c; }
     if (it.rainbow) s.ink = hsv(t0 / 8 % 1536);
     look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
-    pushCanvas();
+    pushCanvas(); drawTook(t0);
     if (waitFrame(t0, 40)) break;
   }
   hlBit = nullptr; ended = demo ? 0 : millis(); if (!ended) ended = 1; was = demo ? 0 : look;
