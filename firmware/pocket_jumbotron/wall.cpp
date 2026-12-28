@@ -22,7 +22,7 @@ int wallPanelH() { return KIND_H[wall.kind]; }
 int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
 bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
-bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols == 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
+bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols >= 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
   if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 6 || c.turn > 1) return false;

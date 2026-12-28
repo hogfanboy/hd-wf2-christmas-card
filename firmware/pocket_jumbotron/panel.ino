@@ -91,11 +91,20 @@ static void panelDmaPrio(uint32_t prio) {
 #endif
 }
 
+// Walls of more than 256x128: which bit plane is the last one shown only once (fine.cpp readControl). Higher = quicker refresh
+// and a darker full white. 6x4 P5 at 13.3 MHz: 5 = 45 Hz and 2/3 of the light, 6 = 60 Hz and 4/9, 7 = 68 Hz and 1/4.
+static int wallBit = 6;
+static int wallHz(int bit) {                      // what the library works out for this plane (it counts with 8 MHz)
+  return 1000000000L / ((8 + (1 << (7 - bit)) - 1) * (wallPanelW() * wallChain() * 125L) * (wallPanelH() / 2)) - 1;
+}
+
 bool startPanel(bool dbl, bool fast) {
   HUB75_I2S_CFG cfg(wallPanelW(), wallPanelH(), wallChain(), PINS);
   // A long chain takes longer per row. The library counts with 8 MHz, but PSRAM boards run at 13.3 MHz, so 40 here is
   // ~74 Hz for four 128x64 panels, with more gray steps than at the default 60.
-  if (!fast && wallPanelW() * wallChain() * wallPanelH() > 16384) cfg.min_refresh_rate = 40;
+  const int leds = wallPanelW() * wallChain() * wallPanelH();
+  if (!fast && leds > 32768) cfg.min_refresh_rate = wallHz(wallBit);
+  else if (!fast && leds > 16384) cfg.min_refresh_rate = 40;
   // A small wall is sent out in a quarter or half of the time. Left at 60, the library would spend all of that on more
   // gray steps and the rows would light up ~9 ms apart, which shows as rows moving late in a slide. Asked for this, one
   // P5 runs at ~340 Hz and two at ~170 Hz with the same gray steps as a 128x64 panel (~85 Hz).

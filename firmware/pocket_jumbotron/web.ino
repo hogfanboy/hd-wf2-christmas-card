@@ -790,6 +790,25 @@ static void startHomeWeb() {
   });
   web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
 #ifdef SPIRAM_DMA_BUFFER
+#if HAS_FINE
+  // TEST BUILD ONLY, for walls wider than 256: bit=5..7 (panel.ino wallBit), div=10..16 (160 MHz / div = panel clock). Answers with the refresh rate counted for half a second.
+  web->on("/api/wall-test", HTTP_POST, []() {
+    if (!touch()) return;
+    if (web->hasArg("bit")) { wallBit = constrain(web->arg("bit").toInt(), 5, 7); panelSetFast(true); panelSetFast(false); }
+    if (web->hasArg("div")) { LCD_CAM.lcd_clock.lcd_clkm_div_num = constrain(web->arg("div").toInt(), 10, 16); LCD_CAM.lcd_user.lcd_update = 1; }
+    int ch = panelDmaCh(), n = 0;
+    uint32_t t0 = 0, t1 = 0;
+    if (ch >= 0) for (uint32_t t = micros(); micros() - t < 500000;) {
+      if (!(gdma_ll_tx_get_interrupt_status(&GDMA, ch, true) & GDMA_LL_EVENT_TX_EOF)) continue;
+      gdma_ll_tx_clear_interrupt_status(&GDMA, ch, GDMA_LL_EVENT_TX_EOF);
+      t1 = micros(); if (!n++) t0 = t1;
+    }
+    char b[160];
+    snprintf(b, sizeof(b), "{\"bit\":%d,\"div\":%u,\"hz\":%.1f,\"stops\":%u,\"pushUs\":%u,\"heap\":%u}", wallBit, (unsigned)LCD_CAM.lcd_clock.lcd_clkm_div_num, n > 1 ? (n - 1) * 1e6f / (t1 - t0) : 0.0f,
+             (unsigned)panelStops, (unsigned)finePushUs, (unsigned)ESP.getFreeHeap());
+    sendJson(b);
+  });
+#endif
   web->on("/api/panel-load", HTTP_POST, []() {      // keeps PSRAM busy: does the refresh hold? (panel.ino)
     if (!touch()) return;
     bool ok = panelLoad(web->arg("what")[0], web->hasArg("sec") ? web->arg("sec").toInt() : 20, web->hasArg("prio") ? web->arg("prio").toInt() : PANEL_DMA_PRIO);

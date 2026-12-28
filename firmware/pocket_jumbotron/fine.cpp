@@ -20,7 +20,7 @@ template <typename Tag, typename Tag::type M> struct FineReach { friend typename
 struct FineFbTag { typedef frameStruct *MatrixPanel_I2S_DMA::*type; friend type get(FineFbTag); };
 template struct FineReach<FineFbTag, &MatrixPanel_I2S_DMA::fb>;
 
-static int half, cw, pw, nSeg;                     // rows per address half, chain width, panel width, panels
+static int half, cw, pw, nSeg, ww, edge;           // rows per address half, chain width, panel width, panels, wall width, black LEDs left of the picture
 static uint8_t *lineBuf = nullptr;                 // the rows of LEDs one chain row shows (two per row of panels), fast RAM
 static uint32_t *rowOut = nullptr;                 // one chain row, 8 planes, fast RAM
 static uint8_t (*ditherLv)[3][256] = nullptr;      // [step 0-15 of the 4x4 pattern][color][value] = level 0-255, fast RAM (12 KB)
@@ -31,8 +31,8 @@ static std::vector<uint32_t> runAt;                // first run of [row * 8 + pl
 
 bool fineBegin() {
   if (!wallFine()) return true;
-  half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg;
-  lineBuf = (uint8_t *)heap_caps_malloc(FINE_H / half * FINE_W * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  half = wallPanelH() / 2; pw = wallPanelW(); nSeg = wallChain(); cw = pw * nSeg; ww = pw * wall.cols; edge = (ww - FINE_W) / 2;
+  lineBuf = (uint8_t *)heap_caps_calloc(FINE_H / half, ww * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   rowOut = (uint32_t *)heap_caps_aligned_alloc(64, cw * 8 * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   ditherLv = (uint8_t (*)[3][256])heap_caps_malloc(16 * 3 * 256, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   FineLayer *f = (FineLayer *)heap_caps_calloc(1, sizeof(FineLayer), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -48,13 +48,23 @@ void fineEnd() { free(fine); free(lineBuf); free(rowOut); free(ditherLv); fine =
 // (2026-12-27): 4 stops a second in a video with any piece size or burst, 0 in a whole 5-minute video this way.
 static void rowSend(void *dma, size_t n) { memcpy(dma, rowOut, n); dmaFlush(dma, n); }
 
+// Bit planes and light: the library shows the planes up to its "transition bit" equally long, so on a long chain (5 of 8:
+// 4x4 P5) level 1 is as bright as level 32. The light of those planes is cut to its half, quarter... here, which makes the
+// shades right at any refresh rate; the price is a darker full white (4x4: 2/3).
+struct FineBitTag { typedef int MatrixPanel_I2S_DMA::*type; friend type get(FineBitTag); };
+template struct FineReach<FineBitTag, &MatrixPanel_I2S_DMA::lsbMsbTransitionBit>;
 static void readControl(frameStruct *f) {
+  const int even = panel->*get(FineBitTag());
   runs.clear(); runAt.clear();
   for (int r = 0; r < half; r++) for (int d = 0; d < 8; d++) {
     const uint16_t *p = f->rowBits[r]->getDataPtr(d);
+    int on0 = 0, on1 = cw;                         // the lit part of the row (OE low) and what stays of it
+    while (on0 < cw && p[on0] & BIT_OE) on0++;
+    while (on1 > on0 && p[on1 - 1] & BIT_OE) on1--;
+    if (d < even && on1 > on0) { const int n = std::max(1, (on1 - on0) >> (even - d)); on0 += (on1 - on0 - n) / 2; on1 = on0 + n; }
     runAt.push_back(runs.size());
     for (int x = 0; x < cw; x++) {
-      uint16_t v = p[x] & 0xFFC0;
+      uint16_t v = (p[x] & 0xFFC0 & ~BIT_OE) | (x < on0 || x >= on1 ? BIT_OE : 0);
       if (!x || v != runs.back().v) runs.push_back({0, v});
       runs.back().n++;
     }
@@ -108,21 +118,21 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
   frameStruct *f = panel ? panel->*get(FineFbTag()) : nullptr;
   if (!fine || !f || panel->getCfg().getPixelColorDepthBits() != 8 || (int)f->rowBits.size() != half || (int)f->rowBits[0]->width != cw) return false;
   int64_t t0 = esp_timer_get_time();
-  if (wallControlNew) { wallControlNew = false; readControl(f); }
+  if (wallControlNew) { wallControlNew = false; readControl(f); full = true; }
   const uint32_t *S = (const uint32_t *)panelSpread(true);     // [level * 2]: planes 0-3 (bit d in byte d), [+1]: planes 4-7
   const bool dither = l.linR;
   static uint8_t L[3][256];
   if (!dither) for (int i = 0; i < 256; i++) { L[0][i] = lumConvTab[l.r[i]]; L[1][i] = lumConvTab[l.g[i]]; L[2][i] = lumConvTab[l.b[i]]; }
   const uint16_t *lin[3] = {l.linR, l.linG, l.linB};
   if (dither) ditherTables(lin);
-  const int LB = FINE_W * 3;
+  const int LB = ww * 3;
   for (int r = 0; r < half; r++) {
     bool changed = full;
     for (int s = 0; s < nSeg; s++) {                           // the rows of LEDs this chain row shows
       const WallSeg &g = wallSegs[r * nSeg + s];
       if (g.x != 0 && g.x != pw - 1) continue;                 // one panel of each row is enough
       for (int y : {(int)g.yTop, (int)g.yBot}) {
-        uint8_t *b = lineBuf + y / half * LB;
+        uint8_t *b = lineBuf + y / half * LB + edge * 3;
         line(src, y, b);
         uint32_t h = sum(b);
         if (h != sums[y]) { sums[y] = h; changed = true; }

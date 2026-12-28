@@ -41,7 +41,7 @@ extern WallPanel *panel;
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
 extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
-bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board: full detail (fine.h)
+bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board, or wider (picture in the middle, black beside it): full detail (fine.h)
 struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows
 extern WallSeg *wallSegs;                        // [half][panels]
 extern bool wallControlNew;                      // brightness or panel driver changed: fine.cpp reads the control bits again
