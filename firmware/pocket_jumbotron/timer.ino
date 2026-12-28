@@ -157,7 +157,7 @@ static void koFuse(uint32_t left) {
     if (koFree(sx, sy)) koPut(sx, sy, C3[r / 49 % 3]);
   }
 }
-// The tag: a stopwatch and the time left. `in` = how many of its rows have come down from the top edge.
+// The tag: a stopwatch and the time left. `in` = how many rows it has come down from the top edge (up to KO_TAG_H, a small one is there sooner).
 static const int KO_TAG_H = 13;
 static void koTag(uint32_t left, int in) {
   static const uint8_t D9[10][9] = {{14,17,17,17,17,17,17,17,14},{2,6,2,2,2,2,2,2,2},{30,1,1,1,14,16,16,16,31},{30,1,1,1,15,1,1,1,30},{16,16,16,18,18,31,2,2,2},
@@ -172,7 +172,7 @@ static void koTag(uint32_t left, int in) {
   if (s >= 3600) snprintf(t, sizeof(t), "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
   else snprintf(t, sizeof(t), "%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
   int w = 11; for (const char *c = t; *c; c++) w += *c == ':' ? 2 : dw + 1;
-  const int x0 = koW - 1 - w, y0 = 1 + in - h;           // one LED in from the edge: the fuse runs there
+  const int x0 = koW - 1 - w, y0 = std::min(1, 1 + in - h);   // one LED in from the edge: the fuse runs there
   const auto dot = [&](int x, int y, uint32_t c) { if (y0 + y >= 1) koPut(x0 + x, y0 + y, c); };
   for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
     const char c = x >= 2 && x < 9 && y >= 1 + (small ? 0 : 1) && y < 9 + (small ? 0 : 1) ? WATCH[y - 1 - (small ? 0 : 1)][x - 2] : '.';
