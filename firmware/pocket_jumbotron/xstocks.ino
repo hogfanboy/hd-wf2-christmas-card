@@ -10,7 +10,7 @@
 // Option view=board|each (show.ino): only one of the two. One symbol has no board. Walls of 256x128 LEDs and "No buddy":
 // the same without the buddy, the hill gets its room.
 // An effect picked for the item is drawn in place of the chart. Small walls draw one symbol at a time (xsmall.ino smStock).
-// The quotes come from the website (online.ino marketGet, tools/build-feeds.mjs). POST /api/buddy?k=110 board, 111..117
+// The quotes come from the website (online.ino marketGet, tools/build-feeds.mjs), newer prices from quotes.ino. POST /api/buddy?k=110 board, 111..117
 // one made-up day each: big day, up, down, bear, weekend, no change, up over 1 %; 118 the week and the year, 119 pulling back. The app draws the same in web/app/9-stocks.js.
 static const uint32_t STK_UP = 0x30DC6E, STK_DOWN = 0xFF4650;
 static const uint32_t STK_EACH = 5000, STK_BOARD = 5000, STK_CARD = 4000, STK_ZOOM = 6600;   // ms on the panel when the item has no time of its own
@@ -522,7 +522,7 @@ static void playStocks(const ShowItem &it) {
     int at = body.startsWith(sym) ? 0 : body.indexOf("\n" + sym); if (at < 0) continue;
     if (at) at++;
     int end = body.indexOf('\n', at); if (end < 0) end = body.length();
-    StkQ s; if (stkRead(body.substring(at, end), s)) q.push_back(s);
+    StkQ s; if (stkRead(body.substring(at, end), s)) { sym.trim(); liveApply(sym, s); q.push_back(s); }
   }
   if (!q.empty()) stkPlay(it, q, it.look != SV_EACH, it.look != SV_BOARD);
 }

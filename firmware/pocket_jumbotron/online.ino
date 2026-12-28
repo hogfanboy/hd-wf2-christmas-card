@@ -2,7 +2,7 @@
 //  * Where it is, once per start (http://ip-api.com, free, no key): a time zone when the page never set one, and
 //    the town for "weather here" items (lat "auto" in the show line). A fresh install works with no setup.
 //  * Market quotes over HTTPS from the website (docs/feeds/, rebuilt hourly by CI with
-//    tools/build-feeds.mjs, so the card only reads a small text file and never talks to quote sites).
+//    tools/build-feeds.mjs, so the card only reads a small text file). The prices in between: quotes.ino.
 // Both are fetched by the background task while other screens play (wxfetch.ino says when), so the picture never waits.
 // Update checks still stop the screen (3 am, or the page's button): they free the player's memory for HTTPS themselves.
 #include <WiFiClientSecure.h>
@@ -56,13 +56,16 @@ static String marketSyms() {                     // every symbol in the show: ",
 void marketAsked() { marketWant = marketSyms(); }
 static String marketNew;                         // the task's answer, until the loop takes it over
 const String &marketText() { return market.body; }
+static String liveUrlNew;                        // where the website says the live prices are, "" = it says nothing
 void marketGet() {                               // runs in the task
   if (!siteFetch("feeds/markets.txt", marketNew, 8000)) return;
+  liveUrlNew = String();
   // Field 5 is the coarse line for firmware up to 1.6.0: not kept when there is a finer one (field 9), it would be 1 KB of memory.
   String kept = "\n";                            // (never empty: the show's symbols may all be unknown, that is no failure)
   for (int a = 0; a < (int)marketNew.length();) {
     int e = marketNew.indexOf('\n', a); if (e < 0) e = marketNew.length();
     const int tab = marketNew.indexOf('\t', a);
+    if (tab == a + 5 && tab < e && marketNew.startsWith("@live", a)) liveUrlNew = marketNew.substring(tab + 1, e);   // quotes.ino
     if (tab < 0 || tab > e || marketWant.indexOf("," + marketNew.substring(a, tab) + ",") < 0) { a = e + 1; continue; }
     int f = 0, cut = 0, on = 0;
     for (int i = a; i < e; i++) if (marketNew[i] == '\t') { f++; if (f == 5) cut = i + 1; if (f == 6) on = i; }
@@ -72,7 +75,7 @@ void marketGet() {                               // runs in the task
   marketNew = kept;
 }
 void marketTake() {
-  if (marketNew.length()) { market.body = marketNew; market.want = marketWant; market.at = millis(); market.failAt = 0; }
+  if (marketNew.length()) { market.body = marketNew; market.want = marketWant; market.at = millis(); market.failAt = 0; liveFrom(liveUrlNew); }
   else market.failAt = millis() | 1;
   marketNew = String();
 }
