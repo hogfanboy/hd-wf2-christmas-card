@@ -389,12 +389,13 @@ static bool wwFlash() { return ww.zap >= 0 && (ww.zap < 3 || (ww.zap > 5 && ww.z
 // The clouds are those of skyart.ino in four sizes; each takes its color from the hours it is over.
 static const uint8_t WW_SHAPE[][2] = {{35, 14}, {28, 12}, {22, 11}, {17, 9}};   // width, height
 static uint8_t wwTone[W][2][3];                    // each column's cloud color: shaded and lit
-static uint8_t wwFade[W];                          // 0..255: clouds thin out where a clear sky begins
-static void wwCloud(int id, int x0, int y0, float dim) {   // its top left at x0, y0
+static uint8_t wwFade[W];                          // 0..255: how thick the clouds are in each column (bad air)
+static void wwCloud(int id, int x0, int y0, float dim, int from, int to) {   // its top left at x0, y0; smaller where columns from..to leave it less room
   const uint8_t w = WW_SHAPE[id][0], h = WW_SHAPE[id][1];
-  if (x0 >= W || x0 + w < 0) return;
-  const float size = (w + 1) / 40.0f;
-  skBillows(x0 + w / 2.0f, y0 + h, id, size, h / (19.5f * size), id + y0 * 5, ww.n * 0.04f, std::max(0, x0 - 2), std::min(W - 1, x0 + w + 2), -0.25f, [&](int X, int Y, float v) {
+  const int l = std::max(x0, from), r = std::min(x0 + w, to);
+  if (l >= W || r < 0 || r - l < 6) return;
+  const float size = (w + 1) / 40.0f, grow = (r - l) / (float)w;
+  skBillows((l + r) / 2.0f, y0 + h - (1 - grow) * h * 0.4f, id, size * grow, h / (19.5f * size), id + y0 * 5, ww.n * 0.04f, std::max(0, l - 2), std::min(W - 1, r + 2), -0.25f, [&](int X, int Y, float v) {
     const float f = wwFade[X] / 255.0f * dim; if (f <= 0.05f) return;
     const uint8_t (*c2)[3] = wwTone[X]; uint32_t rgb = 0; v = budClamp(v * 1.3f);
     for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)((c2[0][j] + (c2[1][j] - c2[0][j]) * v) * f);
@@ -442,14 +443,14 @@ static void wwSky() {                              // the sky of all 13 hours
     }
     if (bank && b - a < 26) {                      // a short cloudy spell: one cloud
       memset(wwFade, 255, sizeof(wwFade));
-      wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1);
+      wwCloud(b - a > 14 ? 2 : 3, constrain(mid - (b - a > 14 ? 11 : 8) + (int)lroundf(1.5f * sinf(t * 0.6f + a)), 0, W - 22), 15, 1, -W, 2 * W);
     } else if (bank && wwF.soon) wsClouds(a, b);
     else if (bank) {                               // clouds of all sizes in two layers, drifting at their own speeds
-      for (int x = 0; x < W; x++) wwFade[x] = 255 * budClamp(std::min(a ? (x - a + 3) / 6.0f : 1, b < W ? (b + 2 - x) / 6.0f : 1));
+      memset(wwFade, 255, sizeof(wwFade));
       static const uint8_t BACK[][3] = {{1, 14, 12}, {3, 53, 13}, {0, 80, 12}, {2, 126, 13}}, FRONT[][3] = {{0, 0, 14}, {3, 42, 18}, {2, 66, 14}, {1, 94, 16}, {3, 129, 13}};
       auto layer = [&](const uint8_t (*L)[3], int n, int len, float speed, float dim) {
         int off = (int)(t * speed + 1000 * len) % len;
-        for (int i = 0; i < n; i++) for (int x = (L[i][1] + off) % len - len; x < W; x += len) if (x + 35 > a && x < b) wwCloud(L[i][0], x, L[i][2], dim);
+        for (int i = 0; i < n; i++) for (int x = (L[i][1] + off) % len - len; x < W; x += len) wwCloud(L[i][0], x, L[i][2], dim, a ? a - 1 : -W, b < W ? b + 1 : 2 * W);   // they form and melt away where a clear sky begins
       };
       layer(BACK, 4, 156, 1.2f, 0.42f);
       layer(FRONT, 5, 152, 2.6f, 1);
@@ -463,7 +464,7 @@ static void wwSky() {                              // the sky of all 13 hours
       for (int i = 0; i < n; i++) {
         int c = a + (b - a) * (2 * i + 1) / (2 * n), id = n == 1 || i % 2 ? 3 : 2;
         if (k == WX_PARTLY) skSun(c - 3.5f, 19.5f + i % 2, 4.4f, t + i * 5, 0.8f); else if (!moon) wwDisc(c - 4, 18 + i % 2);
-        wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1);
+        wwCloud(id, c - (id == 2 ? 8 : 5) + (int)lroundf(1.6f * sinf(t * 0.7f + i * 2.1f + a)), id == 2 ? 17 : 18 + i % 2, 1, -W, 2 * W);
       }
     }
   }

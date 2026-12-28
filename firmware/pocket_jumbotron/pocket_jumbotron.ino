@@ -21,6 +21,7 @@
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
+//   skyart.ino    the sun and the clouds of every weather screen, worked out LED by LED (copy: web/app/2-skyart.js)
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
 //   xwind.ino     wind, and humidity: a still screen each with the buddy
 //   xair.ino      air quality: the buddy walks the air of the next 12 hours

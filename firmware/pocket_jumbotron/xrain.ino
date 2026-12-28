@@ -54,7 +54,7 @@ static void wsClouds(int a, int b) {
     int w = WW_SHAPE[id][0], x = lroundf(mid - w / 2.0f + sway);
     if (a > 0) x = std::max(x, a - 3);
     if (b < W) x = std::min(x, b + 3 - w);
-    wwCloud(id, x, y, dim);
+    wwCloud(id, x, y, dim, -W, 2 * W);
   };
   for (int i = 0; i + 1 < n || !i; i++) one(i % 2 ? 1 : 0, a + step * (i + 1), 12, 2 * sinf(t * 0.4f + i * 2 + 1), 0.42f);
   for (int i = 0; i < n; i++) one(ID[(i + a) % 6], a + step * (i + 0.5f), 15 + i % 2, 1.6f * sinf(t * 0.6f + i * 1.7f), 1);
