@@ -156,6 +156,7 @@ static bool noWifiScreen(uint32_t ms) {
 void idleScreen(bool broken) {
   bool online = !timeValid(), any = online;        // the time comes from the internet
   for (auto &it : playlist) if (itemActive(it)) { any = true; online |= !itemSkipped(it) && (it.type == 'w' || it.type == 's'); }
+  if (!any && timerOn() && canvas) { memset(canvas, 0, CANVAS_BYTES); pushCanvas(); waitMs(1000); return; }   // dark but for the kitchen timer (timerOverlay)
   if (!any) { panel->clearScreen(); shownValid = false; waitMs(1000); return; }   // nothing is meant to play now ("only from 7 to 22"): dark, whatever the network does
   if (staSsid.isEmpty() || WiFi.status() != WL_CONNECTED) { noWifiScreen(5000); return; }
   if (online) noticeScreen(wallSmall() ? "NO INTERNET" : "No internet yet", NC_BAD, wallSmall() ? "TRYING" : "Your show starts", NC_SAY, wallSmall() ? "AGAIN..." : "by itself", NC_SAY, 5000);

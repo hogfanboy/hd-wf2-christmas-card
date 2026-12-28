@@ -217,6 +217,9 @@ void showStart() { showNew = false; loadPlaylist(); playIdx = 0; }   // the save
 void playItem(const ShowItem &item) {
   ShowItem it = item;
   if (it.themed) it.fg = th().main;
+#if HAS_SENSORS
+  timerTag();                                        // the time left, for a moment (timer.ino)
+#endif
   if (it.type != 'p') Serial.printf("  %c %-10s free %u, largest block %u\n", it.type, FX_NAMES[it.effect], (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
   switch (it.type) {
     case 'f': playFx(it); break;
