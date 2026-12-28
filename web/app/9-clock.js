@@ -62,7 +62,7 @@ function hlRead(it, w, look) {                    // the weather as it is now, t
   if (bow) { if (s.on.scarf) s.outfit = -1; } else if (s.outfit >= 0) s.on.hat = s.on.muffs = s.on.band = false;
   return s;
 }
-const hlMini = (s, x, y, n) => !s.day && s.kind <= K_PARTLY ? wxSpr(s.kind === K_SUN ? 'MINI7' : 'MINI8', x, y) : wxMini(WW_KIND[s.kind], x, y, n);
+const hlMini = (s, x, y, n) => !s.day && s.kind <= K_PARTLY ? wxMiniNight(WW_KIND[s.kind], x, y, n) : wxMini(WW_KIND[s.kind], x, y, n);
 const hlFont = (f, s, x, base, c) => { setF(f); tctx.textBaseline = 'alphabetic'; tctx.fillStyle = c; T(s, x, base); };
 // ---------- The buddy runs the clock ----------
 function hlGo(o, nx, mv) {                        // starts the change; more than the last digit: always the stamp
@@ -205,25 +205,31 @@ function hlFrameA(o, s) {
   hlLine(o.line[0], 1, 20, hexC(s.sleep ? mixC(0x3C4678, o.line[1], 0.35) : o.line[1]));
 }
 // ---------- The sky shows through the digits ----------
-const HB_CLOUD = [[0, 9, 13], [34, 20, 10], [62, 7, 12], [92, 17, 14], [124, 9, 10], [150, 24, 12]];
-function hbAt(o, s, x, y) {                       // the sky with everything in it
-  const t = o.n * 0.04, v = y / (LIVE.cap - 1), wet = s.kind === K_RAIN || s.kind === K_STORM;
-  let c, a, b;
-  if (s.sun < 0) { a = 0x1E2D9B; b = 0x5A5AE6; } else if (wet) { a = 0x32508C; b = 0x5A8CC8; } else if (s.kind === K_SNOW) { a = 0x46649B; b = 0x82AAE1; }
-  else if (s.kind === K_CLOUD || s.kind === K_FOG) { a = 0x5A78B4; b = 0xA0BEE6; } else { a = 0x0064FF; b = 0x50D2FF; if (s.sun < 0.12 || s.sun > 0.88) c = v > 0.45 ? mixC(0xFF3C64, 0xFF8C1E, (v - 0.45) / 0.55) : mixC(0x7828C8, 0xFF3C64, v / 0.45); }
-  c ??= mixC(a, b, v);
-  if (!s.day && (x * 73 + y * 151) % 97 === 5) c = mixC(c, 0xFFFFFF, 0.4 + 0.6 * sin8(o.n * 3 + x * 9) / 255);
-  if (s.kind <= K_PARTLY) {                       // the sun with an orange rim, or the moon
-    const sx = s.sun < 0 ? 100 : 8 + s.sun * 112, sy = s.sun < 0 ? 13 : 40 - 32 * Math.sin(Math.PI * wwClamp(s.sun)), d2 = (x - sx) ** 2 + (y - sy) ** 2, R = s.sun < 0 ? 64 : 100;
-    if (d2 < R) c = s.sun < 0 ? 0xFFF5C8 : 0xFFF078; else if (d2 < R * 1.9 && s.sun >= 0) c = 0xFFB428;
+const HB_CLOUD = [[0, 17, 13], [34, 28, 10], [62, 15, 12], [92, 25, 14], [124, 17, 10], [150, 32, 12]];   // middle, bottom, how big
+function hbSky(o, s) {                            // the whole sky: a color for every LED
+  const t = o.n * 0.04, wet = s.kind === K_RAIN || s.kind === K_STORM, low = s.sun >= 0 && (s.sun < 0.12 || s.sun > 0.88), sky = [], put = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < LIVE.cap) sky[y * W + x] = c; };
+  const [a, b] = s.sun < 0 ? [0x1E2D9B, 0x5A5AE6] : wet ? [0x32508C, 0x5A8CC8] : s.kind === K_SNOW ? [0x46649B, 0x82AAE1] : s.kind === K_CLOUD || s.kind === K_FOG ? [0x3C64B4, 0x82B4F0] : [0x0064FF, 0x50D2FF];
+  for (let y = 0; y < LIVE.cap; y++) {
+    const v = y / (LIVE.cap - 1), c = low && s.kind <= K_PARTLY ? v > 0.45 ? mixC(0xFF3C64, 0xFF8C1E, (v - 0.45) / 0.55) : mixC(0x7828C8, 0xFF3C64, v / 0.45) : mixC(a, b, v);
+    for (let x = 0; x < W; x++) put(x, y, !s.day && (x * 73 + y * 151) % 97 === 5 ? mixC(c, 0xFFFFFF, 0.4 + 0.6 * sin8(o.n * 3 + x * 9) / 255) : c);
   }
+  const at = [s.sun < 0 ? 100 : 8 + s.sun * 112, s.sun < 0 ? 13 : 40 - 32 * Math.sin(Math.PI * wwClamp(s.sun)), 9.5];
+  if (s.kind <= K_PARTLY) { if (s.sun < 0) hbMoon(put); else skSun(...at, t + 40, 1, put, LIVE.cap); }
   if (s.kind >= K_PARTLY && s.kind !== K_FOG) for (let i = +(s.kind === K_PARTLY); i < 6; i += s.kind === K_PARTLY ? 2 : 1) {
-    const [cx, cy, r] = HB_CLOUD[i], dx = x - ((cx + t * 5) % 176 - 24), dy = (y - cy) * 1.7, r2 = r * r - dy * dy; if (dy >= r * 0.55 || dy <= -r) continue;
-    if (dx * dx >= r2 && (dx - r) ** 2 >= r2 - r * r * 0.5 && (dx + r) ** 2 >= r2 - r * r * 0.6) continue;
-    const k = wwClamp(0.6 - dy / r * 0.6);
-    c = s.day ? (s.kind >= K_RAIN ? mixC(0x6E82A5, 0xB4C8E6, k) : mixC(0xB4C8EB, 0xFFFFFF, k)) : mixC(0x5064AA, 0x8CA0DC, k);
+    const [cx, base, r] = HB_CLOUD[i];
+    skCloud((cx + t * 5) % 176 - 24, base, i & 3, r / 13, i, t, !s.day ? 'night' : wet ? 'skyrain' : 'sky', 0, W - 1, s.day && s.kind === K_PARTLY && at, put, LIVE.cap);
   }
-  if (wet && x % 2) { const seed = (x * x * 7 + x * 31 + 5) % 23, d = tr((t * (50 + seed) + seed * 7.7) % 60); if (y <= d && y > d - 6) c = mixC(c, 0xE6F5FF, 0.35 + 0.65 * (1 - (d - y) / 6)); }
+  return sky;
+}
+let hbMoonPix = null;
+function hbMoon(put) {                            // the full moon of the weather screens
+  const r = WXI.spr.MOON4; if (!r || !WXI.img.complete) return;
+  if (!hbMoonPix) { const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d'); g.drawImage(WXI.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); hbMoonPix = g.getImageData(0, 0, r[2], r[3]).data; }
+  for (let i = 0; i < r[2] * r[3]; i++) if (hbMoonPix[i * 4 + 3]) put(100 + r[4] + i % r[2], 13 + r[5] + tr(i / r[2]), hbMoonPix[i * 4] << 16 | hbMoonPix[i * 4 + 1] << 8 | hbMoonPix[i * 4 + 2]);
+}
+function hbAt(o, s, sky, x, y) {                  // LED x, y of a digit: rain and snow over the sky there
+  const t = o.n * 0.04; let c = sky[y * W + x];
+  if ((s.kind === K_RAIN || s.kind === K_STORM) && x % 2) { const seed = (x * x * 7 + x * 31 + 5) % 23, d = tr((t * (50 + seed) + seed * 7.7) % 60); if (y <= d && y > d - 6) c = mixC(c, 0xE6F5FF, 0.35 + 0.65 * (1 - (d - y) / 6)); }
   if (s.kind === K_SNOW) {
     const X = x + (tr(t * 1.4) & 1);
     if (X % 4 < 2) for (let k = 0; k < 2; k++) { const seed = (tr(X / 4) * 37 + k * 11) % 23, f = tr((t * (9 + seed % 5) + seed * 5.3 + k * 27) % 54); if (y === f || y === f + 1) c = 0xFFFFFF; }
@@ -238,7 +244,7 @@ function hlRoll(o, s, k, F, cell, x0, y0, color) {   // the old digit goes up, t
 }
 function hlFrameB(o, s) {
   if (s.kind === K_SNOW && o.n % 4 === 0 && o.snow[0] < 110) o.snow[0]++;
-  const off = o.cur[0] === ' ' ? -14 : 0, sky = (x, y) => hbAt(o, s, x, y);
+  const off = o.cur[0] === ' ' ? -14 : 0, all = hbSky(o, s), sky = (x, y) => hbAt(o, s, all, x, y);
   [0, 29, 70, 99].forEach((x, k) => hlRoll(o, s, k, LIVE, 28, x + off, 0, sky));
   for (let k = 0; k < 2; k++) for (let y = 13 + k * 18; y < 20 + k * 18; y++) for (let x = 61 + off; x < 67 + off; x++) wwPx(x, y, sky(x, y));
   if (o.mv && o.j > 27) hlDone(o);

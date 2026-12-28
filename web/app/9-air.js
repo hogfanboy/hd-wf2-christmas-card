@@ -69,6 +69,7 @@ function xaSmoke(s) {
     wwTone[x] = TONE[l].map(c => [c >> 16, c >> 8 & 255, c & 255]);
   }
   if (!any) return;
+  wwN = s.n;
   const layer = (L, speed, dim) => { for (const [id, at, y] of L) for (let x = (at + tr(t * speed)) % 150 - 150; x < W; x += 150) wwCloud(id, x, y, dim); };
   layer([[1, 10, 26], [2, 62, 27], [0, 100, 26]], 1.3, 0.45);
   layer([[2, 0, 29], [0, 34, 28], [1, 78, 30], [3, 122, 31]], 3, 1);

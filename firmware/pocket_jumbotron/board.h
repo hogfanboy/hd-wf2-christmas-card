@@ -46,5 +46,5 @@
 #define HAS_FINE 0
 #define HAS_LOCAL_APP 0        // no room for it: the app comes from the website, and the phone keeps a copy
 #define HAS_RGB_LED 0          // no RGB LED: noled.cpp stubs the driver out (-21 KB flash)
-#define HAS_SCENES 0           // 35 KB, 23 KB are free: on once the old sun pictures (~15 KB) are out (skyart.ino draws it now)
+#define HAS_SCENES 1
 #endif

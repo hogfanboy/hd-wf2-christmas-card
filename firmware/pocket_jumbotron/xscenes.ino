@@ -486,7 +486,7 @@ static void scMeadow(uint32_t f) {
   const float t = f * 0.03f;
   static const uint32_t DAWN[] = {0x1464D2, 0x3C96F0, 0x8CC8FF, 0xFFDCB4}, GRASS[] = {0x0A5023, 0x14782D, 0x32AA37, 0x82D746, 0xD2F064};
   scSky(DAWN, 4, 0, 42);
-  const float sun[3] = {104, 14, 7}; skSun(sun[0], sun[1], 7, t);
+  const float sun[3] = {104, 14, 7}; skSun(sun[0], sun[1], 7, t, 1);
   skCloud(fmodf(t * 1.6f + 70, 190) - 30, 21, 1, 0.8f, 3, t, SK_WHITE, 0, W - 1, nullptr); skCloud(fmodf(t * 1.1f + 150, 190) - 30, 15, 6, 0.6f, 6, t, SK_WHITE, 0, W - 1, nullptr);
   uint32_t pal[64]; scPal(GRASS, 5, pal);
   auto hill = [&](float base, float amp, float w, float p, float dim) { for (int x = 0; x < W; x++) { const float g = base + amp * scWave(x * w + p), slope = scWave(x * w + p + 1.57f); for (int y = ceilf(g); y < H; y++) px(x, y, pal[sc64(dim - (y - g) * 0.022f - 0.13f * slope + ((x * 7 + y * 13) % 5 == 0 ? 0.07f : 0))]); } };

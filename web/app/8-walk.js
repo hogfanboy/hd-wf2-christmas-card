@@ -189,7 +189,7 @@ function wwOwnPlay(it, w, name, slots, ms) {      // plays up to this time of th
 // ---------- Drawing ----------
 const wwImg = new ImageData(W, H), wwBuf = wwImg.data, wwTopRow = new Uint8Array(W), wwCan = document.createElement('canvas');
 wwCan.width = W; wwCan.height = H;
-let wwPass = 0, wwSunPix = null;
+let wwPass = 0;
 const wwPx = (x, y, c, a = 1) => {
   if (a <= 0.02 || x < 0 || x >= W || y < 0 || y >= H) return;
   const o = (y * W + x) * 4;
@@ -296,40 +296,30 @@ function wwLabel(s) {                             // the best hour's time over t
   }
 }
 // ---------- Sky, bars and weather ----------
-const WW_SHAPE = [[35, 14, 4, [[12, 6.5, 6.5], [22, 8, 5.5], [28, 10, 3.5]]], [28, 12, 3.5, [[8, 7.5, 4], [16, 5.5, 5.5], [22.5, 8, 3.2]]], [22, 11, 3.5, [[8.5, 5.5, 5.5], [15, 7, 3.6]]], [17, 9, 3, [[7, 4.5, 4.5], [12, 5.6, 3]]]];
-const WW_TONE = [[0x7884AA, 0xFFFFFF], [0x7884AA, 0xFFFFFF], [0x5F6A8C, 0xF5F7FF], [0x505A6E, 0xBEC6D2], [0x3C465F, 0xAAB4CD], [0x6E7DAA, 0xF0F5FF], [0x232841, 0x7D82A0]];
-const wwShade = WW_SHAPE.map(([w, h, r, puffs]) => Array.from({ length: w * h }, (_, i) => {   // how bright each LED of a cloud is, -1 = none
-  const X = i % w + 0.5, Y = tr(i / w) + 0.5, ax = X - wwClamp(X, r, w - r), ay = Y - (h - r), z = r * r - ax * ax - ay * ay;
-  let best = -1, nx = 0, ny = 0;
-  if (z > 0) { best = Math.sqrt(z); nx = ax / r; ny = ay / r; }
-  for (const [px, py, pr] of puffs) { const q = pr * pr - (X - px) ** 2 - (Y - py) ** 2; if (q > 0 && Math.sqrt(q) > best) { best = Math.sqrt(q); nx = (X - px) / pr; ny = (Y - py) / pr; } }
-  return best < 0 ? -1 : wwClamp(0.55 - 0.3 * nx - 0.5 * ny - 0.35 * (Y / h - 0.4));
-}));
+const WW_SHAPE = [[35, 14], [28, 12], [22, 11], [17, 9]];   // the clouds' width and height
+const WW_TONE = [[0x5A6CA5, 0xFFFFFF], [0x5A6CA5, 0xFFFFFF], [0x4B5A8C, 0xF5F7FF], [0x505A6E, 0xBEC6D2], [0x32406E, 0xBEC8E1], [0x5A6CA5, 0xF0F5FF], [0x20244B, 0x9096BE]];
 const wwTone = Array.from({ length: W }, () => [[0, 0, 0], [0, 0, 0]]), wwFade = new Float32Array(W);
-function wwCloud(id, x0, y0, dim) {
-  const [w, h] = WW_SHAPE[id], sh = wwShade[id];
-  for (let x = Math.max(0, -x0); x < w && x0 + x < W; x++) {
-    const f = wwFade[x0 + x] * dim, [lo, hi] = wwTone[x0 + x];
-    if (f > 0.05) for (let y = 0; y < h; y++) {
-      const v = sh[y * w + x], o = ((y0 + y) * W + x0 + x) * 4;
-      if (v >= 0) for (let j = 0; j < 3; j++) wwBuf[o + j] = tr((lo[j] + (hi[j] - lo[j]) * v) * f);
-    }
-  }
+let wwN = 0;                                      // the step being drawn (the clouds' billows)
+function wwCloud(id, x0, y0, dim, from = -W, to = 2 * W) {   // smaller where columns from..to leave it less room
+  const [w, h] = WW_SHAPE[id], size = (w + 1) / 40, l = Math.max(x0, from), r = Math.min(x0 + w, to), grow = (r - l) / w;
+  if (l >= W || r < 0 || r - l < 6) return;
+  skBillows((l + r) / 2, y0 + h - (1 - grow) * h * 0.4, id, size * grow, h / (19.5 * size), id + y0 * 5, wwN * 0.04, Math.max(0, l - 2), Math.min(W - 1, r + 2), -0.25, (X, Y, v) => {
+    const f = wwFade[X] * dim, [lo, hi] = wwTone[X], o = (Y * W + X) * 4; if (f <= 0.05) return;
+    v = wwClamp(v * 1.3);
+    for (let j = 0; j < 3; j++) wwBuf[o + j] = tr((lo[j] + (hi[j] - lo[j]) * v) * f);
+  });
 }
-function wwDisc(cx, cy, sun) {
+function wwDisc(cx, cy) {                          // the moon
   for (let y = -5; y <= 5; y++) for (let x = -5; x <= 5; x++) if (x * x + y * y <= 29) {
-    const spot = !sun && ((x + 2) ** 2 + (y - 2) ** 2 < 3 || (x - 2) ** 2 + (y + 1) ** 2 < 2 || (x === -1 && y === -3)), v = wwClamp(0.6 - 0.09 * (x + y));
-    wwDot(cx + x, cy + y, sun ? mixC(0xFF9B0F, 0xFFF08C, v) : mixC(0x96875F, 0xFFF8DC, spot ? v * 0.45 : v));
+    const spot = (x + 2) ** 2 + (y - 2) ** 2 < 3 || (x - 2) ** 2 + (y + 1) ** 2 < 2 || (x === -1 && y === -3), v = wwClamp(0.6 - 0.09 * (x + y));
+    wwDot(cx + x, cy + y, mixC(0x96875F, 0xFFF8DC, spot ? v * 0.45 : v));
   }
 }
-function wwSun(cx, cy = 21) {                     // the clear hour's sun: the small weather icon
-  const r = WXI.spr['MINI' + MINI_IX.sun]; if (!r || !WXI.img.complete) return;
-  if (!wwSunPix) { const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d'); g.drawImage(WXI.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); wwSunPix = g.getImageData(0, 0, r[2], r[3]).data; }
-  for (let i = 0; i < r[2] * r[3]; i++) { const o = i * 4, a = wwSunPix[o + 3] / 255; if (a) wwPx(cx + r[4] + i % r[2], cy + 1 + r[5] + tr(i / r[2]), wwSunPix[o] << 16 | wwSunPix[o + 1] << 8 | wwSunPix[o + 2], a); }
-}
+const wwSun = (cx, cy = 21) => skSun(cx + 0.5, cy + 1.5, 5.2, wwN * 0.04 + 40, 1, wwPx);   // the clear hour's sun: the small weather icon
 const wwFlash = (s) => s.zap >= 0 && (s.zap < 3 || (s.zap > 5 && s.zap < 8));
 function wwSky(s) {
   const hour = [], t = s.n * 0.04, lit = wwFlash(s);
+  wwN = s.n;
   for (let h = 0; h < wwF.n; h++) for (let x = wwEdge(h); x < wwEdge(h + 1); x++) hour[x] = h;
   for (let x = 0; x < W; x++) {
     const c = [[0, 0, 0], [0, 0, 0]]; let n = 0;
@@ -352,21 +342,20 @@ function wwSky(s) {
     if (bank && b - a < 26) wwCloud(b - a > 14 ? 2 : 3, wwClamp(mid - (b - a > 14 ? 11 : 8) + wwRound(1.5 * Math.sin(t * 0.6 + a)), 0, W - 22), 15, 1);
     else if (bank && wwF.soon) wsClouds(s, a, b);
     else if (bank) {
-      for (let x = 0; x < W; x++) wwFade[x] = wwClamp(Math.min(a ? (x - a + 3) / 6 : 1, b < W ? (b + 2 - x) / 6 : 1));
       const layer = (L, len, speed, dim) => {
         const off = tr(t * speed) % len;
-        for (const [id, at, y] of L) for (let x = (at + off) % len - len; x < W; x += len) if (x + 35 > a && x < b) wwCloud(id, x, y, dim);
+        for (const [id, at, y] of L) for (let x = (at + off) % len - len; x < W; x += len) wwCloud(id, x, y, dim, a ? a - 1 : -W, b < W ? b + 1 : 2 * W);   // they form and melt away where a clear sky begins
       };
       layer([[1, 14, 12], [3, 53, 13], [0, 80, 12], [2, 126, 13]], 156, 1.2, 0.42);
       layer([[0, 0, 14], [3, 42, 18], [2, 66, 14], [1, 94, 16], [3, 129, 13]], 152, 2.6, 1);
     } else if ((k & 15) === K_SUN) {
       const cx = wwClamp(wwF.soon ? (from ? W : 0) : wwRound(s.x), Math.min(mid, a + 8), Math.max(mid, b - 9));
-      if (k === K_SUN) wwSun(cx); else wwDisc(cx, 20, false);
+      if (k === K_SUN) wwSun(cx); else wwDisc(cx, 20);
     } else {
       const n = Math.max(1, tr((b - a + 8) / 27)), moon = s.kind[from - 1] === K_SUN + WW_NIGHT || s.kind[e] === K_SUN + WW_NIGHT;
       for (let i = 0; i < n; i++) {
         const c = a + tr((b - a) * (2 * i + 1) / (2 * n)), id = n === 1 || i % 2 ? 3 : 2;
-        if (k === K_PARTLY || !moon) wwDisc(c - 4, 18 + i % 2, k === K_PARTLY);
+        if (k === K_PARTLY) skSun(c - 3.5, 19.5 + i % 2, 4.4, t + i * 5, 0.8, wwPx); else if (!moon) wwDisc(c - 4, 18 + i % 2);
         wwCloud(id, c - (id === 2 ? 8 : 5) + wwRound(1.6 * Math.sin(t * 0.7 + i * 2.1 + a)), id === 2 ? 17 : 18 + i % 2, 1);
       }
     }
