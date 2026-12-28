@@ -189,8 +189,8 @@ static int wxKind(int c) {                       // WMO weather codes
 // one outfit (HO_* + 16), k=0 back to the real weather (not saved). k=9 (boards with the kitchen timer) = a 5-second
 // timer, to see its celebration. k=30..35, 80..95 = the 12-hour walk with a made-up forecast (wxwalk.ino wwDemo; page /buddy),
 // 36..39 = rain, snow on the way and their nudges (xrain.ino), 40..46 = wind and humidity (xwind.ino), 50, 51 = sun by day and by night (xsun.ino), 60..62 = air quality (xair.ino),
-// 110..119 = stocks (xstocks.ino), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
-static uint8_t budForce = 0;
+// 110..119 = stocks (xstocks.ino), 120, 121 = the sun and the clouds (skDemoPlay), 70..73 = the radar now, made-up storms, light rain, snow (radar.ino), 80..85 = the walk with its toys (wxwalk.ino).
+static uint8_t budForce = 0, skDemo = 0;
 static uint32_t budLast = 0;
 void budTest(int k) {
 #if HAS_SENSORS
@@ -202,6 +202,7 @@ void budTest(int k) {
   if (k >= 60 && k <= 62) { xaDemoAsk(k); return; }   // air quality (xair.ino)
   if (k >= 100 && k <= 102) { hlDemoAsk(k); return; }   // the big clocks (xlive.ino)
   if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
+  if (k == 120 || k == 121) { skDemo = k; buttonAction = BTN_NEXT; return; }   // the sun and the clouds (skDemoPlay)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
@@ -666,16 +667,19 @@ static void drawSun(const ShowItem &it, uint32_t frame, uint32_t) {
 }
 static uint32_t wxMinMs = 0;                     // a strip's length: the screen lasts at least this long
 static uint32_t wxTick = 40;                    // ms per frame of the next wxScreen
+static void drawTook(uint32_t t0) { const uint32_t ms = millis() - t0; drawn.ms += ms; drawn.n++; drawn.worst = std::max(drawn.worst, ms); }
 static bool wxScreen(const ShowItem &it, uint32_t &frame, WxDraw draw) {   // true = interrupted (button, new show)
   uint32_t total = std::max((it.sec ? it.sec : 10) * 1000UL, wxMinMs), start = millis();
   const uint32_t tick = wxTick;
   wxMinMs = 0; wxTick = 40;
   shownValid = false;
+  drawn = {};
   uint32_t lateSteps = 0; int32_t worst = 0;      // steps that missed their 40-ms slot (logged: scroll hiccups)
   for (uint32_t k = 0; k * tick < total; k++) {   // fixed clock (40 ms); draw gets the frame's ideal time, so slides step evenly
+    const uint32_t t0 = millis();
     paintBackground(it, frame);
     draw(it, frame, k * tick);
-    pushCanvas();
+    pushCanvas(); drawTook(t0);
     frame++;
     int32_t wait = (int32_t)(start + (k + 1) * tick - millis());
     if (wait <= 0) { lateSteps++; if (-wait > worst) worst = -wait; }
@@ -976,7 +980,7 @@ static void playWeather(const ShowItem &item) {
   uint8_t bud = budPick(true);
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
-  shownValid = false;
+  shownValid = false; drawn = {};
   size_t sayWas = 99; uint32_t sayFrom = 0;
   while (millis() - start < total) {
     uint32_t t0 = millis();
@@ -1097,4 +1101,29 @@ static void playWeather(const ShowItem &item) {
   }
   inWeather = false;
   wxNav = 0;
+}
+// ---------- Trying out the sun and the clouds ----------
+// 120: the picture of the now screen for every weather, by day and by night, then the five skies of the 5 days.
+// 121: the sky clock, partly cloudy at noon. Made-up weather, the real one is back afterwards.
+static void skDemoIcon(const ShowItem &, uint32_t frame, uint32_t ms) {
+  static const struct { uint8_t kind; bool day; const char *a, *b; } S[] = {{WX_SUN, true, "SUNNY", ""}, {WX_PARTLY, true, "PARTLY", "CLOUDY"}, {WX_CLOUD, true, "CLOUDY", ""},
+    {WX_RAIN, true, "RAIN", ""}, {WX_STORM, true, "THUNDER", "STORM"}, {WX_SNOW, true, "SNOW", ""}, {WX_PARTLY, false, "CLOUDS", "AT NIGHT"}};
+  const auto &s = S[std::min<uint32_t>(ms / 4000, 6)];
+  wxIcon(s.kind, s.day, 4, frame, 23, 21);
+  label(s.a, 88 - labelW(s.a) / 2, 20, th().main); label(s.b, 88 - labelW(s.b) / 2, 31, th().main);
+}
+bool skDemoPlay() {                                // loop(): true = it played one
+  const int k = skDemo; skDemo = 0;
+  if (!k || !hlOn() || !timeValid()) return false;
+  std::unique_ptr<Weather> real(new (std::nothrow) Weather(wx));
+  if (!real) return false;
+  if (!wx.key.length()) wx.key = "F";
+  const bool f = wxF(); uint32_t frame = 0; pjLabels = true;
+  ShowItem it; it.type = 'w'; it.font = 12; it.fg = th().main; it.effect = FX_NONE;
+  wx.ok = true; wx.at = millis(); wx.temp = f ? 72 : 22; wx.code = 2; wx.day = true; wx.fcN = 5; wx.mnN = 0;
+  for (int i = 0; i < 5; i++) { wx.fcHi[i] = f ? 72 - i * 3 : 22 - i; wx.fcLo[i] = wx.fcHi[i] - (f ? 14 : 8); wx.fcCode[i] = i > 2 ? 3 : i; wx.fcSky[i] = i; wx.fcRain[i] = wx.fcSnow[i] = wx.fcWet[i] = 0; }
+  if (k == 121) { wx.sunrise = 0; wx.sunset = nowMin() * 5 / 2 + 1; it.type = 'c'; it.look = LK_SKY; it.sec = 15; playBig(it, true); }
+  else { it.sec = 28; if (!wxScreen(it, frame, skDemoIcon)) { it.sec = 12; frame = 0; wxScreen(it, frame, drawDaysGraph); } }
+  wx = *real;
+  return true;
 }

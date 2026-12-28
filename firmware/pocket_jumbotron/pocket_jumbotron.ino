@@ -263,6 +263,8 @@ struct StkQ {
   bool more = false; float wk = 0, yt = 0, span[3] = {};          // the week and the year in %; span: how much of the price (in %) the 63 levels of the day's, week's, year's line are
   uint8_t nw = 0, ny = 0, wv[40] = {}, yv[56] = {};
 };
+// How long the weather's and the big clocks' pictures take (/api/info drawMs), since the screen came up.
+static struct { uint32_t ms, n, worst; } drawn = {};
 extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
 enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)
 struct HlSay { String s; uint32_t c; };
@@ -619,6 +621,7 @@ void loop() {
   if (xaDemoPlay()) return;                          // trying out the air quality (xair.ino)
   if (rdDemoPlay()) return;                          // trying out the radar (radar.ino)
   if (wnDemoPlay()) return;                          // trying out wind and humidity (xwind.ino)
+  if (skDemoPlay()) return;                          // trying out the sun and the clouds (weather.ino)
   if (playlist.empty()) { delay(5); return; }
   if (playOrder.size() != playlist.size()) shuffleOrder();
   if (playIdx >= playlist.size()) { playIdx = 0; shuffleOrder(); }   // next round (a new random order in shuffle mode)

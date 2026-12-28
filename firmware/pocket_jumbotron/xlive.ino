@@ -353,7 +353,7 @@ static bool playBig(const ShowItem &it, bool demo) {
   std::unique_ptr<HlBit[]> bits(look == LK_BUDDY ? new (std::nothrow) HlBit[HL_N] : nullptr);
   hlBit = bits.get(); hlBits = 0;
   HlIn s; std::vector<HlSay> say;
-  FxGuard fxg; pjLabels = true; shownValid = false;
+  FxGuard fxg; pjLabels = true; shownValid = false; drawn = {};
   if (!on) memset(&hl, 0, sizeof(hl)); else { if (hl.mv) strcpy(hl.cur, hl.nxt); hl.mv = 0; if (hl.n > 90000) hl.n = 0; }   // (an hour: the rain's sums stay exact)
   const uint32_t total = demo ? 21000 : (it.sec ? it.sec : 20) * 1000UL, start = millis();
   const time_t first = time(nullptr);
@@ -376,7 +376,7 @@ static bool playBig(const ShowItem &it, bool demo) {
     if (say.empty()) s.line = ""; else { const HlSay &l = say[ms / 5000 % say.size()]; s.line = l.s; s.lineC = s.sleep ? mix(0x3C4678, l.c, 0.35f) : l.c; }
     if (it.rainbow) s.ink = hsv(t0 / 8 % 1536);
     look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
-    pushCanvas();
+    pushCanvas(); drawTook(t0);
     if (waitFrame(t0, 40)) break;
   }
   hlBit = nullptr; ended = demo ? 0 : millis(); if (!ended) ended = 1; was = demo ? 0 : look;
