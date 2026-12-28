@@ -38,10 +38,10 @@ struct FxGuard { ~FxGuard() { effectEnd(); } };    // frees the fire heat map ho
 // Fireworks: a rocket climbs and bursts into rays of light that sink and go out: a ball with a second color inside, a wide
 // star, or a golden willow that hangs down. Each ray is drawn whole, from its tip back, so a burst is a flower and not a
 // ring of dots. Up to four at a time.
-static void fxFireworks(uint32_t) {
+static void fxFireworks(uint32_t, bool full) {   // full: over the town (xscenes.ino), with fatter sparks
   static const uint32_t C[] = {0xFF3232, 0x50C8FF, 0xFFC828, 0x50FF78, 0xFF64DC, 0xB478FF, 0xFFFFFF};
   const int UP = 22, LIFE = 48;
-  const float big = vH == 32 ? 11 : 21;
+  const float big = vH == 32 ? 11 : full ? 23 : 21;
   auto most = [](int x, int y, uint32_t c, float v) {   // the brighter of what is there and this
     if ((unsigned)x >= (unsigned)vW || (unsigned)y >= (unsigned)vH) return;
     uint8_t *q = canvas[y][x];
@@ -69,6 +69,7 @@ static void fxFireworks(uint32_t) {
         for (int k = len; k >= 0; k--) {
           const float r = std::max(0.f, out - k), q = out > 0 ? r / out : 0;   // what is further out hangs lower
           most(lroundf(s.x + ca * r * far), lroundf(s.y + sa * r * far + sink * q * q), k == 0 && t < 30 ? 0xFFFFFF : willow ? 0xFFB43C : C[ring ? s.c2 : s.c], dim * (1 - 0.7f * k / len));
+          if (full && !ring && k < 5) most(lroundf(s.x + ca * r * far) + 1, lroundf(s.y + sa * r * far + sink * q * q), willow ? 0xFFB43C : C[s.c], dim * (0.9f - 0.12f * k));
         }
       }
     }
@@ -475,6 +476,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
   for (int y = 1; y < vH; y++) memcpy(canvas[y], canvas[0], vW * 3);
   textEdge = smOn() && behind && (it.effect || it.bg);
   if (smOn() && smEffect(it.effect, frame, behind)) return;
+  if (!smOn() && !behind && scScene(it.effect, frame)) return;   // a whole scene (xscenes.ino)
   switch (it.effect) {
     case FX_SNOW:
     case FX_SNOWGLOBE:                           // WF2 and behind text: plain snow (the globe itself is Waveshare + full screen)
@@ -517,7 +519,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
         if (o == 0) px(x + 1, y, c); else if (o == 1) px(x, y + 1, c);
       }
       break;
-    case FX_FIREWORKS: fxFireworks(frame); break;
+    case FX_FIREWORKS: fxFireworks(frame, false); break;
     case FX_STARS:                               // flying through space
       for (auto &f : flakes) {
         int z0 = f.bri;
@@ -761,8 +763,10 @@ static void playFx(const ShowItem &it) {
   shownValid = false;
   while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
-    paintBackground(it, frame++);
+    paintBackground(it, frame);
     pushCanvas();
+    drawTook(t0);                                  // /api/info drawMs
     if (waitFrame(t0, 30)) return;
+    frame = std::max<uint32_t>(frame + 1, (millis() - start) / 30);   // the scenes keep their speed when a picture takes longer
   }
 }
