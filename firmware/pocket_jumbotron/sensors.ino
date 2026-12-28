@@ -336,7 +336,7 @@ static bool imuRead(float &x, float &y, float &z) {
 // Taps: a knock starts when the reading jumps more than tapG away from the slow gravity (a sharp jolt; tilting or carrying
 // it changes slowly). The case rings after a knock: the next knock counts after 100 ms if it stands out from the ringing.
 // Knocks less than 0.45 s apart group (acted on sooner when more knocks would change nothing: tapsWanted); gestureService decides what 1, 2, 3 or more mean. A double tap's second knock must be
-// at least TAP_EVEN of the first: something set down bounces weaker and weaker, a finger knocks about the same twice. The group's face is the first knock's. A group is ignored if the
+// at least TAP_EVEN of the first: something set down bounces weaker and weaker, a finger knocks about the same twice. The group's face is the one most of its first three knocks agree on, else the first's. A group is ignored if the
 // board was moving (slow gravity g* changed > 0.15 g within 0.5 s: picked up, set down), just turned, or asleep.
 // Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
 // How many knocks on this face are enough to act on at once (3 = the most any face uses). While a video's sound plays the
@@ -359,6 +359,7 @@ static void imuTask(void *) {
   uint32_t sideSince = 0, levelSince = 0, stillSince2 = 0, helloAt = 0;
   uint32_t gap = 0;                                   // between the last two knocks
   bool ticked = false;
+  char kf[3] = {}; bool ku[3] = {};                   // the first three knocks' faces, and whether each was a close call
   // The speaker shakes the board too (measured on Hog's spare 2026-12-28: jolts of 0.39 to 0.59 g on the front and the
   // sides, even two in a row, within 2 s of a video's start; the show jumped to the weather). While a video's sound
   // plays, a knock must stand out from what the speaker did so far: more than 1.5 x sndJolt, its strongest jolt, never
@@ -425,6 +426,9 @@ static void imuTask(void *) {
         memmove(rawLog, rawLog + 3, sizeof(rawLog) - 4); rawLog[sizeof(rawLog) - 4] = ax < 0 ? '-' : '+'; rawLog[sizeof(rawLog) - 3] = rawA; rawLog[sizeof(rawLog) - 2] = ' ';
         if (!knocks) { groupFace = f; groupUnsure = unsure; peak1 = j; Serial.printf("Knock on %c (jolt %+.2f %+.2f %+.2f)\n", f, jx, jy, jz); }
         if (!knocks) { moved = false; ticked = false; }
+        if (knocks < 3) { kf[knocks] = f; ku[knocks] = unsure; }
+        // One knock can be read on the wrong side: of three, the side two of them agree on counts (else the first one's).
+        if (knocks == 2 && kf[1] == kf[2] && kf[0] != kf[1]) { groupFace = kf[1]; groupUnsure = ku[1] && ku[2]; }
         if (knocks < 99) knocks++;
         }
       } else if (!armed && now - lastKnock < 60) { peak = std::max(peak, j); if (knocks == 1) peak1 = peak; }
@@ -432,7 +436,8 @@ static void imuTask(void *) {
       // Act as soon as the group can't mean anything else (Hog, 2026-12-28: taps lag). The sides have no triple tap, so
       // their second knock acts at once, and so does every single one while single taps count. Top and front have to wait
       // for a third knock, but only about as long as the first two were apart. (70 ms: the knock's own peak is in.)
-      const uint8_t want = knocks ? tapsWanted(groupFace) : 0;
+      uint8_t want = knocks ? tapsWanted(groupFace) : 0;
+      if (knocks == 2 && want == 2 && kf[0] != kf[1]) want = 3;   // two that disagree: a third one may settle it
       if (knocks == 2 && !ticked && !moved && want == 3 && now - lastKnock >= 70 && (groupFace != 'T' || peak1 > topG) && peak >= peak1 * TAP_EVEN) { ticked = true; sndAck(9); }   // felt it
       const uint32_t rest = knocks >= want && !(moved && kTimerRinging) ? 70 : knocks == 2 ? std::min<uint32_t>(450, std::max<uint32_t>(250, gap + 120)) : 450;
       if (knocks && now - lastKnock > rest && (armed || rest == 70)) {
