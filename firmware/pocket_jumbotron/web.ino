@@ -790,6 +790,21 @@ static void startHomeWeb() {
   });
   web->on("/api/panel-stop", HTTP_POST, []() { if (!touch()) return; panelStopTest(); sendJson("{\"ok\":true}"); });   // test of panelWatch (panel.ino)
 #ifdef SPIRAM_DMA_BUFFER
+#if HAS_FINE
+  // TEST BUILD ONLY: tries ways of feeding a 256x128 wall. mode=0..2, chunk=, gap=, burst=16|32|64, div= (160 MHz / div = panel clock)
+  web->on("/api/fine-tune", HTTP_POST, []() {
+    if (!touch()) return;
+    if (web->hasArg("mode")) fineTune.mode = constrain(web->arg("mode").toInt(), 0, 2);
+    if (web->hasArg("chunk")) fineTune.chunk = constrain(web->arg("chunk").toInt(), 64, 16384) & ~63;
+    if (web->hasArg("gap")) fineTune.gap = constrain(web->arg("gap").toInt(), 0, 200);
+    if (web->hasArg("burst")) { int b = web->arg("burst").toInt(); if (b == 16 || b == 32 || b == 64) fineTune.burst = b; }
+    if (web->hasArg("div")) { LCD_CAM.lcd_clock.lcd_clkm_div_num = constrain(web->arg("div").toInt(), 12, 24); LCD_CAM.lcd_user.lcd_update = 1; }
+    char b[200];
+    snprintf(b, sizeof(b), "{\"mode\":%u,\"chunk\":%u,\"gap\":%u,\"burst\":%u,\"div\":%u,\"stops\":%u,\"pushUs\":%u,\"up\":%u,\"minHeap\":%u}", fineTune.mode, fineTune.chunk, fineTune.gap,
+             fineTune.burst, (unsigned)LCD_CAM.lcd_clock.lcd_clkm_div_num, (unsigned)panelStops, (unsigned)finePushUs, (unsigned)upSec(), (unsigned)ESP.getMinFreeHeap());
+    sendJson(b);
+  });
+#endif
   web->on("/api/panel-load", HTTP_POST, []() {      // keeps PSRAM busy: does the refresh hold? (panel.ino)
     if (!touch()) return;
     bool ok = panelLoad(web->arg("what")[0], web->hasArg("sec") ? web->arg("sec").toInt() : 20, web->hasArg("prio") ? web->arg("prio").toInt() : PANEL_DMA_PRIO);

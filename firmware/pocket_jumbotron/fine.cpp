@@ -7,6 +7,7 @@
 #include <esp_async_memcpy.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include <esp_rom_sys.h>
 #include <string.h>
 #include <algorithm>
 #include <vector>
@@ -47,34 +48,54 @@ void fineEnd() { free(fine); free(lineBuf); free(rowOut); free(ditherLv); fine =
 // A finished row goes to PSRAM by DMA while the next one is being worked out; the processor's own copy took 12 ms of every
 // picture (it first reads each piece of PSRAM it is about to overwrite). No DMA channel, or a copy that never ends: the
 // processor does it, for good.
+// The panel is fed from the same PSRAM and stops for good when it has to wait too long, so a row goes in small pieces
+// (fineTune.chunk), one after each line of LEDs that is prepared for the next row (rowPump), the rest with small gaps.
+FineTune fineTune;
 static async_memcpy_handle_t mover = nullptr;
+static int moverBurst = 0;
 static bool moverBad = false;
 static volatile bool moving = false;
+static uint8_t *rowTo = nullptr;                               // where the row in rowOut goes; bytes on their way or there, all of them
+static size_t rowDone = 0, rowAll = 0;
 static IRAM_ATTR bool moved(async_memcpy_handle_t, async_memcpy_event_t *, void *) { moving = false; return false; }
-static void rowWait() {
-  if (!moving) return;
-  for (int64_t t = esp_timer_get_time(); moving && esp_timer_get_time() - t < 20000;) {}
-  if (moving) { moverBad = true; moving = false; }
+static void rowRest() {                                        // the processor copies what is left
+  if (rowDone >= rowAll) return;
+  memcpy(rowTo + rowDone, (uint8_t *)rowOut + rowDone, rowAll - rowDone);
+  dmaFlush(rowTo + rowDone, rowAll - rowDone);
+  rowDone = rowAll;
 }
-static void rowSend(void *dma, size_t n) {
+static void rowPump() {
+  if (moving || rowDone >= rowAll) return;
+  if (moverBad) { rowRest(); return; }
+  const size_t n = std::min<size_t>(rowAll - rowDone, fineTune.mode == 2 ? fineTune.chunk : rowAll);
+  moving = true;
+  if (esp_async_memcpy(mover, rowTo + rowDone, (uint8_t *)rowOut + rowDone, n, moved, nullptr) != ESP_OK) { moving = false; rowRest(); }   // (the driver drops the cache's old copy of these bytes)
+  else rowDone += n;
+}
+static void rowWait() {
+  while (moving || rowDone < rowAll) {
+    rowPump();
+    for (int64_t t = esp_timer_get_time(); moving && esp_timer_get_time() - t < 20000;) {}
+    if (moving) { moverBad = true; moving = false; rowDone = 0; rowRest(); }
+    if (fineTune.mode == 2 && fineTune.gap && rowDone < rowAll) esp_rom_delay_us(fineTune.gap);
+  }
+}
+static void rowSend(void *dma, size_t n) {                     // (rowWait was called before rowOut was filled)
+  if (mover && moverBurst != fineTune.burst) { esp_async_memcpy_uninstall(mover); mover = nullptr; }
   if (!mover && !moverBad) {
     async_memcpy_config_t c = ASYNC_MEMCPY_DEFAULT_CONFIG();
-    c.backlog = 2; c.dma_burst_size = 64;
+    c.backlog = 2; c.dma_burst_size = moverBurst = fineTune.burst;
     moverBad = esp_async_memcpy_install(&c, &mover) != ESP_OK;
   }
-  if (!moverBad) {                                             // (the driver drops the cache's old copy of these bytes)
-    static bool proven = false;
-    moving = true;
-    if (esp_async_memcpy(mover, dma, rowOut, n, moved, nullptr) != ESP_OK) moving = false;
-    else if (proven) return;
-    else {                                                     // the very first row: look if it really arrived
-      rowWait();
-      if (!moverBad && !memcmp(dma, rowOut, n)) { proven = true; return; }
-      moverBad = true;
-    }
+  static bool proven = false;
+  rowTo = (uint8_t *)dma; rowDone = 0; rowAll = n;
+  if (fineTune.mode == 1) { rowRest(); return; }
+  if (!proven && !moverBad) {                                  // the very first row: look if it really arrived
+    rowWait();
+    if (!moverBad && !memcmp(dma, rowOut, n)) { proven = true; return; }
+    moverBad = true; rowDone = 0;
   }
-  memcpy(dma, rowOut, n);
-  dmaFlush(dma, n);
+  rowPump();
 }
 
 static void readControl(frameStruct *f) {
@@ -155,6 +176,7 @@ static bool push(LineFn line, const void *src, bool full, const FineLut &l) {
         line(src, y, b);
         uint32_t h = sum(b);
         if (h != sums[y]) { sums[y] = h; changed = true; }
+        rowPump();
       }
     }
     if (!changed) continue;

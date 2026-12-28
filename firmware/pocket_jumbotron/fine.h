@@ -36,6 +36,8 @@ void fineEnd();                                    // the wall didn't start: one
 bool finePushCanvas(const uint8_t *canvas, bool full, const FineLut &l);   // canvas + fine layer, then empties the layer
 bool finePushRgb(const uint8_t *rgb, bool full, const FineLut &l);         // a 256x128 picture
 bool finePushYuv(const uint8_t *i420, bool full, const FineLut &l);        // a decoded 256x128 video picture
+struct FineTune { uint8_t mode = 2, burst = 64; uint16_t chunk = 1024, gap = 0; };   // how rows go to PSRAM: 0 whole, 1 processor, 2 pieces
+extern FineTune fineTune;
 extern uint32_t finePushUs;                        // time the last push took (/api/info)
 #else
 static inline bool fineOn() { return false; }
