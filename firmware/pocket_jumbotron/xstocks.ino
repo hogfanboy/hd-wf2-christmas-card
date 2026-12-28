@@ -513,6 +513,7 @@ static void playStocks(const ShowItem &it) {
     if (!marketFresh() && marketDue() && !wxGetMarket(it)) return;
   }
   const String &body = marketText();
+  { size_t n = 1; for (size_t i = 0; i < it.extra.length(); i++) n += it.extra[i] == ','; q.reserve(n); }   // ~260 B each; growing step by step would take up to twice that
   for (int a = 0; a < (int)it.extra.length();) {
     int e = it.extra.indexOf(',', a); if (e < 0) e = it.extra.length();
     String sym = it.extra.substring(a, e); sym.trim(); a = e + 1;

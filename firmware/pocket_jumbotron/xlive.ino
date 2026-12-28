@@ -350,8 +350,8 @@ static bool playBig(const ShowItem &it, bool demo) {
   const bool again = ended && millis() - ended < 1500;   // this clock right after itself: carry on where it was
   const uint8_t look = hlPick(it.look, again && !demo);
   const bool h12 = it.extra != "24", on = again && was == look && !demo;
-  std::unique_ptr<HlBit[]> bits(look == LK_BUDDY ? new (std::nothrow) HlBit[HL_N] : nullptr);
-  hlBit = bits.get(); hlBits = 0;
+  std::unique_ptr<HlBit[]> bits;                   // the crumbs, as soon as no HTTPS download needs the memory
+  hlBit = nullptr; hlBits = 0;
   HlIn s; std::vector<HlSay> say;
   FxGuard fxg; pjLabels = true; shownValid = false; drawn = {};
   if (!on) memset(&hl, 0, sizeof(hl)); else { if (hl.mv) strcpy(hl.cur, hl.nxt); hl.mv = 0; if (hl.n > 90000) hl.n = 0; }   // (an hour: the rain's sums stay exact)
@@ -361,6 +361,7 @@ static bool playBig(const ShowItem &it, bool demo) {
   for (uint32_t t0;;) {
     t0 = millis(); const uint32_t ms = t0 - start;
     time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+    if (look == LK_BUDDY && !hlBit && !wxTight()) { bits.reset(new (std::nothrow) HlBit[HL_N]); hlBit = bits.get(); }
     // until its time is over; a minute about to change is worth staying for
     if (ms >= total && !hl.mv && !(lt.tm_sec >= (it.sec ? 57 : 52) && ms < total + 12000 && !demo) && !wxHold(ms - total)) break;
     if ((int)(ms / 1000) / 20 != seen) { seen = ms / 20000; hlRead(s, it, look); hlLines(say, look == LK_BUDDY ? 71 : look == LK_SKY ? 92 : 120 - hlLineW("WED 24"), look == LK_CLEAN || (look == LK_BUDDY && h12 && s.wx && (lt.tm_hour + 11) % 12 < 9)); }

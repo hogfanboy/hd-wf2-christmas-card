@@ -7,6 +7,7 @@ struct Spark { int16_t x, y, vx, vy; uint8_t life, max; uint16_t hue; };   // th
 static Spark sparks[96];
 struct Shell { int8_t t; uint8_t x, y, kind, c, c2; };       // a firework: t = steps since launch (below 0: waits)
 static Shell shells[4];
+static bool heatOn = false;                       // this item has a fire
 static uint8_t *heat = nullptr;                  // fire heat map vW x (vH + 1), 0..255
 static uint8_t mHead[22], mLen[22], mSpd[22];    // matrix rain: head row in 1/4 rows, trail length, speed
 static char mGlyph[22][8];
@@ -27,11 +28,11 @@ static void effectInit(const ShowItem &it) {
   for (auto &s : sparks) s.life = 0;
   for (int i = 0; i < 4; i++) shellNew(i, i * 15);
   for (int c = 0; c < 22; c++) { mHead[c] = rnd(40); mLen[c] = 3 + rnd(5); mSpd[c] = 1 + rnd(3); for (int r = 0; r < 8; r++) mGlyph[c][r] = MGLYPHS[rnd(sizeof(MGLYPHS) - 1)]; }
-  if (it.effect == FX_FIRE && !heat) heat = (uint8_t *)calloc(vW, vH + 1);
+  heatOn = it.effect == FX_FIRE;
   sleighX = it.effect == FX_SLEIGH && it.type == 'f' ? -94 * 16 : it.effect == FX_TURKEY ? -36 * 16 : it.effect == FX_BUNNY ? -32 * 16 : it.effect == FX_BABY ? -36 * 16 : -50 * 16;
   sleighWait = 0;
 }
-static void effectEnd() { free(heat); heat = nullptr; }
+static void effectEnd() { free(heat); heat = nullptr; heatOn = false; }
 struct FxGuard { ~FxGuard() { effectEnd(); } };    // frees the fire heat map however the item ends
 
 // Fireworks: a rocket climbs and bursts into rays of light that sink and go out: a ball with a second color inside, a wide
@@ -78,6 +79,7 @@ static void fxFireworks(uint32_t) {
 // Fire: a few flames wander along the bottom. Heat rises, cools and spreads a little to the sides, and sways with the draft,
 // so it stays one smooth tongue instead of noise. Full screen: tall, with sparks; behind a message: low.
 static void fxFire(bool behind) {
+  if (!heat && heatOn && !wxTight()) heat = (uint8_t *)calloc(vW, vH + 1);   // (the fire starts a few seconds later during an HTTPS download)
   if (!heat) return;
   static uint32_t f = 0; f++;
   const int n = vW / 14 + 1, low = vH == 32 ? 2 : 0;
