@@ -101,7 +101,7 @@ static volatile float sndJoltNow = 0;             // for tuning (/api/sensors): 
 static volatile uint32_t sndHeardAt = 0;          // millis() when something louder than a whisper last went out (0 = never)
 static void sndWrite(uint8_t *b, size_t n) {
   const int16_t *v = (const int16_t *)b;
-  for (size_t i = 0; i < n / 2; i += 8) if (v[i] > 1500 || v[i] < -1500) { sndHeardAt = millis() | 1; break; }
+  for (size_t i = 0; i < n / 2; i += 8) if (v[i] > 1500 || v[i] < -1500) { sndHeardAt = std::max<uint32_t>(1, millis()); break; }
   i2s.write(b, n);
 }
 
@@ -341,9 +341,10 @@ static bool imuRead(float &x, float &y, float &z) {
 // Orientation from g*: flat = |z| > 0.85 g, upright = |z| < 0.5 g.
 // How many knocks on this face are enough to act on at once (3 = the most any face uses). While a video's sound plays the
 // sides always need two: a single one could be the speaker.
+static bool filmSound() { return pcmBusy && !soundMuted; }   // a video's sound is on
 static uint8_t tapsWanted(char face) {
   if (kTimerRinging || helloUntil) return 1;
-  if (face == 'L' || face == 'R') return tapsAwake() && !pcmBusy ? 1 : 2;
+  if (face == 'L' || face == 'R') return tapsAwake() && !filmSound() ? 1 : 2;
   return face == 'F' && kTimerEnd ? 2 : 3;
 }
 
@@ -362,10 +363,10 @@ static void imuTask(void *) {
   char kf[3] = {}; bool ku[3] = {};                   // the first three knocks' faces, and whether each was a close call
   // The speaker shakes the board too (measured on Hog's spare 2026-12-28: jolts of 0.39 to 0.59 g on the front and the
   // sides, even two in a row, within 2 s of a video's start; the show jumped to the weather). While a video's sound
-  // plays, a knock must stand out from what the speaker did so far: more than 1.5 x sndJolt, its strongest jolt, never
-  // taken as less than SND_JOLT_MIN, fading by half in a minute. The last 0.8 s are left out, or a double tap would
+  // is on, quiet parts too, a knock must stand out from what the speaker did so far: more than 1.3 x sndJolt, its
+  // strongest jolt (up to 0.77 g measured), fading by half in a minute, and never less than FILM_KNOCK_G. The last 0.8 s are left out, or a double tap would
   // raise the bar for itself. Spoken prompts are short and softer: SAY_KNOCK_G, so quick taps on the timer still count.
-  const float SND_JOLT_MIN = 0.5f, SAY_KNOCK_G = 0.4f;
+  const float SND_JOLT_MIN = 0.5f, FILM_KNOCK_G = 0.75f, SAY_KNOCK_G = 0.4f;
   float sndJolt = SND_JOLT_MIN, slot[8] = {}; int slotI = 0; uint32_t slotAt = 0;
   for (;;) {
     float x, y, z;
@@ -393,14 +394,14 @@ static void imuTask(void *) {
       float mv = 0;                                   // how far g* moved in the last 0.5 s
       for (int i = 0; i < 6; i++) mv = std::max(mv, fabsf(gx - hist[0][i]) + fabsf(gy - hist[1][i]) + fabsf(gz - hist[2][i]));
       const uint32_t heard = sndHeardAt;
-      const bool loud = heard && now - heard < 250;
-      slot[slotI] = std::max(slot[slotI], loud && pcmBusy ? j : 0);
+      const bool film = filmSound(), loud = film || (heard && (int32_t)(now - heard) < 250);   // (signed: it may be a moment newer than now)
+      slot[slotI] = std::max(slot[slotI], film ? j : 0);
       if (now - slotAt >= 100) {
         slotAt = now; slotI = (slotI + 1) % 8;
-        if (loud && pcmBusy) sndJolt = std::min(0.8f, std::max({SND_JOLT_MIN, sndJolt * 0.99885f, slot[slotI]}));   // (the oldest one)
+        if (film) sndJolt = std::min(0.8f, std::max({SND_JOLT_MIN, sndJolt * 0.99885f, slot[slotI]}));   // (the oldest one)
         slot[slotI] = 0; sndJoltNow = sndJolt;
       }
-      const float knockG = std::max(tapG * 0.6f, !loud ? 0 : pcmBusy ? sndJolt * 1.5f : SAY_KNOCK_G);
+      const float knockG = std::max(tapG * 0.6f, !loud ? 0 : film ? std::max(FILM_KNOCK_G, sndJolt * 1.3f) : SAY_KNOCK_G);
       bool moving = mv > 0.15f || now - turnedAt < 1500 || asleep;
       // Knocks
       if (!armed && now - lastKnock >= 100) armed = true;
@@ -510,7 +511,7 @@ void gestureService() {
   //   front: weather now, three = hold this item; timer: pause / resume
   //   top: start a 5-minute timer; timer: cancel. Three = sound on / off
   const uint32_t now = millis();
-  const bool side = face == FACE_LEFT || face == FACE_RIGHT, awake = tapsAwake() && !pcmBusy;
+  const bool side = face == FACE_LEFT || face == FACE_RIGHT, awake = tapsAwake() && !filmSound();
   if (n == 1 && !(side && awake)) return;
   if (face == FACE_TOP && n == 3) {
     soundMuted = !soundMuted; prefs.putBool("mute", soundMuted);
