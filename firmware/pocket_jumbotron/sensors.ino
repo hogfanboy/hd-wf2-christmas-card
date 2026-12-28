@@ -185,6 +185,9 @@ static void mixLeftover() {
 // A video is starting: a prompt still waiting in sndReq would be overwritten, so it moves to the mixer.
 static void sayOverVideo() { uint8_t q = sndReq; if (q >= 0x80) mixReq = q - 0x80; }
 
+// A video asking for its sound just as the task finished the sound before could lose pcmBusy: then closing the video
+// freed the sound the task was still reading (a crash). So the task says itself that it is busy, before it looks at pcmStop.
+static void sndFilmStart() { pcmBusy = true; __sync_synchronize(); }
 static void soundTask(void *) {
   bool ampWarm = false;                            // the amp is still on from the sound just before
   for (;;) {
@@ -206,6 +209,7 @@ static void soundTask(void *) {
       bool want = !soundMuted || mixN;
       if (want != ampOn) { ampOn = want; digitalWrite(PIN_AMP, ampOn ? HIGH : LOW); }
     };
+    if (r == 3 || r == 5) sndFilmStart();
     if (r >= 0x80) {                                                               // spoken prompt
       uint32_t from = sayFrom; sayFrom = 0;
       if (sndClip(r - 0x80, from)) { ampWarm = ampOn; continue; }                  // a video took over: it says the rest
@@ -264,7 +268,7 @@ static void soundTask(void *) {
 }
 
 // Video sound (the player calls these). The buffer must stay valid until soundStopPcm() returns.
-void soundStopPcm() { pcmStop = true; uint32_t t = millis(); while (pcmBusy && millis() - t < 400) delay(2); }
+void soundStopPcm() { pcmStop = true; __sync_synchronize(); uint32_t t = millis(); while (pcmBusy && millis() - t < 400) delay(2); }
 void soundPlayPcm(const int16_t *d, uint32_t n) {
   if (!soundOk || !d || !n) return;
   soundStopPcm();
