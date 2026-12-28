@@ -1,5 +1,5 @@
 // ---------- Prices no older than 5 minutes ----------
-// While the US stock market is open the card asks Yahoo itself for the prices of the show's own symbols, every 5 minutes:
+// While the US stock market is open the card asks Yahoo itself for the prices of the show's own symbols, just before they come up:
 // no account, nothing in between, so every copy of this project works by itself. The website's file (online.ino) still
 // brings the names and the lines of the day, week and year; liveApply puts a newer price on top of them. No answer, or a
 // price that isn't newer: the website's stays, so a broken service only means older prices, and they always say their time.
@@ -7,8 +7,8 @@
 // ("off" = nowhere), without an update of the cards.
 static const char *const LIVE_URL = "https://query1.finance.yahoo.com/v8/finance/spark?range=1d&interval=1d&symbols=";
 static const int LIVE_MAX = 20;                  // symbols in one request; Yahoo refuses more
-static const uint32_t LIVE_EVERY = 290UL * 1000, LIVE_REST = 30UL * 60 * 1000;   // LIVE_REST: a holiday, or it keeps failing
-static const uint32_t LIVE_ROOM = 80UL * 1024;   // free memory it takes to start (no PSRAM): these prices can wait, the card must not run dry
+static const uint32_t LIVE_EVERY = 200UL * 1000, LIVE_REST = 30UL * 60 * 1000;   // (wxService: once a round at most) LIVE_REST: a holiday, or it keeps failing
+static const uint32_t LIVE_ROOM = 84UL * 1024;   // free memory it takes to start (no PSRAM): these prices can wait, the card must not run dry
 
 static struct {
   std::vector<LiveQ> q; String want, url = LIVE_URL;

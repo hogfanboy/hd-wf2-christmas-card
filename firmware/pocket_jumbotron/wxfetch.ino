@@ -232,10 +232,14 @@ void wxService(const ShowItem &it) {
   if (!wj && !playerWhole() && !playerAlloc() && it.type == 'p') quietRestart(BOOT_LOWMEM);
   const ShowItem *next = nullptr, *town = nullptr, *stock = nullptr;
   size_t n = playOrder.size();
-  for (size_t k = 0; k < n && !(next && town && stock); k++) {
+  // The stocks screen holds up to 6 KB and takes more while it starts: without PSRAM no HTTPS for it while it is on itself,
+  // unless the show has nothing calmer. The newest prices come during the last item before it, so once a round at most.
+  bool calm = false, last = false, seen = false;   // calm: there is an item to load them in; last: this is the last one before the stocks
+  for (size_t k = 0; k < n; k++) {
     const ShowItem &c = playlist[playOrder[(playIdx + k) % n]];   // playIdx is already past this item
     if (!itemActive(c)) continue;
     if (!next) next = &c;
+    if (c.type != 'p') { if (!seen) last = c.type == 's'; seen = true; if (c.type != 's') calm = true; }
     if (!town && c.type == 'w') town = &c;
     if (!stock && c.type == 's') stock = &c;
   }
@@ -247,12 +251,13 @@ void wxService(const ShowItem &it) {
   if (wj || it.type == 'p') return;
   if (it.type == 'w' && !wxFresh(wxTown(it))) return;   // nothing for this one yet: playWeather gets it first
   if (it.type == 's' && !marketFresh() && marketDue()) return;   // the same for playStocks
-  uint8_t parts = stock && marketDue() ? WJ_FEED : 0;
-  if (stock && liveDue()) parts |= WJ_LIVE;
+  const bool now = it.type != 's' || !calm || HAS_PSRAM;
+  uint8_t parts = stock && now && marketDue() ? WJ_FEED : 0;
+  if (stock && now && (last || !calm) && liveDue()) parts |= WJ_LIVE;
   if (town) parts |= wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0);
   // Once a day (checkin.ino). It takes the most memory of all, so without PSRAM it goes alone and only while there is plenty,
   // not next to the big clocks. A show that never leaves that much checks in at 3 am (checkinNight).
   if (HAS_PSRAM) { if (checkinDue()) parts |= WJ_CHECKIN; }
   else if (!parts && !(it.type == 'c' && it.look) && ESP.getFreeHeap() >= CHECKIN_ROOM && checkinDue()) parts = WJ_CHECKIN;
-  wxAsk(key, parts, town ? town->rzoom : 0);
+  if (wxAsk(key, parts, town ? town->rzoom : 0) && !HAS_PSRAM && next && next->type == 's' && it.type != 's' && (parts & WJ_HTTPS)) wjHold = true;   // through before the stocks start
 }
