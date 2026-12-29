@@ -11,29 +11,30 @@
 //    together with the radar screen, which needs 12 KB more: each waits for the other (rdShowing, wxSecure).
 #include <atomic>
 static std::atomic<bool> wjDone{false}, wjSkip{false};   // the task is finished; leave out the parts not started yet
+static const uint8_t WJ_HTTPS = WJ_ALERTS | WJ_FEED | WJ_LIVE | WJ_CHECKIN;
 static TaskHandle_t wjTask = nullptr;
 static uint32_t wjSince = 0;                     // millis() when it started
 static std::atomic<bool> wjSecure{false};        // an HTTPS download is at work: the lowest free memory there is
 static bool wjHold = false;                      // the next item can't start before the download is in
 static const uint32_t WX_NEW = 10UL * 60 * 1000, WX_OK = 30UL * 60 * 1000;   // older: ask again in the background / wait for it
 
-// The lowest free memory during the last download of each kind, and what was free before it (/api/info "https": alerts, stocks, check-in).
-uint32_t wxLow[3][2] = {};
+// The lowest free memory during the last download of each kind, and what was free before it (/api/info "https": alerts, stocks, check-in, live prices).
+uint32_t wxLow[4][2] = {};
 static void wxTaskRun(void *) {
   uint32_t t0 = millis();
-  for (uint8_t p : {WJ_GEO, WJ_FC, WJ_AIR, WJ_ALERTS, WJ_FEED, WJ_RADAR, WJ_CHECKIN}) {
+  for (uint8_t p : {WJ_GEO, WJ_FC, WJ_AIR, WJ_ALERTS, WJ_FEED, WJ_LIVE, WJ_RADAR, WJ_CHECKIN}) {
     if (!(wj->parts & p) || wjSkip) continue;
     if (p == WJ_GEO) geoGet();
     else if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
-    else if (p == WJ_ALERTS || p == WJ_FEED || p == WJ_CHECKIN) {
+    else if (p & WJ_HTTPS) {
       for (uint32_t t = millis(); !HAS_PSRAM && rdShowing && !wjSkip && millis() - t < 30000;) delay(50);   // the radar screen's 12 KB first
       if (wjSkip) continue;
       wjSecure = true;
-      uint32_t *low = wxLow[p == WJ_ALERTS ? 0 : p == WJ_FEED ? 1 : 2];
+      uint32_t *low = wxLow[p == WJ_ALERTS ? 0 : p == WJ_FEED ? 1 : p == WJ_CHECKIN ? 2 : 3];
       low[0] = ESP.getFreeHeap();
       const bool watch = heap_caps_monitor_local_minimum_free_size_start() == ESP_OK;
-      if (p == WJ_ALERTS) alertsGet(wj->extra); else if (p == WJ_FEED) marketGet(); else checkinGet();
+      if (p == WJ_ALERTS) alertsGet(wj->extra); else if (p == WJ_FEED) marketGet(); else if (p == WJ_LIVE) liveGet(); else checkinGet();
       if (watch) { low[1] = ESP.getMinFreeHeap(); heap_caps_monitor_local_minimum_free_size_stop(); }
       wjSecure = false;
     }
@@ -50,7 +51,7 @@ bool wxStuck() { return wxBusy() && millis() - wjSince > 15UL * 60 * 1000; }   /
 bool wxSecure() { return !HAS_PSRAM && wjSecure; }   // big pieces of memory should wait a moment (radar screen)
 // An HTTPS download is at work or comes next in the task. Screens leave out what they can do without for these seconds
 // (the crumbs of the buddy clock, 4 KB; the fire, 8 KB), or a WF2 gets down to a few KB.
-bool wxTight() { return !HAS_PSRAM && wxBusy() && (wj->parts & ~wj->did & (WJ_ALERTS | WJ_FEED | WJ_CHECKIN)); }
+bool wxTight() { return !HAS_PSRAM && wxBusy() && (wj->parts & ~wj->did & WJ_HTTPS); }
 static void wxTaskEnd() {                         // after wjDone: gives the task's stack back
   if (!wjTask) return;
   while (eTaskGetState(wjTask) != eSuspended) delay(1);
@@ -88,6 +89,7 @@ static void wxTake() {
   wxTakeRadar();
   wxTaskEnd();
   if (wj->did & WJ_FEED) marketTake();
+  if (wj->did & WJ_LIVE) liveTake();
   if (wj->did & WJ_CHECKIN) checkinTake();
   uint32_t now = millis();
   if (((wj->did & WJ_FC) && wj->fcOk) || ((wj->did & WJ_AIR) && wj->aqi >= 0) || ((wj->did & WJ_ALERTS) && wj->alCode > 0)) netAlive();
@@ -127,7 +129,7 @@ static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoo
   if (!wj) return false;
   wj->extra = extra; wj->parts = parts;
   if (parts & WJ_RADAR) { float lat, lon; wxLatLon(extra, lat, lon); rdStart(wj->rd, lat, lon, rzoom); }
-  if (parts & WJ_FEED) marketAsked();
+  if (parts & (WJ_FEED | WJ_LIVE)) marketAsked();
   wjDone = false; wjSkip = false; wjSince = millis();
   if (xTaskCreatePinnedToCore(wxTaskRun, "wx", 8192, nullptr, 1, &wjTask, 0) != pdPASS) {
     Serial.println("Weather task: no memory");
@@ -135,7 +137,7 @@ static bool wxAsk(const String &extra, uint8_t parts, uint8_t rzoom) {   // rzoo
     return false;
   }
 #if !HAS_PSRAM
-  if (parts & (WJ_ALERTS | WJ_RADAR | WJ_FEED | WJ_CHECKIN)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
+  if (parts & (WJ_HTTPS | WJ_RADAR)) playerLend();           // after the task's stack is placed, so that doesn't land in the middle of it
 #endif
   return true;
 }
@@ -230,10 +232,14 @@ void wxService(const ShowItem &it) {
   if (!wj && !playerWhole() && !playerAlloc() && it.type == 'p') quietRestart(BOOT_LOWMEM);
   const ShowItem *next = nullptr, *town = nullptr, *stock = nullptr;
   size_t n = playOrder.size();
-  for (size_t k = 0; k < n && !(next && town && stock); k++) {
+  // The stocks screen holds up to 6 KB and takes more while it starts: without PSRAM no HTTPS for it while it is on itself,
+  // unless the show has nothing calmer. The newest prices come during the last item before it, so once a round at most.
+  bool calm = false, last = false, seen = false;   // calm: there is an item to load them in; last: this is the last one before the stocks
+  for (size_t k = 0; k < n; k++) {
     const ShowItem &c = playlist[playOrder[(playIdx + k) % n]];   // playIdx is already past this item
     if (!itemActive(c)) continue;
     if (!next) next = &c;
+    if (c.type != 'p') { if (!seen) last = c.type == 's'; seen = true; if (c.type != 's') calm = true; }
     if (!town && c.type == 'w') town = &c;
     if (!stock && c.type == 's') stock = &c;
   }
@@ -245,11 +251,13 @@ void wxService(const ShowItem &it) {
   if (wj || it.type == 'p') return;
   if (it.type == 'w' && !wxFresh(wxTown(it))) return;   // nothing for this one yet: playWeather gets it first
   if (it.type == 's' && !marketFresh() && marketDue()) return;   // the same for playStocks
-  uint8_t parts = stock && marketDue() ? WJ_FEED : 0;
+  const bool now = it.type != 's' || !calm || HAS_PSRAM;
+  uint8_t parts = stock && now && marketDue() ? WJ_FEED : 0;
+  if (stock && now && (last || !calm) && liveDue()) parts |= WJ_LIVE;
   if (town) parts |= wxDue(key, town->alerts) | (wxRadarDue(*town, key) ? WJ_RADAR : 0);
   // Once a day (checkin.ino). It takes the most memory of all, so without PSRAM it goes alone and only while there is plenty,
-  // not next to the big clocks. A show that never leaves that much checks in at 3 am (checkinNight).
+  // not next to the big clocks or the stocks. A show that never leaves that much checks in at 3 am (checkinNight).
   if (HAS_PSRAM) { if (checkinDue()) parts |= WJ_CHECKIN; }
-  else if (!parts && !(it.type == 'c' && it.look) && ESP.getFreeHeap() >= CHECKIN_ROOM && checkinDue()) parts = WJ_CHECKIN;
-  wxAsk(key, parts, town ? town->rzoom : 0);
+  else if (!parts && now && !(it.type == 'c' && it.look) && ESP.getFreeHeap() >= CHECKIN_ROOM && checkinDue()) parts = WJ_CHECKIN;
+  if (wxAsk(key, parts, town ? town->rzoom : 0) && !HAS_PSRAM && next && next->type == 's' && it.type != 's' && (parts & WJ_HTTPS)) wjHold = true;   // through before the stocks start
 }
