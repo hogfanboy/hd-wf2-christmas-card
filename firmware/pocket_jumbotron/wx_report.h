@@ -1,0 +1,63 @@
+// What an airport's weather report (METAR) says about the sky and what falls from it. Plain C++, so it runs on a PC too.
+// Copy in web/app/3-weather.js (obsRead, obsCode).
+#pragma once
+#include <string.h>
+#include <stdlib.h>
+struct WxReport { int wet = 0; bool fog = false; int cover = -1, base = 0; };   // wet = weather code of rain, snow..., 0 = dry;
+// cover 0 = clear, 1 = few, 2 = scattered, 3 = a ceiling (base = its height in 100 ft), 9 = nothing below 12,000 ft (the
+// machine sees no higher), -1 = not said
+static WxReport reportRead(const char *raw) {
+  WxReport r;
+  char t[12];
+  for (int k = 0; *raw; k++) {
+    while (*raw == ' ') raw++;
+    size_t n = strcspn(raw, " ");
+    if (!n) break;
+    const size_t m = n < sizeof(t) - 1 ? n : sizeof(t) - 1;
+    memcpy(t, raw, m); t[m] = 0; raw += n;
+    if (!strcmp(t, "RMK")) break;                  // from here on: remarks
+    if (k < 2 || n > 9) continue;                  // the airport and the time
+    if (!strcmp(t, "CLR")) { if (r.cover < 0) r.cover = 9; continue; }
+    if (!strcmp(t, "SKC")) { r.cover = 0; continue; }
+    const bool vv = !strncmp(t, "VV", 2) && n == 5;
+    const int c = vv || !strncmp(t, "BKN", 3) || !strncmp(t, "OVC", 3) ? 3 : !strncmp(t, "SCT", 3) ? 2 : !strncmp(t, "FEW", 3) ? 1 : 0;
+    if (c && n >= 5) {
+      const int h = atoi(t + (vv ? 2 : 3));
+      if (r.cover == 9 || c > r.cover) { r.cover = c; r.base = h; }   // layers go up: the first ceiling is the lowest
+      continue;
+    }
+    // weather: an optional - or +, then pairs of letters ("-RASN", "+TSRA", "FZFG"); VC.. = only in the vicinity
+    const char *p = t; const char how = *p == '-' || *p == '+' ? *p++ : 0;
+    const size_t l = strlen(p);
+    if (l < 2 || l % 2 || l > 8 || strspn(p, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != l || !strncmp(p, "VC", 2)) continue;
+    bool ts = false, sn = false, ra = false, dz = false, fz = false, fg = false, part = false, known = true;
+    for (size_t i = 0; i < l; i += 2) {
+      auto is = [&](const char *w) { return !strncmp(p + i, w, 2); };
+      if (is("TS")) ts = true; else if (is("SN") || is("SG") || is("PL") || is("GS")) sn = true; else if (is("RA") || is("UP") || is("GR")) ra = true;
+      else if (is("DZ")) dz = true; else if (is("FZ")) fz = true; else if (is("FG")) fg = true;
+      else if (is("MI") || is("BC") || is("PR") || is("BL") || is("DR")) part = true;
+      else if (!is("SH") && !is("BR") && !is("HZ") && !is("FU")) known = false;
+    }
+    if (!known) continue;
+    if (part) { if (fg || sn) continue; }          // patches of fog, blowing snow: nothing falls
+    if (fg) r.fog = true;
+    const int code = ts ? 95 : sn ? (how == '-' ? 71 : how == '+' ? 75 : 73) : ra ? (fz ? 66 : how == '-' ? 61 : how == '+' ? 65 : 63) : dz ? (fz ? 56 : 51) : 0;
+    if (code > r.wet) r.wet = code;
+  }
+  return r;
+}
+// The code for now: the forecast's (code), put right by the report. Measured at ten pairs of airports, 14 days: whether it is gray was right 89-92 % of the
+// time at an airport 20 miles away, 79-86 % in the forecast. Rain in either one counts: each misses hours the other has.
+static int reportCode(const WxReport &r, int code) {
+  if (r.wet) return r.wet;
+  if (code > 48) return code;
+  if (r.fog) return 45;
+  switch (r.cover) {
+    case 0: return 0;
+    case 1: return 1;
+    case 2: return 2;
+    case 3: return r.base < 80 ? 3 : r.base < 180 ? (code < 3 ? 2 : 3) : 2;   // low = gray; medium: as the forecast says; high clouds are thin
+    case 9: return code > 3 ? 2 : code;   // clouds higher up: the forecast knows
+  }
+  return code;
+}

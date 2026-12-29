@@ -3,7 +3,7 @@
 // ---------- Weather (same look as the card; the preview fetches the real weather too) ----------
 const wxKind = (c) => c <= 1 ? 'sun' : c === 2 ? 'partly' : c === 3 ? 'cloud' : c === 45 || c === 48 ? 'fog'
   : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'snow' : c >= 95 ? 'storm' : 'rain';
-const wxWord = (c) => c === 0 ? 'CLEAR' : c === 1 ? 'MOSTLY CLEAR' : c === 2 ? 'PARTLY CLOUDY' : c === 3 ? 'CLOUDY' : c === 45 || c === 48 ? 'FOG'
+const wxWord = (c, day) => day && c <= 1 ? (c ? 'MOSTLY SUNNY' : 'SUNNY') : c === 0 ? 'CLEAR' : c === 1 ? 'MOSTLY CLEAR' : c === 2 ? 'PARTLY CLOUDY' : c === 3 ? 'CLOUDY' : c === 45 || c === 48 ? 'FOG'
   : c >= 51 && c <= 57 ? 'DRIZZLE' : c >= 61 && c <= 67 ? 'RAIN' : c >= 71 && c <= 77 ? 'SNOW' : c >= 80 && c <= 82 ? 'SHOWERS'
   : c === 85 || c === 86 ? 'SNOW SHOWERS' : c >= 95 ? 'THUNDERSTORM' : '';
 const disc = (x, y, r) => { tctx.beginPath(); tctx.arc(x + 0.5, y + 0.5, r + 0.5, 0, 6.2832); tctx.fill(); };
@@ -202,6 +202,7 @@ function rainSoon(w) {                            // { m: minutes until it start
     if (r.m < 0) { if (wet) { r.m = Math.max(0, end - 15); r.snow = w.mn[i][1] > 0; } }
     else if (!wet) { r.ends = Math.max(0, end - 15); break; }
   }
+  if (r.m > 0 && w.wetNow) r.m = 0;              // it already does
   return r;
 }
 function rainSoonText({ m, snow, ends }) {
@@ -371,6 +372,71 @@ function wxSky(code, sun, light, cover) {
 }
 // An hour that counts as cloudy but has sun for a third of the time or more (copy of the card's hrSunny).
 const hrSunny = (sun, i) => sun?.[i] != null && (sun[i] + (sun[i + 1] ?? sun[i])) / 2 >= 1200;
+// "Feels like" as the US weather service works it out (copy of the card's feelsUS).
+function feelsUS(t, mph, hum) {
+  if (t <= 50 && mph >= 3) { const v = mph ** 0.16; return Math.min(t, 35.74 + 0.6215 * t - 35.75 * v + 0.4275 * t * v); }
+  if (t < 80 || hum == null) return t;
+  const easy = 0.5 * (t + 61 + (t - 68) * 1.2 + hum * 0.094);
+  if ((easy + t) / 2 < 80) return easy;
+  let h = -42.379 + 2.04901523 * t + 10.14333127 * hum - 0.22475541 * t * hum - 0.00683783 * t * t - 0.05481717 * hum * hum
+    + 0.00122874 * t * t * hum + 0.00085282 * t * hum * hum - 0.00000199 * t * t * hum * hum;
+  if (hum < 13 && t <= 112) h -= (13 - hum) / 4 * Math.sqrt((17 - Math.abs(t - 95)) / 17);
+  else if (hum > 85 && t <= 87) h += (hum - 85) / 10 * (87 - t) / 5;
+  return h;
+}
+// The nearest airport's report on the sky and what falls from it (copy of the card's wx_report.h and reportGet).
+function obsRead(raw) {
+  const r = { wet: 0, fog: false, cover: -1, base: 0 }, KNOWN = 'TS SN SG PL GS RA UP GR DZ FZ FG MI BC PR BL DR SH BR HZ FU'.split(' ');
+  for (const t of raw.split(' RMK')[0].trim().split(/ +/).slice(2)) {
+    if (t.length > 9) continue;
+    if (t === 'CLR') { if (r.cover < 0) r.cover = 9; continue; }
+    if (t === 'SKC') { r.cover = 0; continue; }
+    const vv = /^VV...$/.test(t), c = vv || /^(BKN|OVC)/.test(t) ? 3 : t.startsWith('SCT') ? 2 : t.startsWith('FEW') ? 1 : 0;
+    if (c && t.length >= 5) { if (r.cover === 9 || c > r.cover) { r.cover = c; r.base = parseInt(t.slice(vv ? 2 : 3), 10) || 0; } continue; }
+    const how = /^[-+]/.test(t) ? t[0] : '', p = how ? t.slice(1) : t, w = p.match(/../g) || [];
+    if (p.length < 2 || p.length % 2 || p.length > 8 || p.startsWith('VC') || !w.every(x => KNOWN.includes(x))) continue;
+    const is = (...a) => w.some(x => a.includes(x)), sn = is('SN', 'SG', 'PL', 'GS'), fg = is('FG');
+    if (is('MI', 'BC', 'PR', 'BL', 'DR') && (fg || sn)) continue;
+    if (fg) r.fog = true;
+    r.wet = Math.max(r.wet, is('TS') ? 95 : sn ? (how === '-' ? 71 : how ? 75 : 73) : is('RA', 'UP', 'GR') ? (is('FZ') ? 66 : how === '-' ? 61 : how ? 65 : 63) : is('DZ') ? (is('FZ') ? 56 : 51) : 0);
+  }
+  return r;
+}
+function obsCode(r, code) {
+  if (r.wet) return r.wet;
+  if (code > 48) return code;
+  if (r.fog) return 45;
+  return r.cover === 3 ? (r.base < 80 ? 3 : r.base < 180 ? (code < 3 ? 2 : 3) : 2) : r.cover === 9 ? (code > 3 ? 2 : code) : r.cover < 0 ? code : r.cover;
+}
+async function obsGet(lat, lon) {
+  let best = null, far = 40;                       // km
+  for (const s of WX_STATIONS.split(',')) {
+    const [id, st, a, o] = s.split(' '), d = Math.hypot((a / 100 - lat) * 111.2, (o / 100 - lon) * 111.2 * Math.cos(lat * 0.01745));
+    if (d < far) { far = d; best = [id, st]; }
+  }
+  if (!best) return null;
+  try {
+    const o = (await (await fetch(`https://mesonet.agron.iastate.edu/json/current.py?station=${best[0]}&network=${best[1]}_ASOS`, { signal: AbortSignal.timeout(4000) })).json()).last_ob, age = Date.now() - Date.parse(o.utc_valid);
+    if (!o.raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
+    const r = obsRead(o.raw);
+    return r.wet || r.fog || r.cover >= 0 ? r : null;
+  } catch { return null; }
+}
+// What the card makes of the numbers after a download (forecastGet): today's chance of rain from the hours that
+// are left, gusts, and the airport's report for now and the first hour.
+function wxPutRight(w, j, rep, lat, lon) {
+  const sun = j.hourly?.sunshine_duration;
+  if (w.code === 3 && w.day && hrSunny(sun, 0)) w.code = 2;
+  w.hr.forEach((x, i) => { if (x[1] === 3 && x[3] && hrSunny(sun, i)) x[1] = 2; });
+  if (w.hr.length && w.fc[0]?.[3] != null) w.fc[0][3] = Math.min(w.fc[0][3], Math.max(0, ...w.hr.slice(0, 24 - w.hr0).map(x => x[2])));
+  if (lat > 24 && lat < 50 && lon > -125 && lon < -66 && w.wind != null && w.gust != null) w.gust = Math.max(w.wind, Math.min(w.gust, 1.8 * w.wind));
+  if (w.F && w.wind != null) w.feels = feelsUS(w.temp, w.wind, w.hum);
+  const h0 = w.hr[0];
+  w.wetNow = !!rep?.wet;
+  if (rep) w.code = obsCode(rep, w.code);
+  if (h0 && w.wetNow) { h0[1] = w.code; h0[2] = Math.max(h0[2], 60); } else if (h0 && w.code <= 48 && h0[2] < 50) h0[1] = w.code;
+  return w;
+}
 function wgSky5(w, k) {                           // the card's wgSky
   const [code, , , rain, , , s] = w.fc[k], kind = wxKind(code), sky = s < 5 ? s : kind === 'sun' ? code : kind === 'partly' ? 2 : 4;
   return rain >= 30 ? Math.max(sky, 2) : sky;
@@ -656,9 +722,9 @@ function drawRadar(it, w, ms) {
 // The line under the temperature takes turns, like the card: the sky, then only what matters today (rain or snow
 // on the way, else today's chance when 10% or more; strong gusts; high UV in the daytime; unhealthy air), then feels like.
 function wxSay(w, pj) {
-  const say = [[wxWord(w.code), TH().acc]], rs = rainSoon(w);
+  const say = [[wxWord(w.code, w.day), TH().acc]], rs = rainSoon(w);
   if (rs.m >= 0) say.push([rainSoonText(rs), rs.snow ? '#ffffff' : WX_PCT]);
-  else if (w.fc?.[0]?.[3] >= 10) say.push([(wxKind(w.fc[0][0]) === 'snow' ? 'SNOW ' : 'RAIN ') + Math.round(w.fc[0][3]) + '%', TH().acc]);
+  else if (!w.wetNow && w.fc?.[0]?.[3] >= 10) say.push([(wxKind(w.fc[0][0]) === 'snow' ? 'SNOW ' : 'RAIN ') + Math.round(w.fc[0][3]) + '%', TH().acc]);
   const amt = wxGraph() && wgAmount(w, 0);
   if (amt) say.push([`${amt.snow ? 'SNOW' : 'RAIN'} TODAY ${amt.v} ${w.F ? 'IN' : amt.snow ? 'CM' : 'MM'}`, amt.snow ? '#ffffff' : WX_PCT]);
   if (w.gust >= (w.F ? 30 : 50)) say.push(['GUSTS ' + Math.round(w.gust) + (w.F ? ' MPH' : ' KM/H'), TH().acc]);
@@ -775,16 +841,18 @@ async function wxFetch(it) {
   const F = it.unit === 'F' || (it.unit === 'A' && usesF());
   try {
     const ask = (sky) => fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9&hourly=temperature_2m,weather_code,precipitation_probability,is_day${sky ? ',sunshine_duration' : ''}&forecast_hours=25&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset${sky}&timezone=auto&forecast_days=14${F ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : ''}`);
+    const rep = obsGet(+it.lat, +it.lon);
     let r = await ask(',sunshine_duration,daylight_duration,cloud_cover_mean');
     if (r.status === 400) r = await ask('');       // the service dropped one of these: go without (like the card)
     const j = await r.json(), c = j.current, d = j.daily, h = j.hourly, m = j.minutely_15, rain = d.precipitation_probability_max || [];
     const hm = (iso) => iso ? +iso.slice(11, 13) * 60 + +iso.slice(14, 16) : null;
-    it.wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code === 3 && c.is_day && hrSunny(h?.sunshine_duration, 0) ? 2 : c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
+    const wx = { temp: c.temperature_2m, feels: c.apparent_temperature ?? c.temperature_2m, code: c.weather_code, day: !!c.is_day, F, off: j.utc_offset_seconds || 0,
       hum: c.relative_humidity_2m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m, windDir: c.wind_direction_10m, uv: c.uv_index, dew: c.dew_point_2m,
       hi: d.temperature_2m_max[0], lo: d.temperature_2m_min[0], sunrise: hm(d.sunrise?.[0]), sunset: hm(d.sunset?.[0]), sunrise2: hm(d.sunrise?.[1]),
       fc: d.weather_code.map((code, i) => { const [c, sky] = wxSky(code, d.sunshine_duration?.[i], d.daylight_duration?.[i], d.cloud_cover_mean?.[i]); return [c, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i], sky]; }),
-      hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i] === 3 && h.is_day[i] && hrSunny(h.sunshine_duration, i) ? 2 : h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
+      hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
+    it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon);
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
       .then(a => { if (it.wx && a.current?.us_aqi != null) {
         const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
