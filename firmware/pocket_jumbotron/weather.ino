@@ -120,8 +120,8 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
   return rep.wet || rep.fog || rep.cover >= 0;
 }
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
-// against 14 airports over three weeks in December it called 2 of 863 clear hours cloudy, the usual forecast 44 (17 with
-// hrSunny). A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
+// against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
+// hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
 static void skyGet(const String &lat, const String &lon) {
   Weather &wx = wj->fc;
   static String none;                                  // the last town it doesn't know
@@ -131,18 +131,18 @@ static void skyGet(const String &lat, const String &lon) {
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                  "&hourly=weather_code&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
+                  "&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) none = town;
   float sky[25];
   const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
-  const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"weather_code\":[", hr, sky, 25)) : 0;
+  const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"cloud_cover\":[", hr, sky, 25)) : 0;
   Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
   for (int i = 0; i < n; i++) {
-    if (!(sky[i] >= 0 && sky[i] <= 3) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
-    wx.hrCode[i] = (uint8_t)sky[i];
+    if (isnan(sky[i]) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    wx.hrCode[i] = (sky[i] >= 20) + (sky[i] >= 50) + (sky[i] >= 70);
     if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
   }
 }

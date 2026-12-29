@@ -429,9 +429,9 @@ function wxPutRight(w, j, rep, lat, lon, sky) {
   if (w.code === 3 && w.day && hrSunny(sun, 0)) w.code = 2;
   w.hr.forEach((x, i) => { if (x[1] === 3 && x[3] && hrSunny(sun, i)) x[1] = 2; });
   sky?.forEach((c, i) => {
-    if (c == null || c > 3 || !w.hr[i] || w.hr[i][1] > 3) return;
-    w.hr[i][1] = c;
-    if (!i && w.code <= 3) w.code = c;             // now goes with its hour
+    if (c == null || !w.hr[i] || w.hr[i][1] > 3) return;
+    w.hr[i][1] = (c >= 20) + (c >= 50) + (c >= 70);
+    if (!i && w.code <= 3) w.code = w.hr[0][1];             // now goes with its hour
   });
   if (w.hr.length && w.fc[0]?.[3] != null) w.fc[0][3] = Math.min(w.fc[0][3], Math.max(0, ...w.hr.slice(0, 24 - w.hr0).map(x => x[2])));
   if (lat > 24 && lat < 50 && lon > -125 && lon < -66 && w.wind != null && w.gust != null) w.gust = Math.max(w.wind, Math.min(w.gust, 1.8 * w.wind));
@@ -859,9 +859,9 @@ async function wxFetch(it) {
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     let sky = null;
     try {                                          // the US: the sky of the dry hours from the weather service's blend (the card's skyGet)
-      const q = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&hourly=weather_code&forecast_hours=25&timezone=auto&models=ncep_nbm_conus`);
+      const q = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus`);
       const n = q.ok ? (await q.json()).hourly : null;
-      if (n?.weather_code && n.time?.[0] === h?.time[0]) sky = n.weather_code;
+      if (n?.cloud_cover && n.time?.[0] === h?.time[0]) sky = n.cloud_cover;
     } catch { /* the usual forecast is fine */ }
     it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky);
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
