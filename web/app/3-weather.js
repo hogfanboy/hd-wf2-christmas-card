@@ -786,11 +786,11 @@ async function wxFetch(it) {
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i] === 3 && h.is_day[i] && hrSunny(h.sunshine_duration, i) ? 2 : h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
     try {                                          // the US: the sky of the dry hours from the weather service's blend (the card's skyGet)
-      const q = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&hourly=weather_code&forecast_hours=25&timezone=auto&models=ncep_nbm_conus`);
+      const q = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus`);
       const n = q.ok ? (await q.json()).hourly : null, w = it.wx;
-      if (n?.weather_code && w && n.time?.[0] === h?.time[0]) n.weather_code.forEach((sky, i) => {
-        if (sky == null || sky > 3 || !w.hr[i] || w.hr[i][1] > 3) return;
-        w.hr[i][1] = sky;
+      if (n?.cloud_cover && w && n.time?.[0] === h?.time[0]) n.cloud_cover.forEach((c, i) => {
+        if (c == null || !w.hr[i] || w.hr[i][1] > 3) return;
+        const sky = w.hr[i][1] = (c >= 20) + (c >= 50) + (c >= 70);
         if (!i && w.code <= 3) w.code = sky;
       });
     } catch { /* the usual forecast is fine */ }
