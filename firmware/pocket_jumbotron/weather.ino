@@ -119,6 +119,33 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
   rep = reportRead(raw.c_str());
   return rep.wet || rep.fog || rep.cover >= 0;
 }
+// In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
+// against 14 airports over three weeks in December it called 2 of 863 clear hours cloudy, the usual forecast 44 (17 with
+// hrSunny). A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
+static void skyGet(const String &lat, const String &lon) {
+  Weather &wx = wj->fc;
+  static String none;                                  // the last town it doesn't know
+  const String town = lat + "," + lon;
+  if (town == none || !wx.hrN) return;
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+                  "&hourly=weather_code&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
+  const int code = http.GET();
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  if (code == 400) none = town;
+  float sky[25];
+  const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
+  const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"weather_code\":[", hr, sky, 25)) : 0;
+  Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
+  for (int i = 0; i < n; i++) {
+    if (!(sky[i] >= 0 && sky[i] <= 3) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    wx.hrCode[i] = (uint8_t)sky[i];
+    if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
+  }
+}
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
 static bool forecastGet(const String &extra) {
@@ -201,12 +228,6 @@ static bool forecastGet(const String &extra) {
     for (int i = 0; i < n && h0 / 60 + i < 24; i++) left = std::max(left, (int)wx.hrPop[i]);
     if (!isnan(wx.fcRain[0])) wx.fcRain[0] = std::min(wx.fcRain[0], (float)left);
   }
-  // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
-  WxReport rep;
-  wx.wetNow = false;
-  if (reportGet(lat, lon, rep)) { wx.code = reportCode(rep, wx.code); wx.wetNow = rep.wet != 0; }
-  if (n > 0 && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
-  else if (n > 0 && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.hr0 = h0 / 60; wx.hrN = h0 < 0 ? 0 : n;
   // the next 2 hours, 15 minutes at a time
   wx.mn0 = jsonHM(body, "\"time\":[\"", mn);
@@ -215,6 +236,14 @@ static bool forecastGet(const String &extra) {
   jsonArr(body, "\"snowfall\":[", mn, wx.mnSnow, 9);
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
+  body = String();                                     // its memory back before the next request
+  skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
+  WxReport rep;
+  wx.wetNow = false;
+  if (reportGet(lat, lon, rep)) { wx.code = reportCode(rep, wx.code); wx.wetNow = rep.wet != 0; }
+  if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
+  else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
   return true;
 }

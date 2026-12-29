@@ -422,12 +422,17 @@ async function obsGet(lat, lon) {
     return r.wet || r.fog || r.cover >= 0 ? r : null;
   } catch { return null; }
 }
-// What the card makes of the numbers after a download (forecastGet): today's chance of rain from the hours that
+// What the card makes of the numbers after a download (forecastGet): the hours' sky, today's chance of rain from the hours that
 // are left, gusts, and the airport's report for now and the first hour.
-function wxPutRight(w, j, rep, lat, lon) {
+function wxPutRight(w, j, rep, lat, lon, sky) {
   const sun = j.hourly?.sunshine_duration;
   if (w.code === 3 && w.day && hrSunny(sun, 0)) w.code = 2;
   w.hr.forEach((x, i) => { if (x[1] === 3 && x[3] && hrSunny(sun, i)) x[1] = 2; });
+  sky?.forEach((c, i) => {
+    if (c == null || c > 3 || !w.hr[i] || w.hr[i][1] > 3) return;
+    w.hr[i][1] = c;
+    if (!i && w.code <= 3) w.code = c;             // now goes with its hour
+  });
   if (w.hr.length && w.fc[0]?.[3] != null) w.fc[0][3] = Math.min(w.fc[0][3], Math.max(0, ...w.hr.slice(0, 24 - w.hr0).map(x => x[2])));
   if (lat > 24 && lat < 50 && lon > -125 && lon < -66 && w.wind != null && w.gust != null) w.gust = Math.max(w.wind, Math.min(w.gust, 1.8 * w.wind));
   if (w.F && w.wind != null) w.feels = feelsUS(w.temp, w.wind, w.hum);
@@ -852,7 +857,13 @@ async function wxFetch(it) {
       fc: d.weather_code.map((code, i) => { const [c, sky] = wxSky(code, d.sunshine_duration?.[i], d.daylight_duration?.[i], d.cloud_cover_mean?.[i]); return [c, d.temperature_2m_max[i], d.temperature_2m_min[i], rain[i], d.snowfall_sum?.[i], d.precipitation_sum?.[i], sky]; }),
       hr: h ? h.time.map((_, i) => [h.temperature_2m[i], h.weather_code[i], h.precipitation_probability[i] ?? 0, !!h.is_day[i]]) : [], hr0: h ? +h.time[0].slice(11, 13) : 0,
       mn: m ? m.time.map((_, i) => [m.precipitation[i] ?? 0, m.snowfall?.[i] ?? 0]) : [], mn0: m ? hm(m.time[0]) : null, aqi: -1 };
-    it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon);
+    let sky = null;
+    try {                                          // the US: the sky of the dry hours from the weather service's blend (the card's skyGet)
+      const q = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${it.lat}&longitude=${it.lon}&hourly=weather_code&forecast_hours=25&timezone=auto&models=ncep_nbm_conus`);
+      const n = q.ok ? (await q.json()).hourly : null;
+      if (n?.weather_code && n.time?.[0] === h?.time[0]) sky = n.weather_code;
+    } catch { /* the usual forecast is fine */ }
+    it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky);
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
       .then(a => { if (it.wx && a.current?.us_aqi != null) {
         const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
