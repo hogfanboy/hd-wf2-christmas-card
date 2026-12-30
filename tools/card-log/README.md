@@ -15,5 +15,10 @@ A private Google Sheet with one row per card: last seen, software, panels, crash
 The sheet emails you (its owner) in the morning when a card has been quiet for two days, and when the daily check of the weather and
 stock sources (`tools/source-check/`) stopped running: at most one email a day, each thing once.
 
+**"Was this you?"** Put your website's address in `SITE` at the top of the script before you run `setup`. Every 15 minutes the sheet
+then looks whether the website offers the cards other software, and emails you. It runs at Google, so somebody who got into your GitHub
+account can't switch it off. It also tells you when the website hasn't answered for a day. Other software under the same version
+number isn't noticed: cards don't install that by themselves.
+
 After changing the script: paste it, save, run `setup` again (it may ask for a new permission), then Deploy > Manage deployments > pencil > Version: New version. A *new deployment* would get another URL.
 "Anyone" only lets cards send a check-in; the sheet itself stays private. Someone could send made-up cards: delete those rows.

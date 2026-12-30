@@ -1,6 +1,8 @@
 // Pocket Jumbotron card log: a Google Sheet with one row per card, filled in by the cards' daily check-in
 // (firmware/pocket_jumbotron/checkin.ino). This is the sheet's script: Extensions > Apps Script. Setup: README.md here.
 // The sheet stays private to its owner. The script's web address only takes check-ins; it never shows anyone the list.
+const SITE = '';                 // your project's website, for the "Was this you?" email: 'https://<your name>.github.io/<your project>/'
+                                 // (setup remembers it: left empty, the one from last time stays)
 const SHEET = 'Cards';
 const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes, last 7 days', 'First seen', 'Check-ins', 'Full id', 'Total', 'By day'];   // the last three are hidden
 const NOID = 'Without id';       // cards whose owner left out the id: only counted, one row per day
@@ -31,8 +33,53 @@ function setup() {
   const color = (text, back) => SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith(text).setBackground(back).setRanges([status]).build();
   sh.setConditionalFormatRules([color('On', '#c6efce'), color('Quiet', '#ffeb9c'), color('Gone', '#f4c7c3'),
     SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setBackground('#f4c7c3').setRanges([sh.getRange(FIRST, 8, rows)]).build()]);
-  for (const t of ScriptApp.getProjectTriggers()) if (t.getHandlerFunction() === 'daily') ScriptApp.deleteTrigger(t);
+  for (const t of ScriptApp.getProjectTriggers()) if (['daily', 'watchSite'].includes(t.getHandlerFunction())) ScriptApp.deleteTrigger(t);
   ScriptApp.newTrigger('daily').timeBased().everyDays(1).atHour(8).create();
+  const props = PropertiesService.getScriptProperties();
+  if (SITE && SITE !== props.getProperty('site')) { props.setProperty('site', SITE.replace(/\/*$/, '/')); props.deleteProperty('offers'); }
+  if (!props.getProperty('site')) { console.log('No website at the top of the script: no "Was this you?" emails.'); return; }
+  watchSite();
+  ScriptApp.newTrigger('watchSite').timeBased().everyMinutes(15).create();
+  console.log('Watching ' + props.getProperty('site') + ', software there now: ' + (props.getProperty('offers') || 'none found'));
+}
+
+// Every 15 minutes: does the website offer the cards other software than before? Then one email, "Was this you?". It runs at
+// Google, so somebody who got into the GitHub account can't switch it off. The first look only remembers what is there.
+// Cards install a higher version number by themselves, so the number is what counts, not a rebuilt file.
+const OFFERS = { 'firmware/info.json': 'HD-WF2', 'firmware/info-waveshare.json': 'Waveshare' };
+function watchSite() {
+  const props = PropertiesService.getScriptProperties(), site = props.getProperty('site'), now = Date.now();
+  if (!site) return;
+  const had = JSON.parse(props.getProperty('offers') || 'null'), has = Object.assign({}, had), news = [];
+  let answers = 0;
+  for (const file in OFFERS) {
+    let v = '';
+    try {
+      const r = UrlFetchApp.fetch(site + file + '?t=' + now, { muteHttpExceptions: true });
+      if (r.getResponseCode() !== 200) continue;
+      v = String(JSON.parse(r.getContentText()).version);
+    } catch (e) { continue; }                    // no answer, or not a list: the next look is in 15 minutes
+    answers++;
+    if (!/^[\w.-]{1,20}$/.test(v)) v = 'unreadable';
+    if (had && had[file] !== v) news.push('- ' + OFFERS[file] + ': ' + v + ' (before: ' + (had[file] || 'none') + ')');
+    has[file] = v;
+  }
+  const mail = (subject, lines) => MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Pocket Jumbotron: ' + subject, lines.join('\n'));
+  if (news.length) mail('new software on your website. Was this you?', ['Your website now offers the cards other software:', '', ...news, '',
+    'If you published it, there is nothing to do.', '',
+    'If you did not, somebody may be in your GitHub account. Cards install new software by themselves between 3:00 and 3:50 AM, so before then:',
+    '1. Unplug your cards, and tell friends to unplug theirs.',
+    '2. Change your GitHub password and turn on two-factor sign-in: https://github.com/settings/security',
+    '3. Sign out everybody else: https://github.com/settings/sessions', '', site]);
+  if (answers) {                                 // after the email: if that fails, the next look tries again
+    props.setProperty('offers', JSON.stringify(has));
+    props.deleteProperty('siteBad');
+    return;
+  }
+  // The website itself is gone: the cards then get no app, stocks or updates. One email after a day.
+  const bad = Number(props.getProperty('siteBad')) || 0;
+  if (!bad) props.setProperty('siteBad', String(now));
+  else if (bad > 1 && now - bad > 864e5) { mail('your website has not answered for a day', ['The cards get their app, stock prices and updates from it: ' + site, 'Weather and clock keep working.']); props.setProperty('siteBad', '1'); }
 }
 
 // Every morning: one email if a card went quiet since the last time, or if the daily check of the weather and stock
