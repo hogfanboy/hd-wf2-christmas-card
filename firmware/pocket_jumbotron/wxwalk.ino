@@ -785,7 +785,10 @@ bool wwDemoPlay() {                                // loop(): true = it played o
   SmallView sv;                                    // one P5: LED by LED
   effectInit(it);
   wxMinMs = wwMs(1, false, false);
-  if (wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk) && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
+  pushDither = !smOn();
+  const bool stopped = wxScreen(it, frame, smOn() ? smHoursWalk : drawHoursWalk);
+  pushDither = false;
+  if (stopped && buttonAction != BTN_NEXT) wwDemo = 0;   // the button or the phone: enough
   wwHolTest = -1; wx = *real; delete real;
   if (d > 9) { wmDate = 0; wpTurn = turn; }
   return true;

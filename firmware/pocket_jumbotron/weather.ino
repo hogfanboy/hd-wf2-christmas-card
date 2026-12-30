@@ -1190,7 +1190,7 @@ static void playWeather(const ShowItem &item) {
       // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)
       case S_HOURS:
         if (smStillHours()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, smHoursWalk); break; }   // one P5 (xsmallwalk.ino)
-        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); pushDither = true; stop = wxScreen(graph, frame, drawHoursWalk); pushDither = false; break; }   // wxwalk.ino; dithered: the sky's dark shades would show as bands
         if (!smOn()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smHours); break;
