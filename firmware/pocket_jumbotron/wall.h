@@ -39,7 +39,11 @@ class WallPanel : public MatrixPanel_I2S_DMA {
 extern WallPanel *panel;
 
 extern bool wallNative;                          // the picture's top left corner goes 1:1 on the LEDs (small walls)
+#if HAS_WALL
 bool wallSmall();                                // 64x32 or 64x64 LEDs: the screens have their own layouts (xsmall.ino)
+#else
+static constexpr bool wallSmall() { return false; }   // (the compiler drops the small layouts)
+#endif
 extern bool wallDirect;                          // drawPixelRGB888 takes the LEDs of a small wall as they are, not picture pixels
 bool wallFine();                                 // 256x128 LEDs on a HAS_FINE board, or wider (picture in the middle, black beside it): full detail (fine.h)
 struct WallSeg { int16_t x, yTop, yBot; int8_t dir; };   // one panel's part of a chain row: wall x of its first pixel, wall rows

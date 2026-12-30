@@ -41,7 +41,8 @@ function wallLoad() {
   const w = card.wall;
   $('wallBox').hidden = !w;
   if (!w || $('wallBox').open) return;                       // don't overwrite a choice being made
-  const list = WALL_LAYOUTS.filter(([k, c, r]) => c * r * WALL_KIND[k].w * WALL_KIND[k].h <= w.max);
+  $('wallBox').querySelectorAll('.multi').forEach((e) => { e.hidden = !!w.one; });   // one: the $7 card drives one P2.5 only
+  const list = WALL_LAYOUTS.filter(([k, c, r]) => c * r * WALL_KIND[k].w * WALL_KIND[k].h <= w.max && !(w.one && (k || c * r > 1)));
   if (!list.some(([k, c, r]) => k === w.kind && c === w.cols && r === w.rows)) list.push([w.kind, w.cols, w.rows]);
   $('wallLay').innerHTML = list.map(([kind, cols, rows]) => `<option value="${kind},${cols},${rows}">${wallName({ kind, cols, rows })}</option>`).join('');
   $('wallLay').value = [w.kind, w.cols, w.rows].join(); $('wallRun').value = w.first + ',' + w.snake; $('wallTurn').checked = !!w.turn;
