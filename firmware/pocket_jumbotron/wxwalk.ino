@@ -478,10 +478,16 @@ static void wwColors(int x, float *o) {            // column x's own colors, 9 n
     {0x240C50, 0x8C2458, 0xE6640A}};                                 // sunrise and sunset
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
   const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
-  float d = 99;                                    // columns to the nearest sunrise or sunset
-  for (int i = 1; i < 13; i++) if (wwF.day[i] != wwF.day[i - 1]) d = std::min(d, fabsf(x + 0.5f - wwEdge(i)));
-  const float dusk = budClamp(1.25f - d / 20) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);
-  const float lit = wwF.day[h] ? 1 : budClamp(1 - d / 14);   // night is black
+  float d = 99; bool sunny = wwF.day[h];           // columns to the nearest sunrise or sunset, which side of it x is on
+  for (int i = 1; i < 13; i++) if (wwF.day[i] != wwF.day[i - 1]) {
+    float at = wwEdge(i);
+    const int m = wwF.day[i] ? wx.sunrise : wx.sunset;   // its real minute, if it is the one between these two hours
+    if (m >= 0) { const float t = (m - wx.hr0 * 60 + 1440) % 1440 / 60.0f; if (fabsf(t - (i - 0.5f)) <= 0.6f) at = wwX(t); }
+    const float e = fabsf(x + 0.5f - at);
+    if (e < d) { d = e; if (e < 12) sunny = (x + 0.5f >= at) == wwF.day[i]; }
+  }
+  const float dusk = budClamp((12 - d) / 7) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);   // about one hour of color
+  const float lit = sunny ? 1 : budClamp(1 - d / 12);   // night is black
   const bool flash = s == 4 && wwFlash();          // lightning lights up the storm's own stretch
   for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
     const float a = C[s][q] >> (16 - 8 * j) & 255, b = C[5][q] >> (16 - 8 * j) & 255;
@@ -491,10 +497,10 @@ static void wwColors(int x, float *o) {            // column x's own colors, 9 n
 static void wwBack() {
   uint8_t raw[W][9]; float c[9]; int sum[9] = {0};
   for (int x = 0; x < W; x++) { wwColors(x, c); for (int j = 0; j < 9; j++) raw[x][j] = c[j]; }
-  for (int i = -8; i <= 8; i++) for (int j = 0; j < 9; j++) sum[j] += raw[std::max(0, i)][j];
-  for (int x = 0; x < W; x++) {                    // hours melt into each other over 17 columns
+  for (int i = -5; i <= 5; i++) for (int j = 0; j < 9; j++) sum[j] += raw[std::max(0, i)][j];
+  for (int x = 0; x < W; x++) {                    // hours melt into each other over 11 columns
     float mix9[9];
-    for (int j = 0; j < 9; j++) { mix9[j] = sum[j] / 17.0f; sum[j] += raw[std::min(W - 1, x + 9)][j] - raw[std::max(0, x - 8)][j]; }
+    for (int j = 0; j < 9; j++) { mix9[j] = sum[j] / 11.0f; sum[j] += raw[std::min(W - 1, x + 6)][j] - raw[std::max(0, x - 5)][j]; }
     for (int y = WW_TOP; y < WW_FLOOR; y++) {
       const float v = (y - WW_TOP) * 2.0f / (WW_FLOOR - 1 - WW_TOP); const int q = v < 1 ? 0 : 1;
       uint32_t rgb = 0;
