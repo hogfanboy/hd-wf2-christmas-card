@@ -472,28 +472,32 @@ static void wwOrbDraw() {
 // The sky's own color behind the scene (rows WW_TOP to WW_FLOOR - 1; the numbers and hours stay on black): blue by day,
 // gray under clouds, sunset colors around the sunrise and sunset columns, black at night. Three stops, top to horizon.
 static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
-  static const uint32_t C[7][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF},   // clear or partly (Hog picked these blues on the panel)
+  static const uint32_t C[5][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF},   // clear or partly (Hog picked these blues on the panel)
     {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E},  // cloudy or fog; rain
-    {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34},  // snow; thunderstorm
-    {0x240C50, 0x8C2458, 0xE6640A},                                  // sunrise and sunset
-    {0x1E3C96, 0x5A4696, 0xAA5A64}};                                 // on the way there (straight from the pale blue it turns gray)
+    {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34}}; // snow; thunderstorm
+  // An evening, by columns from sunset (10 = an hour; a sunrise is its mirror): day blue, a touch of orange, violet, navy,
+  // black. From violet on, top and horizon are the same color, so the dark steps run straight up (no rings).
+  static const int8_t AT[7] = {-14, -8, -3, 1, 5, 9, 13};
+  static const uint32_t E[7][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF}, {0x3C8CE6, 0x6EAAF5, 0xBED7FA}, {0x376ED2, 0x8282E1, 0xFFBE82},
+    {0x284BAA, 0x6450B4, 0xE6785A}, {0x322D8C, 0x322D8C, 0x322D8C}, {0x0F195A, 0x0F195A, 0x0F195A}, {0, 0, 0}};
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
   const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
-  float d = 99; bool sunny = wwF.day[h];           // columns to the nearest sunrise or sunset, which side of it x is on
+  float d = 99, past = wwF.day[h] ? -99 : 99;      // columns after the nearest sunset (before the nearest sunrise)
   for (int i = 1; i < 13; i++) if (wwF.day[i] != wwF.day[i - 1]) {
     float at = wwEdge(i);
     const int m = wwF.day[i] ? wx.sunrise : wx.sunset;   // its real minute, if it is the one between these two hours
     if (m >= 0) { const float t = (m - wx.hr0 * 60 + 1440) % 1440 / 60.0f; if (fabsf(t - (i - 0.5f)) <= 0.6f) at = wwX(t); }
     const float e = fabsf(x + 0.5f - at);
-    if (e < d) { d = e; if (e < 12) sunny = (x + 0.5f >= at) == wwF.day[i]; }
+    if (e < d && e < 14) { d = e; past = wwF.day[i] ? at - x - 0.5f : x + 0.5f - at; }
   }
-  const float dusk = budClamp((14 - d) / 10) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);   // about one hour of color
-  const float lit = sunny ? 1 : budClamp(1 - d / 12);   // night is black
+  int n = 0; while (n < 5 && past >= AT[n + 1]) n++;
+  const float f = budClamp((past - AT[n]) / (AT[n + 1] - AT[n])), own = budClamp((9 - past) / 8);
+  const float evening = s == 0 ? 1 : s == 1 ? 0.45f : 0;
   const bool flash = s == 4 && wwFlash();          // lightning lights up the storm's own stretch
   for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
-    const float a = C[s][q] >> (16 - 8 * j) & 255, m = s ? a : C[6][q] >> (16 - 8 * j) & 255, b = C[5][q] >> (16 - 8 * j) & 255;
-    const float c = dusk < 0.5f ? a + (m - a) * 2 * dusk : m + (b - m) * (2 * dusk - 1);
-    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : c * std::max(lit, dusk);
+    const int sh = 16 - 8 * j;
+    const float a = C[s][q] >> sh & 255, p = E[n][q] >> sh & 255, r = E[n + 1][q] >> sh & 255;
+    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : a * own * (1 - evening) + (p + (r - p) * f) * evening;
   }
 }
 static void wwBack() {
