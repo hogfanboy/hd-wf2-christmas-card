@@ -9,6 +9,8 @@
 //   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
+//   gate.ino      every request to the internet: which addresses, how many
+//   sites.ino     the website's addresses (own, built in, backup), the app's copy on the card
 //   online.ino    HTTPS from the website, the market quotes, automatic location + time zone
 //   quotes.ino    prices no older than 5 minutes while the stock market is open
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
@@ -67,6 +69,13 @@
 #include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware (board.h: pins and features per board) ----
+#if !__has_include("site_url.h")
+#error "First run: node tools/build-web.mjs (it writes site_url.h, the website your cards will use)"
+#endif
+#include "site_url.h"                          // PJ_SITE: this copy's website (tools/site.mjs)
+#include "signed.h"                            // updates must be made with this copy's key
+#include "site_ca.h"
+#include "google_ca.h"
 #include "board.h"
 #include "wall.h"                              // the panels: type, how many, how they are chained
 #include "fine.h"                              // walls of 256x128 LEDs in full detail
@@ -96,7 +105,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.5";
+static const char *FW_VERSION = "1.6.6-beta7";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -106,6 +115,7 @@ uint8_t themeIx = 3;                           // color theme (canvas.ino THEMES
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
 bool checkIn = true;                           // the daily check-in (checkin.ino) says which card it is; saved in NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
+bool updEarly = false;                         // this card gets new versions first, the others a few days later; saved in NVS
 extern bool updateNow;
 uint8_t wxMatchFx();                           // weather.ino: snow / rain / none for "match the weather"
 // The HUB75 library already applies CIE1931 brightness correction (lumConvTab), so no extra gamma here.
@@ -274,6 +284,8 @@ enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.
 struct LiveQ { char sym[12]; float price, prev; uint32_t at; };   // a stock's price right from the quote service (quotes.ino); prev: the close before
 struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
+#include "wx_stations.h"                        // US airports and their reports (weather.ino reportGet)
+#include "wx_report.h"
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
 struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
 std::deque<ShowItem> playlist;                 // (a vector would need one big piece of memory for a long show)
@@ -443,7 +455,8 @@ void healthService() {                         // loop(), between items
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  if (lt.tm_hour == 4) quietRestart(BOOT_NIGHTLY);
+  uint8_t mac[6]; WiFi.macAddress(mac);            // (each card at its own minute, or all would ask the weather service at once)
+  if (lt.tm_hour == 4 && lt.tm_min >= mac[5] % 50) quietRestart(BOOT_NIGHTLY);
 }
 
 void setup() {
@@ -606,6 +619,7 @@ void loop() {
   static bool wallKept = false;
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); markAppValid(); }   // a new panel layout or a fresh update has run fine: keep it
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
+  gateTick();
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in

@@ -9,13 +9,15 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { ORIGINAL, SITE, IS_ORIGINAL, siteFor } from './site.mjs';
+
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !detail ? '' : ': ' + detail}`); if (!ok) failed++; };
 
 // 1. Every inline script in the pages people open parses (a syntax error = a blank page on every phone).
-const pages = ['docs/app/index.html', 'docs/builder/index.html', 'docs/install.html', 'docs/index.html', 'docs/go.html', 'web/wifi.html'];
+const pages = ['docs/app/index.html', 'docs/builder/index.html', 'docs/install.html', 'docs/index.html', 'docs/go.html', 'docs/make-your-own.html', 'web/wifi.html'];
 for (const p of pages) {
   if (!fs.existsSync(path.join(root, p))) { check(p, false, 'missing (run node tools/build-web.mjs first)'); continue; }
   const html = read(p);
@@ -31,6 +33,31 @@ for (const p of pages) {
     if (err) break;
   }
   check(`${p} scripts parse (${scripts.length})`, !err, err);
+}
+
+// The website address is filled in from where the code lives (tools/site.mjs). The original's must never change (cards out
+// there only know that one), and nobody else's copy may carry it.
+{
+  const own = 'https://hogfanboy.github.io/hd-wf2-christmas-card/';
+  check('the original keeps its address', siteFor(ORIGINAL) === own, siteFor(ORIGINAL));
+  check('a copy gets its own', siteFor('Some-One/my-sign') === 'https://some-one.github.io/my-sign/' && siteFor('Ann/ann.github.io') === 'https://ann.github.io/'
+    && siteFor('a/b', 'https://sign.example.com') === 'https://sign.example.com/');
+  const dir = 'firmware/pocket_jumbotron/', src = [...fs.readdirSync(path.join(root, dir)).filter(f => /\.(ino|cpp|h)$/.test(f) && f !== 'site_url.h').map(f => dir + f),
+    ...fs.readdirSync(path.join(root, 'web/app')).map(f => 'web/app/' + f), 'docs/install.html', 'docs/go.html', 'docs/friend.js'];
+  const bad = src.filter(f => /hogfanboy/i.test(read(f)));
+  check('no address written into the code', !bad.length, bad.join(', '));
+  check(`this build uses ${SITE}`, read(dir + 'site_url.h').includes(`"${SITE}"`) && read('docs/app/index.html').includes(SITE) && !/\/\*(PJ_SITE|PJ_REPO|CONTENT_REPO)\*\//.test(read('docs/app/index.html') + read('docs/builder/index.html'))
+    && (IS_ORIGINAL || !read('docs/app/index.html').includes(own)));
+}
+
+// Every request the firmware makes goes through the gate (gate.ino): allowed addresses, so many an hour.
+{
+  const bad = [];
+  for (const f of fs.readdirSync(path.join(root, 'firmware/pocket_jumbotron')).filter(f => /\.(ino|cpp)$/.test(f))) {
+    const l = read('firmware/pocket_jumbotron/' + f).split('\n');
+    l.forEach((t, i) => { if (/http\.begin\(/.test(t) && !/^\s*\/\//.test(t) && !l.slice(Math.max(0, i - 2), i + 1).some(x => /gateOpen\(/.test(x))) bad.push(`${f}:${i + 1}`); });
+  }
+  check('every request goes through the gate', !bad.length, bad.join(', '));
 }
 
 // 2. Effect names: the page offers exactly the effects the firmware knows (an unknown name plays as none).
@@ -85,10 +112,10 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
 // Each board's update file: the card, the page and the publisher use the same name, and the file carries the board's name
 // (a Waveshare refuses any other, a WF2 has no room for it).
 {
-  const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs');
+  const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs') + read('tools/release.mjs');
   check('update files per board', bh.includes('UPDATE_INFO "firmware/info.json"') && bh.includes('UPDATE_INFO "firmware/info-waveshare.json"')
-    && pub.includes("'info-waveshare.json'") && pub.includes("'pocket-jumbotron-waveshare.bin'") && appJs.includes("'firmware/info-' + card.board + '.json'"));
-  check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() == 64') && /SELF_UPDATE = (true|false);/.test(pub));
+    && pub.includes("'info-waveshare'") && pub.includes("'pocket-jumbotron-waveshare'") && appJs.includes("'firmware/info-' + card.board + '.json'") && read('firmware/pocket_jumbotron/online.ino').includes('"-early.json"') && appJs.includes("'-early.json'"));
+  check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() != 64 || size <= 100000) continue;') && /SELF_UPDATE = (true|false);/.test(pub));
 }
 
 // The daily source check knows every service the firmware talks to (it takes the addresses out of the firmware's code).

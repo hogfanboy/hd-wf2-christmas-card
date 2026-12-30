@@ -8,6 +8,7 @@ struct Weather {
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
   int sunrise = -1, sunset = -1, sunrise2 = -1;        // today, minutes after midnight; sunrise2 = tomorrow
+  bool wetNow = false;                                 // the airport nearby reports rain or snow (reportGet)
   uint32_t failAt = 0;                                 // last failed fetch (back off 5 min)
 };
 static Weather wx;                                     // what the screens show; only the drawing loop changes it
@@ -59,6 +60,7 @@ static int jsonHM(const String &s, const char *key, int from) {
 // it is the worst moment of the 24 hours, so one gray hour in the night made a sunny day "cloudy" (71 % of 372 dry days in
 // ten towns; more than half of those had sun three quarters of the day), and mist at dawn made it "fog". Such a code is
 // put right here too, for every screen that shows the day.
+static time_t isoTime(const char *s);              // below, with the alerts
 static uint8_t wxSky(int &code, float sun, float light, float cover) {
   if (isnan(sun) || isnan(light) || isnan(cover) || light < 1800) return 255;   // not known, or a polar night
   const float x = (2 * std::max(0.f, 1 - sun / light / 0.93f) * 100 + cover) / 3;   // 0.93: a cloudless day (low sun doesn't count)
@@ -74,32 +76,85 @@ static bool hrSunny(const float *sun, int i, int n) {
   const float next = i + 1 < n && !isnan(sun[i + 1]) ? sun[i + 1] : sun[i];
   return (sun[i] + next) / 2 >= 1200;
 }
-// In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
-// against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
-// hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
-static void skyGet(const String &lat, const String &lon) {
-  Weather &wx = wj->fc;
-  static String none;                                  // the last town it doesn't know
-  const String town = lat + "," + lon;
-  if (town == none || !wx.hrN) return;
+// "Feels like" as the US weather service works it out: wind chill up to 50 °F, heat index from 80 °F, else the temperature.
+// (Open-Meteo's own number also counts sun and damp air, so it was 2-5 °F under every US forecast.)
+static float feelsUS(float t, float mph, float hum) {
+  if (t <= 50 && mph >= 3) { const float v = powf(mph, 0.16f); return std::min(t, 35.74f + 0.6215f * t - 35.75f * v + 0.4275f * t * v); }
+  if (t < 80 || isnan(hum)) return t;
+  const float easy = 0.5f * (t + 61 + (t - 68) * 1.2f + hum * 0.094f);
+  if ((easy + t) / 2 < 80) return easy;
+  float h = -42.379f + 2.04901523f * t + 10.14333127f * hum - 0.22475541f * t * hum - 0.00683783f * t * t - 0.05481717f * hum * hum
+          + 0.00122874f * t * t * hum + 0.00085282f * t * hum * hum - 0.00000199f * t * t * hum * hum;
+  if (hum < 13 && t <= 112) h -= (13 - hum) / 4 * sqrtf((17 - fabsf(t - 95)) / 17);
+  else if (hum > 85 && t <= 87) h += (hum - 85) / 10 * (87 - t) / 5;
+  return h;
+}
+static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
+// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, 1 KB).
+// False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as everywhere else.
+static bool reportGet(float lat, float lon, WxReport &rep) {
+  const WxStation *best = nullptr; float far = 40;     // km
+  for (const WxStation &a : WX_STATIONS) {
+    const float dy = (a.lat / 100.0f - lat) * 111.2f, dx = (a.lon / 100.0f - lon) * 111.2f * cosf(lat * 0.01745f), d = sqrtf(dx * dx + dy * dy);
+    if (d < far) { far = d; best = &a; }
+  }
+  if (!best || !timeValid()) return false;
+  char url[96]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/json/current.py?station=%.4s&network=%.2s_ASOS", best->id, best->st);
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                  "&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
-  const int code = http.GET();
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return false;
+  const int code = http.GET(); gateDone(g, code);
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  auto text = [&](const char *key) {
+    int i = body.indexOf(key);
+    if (i < 0 || (i = body.indexOf('"', i + strlen(key))) < 0) return String();
+    return body.substring(i + 1, body.indexOf('"', i + 1));
+  };
+  const String at = text("\"utc_valid\":"), raw = text("\"raw\":");
+  const long age = at.length() ? (long)(time(nullptr) - isoTime(at.c_str())) : 1L << 30;
+  Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
+  if (!raw.length() || age > 80 * 60 || age < -20 * 60) return false;
+  rep = reportRead(raw.c_str());
+  return rep.wet || rep.fog || rep.cover >= 0;
+}
+// In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
+// against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
+// hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
+// Fog in the usual forecast counts only where the blend also sees less than 1 km (FOG_M): 2026-12-30 it was announced all morning
+// and the sun shone. Gives the blend's visibility now in meters, NAN = not known.
+static const float FOG_M = 1000;
+static bool wxFog(int c) { return c == 45 || c == 48; }
+static float skyGet(const String &lat, const String &lon) {
+  Weather &wx = wj->fc;
+  static String none;                                  // the last town it doesn't know
+  const String town = lat + "," + lon;
+  if (town == none || !wx.hrN) return NAN;
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  const String url = weatherAt() + "/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+                     "&hourly=cloud_cover,visibility&forecast_hours=25&timezone=auto&models=ncep_nbm_conus";
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return NAN;
+  const int code = http.GET(); gateDone(g, code);
   const String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) none = town;
-  float sky[25];
+  float sky[25], vis[25];
   const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
   const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"cloud_cover\":[", hr, sky, 25)) : 0;
+  const int nv = n ? jsonArr(body, "\"visibility\":[", hr, vis, 25) : 0;
   Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
   for (int i = 0; i < n; i++) {
-    if (isnan(sky[i]) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    const bool noFog = i < nv && vis[i] > FOG_M;
+    if (isnan(sky[i]) || (wx.hrCode[i] > 3 && !(wxFog(wx.hrCode[i]) && noFog))) continue;   // rain and snow stay with the usual forecast
     wx.hrCode[i] = (sky[i] >= 20) + (sky[i] >= 50) + (sky[i] >= 70);
-    if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
+    if (!i && (wx.code <= 3 || (wxFog(wx.code) && noFog))) wx.code = wx.hrCode[0];    // now goes with its hour
   }
+  return n && nv ? vis[0] : NAN;
 }
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
@@ -108,7 +163,7 @@ static bool forecastGet(const String &extra) {
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
   bool F = extra.startsWith("F");
   static bool noSky = false;                           // the service doesn't know one of these: weather without them (wxSky) beats none
-  String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
+  String url = weatherAt() + "/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
@@ -118,8 +173,9 @@ static bool forecastGet(const String &extra) {
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   uint32_t t0 = millis();
-  if (!http.begin(url)) return false;
-  int code = http.GET();
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return false;
+  int code = http.GET(); gateDone(g, code);
   String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) noSky = true;                       // left out at the next try, in 5 minutes
@@ -137,6 +193,10 @@ static bool forecastGet(const String &extra) {
   wx.hum = jsonNum(body, "\"relative_humidity_2m\":", cur);
   wx.wind = jsonNum(body, "\"wind_speed_10m\":", cur);
   wx.gust = jsonNum(body, "\"wind_gusts_10m\":", cur);
+  const float lat = extra.substring(c1 + 1, c2).toFloat(), lon = extra.substring(c2 + 1).toFloat();
+  // Gusts: of the hours forecast at 30 mph and more only half had them. Up to 1.8 times the wind it is right 9 times out of 10.
+  if (wxMainland(lat, lon) && !isnan(wx.wind) && !isnan(wx.gust)) wx.gust = std::max(wx.wind, std::min(wx.gust, 1.8f * wx.wind));
+  if (F && !isnan(wx.wind)) wx.feels = feelsUS(t, wx.wind, wx.hum);
   float wd = jsonNum(body, "\"wind_direction_10m\":", cur);
   wx.windDir = isnan(wd) ? -1 : (int)wd;
   wx.uv = jsonNum(body, "\"uv_index\":", cur);
@@ -172,6 +232,13 @@ static bool forecastGet(const String &extra) {
   k = noSky ? 0 : jsonArr(body, "\"sunshine_duration\":[", hr, tmp, 25);
   if (wx.code == 3 && wx.day && hrSunny(tmp, 0, k)) wx.code = 2;   // now goes with its hour
   for (int i = 0; i < n; i++) if (wx.hrCode[i] == 3 && wx.hrDay[i] && hrSunny(tmp, i, k)) wx.hrCode[i] = 2;
+  // Today's chance of rain is the highest of the hours that are left, not of the whole day: it stood there in the evening
+  // when the rain was long over. (The last hour ends at midnight.)
+  if (h0 >= 0 && n > 0 && wx.fcN) {
+    int left = 0;
+    for (int i = 0; i < n && h0 / 60 + i < 24; i++) left = std::max(left, (int)wx.hrPop[i]);
+    if (!isnan(wx.fcRain[0])) wx.fcRain[0] = std::min(wx.fcRain[0], (float)left);
+  }
   wx.hr0 = h0 / 60; wx.hrN = h0 < 0 ? 0 : n;
   // the next 2 hours, 15 minutes at a time
   wx.mn0 = jsonHM(body, "\"time\":[\"", mn);
@@ -181,7 +248,17 @@ static bool forecastGet(const String &extra) {
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
   body = String();                                     // its memory back before the next request
-  skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  const float vis = skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
+  WxReport rep;
+  wx.wetNow = false;
+  if (reportGet(lat, lon, rep)) {
+    const int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
+    wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
+    wx.wetNow = rep.wet && wx.code > 48;
+  }
+  if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
+  else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
   return true;
 }
@@ -192,9 +269,11 @@ static int airGet(const String &extra) {                 // runs in the task; -1
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin("http://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
-                  extra.substring(c2 + 1) + "&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=" + String(AQ_HOURS))) return -1;
-  int code = http.GET();
+  const String url = airAt() + "/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
+                  extra.substring(c2 + 1) + "&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=" + String(AQ_HOURS);
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return -1;
+  int code = http.GET(); gateDone(g, code);
   String body = code == 200 ? http.getString() : "";
   http.end();
   float v = jsonNum(body, "\"us_aqi\":", body.indexOf("\"current\":{"));
@@ -301,7 +380,8 @@ uint8_t wxMatchFx() {
   int k = wxKind(wx.code);
   return k == WX_SNOW ? FX_SNOW : (k == WX_RAIN || k == WX_STORM) ? FX_RAIN : FX_NONE;
 }
-static const char *wxWord(int c) {
+static const char *wxWord(int c, bool day) {
+  if (day && c <= 1) return c ? "MOSTLY SUNNY" : "SUNNY";
   if (c == 0) return "CLEAR"; if (c == 1) return "MOSTLY CLEAR"; if (c == 2) return "PARTLY CLOUDY"; if (c == 3) return "CLOUDY";
   if (c == 45 || c == 48) return "FOG"; if (c >= 51 && c <= 57) return "DRIZZLE"; if (c >= 61 && c <= 67) return "RAIN";
   if (c >= 71 && c <= 77) return "SNOW"; if (c >= 80 && c <= 82) return "SHOWERS"; if (c == 85 || c == 86) return "SNOW SHOWERS";
@@ -593,7 +673,7 @@ static int rainSoon(bool *snow, int *ends) {
     if (start < 0) { if (wet) { start = std::max(0, end - 15); *snow = wx.mnSnow[i] > 0; } }
     else if (!wet) { *ends = std::max(0, end - 15); break; }
   }
-  return start;
+  return start > 0 && wx.wetNow ? 0 : start;     // it already does
 }
 static String rainSoonText(int m, bool snow, int ends) {
   String w = snow ? "SNOW" : "RAIN";
@@ -795,11 +875,13 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
-    http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
+    http.setUserAgent("PocketJumbotron/1.0 (" PJ_REPO ")");   // weather.gov asks for one
     http.setReuse(false);                          // the server hangs up after its answer: else its ~50 KB stay taken for 4 more seconds
-    if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
+    const String url = "https://api.weather.gov/alerts/active?status=actual&point=" + key;
+    const int g = gateOpen(url);
+    if (g >= 0 && http.begin(tls, url)) {
       http.addHeader("Accept", "application/geo+json");
-      code = http.GET();
+      code = http.GET(); gateDone(g, code);
       if (code < 0) {                              // why it failed (TLS error text, memory) for the log
         char err[96] = ""; tls.lastError(err, sizeof(err));
         Serial.printf("Alerts: connect failed (%s), free %u, largest block %u\n", err,
@@ -997,10 +1079,10 @@ static void playWeather(const ShowItem &item) {
   // enough to show every line for 2.5 s.
   struct Say { String s; uint32_t c; };
   std::vector<Say> say;
-  say.push_back({wxWord(wx.code), th().acc});
+  say.push_back({wxWord(wx.code, wx.day), th().acc});
   bool snow; int ends, soon = rainSoon(&snow, &ends);
   if (soon >= 0) say.push_back({rainSoonText(soon, snow, ends), snow ? 0xFFFFFF : WX_PCT});
-  else if (wx.fcN && !isnan(wx.fcRain[0]) && wx.fcRain[0] >= 10)
+  else if (!wx.wetNow && wx.fcN && !isnan(wx.fcRain[0]) && wx.fcRain[0] >= 10)
     say.push_back({String(wxKind(wx.fcCode[0]) == WX_SNOW ? "SNOW " : "RAIN ") + String((int)lroundf(wx.fcRain[0])) + "%", th().acc});
   bool amtSnow; String amt = wgAmount(0, &amtSnow);
   if (amt.length()) say.push_back({(amtSnow ? "SNOW TODAY " : "RAIN TODAY ") + amt + (wxF() ? " IN" : amtSnow ? " CM" : " MM"), amtSnow ? 0xFFFFFF : WX_PCT});

@@ -15,6 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { checkSigned, isSigned, keysFor } from '../release.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..'), FW = path.join(root, 'firmware/pocket_jumbotron');
 const LAT = '39.100', LON = '-94.580', AIRPORT = ['MCI', 'MO'];   // Kansas City: any US town will do
@@ -185,14 +186,22 @@ async function prices(site) {
 // ---------- Our own website ----------
 async function updates(site) {
   const ca = certs('SITE_CA'), want = /FW_VERSION = "([^"]+)"/.exec(all)[1];
-  for (const info of ['firmware/info.json', 'firmware/info-waveshare.json']) {
+  // Signed releases (tools/release.mjs): what is offered must carry this copy's signature, and who gets it when is in release/.
+  const keys = keysFor();
+  for (const [board, info] of [['wf2', 'firmware/info.json'], ['waveshare', 'firmware/info-waveshare.json'], ...(keys.length ? [['wf2', 'firmware/info-early.json'], ['waveshare', 'firmware/info-waveshare-early.json']] : [])]) {
     const { body } = await ask(site + info, { ca, max: 2000 });
     let j; try { j = JSON.parse(body); } catch { throw new Broken(`${info} can't be read`); }
     need(j.version && j.app?.file && j.app.size > 100000, `${info} lacks the version or the file`);
     const { raw, headers } = await ask(site + 'firmware/' + j.app.file, { ca, max: 8e6 });
     need(raw.length === j.app.size && +headers['content-length'] === j.app.size, `${j.app.file} isn't as long as ${info} says`);
     last = { url: site + info, status: 200, body };
-    if (j.version !== want) throw new Down(`the website still has ${j.version}, the code is ${want}`);
+    if (keys.length) {
+      const f = path.join(root, 'release', board + '.json'), o = fs.existsSync(f) && JSON.parse(fs.readFileSync(f, 'utf8'));
+      const due = o && (info.includes('-early') || (o.everyone !== 'hold' && Date.now() >= Date.parse(o.everyone)));
+      if (isSigned(raw) && !checkSigned(raw, board, j.version, keys)) throw new Broken(`${info} offers software with a wrong signature: was the website changed by somebody else?`);
+      if (due && !isSigned(raw)) throw new Down(`${info} still offers software that isn't signed`);
+      if (due && j.version !== o.version) throw new Down(`${info} still has ${j.version}, signed is ${o.version}`);
+    } else if (j.version !== want) throw new Down(`the website still has ${j.version}, the code is ${want}`);
   }
 }
 async function checkin(site) {
@@ -204,11 +213,12 @@ async function checkin(site) {
 
 // id, name for people, the address in the firmware (null = our website), the check
 export function sources() {
-  const F = 'http://api.open-meteo.com/v1/forecast?';
+  // The weather's address and the question are apart in the firmware, as the service can be moved (sites.ino weatherAt, airAt).
+  const at = (name, q, has = '') => { const base = new RegExp(`String ${name}\\(\\) \\{[^}]*"(http:[^"]+)"`).exec(all)?.[1], u = one(q, has); return base && u && base + u; };
   const l = [
-    ['forecast', 'Weather forecast (Open-Meteo)', town(one(F, 'minutely_15')), forecast],
-    ['sky', 'Clouds by the hour (Open-Meteo, US)', town(one(F, 'ncep_nbm')), sky],
-    ['air', 'Air quality (Open-Meteo)', town(one('http://air-quality-api.open-meteo.com/', '')) + num('AQ_HOURS'), air],
+    ['forecast', 'Weather forecast (Open-Meteo)', town(at('weatherAt', '/v1/forecast?', 'minutely_15')), forecast],
+    ['sky', 'Clouds by the hour (Open-Meteo, US)', town(at('weatherAt', '/v1/forecast?', 'ncep_nbm')), sky],
+    ['air', 'Air quality (Open-Meteo)', town(at('airAt', '/v1/air-quality?')) + num('AQ_HOURS'), air],
     ['alerts', 'Weather alerts (weather.gov)', one('https://api.weather.gov/')?.replace(/point=.*/, 'point='), alerts],
     ['radar', 'Rain radar (RainViewer)', one('http://api.rainviewer.com/'), radar],
     ['place', 'Town and time zone (ip-api)', one('http://ip-api.com/'), place],

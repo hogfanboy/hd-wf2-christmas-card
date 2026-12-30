@@ -12,6 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { offer } from './release.mjs';
 import { PIC, byName, readPackMeta } from './pack-meta.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,7 +51,6 @@ const reuse = process.env.PJ_REUSE_BUILD === '1' && ['', '.bootloader', '.partit
 if (reuse) console.log('firmware: unchanged, using the last build');
 else run(arduinoCli, ['compile', '-b', FQBN, '--build-property', 'upload.maximum_size=1835008', '--libraries', path.join(root, 'firmware/libraries'), '--output-dir', appOut, sketch]);   // our app slot is 1.75 MB (partitions.csv)
 }
-const version = /FW_VERSION = "([^"]+)"/.exec(fs.readFileSync(path.join(sketch, 'pocket_jumbotron.ino'), 'utf8'))[1];
 
 // 2. The first show -> LittleFS image (must match partitions.csv: spiffs @0x390000, 0x460000):
 //    clock + a countdown to the
@@ -118,21 +118,18 @@ run(findTool('mklittlefs', 'mklittlefs'), ['-c', fsDir, '-b', '4096', '-p', '256
 const nvsBlank = path.join(build, 'nvs-blank.bin');
 fs.writeFileSync(nvsBlank, Buffer.alloc(0x5000, 0xff));
 const bootApp0 = path.join(a15, `packages/esp32/hardware/esp32/${CORE}/tools/partitions/boot_app0.bin`);
+// The image gets the software everyone has: a version still waiting to be signed or on the first cards isn't for new ones.
+const { version, info: lists } = await offer('wf2', fs.readFileSync(path.join(appOut, 'pocket_jumbotron.ino.bin')));
 const image = path.join(out, 'pocket-jumbotron-install.bin');
 run(findTool('esptool_py', 'esptool'), ['--chip', 'esp32s3', 'merge-bin', '-o', image, '--flash-mode', 'dio', '--flash-freq', '80m', '--flash-size', '8MB',
   '0x0', path.join(appOut, 'pocket_jumbotron.ino.bootloader.bin'),
   '0x8000', path.join(appOut, 'pocket_jumbotron.ino.partitions.bin'),
   '0x9000', nvsBlank,
   '0xe000', bootApp0,
-  '0x10000', path.join(appOut, 'pocket_jumbotron.ino.bin'),
+  '0x10000', path.join(out, lists.app.file),
   '0x390000', littlefs]);
-fs.copyFileSync(path.join(appOut, 'pocket_jumbotron.ino.bin'), path.join(out, 'pocket-jumbotron-app.bin'));
-
 const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-const info = {
-  version, built: new Date().toISOString(),
-  install: { file: 'pocket-jumbotron-install.bin', size: fs.statSync(image).size, sha256: sha(image) },
-  app: { file: 'pocket-jumbotron-app.bin', size: fs.statSync(path.join(out, 'pocket-jumbotron-app.bin')).size, sha256: sha(path.join(out, 'pocket-jumbotron-app.bin')) },
-};
+const { app, page, ...more } = lists;                 // (older cards take the first "file" after "app")
+const info = { ...more, install: { file: 'pocket-jumbotron-install.bin', size: fs.statSync(image).size, sha256: sha(image) }, app, page };
 fs.writeFileSync(path.join(out, 'info.json'), JSON.stringify(info, null, 2));
 console.log(`\nInstall image v${version}: ${(info.install.size / 1048576).toFixed(2)} MB -> docs/firmware/`);
