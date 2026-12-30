@@ -5,6 +5,7 @@ const SHEET = 'Cards';
 const HEAD = ['Name (type it here)', 'Card', 'Status', 'Last seen', 'Software', 'Type', 'Panels', 'Crashes, last 7 days', 'First seen', 'Check-ins', 'Full id', 'Total', 'By day'];   // the last three are hidden
 const NOID = 'Without id';       // cards whose owner left out the id: only counted, one row per day
 const FIRST = 4;                 // first row with a card: summary, note and headings come before it
+const QUIET_DAYS = 2;            // a card silent for this long: one email (a card sends once a day)
 const MAX_CARDS = 500;           // the address can be found by strangers: made-up cards can't fill the sheet without end
 
 // Run this once by hand (it also asks for the permission to write in this sheet).
@@ -14,7 +15,7 @@ function setup() {
   noIdSheet(ss);
   const day = (d) => `SUMPRODUCT(('${NOID}'!A2:A=TEXT(TODAY()-${d},"yyyy-mm-dd"))*'${NOID}'!B2:B)`;   // today isn't over yet: the higher of two days
   sh.getRange('A1').setFormula(`="Cards running: "&COUNTIF(C${FIRST}:C,"On")&" of "&COUNTA(K${FIRST}:K)&IF(MAX(${day(0)},${day(1)})>0,", plus "&MAX(${day(0)},${day(1)})&" without an id","")`).setFontSize(16).setFontWeight('bold');
-  sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Crashes: 0 is healthy. Type the names in the first column.').setFontColor('#777777');
+  sh.getRange('A2').setValue('Each card checks in once a day. On = heard from in the last day and a half. Crashes: 0 is healthy. Type the names in the first column. You get one email when a card has been quiet for ' + QUIET_DAYS + ' days.').setFontColor('#777777');
   sh.getRange(FIRST - 1, 1, 1, HEAD.length).setValues([HEAD]).setFontWeight('bold').setBackground('#1f2a44').setFontColor('#ffffff');
   sh.setFrozenRows(FIRST - 1);
   const rows = sh.getMaxRows() - FIRST + 1;
@@ -30,11 +31,34 @@ function setup() {
   const color = (text, back) => SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith(text).setBackground(back).setRanges([status]).build();
   sh.setConditionalFormatRules([color('On', '#c6efce'), color('Quiet', '#ffeb9c'), color('Gone', '#f4c7c3'),
     SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0).setBackground('#f4c7c3').setRanges([sh.getRange(FIRST, 8, rows)]).build()]);
+  for (const t of ScriptApp.getProjectTriggers()) if (t.getHandlerFunction() === 'daily') ScriptApp.deleteTrigger(t);
+  ScriptApp.newTrigger('daily').timeBased().everyDays(1).atHour(8).create();
+}
+
+// Every morning: one email if a card went quiet since the last time, or if the daily check of the weather and stock
+// sources (tools/source-check/) stopped. Each is told once, and again only after it was back. Cards without an id can't be missed.
+function daily() {
+  const props = PropertiesService.getScriptProperties(), ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SHEET), now = Date.now();
+  const n = sh.getLastRow() - FIRST + 1, told = JSON.parse(props.getProperty('told') || '[]'), quiet = [], lines = [];
+  for (const r of n > 0 ? sh.getRange(FIRST, 1, n, 11).getValues() : []) {
+    const id = String(r[10]), days = (now - new Date(r[3]).getTime()) / 864e5;
+    if (!id || !(days > QUIET_DAYS)) continue;
+    quiet.push(id);
+    if (!told.includes(id)) lines.push('- ' + (r[0] || 'No name yet') + ' (card ' + id.slice(2) + ', software ' + r[4] + '): last heard from ' + Math.floor(days) + ' days ago');
+  }
+  const body = [];
+  if (lines.length) body.push('These cards stopped checking in. Unplugged, moved, or a new WiFi password are the usual reasons.', '', ...lines, '');
+  const at = Number(props.getProperty('checkAt')) || 0, dead = at > 0 && now - at > 2 * 864e5;
+  if (dead && !props.getProperty('checkTold')) body.push('The daily check of the weather and stock sources has not run for ' + Math.floor((now - at) / 864e5) + ' days. Look at the Actions page of your GitHub repository: "Source check" and "Stock clock".', '');
+  if (body.length) MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Pocket Jumbotron: ' + (lines.length ? lines.length + (lines.length > 1 ? ' cards' : ' card') + ' went quiet' : 'the daily check stopped'), body.concat(ss.getUrl()).join('\n'));
+  props.setProperty('told', JSON.stringify(quiet));   // after the email: if that fails, tomorrow tries again
+  if (dead) props.setProperty('checkTold', '1'); else props.deleteProperty('checkTold');
 }
 
 // A card's check-in: id=feeed0&board=wf2&fw=1.6.0&panels=p2.5+1x1&crashes=0
 function doPost(e) {
   const p = (e && e.parameter) || {};
+  if (p.check === '1') { PropertiesService.getScriptProperties().setProperty('checkAt', String(Date.now())); return say('ok'); }   // the daily check of the sources is alive
   if (!/^[a-z0-9]{2,12}$/.test(p.board) || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-beta\d{1,3})?$/.test(p.fw)) return say('not a check-in');
   const known = p.id !== undefined;              // no id at all: only counted
   const ok = !known || /^[0-9a-f]{6}$/.test(p.id) && /^p[\d.]{1,4} \d{1,2}x\d{1,2}$/.test(p.panels) && /^\d{1,9}$/.test(p.crashes);

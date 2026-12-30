@@ -1,0 +1,60 @@
+# Asks the weather, radar and stock sources the same questions a card asks (tools/source-check/README.md).
+# Something is broken: an issue in this repository, which emails its owner. Uses nothing that belongs to one person, so it
+# works in every copy. stock-clock.yml starts it every 6 hours (GitHub skips many timed runs); the timer is the backup.
+name: Source check
+
+on:
+  workflow_dispatch:
+    inputs:
+      pretend:
+        description: 'Try the alert: a source to call broken (forecast, radar, live, ...). The next normal run closes it.'
+        default: ''
+  schedule:
+    - cron: '41 15 * * *'
+  push:
+    paths: ['tools/source-check/**', '.github/workflows/source-check.yml']   # on a branch: only shows the result
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: source-check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MAIN: ${{ github.ref_name == github.event.repository.default_branch && '1' || '' }}
+      PJ_SITE: ${{ vars.PJ_SITE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Since when is what broken
+        if: env.MAIN
+        uses: actions/cache/restore@v4
+        with:
+          path: source-state.json
+          key: source-check-${{ github.run_id }}
+          restore-keys: source-check-
+      - name: Ask every source
+        env:
+          PRETEND: ${{ inputs.pretend }}
+        run: node tools/source-check/check.mjs --out=report.json ${MAIN:+--ping} ${PRETEND:+"--pretend=$PRETEND"}
+      - name: Alert
+        if: always() && env.MAIN
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_FIRE_URL: ${{ secrets.CLAUDE_FIRE_URL }}
+          CLAUDE_FIRE_TOKEN: ${{ secrets.CLAUDE_FIRE_TOKEN }}
+        run: node tools/source-check/alert.mjs report.json source-state.json
+      - name: Remember
+        if: always() && env.MAIN
+        uses: actions/cache/save@v4
+        with:
+          path: source-state.json
+          key: source-check-${{ github.run_id }}

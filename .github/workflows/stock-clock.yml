@@ -47,3 +47,11 @@ jobs:
           busy=$(gh api "$API/workflows/build-and-publish.yml/runs?per_page=10" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
           if [ "$busy" != 0 ]; then echo "a build is already running"; exit 0; fi
           gh api -X POST "$API/workflows/build-and-publish.yml/dispatches" -f ref=main -F 'inputs[feeds_only]=true'
+
+      # The daily look at the weather and stock sources rides along (source-check.yml): every 6 hours, market or not.
+      - name: Source check
+        if: always()
+        run: |
+          at=$(gh api "$API/workflows/source-check.yml/runs?branch=$GITHUB_REF_NAME&per_page=1" --jq '.workflow_runs[0].created_at // "2000-01-01"') || exit 0
+          [ $(( $(date +%s) - $(date -d "$at" +%s) )) -lt 21600 ] && exit 0
+          gh api -X POST "$API/workflows/source-check.yml/dispatches" -f ref="$GITHUB_REF_NAME"
