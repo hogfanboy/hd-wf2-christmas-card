@@ -471,27 +471,27 @@ static void wwOrbDraw() {
 }
 // The sky's own color behind the scene (rows WW_TOP to WW_FLOOR - 1; the numbers and hours stay on black): blue by day,
 // gray under clouds, sunset colors around the sunrise and sunset columns, black at night. Three stops, top to horizon.
-static bool SKY_WHOLE = false;   // one color for the whole screen, the buddy's hour (preview only)
 static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
-  static const uint32_t C[4][3] = {{0x04194E, 0x0A3482, 0x1E64B4},   // clear or partly
-    {0x121824, 0x222C3E, 0x3A465C}, {0x080A14, 0x121828, 0x222A40},  // cloudy; fog, rain, snow, storm
+  static const uint32_t C[6][3] = {{0x04194E, 0x0A3482, 0x1E64B4},   // clear or partly
+    {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E},  // cloudy or fog; rain
+    {0x282E3A, 0x444C5C, 0x687284}, {0x24083C, 0x46146A, 0x6C2C88},  // snow; thunderstorm
     {0x240C50, 0x8C2458, 0xE6640A}};                                 // sunrise and sunset
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
-  const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_CLOUD ? 1 : 2;
+  const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
   float d = 99;                                    // columns to the nearest sunrise or sunset
   for (int i = 1; i < 13; i++) if (wwF.day[i] != wwF.day[i - 1]) d = std::min(d, fabsf(x + 0.5f - wwEdge(i)));
   const float dusk = budClamp(1.25f - d / 20) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);
   const float lit = wwF.day[h] ? 1 : budClamp(1 - d / 14);   // night is black
+  const bool flash = s == 4 && wwFlash();          // lightning lights up the storm's own stretch
   for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
-    const float a = C[s][q] >> (16 - 8 * j) & 255, b = C[3][q] >> (16 - 8 * j) & 255;
-    o[q * 3 + j] = (a + (b - a) * dusk) * std::max(lit, dusk);
+    const float a = C[s][q] >> (16 - 8 * j) & 255, b = C[5][q] >> (16 - 8 * j) & 255;
+    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : (a + (b - a) * dusk) * std::max(lit, dusk);
   }
 }
 static void wwBack() {
   for (int x = 0; x < W; x++) {                    // hours melt into each other over 17 columns
     float sum[9] = {0}, c[9];
-    if (SKY_WHOLE) wwColors(constrain((int)lroundf(wwX(ww.h)), 0, W - 1), sum);
-    else for (int i = x - 8; i <= x + 8; i++) { wwColors(constrain(i, 0, W - 1), c); for (int j = 0; j < 9; j++) sum[j] += c[j] / 17; }
+    for (int i = x - 8; i <= x + 8; i++) { wwColors(constrain(i, 0, W - 1), c); for (int j = 0; j < 9; j++) sum[j] += c[j] / 17; }
     for (int y = WW_TOP; y < WW_FLOOR; y++) {
       const float v = (y - WW_TOP) * 2.0f / (WW_FLOOR - 1 - WW_TOP); const int q = v < 1 ? 0 : 1;
       uint32_t rgb = 0;
@@ -627,6 +627,27 @@ static void wwWeather() {                          // what falls: onto the bars,
     }
   }
 }
+// A windy hour (20 mph, 32 km/h): long streaks with a curl race through its stretch, and two leaves tumble along.
+static void wwWind() {
+  if (wwQuick()) return;
+  const int f = ww.n;
+  for (int h = 0; h < wwF.n; h++) {
+    if (wx.hrWind[h] < (wxF() ? 20 : 32)) continue;
+    int e = h; while (e < wwLast() && wx.hrWind[e + 1] >= (wxF() ? 20 : 32)) e++;
+    const int a = wwEdge(h), b = wwEdge(e + 1), span = b - a + 16;
+    auto dot = [&](int x, int y, uint32_t c) { if (x >= a && x < b) wwDot(x, y, c); };
+    for (int i = 0; i < 3 + (b - a) / 16; i++) {
+      const int x = a - 8 + (f * 2 + i * 23) % span, y = 28 + i * 9 % 23;
+      for (int d = 0; d < 12; d++) if (x - d >= a && x - d < b && wwFree(x - d, y)) budPx(x - d, y, 0xDCEBFF, 1 - d / 14.0f);   // thins out into the sky
+      dot(x + 1, y - 1, 0xDCEBFF); dot(x, y - 2, 0xDCEBFF); dot(x - 1, y - 1, 0xB4C8DC);
+    }
+    for (int i = 0; i < 2; i++) {
+      const int x = a + (f * 3 / 2 + i * 29) % span, y = 36 + i * 9 + ((int)sin8(f * 9 + i * 90) - 128) / 30, up = (f / 3 + i) & 1;
+      dot(x, y, 0xFF8C1E); dot(x + 1, y, 0xFF8C1E); dot(x + up, y - 1, 0xFFC832); dot(x + 1 - up, y + 1, 0xD25014); dot(x - 1, y + up, 0xD25014);
+    }
+    h = e;
+  }
+}
 static void wwBallDraw() {                         // the leaf (green when it's warm) or the snowball
   static const char *const LEAF = "...r....r.r.r..rrorr.rrrorrr.rrorr....b......b...";
   static const char *const SNOW = "..www...wwwww.wwwwwwswwwwwwswwwwwss.wwsss...sss..";
@@ -708,6 +729,7 @@ static void drawHoursWalk(const ShowItem &, uint32_t, uint32_t ms) {
   wwBars();
   wwBuddyScene();
   wwWeather();
+  wwWind();
   for (int k = 0; k < 5; k++) {
     wgBig(wx.hrT[k * 3], wgX(k), 1, tempColor(wx.hrT[k * 3]));
     wgSmall(wgHour(k * 3), wgX(k), 56, WG_LABEL);

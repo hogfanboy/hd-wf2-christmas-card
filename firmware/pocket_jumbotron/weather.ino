@@ -4,7 +4,7 @@ struct Weather {
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
   int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
   uint8_t fcSky[16];                                   // how much of the day the sun is hidden: 0 sunny ... 4 gray, 255 = not known (wxSky)
-  int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
+  int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25], hrWind[25] = {0}; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
   int sunrise = -1, sunset = -1, sunrise2 = -1;        // today, minutes after midnight; sunrise2 = tomorrow
@@ -163,7 +163,7 @@ static bool forecastGet(const String &extra) {
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
-               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
+               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day,wind_speed_10m" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset" + String(noSky ? "" : ",sunshine_duration,daylight_duration,cloud_cover_mean") +
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
@@ -225,6 +225,8 @@ static bool forecastGet(const String &extra) {
   for (int i = 0; i < k; i++) wx.hrPop[i] = isnan(tmp[i]) ? 0 : (uint8_t)tmp[i];
   k = jsonArr(body, "\"is_day\":[", hr, tmp, 25); n = std::min(n, k);
   for (int i = 0; i < k; i++) wx.hrDay[i] = tmp[i] != 0;
+  k = jsonArr(body, "\"wind_speed_10m\":[", hr, tmp, 25);
+  for (int i = 0; i < 25; i++) wx.hrWind[i] = i < k && tmp[i] > 0 ? (uint8_t)std::min(tmp[i], 255.0f) : 0;
   k = noSky ? 0 : jsonArr(body, "\"sunshine_duration\":[", hr, tmp, 25);
   if (wx.code == 3 && wx.day && hrSunny(tmp, 0, k)) wx.code = 2;   // now goes with its hour
   for (int i = 0; i < n; i++) if (wx.hrCode[i] == 3 && wx.hrDay[i] && hrSunny(tmp, i, k)) wx.hrCode[i] = 2;
