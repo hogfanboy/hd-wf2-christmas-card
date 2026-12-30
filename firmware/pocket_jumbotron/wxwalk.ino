@@ -472,14 +472,6 @@ static void wwOrbDraw() {
 // The sky's own color behind the scene (rows WW_TOP to WW_FLOOR - 1; the numbers and hours stay on black): blue by day,
 // gray under clouds, sunset colors around the sunrise and sunset columns, black at night. Three stops, top to horizon.
 static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
-  static const uint32_t C[5][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF},   // clear or partly (Hog picked these blues on the panel)
-    {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E},  // cloudy or fog; rain
-    {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34}}; // snow; thunderstorm
-  // An evening, by columns from sunset (10 = an hour; a sunrise is its mirror): day blue, a touch of orange, violet, navy,
-  // black. From violet on, top and horizon are the same color, so the dark steps run straight up (no rings).
-  static const int8_t AT[7] = {-14, -8, -3, 1, 5, 9, 13};
-  static const uint32_t E[7][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF}, {0x3C8CE6, 0x6EAAF5, 0xBED7FA}, {0x376ED2, 0x8282E1, 0xFFBE82},
-    {0x284BAA, 0x6450B4, 0xE6785A}, {0x322D8C, 0x322D8C, 0x322D8C}, {0x0F195A, 0x0F195A, 0x0F195A}, {0, 0, 0}};
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
   const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
   float d = 99, past = wwF.day[h] ? -99 : 99;      // columns after the nearest sunset (before the nearest sunrise)
@@ -490,14 +482,13 @@ static void wwColors(int x, float *o) {            // column x's own colors, 9 n
     const float e = fabsf(x + 0.5f - at);
     if (e < d && e < 14) { d = e; past = wwF.day[i] ? at - x - 0.5f : x + 0.5f - at; }
   }
-  int n = 0; while (n < 5 && past >= AT[n + 1]) n++;
-  const float f = budClamp((past - AT[n]) / (AT[n + 1] - AT[n])), own = budClamp((9 - past) / 8);
+  const float own = budClamp((9 - past) / 8);
   const float evening = s == 0 ? 1 : s == 1 ? 0.45f : 0;
   const bool flash = s == 4 && wwFlash();          // lightning lights up the storm's own stretch
   for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
     const int sh = 16 - 8 * j;
-    const float a = C[s][q] >> sh & 255, p = E[n][q] >> sh & 255, r = E[n + 1][q] >> sh & 255;
-    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : a * own * (1 - evening) + (p + (r - p) * f) * evening;
+    const float a = SK_DAY[s][q] >> sh & 255, p = skEve(past * 6, q) >> sh & 255;   // (10 columns = an hour)
+    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : a * own * (1 - evening) + p * evening;
   }
 }
 static void wwBack() {

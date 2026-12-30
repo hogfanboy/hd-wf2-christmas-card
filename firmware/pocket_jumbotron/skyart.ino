@@ -46,6 +46,29 @@ static void skSunDraw(float cx, float cy, float R, float t, float rays, bool cal
 static void skSun(float cx, float cy, float R, float t, float rays) { skSunDraw(cx, cy, R, t, rays, false); }
 // For small places next to other pictures (12 hours, 5 days): eight short, even rays that turn slowly.
 static void skSunCalm(float cx, float cy, float R, float t, float rays) { skSunDraw(cx, cy, R, t, rays, true); }
+// ---- The sky's own colors behind a picture ----
+// Three stops, top to horizon. SK_DAY: 0 clear, 1 cloudy or fog, 2 rain, 3 snow, 4 thunderstorm.
+static const uint32_t SK_DAY[5][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF},   // (Hog picked these blues on the panel)
+  {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E}, {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34}};
+// A clear evening, m minutes after sunset (a sunrise is its mirror): day blue, a touch of orange, violet, navy, black.
+// From violet on, top and horizon are the same color, so the dark steps run straight up (no rings).
+static uint32_t skEve(float m, int q) {
+  static const int8_t AT[7] = {-84, -48, -18, 6, 30, 54, 78};
+  static const uint32_t E[7][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF}, {0x3C8CE6, 0x6EAAF5, 0xBED7FA}, {0x376ED2, 0x8282E1, 0xFFBE82},
+    {0x284BAA, 0x6450B4, 0xE6785A}, {0x322D8C, 0x322D8C, 0x322D8C}, {0x0F195A, 0x0F195A, 0x0F195A}, {0, 0, 0}};
+  int n = 0; while (n < 5 && m >= AT[n + 1]) n++;
+  return mix(E[n][q], E[n + 1][q], budClamp((m - AT[n]) / (AT[n + 1] - AT[n])));
+}
+// Rows y0 to y1 - 1, columns x0 to x1 - 1, corners rounded by r.
+static void skSky(int x0, int x1, int y0, int y1, const uint32_t *c, int r) {
+  for (int y = y0; y < y1; y++) {
+    const float v = (y - y0) * 2.0f / (y1 - 1 - y0); const int q = v < 1 ? 0 : 1; const uint32_t rgb = mix(c[q], c[q + 1], v - q);
+    for (int x = x0; x < x1; x++) {
+      const int dx = r - std::min(x - x0, x1 - 1 - x), dy = r - std::min(y - y0, y1 - 1 - y);
+      if (dx <= 0 || dy <= 0 || dx * dx + dy * dy <= r * r + 1) px(x, y, rgb);
+    }
+  }
+}
 // ---- Clouds ----
 // A cloud's billows: about 40 x 20 LEDs at size 1, shape 0-3 (4-7 = mirrored), its flat bottom at row base, only columns lo to
 // hi. put gets every LED with how much light falls on it (0 = deep shade, 1 = full light); lx: the side the light is on;

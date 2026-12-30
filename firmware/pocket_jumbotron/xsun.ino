@@ -1,7 +1,6 @@
 // ---------- Sunrise and sunset: the buddy walks through the day ----------
-// By day the picture is today's daylight from sunrise to sunset, one bar per hour, as high as the sun stands then: the
-// hours that are over are dim, the ones still to come are gold, and the sun stands on them where it is now. By night it
-// is the night from sunset to sunrise in the same way, violet, with the moon as it looks tonight. On top the two times,
+// By day the picture is today's sky from sunrise to sunset with the sun on its path where it is now: the path behind it
+// is gold, ahead white. By night it is the night from sunset to sunrise in the same way, with the moon as it looks tonight. On top the two times,
 // each over its own end, at the bottom how long it still takes. The buddy walks past in front (wxwalk.ino, wwF.sun):
 // out of the dark with its lantern, sunglasses on, a wave at the sun, and the lantern again after sunset. At night it
 // is the other way round (asleep from 9 pm to 6 am), and the sun comes up in front of it at the end. One walk, no stops:
@@ -32,7 +31,7 @@ static void zsPlan() {
 }
 static float zsAt() { return constrain((zsNow() - zs.from) / (float)(zs.to - zs.from), 0.f, 1.f); }   // how much of it is over, 0..1
 static int zsX() { return ZS_A + lroundf(zsAt() * (ZS_B - ZS_A)); }
-static int zsHigh(float u) { return 3 + lroundf(16 * sinf(PI * constrain(u, 0.f, 1.f))); }   // a bar's height
+static int zsHigh(float u) { return 1 + lroundf(22 * sinf(PI * constrain(u, 0.f, 1.f))); }   // how high the path is, rows above the ground
 static void zsWalk() {                             // one step of WW_WALK
   ww.h += WW_QSTEP / 16; ww.x = wwX(ww.h);
   if (ww.i < 8 && ww.h >= ww.i - 0.5f - (ww.i == 7 ? 0.9f : 0))   // (dressed for it as its nose gets there)
@@ -51,21 +50,29 @@ static void zsMoon(int cx, int cy, float r) {
     wwDot(cx + x, cy + y, !lit ? 0x2A2A46 : spot ? 0xC8B98C : 0xFFF8DC);
   }
 }
+// The sky of the whole day (or night), every column in the colors of its own time, black past the evening's end.
+static void zsSky() {
+  const int sk = skOf(wxKind(wx.code));
+  for (int x = 0; x < W; x++) {
+    const int t = zs.from + (x - ZS_A) * (zs.to - zs.from) / (ZS_B - ZS_A);
+    const int in = std::min(t - zs.from, zs.to - t), past = zs.night ? std::max(in, 6) : std::min(-in, 40);   // (dusk at both ends)
+    uint32_t c[3];
+    for (int q = 0; q < 3; q++) c[q] = !sk ? skEve(past, q) : mix(0, SK_DAY[sk][q], zs.night ? 0 : budClamp((40 - past) / 80.0f));
+    skSky(x, x + 1, 21, WW_FLOOR, c, 0);
+  }
+}
 static void zsScene() {
-  int span = zs.to - zs.from, n = std::max(1, (span + 30) / 60), now = zsX();
+  const int now = zsX();
+  zsSky();
   for (int i = 0; i < 18; i++) {                   // stars where it is dark
     int x = 2 + i * 7 + (i * 5) % 5, y = 21 + (i * 11) % 24; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
-    if (zs.night ? x < ZS_B : x < ZS_A - 2 || x > ZS_B + 2) wwDot(x, y, v << 16 | v << 8 | v);
+    if (zs.night && canvas[y][x][2] < 40) wwDot(x, y, v << 16 | v << 8 | v);
   }
-  for (int i = 0; i < n; i++) {                    // one bar per hour of light (or of the night)
-    int a = ZS_A + i * (ZS_B - ZS_A + 1) / n, b = ZS_A + (i + 1) * (ZS_B - ZS_A + 1) / n - 1;
-    float u = (i + 0.5f) / n, s = sinf(PI * u); int top = WW_FLOOR - zsHigh(u);
-    uint32_t c = zs.night ? mix(0x4628B4, 0x7D5FE6, s) : mix(0xFF6E1E, 0xFFC828, s * s);
-    for (int x = a; x < b; x++) for (int y = top; y < WW_FLOOR; y++) wwDot(x, y, x >= now ? c : zs.night ? 0x231946 : 0x50320F);
-  }
-  int y = WW_FLOOR - zsHigh(zsAt()) - 7;
-  for (int j = -8; j <= 8; j++) for (int i = -8; i <= 8; i++) if (i * i + j * j < 66) wwDot(now + i, y + j, 0);
-  if (zs.night) zsMoon(now, y, 6.4f); else { wxMini(WX_SUN, now, y, ww.n); zsMoon(120, 26, 5.4f); }
+  for (int i = 0; i <= ZS_B - ZS_A; i += 3)        // the path: gold behind, white ahead
+    wwDot(ZS_A + i, WW_FLOOR - 1 - zsHigh(i / (float)(ZS_B - ZS_A)), ZS_A + i < now ? 0xFFA000 : 0xFFFFFF);
+  for (int x = 0; x < W; x++) wwDot(x, WW_FLOOR - 1, 0x143C1E);   // the ground
+  const int y = constrain(WW_FLOOR - 1 - zsHigh(zsAt()), 28, 45);
+  if (zs.night) zsMoon(now, y, 6.4f); else wxMini(WX_SUN, now, y, ww.n);
   if (zs.night && zsRise() > 0) wxMini(WX_SUN, 119, 46 - (int)(18 * zsRise()), ww.n);   // the sun comes up for the buddy
 }
 static String zsClock(int m) { String s = hhmm(m % 1440); int sp = s.indexOf(' '); return sp > 0 ? s.substring(0, sp) : s; }   // the arrow says which half of the day

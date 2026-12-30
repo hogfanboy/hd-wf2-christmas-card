@@ -323,6 +323,17 @@ void budTest(int k) {
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
 // weather where the screen is: asked for now, so there for the next screen (never waits).
+static int skOf(int kind) { return kind <= WX_PARTLY ? 0 : kind == WX_RAIN ? 2 : kind == WX_SNOW ? 3 : kind == WX_STORM ? 4 : 1; }   // SK_DAY
+// The sky over the town right now, c = its three stops. false = night: no sky, the screen stays black.
+static bool skNow(int kind, uint32_t *c) {
+  const int s = skOf(kind);
+  for (int q = 0; q < 3; q++) c[q] = SK_DAY[s][q];
+  if (s || wx.sunrise < 0 || wx.sunset < 0 || !timeValid()) return wx.day;
+  const int now = nowMin(), eve = now - wx.sunset, morn = wx.sunrise - now, past = abs(eve) < abs(morn) ? eve : morn;
+  if (abs(eve) >= 84 && abs(morn) >= 84) return wx.day;   // well away from both
+  for (int q = 0; q < 3; q++) c[q] = skEve(past, q);
+  return past < 78;
+}
 static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
@@ -1112,11 +1123,20 @@ static void playWeather(const ShowItem &item) {
       const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
       fullNow(it, kind, moon, w.s, w.c, frame, millis());
     } else {
+    uint32_t sc[3]; const bool sky = skNow(kind, sc);
+    if (sky) skSky(0, W, 0, 42, sc, 3);
     wxIcon(kind, wx.day, moon, frame, 23, 21);
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
     int y1 = digitTop(base);
+    if (sky) {                                     // a black edge, so it reads on any sky
+      ShowItem k = it; k.fg = 0; k.rainbow = false;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) {
+        drawText(temp, x + i, base + j, k, millis());
+        if (!pjLabels) { FineMask fm; cg.rgb(0); cg.drawCircle(x + tw + 4 + i, y1 + 3 + j, 2, 0); }
+      }
+    }
     drawText(temp, x, base, it, millis());
     if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
     {   // centered under the temperature; a long one slides left so it fits (the icon ends above it)
@@ -1177,6 +1197,7 @@ static void playWeather(const ShowItem &item) {
     }
     tapped = false;
     bool stop = false;
+    pushDither = !smOn() && (steps[i] == S_NOW || steps[i] == S_DAYS || steps[i] == S_WIND || steps[i] == S_SUN);   // skies
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
       case S_RAINSOON:
@@ -1190,7 +1211,7 @@ static void playWeather(const ShowItem &item) {
       // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)
       case S_HOURS:
         if (smStillHours()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, smHoursWalk); break; }   // one P5 (xsmallwalk.ino)
-        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); pushDither = true; stop = wxScreen(graph, frame, drawHoursWalk); pushDither = false; break; }   // wxwalk.ino; dithered: the sky's dark shades would show as bands
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); pushDither = true; stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino; dithered: the sky's dark shades would show as bands
         if (!smOn()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smHours); break;
@@ -1210,6 +1231,7 @@ static void playWeather(const ShowItem &item) {
         if (wwOn() && zsOk()) { wxMinMs = wwMs(it.sec, false, 2); stop = wxScreen(quick, frame, smOn() ? swSunWalk : drawSunWalk); break; }   // xsun.ino
         stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
+    pushDither = false;
     if (!stop) { i++; continue; }
     int8_t nav = wxNav; wxNav = 0;
     if (buttonAction != BTN_NEXT || !nav) break;    // button, phone, sleep...: leave
