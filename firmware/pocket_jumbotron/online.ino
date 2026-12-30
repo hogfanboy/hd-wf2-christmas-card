@@ -8,7 +8,7 @@
 #include <WiFiClientSecure.h>
 #include "site_ca.h"
 
-static const char *SITE = PJ_SITE;            // this copy's own website (site_url.h)
+// Which website: sites.ino.
 
 // ---------- HTTPS GET from the website ----------
 static bool siteFetch(const String &path, String &body, size_t maxLen) {   // the caller sees to the memory (~50 KB)
@@ -17,13 +17,14 @@ static bool siteFetch(const String &path, String &body, size_t maxLen) {   // th
   unsigned before = ESP.getFreeHeap(), block = ESP.getMaxAllocHeap();
   int code = -1;
   {
+    const String site = siteNow(); String hold;
     WiFiClientSecure tls;
-    tls.setCACert(SITE_CA);
+    tls.setCACert(siteCa(site, hold));
     tls.setHandshakeTimeout(8);
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
-    if (http.begin(tls, String(SITE) + path)) {
+    if (gateOpen(site) >= 0 && http.begin(tls, site + path)) {
       code = http.GET();
       int len = http.getSize();
       if (code == 200 && len <= (int)maxLen) body = http.getString();
@@ -33,13 +34,15 @@ static bool siteFetch(const String &path, String &body, size_t maxLen) {   // th
   }
   Serial.printf("HTTPS %s: %d, %u bytes, %u ms, heap before %u (block %u)\n", path.c_str(), code, (unsigned)body.length(),
                 (unsigned)(millis() - t0), before, block);
+  if (code != 200) siteMissed();                 // the next request asks the next address (there may be only one)
   return code == 200 && body.length();
 }
 bool siteGet(const String &path, String &body, size_t maxLen) {   // stops the screen
   body = "";
   if (WiFi.status() != WL_CONNECTED || !timeValid()) return false;   // checking the certificate needs the date
   playerFree();
-  const bool ok = siteFetch(path, body, maxLen);
+  bool ok = false;
+  for (int i = siteCount(); i > 0 && !ok; i--) { ok = siteFetch(path, body, maxLen); hangBeat(); }
   if (!playerAlloc()) { Serial.println("Player memory lost after HTTPS: restarting"); delay(200); ESP.restart(); }
   return ok;
 }
@@ -85,6 +88,7 @@ bool marketDue() {                               // time to ask: after 20 minute
   if (marketHas() && millis() - market.at < 20UL * 60 * 1000) return false;
   return !(market.failAt && millis() - market.failAt < 5UL * 60 * 1000);
 }
+bool marketGone() { return !market.body.length() && market.failAt; }   // asked, and nothing there
 bool marketFresh() { return marketHas() && millis() - market.at < 40UL * 60 * 1000; }   // good enough to show right away
 static String field(const String &line, int n) {           // n-th TAB field
   int a = 0;
@@ -157,8 +161,10 @@ void geoGet() {                                  // runs in the task
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin("http://ip-api.com/json/?fields=status,countryCode,city,lat,lon,timezone,offset")) return;
-  int code = http.GET();
+  const String url = "http://ip-api.com/json/?fields=status,countryCode,city,lat,lon,timezone,offset";
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return;
+  int code = http.GET(); gateDone(g, code);
   if (code == 200) geoNew = http.getString();
   http.end();
   if (geoNew.indexOf("\"success\"") < 0) { Serial.printf("Location: HTTP %d, no answer\n", code); geoNew = ""; }
@@ -200,7 +206,6 @@ static String withCommas(const String &n) {
 // reads firmware/info.json from the website. A newer version is downloaded over HTTPS straight into the other app
 // slot, checked against the SHA-256 in info.json, then the card restarts into it. A new version that fails to
 // start goes back to the old one by itself (rollback.cpp). Off with the page's "Automatic updates" switch.
-#include "mbedtls/sha256.h"
 static String jsonStr(const String &s, const char *key) {      // "key" : "value" (spaces allowed) -> value
   int k = s.indexOf(String("\"") + key + "\""); if (k < 0) return "";
   int c = s.indexOf(':', k), q = c < 0 ? -1 : s.indexOf('"', c + 1), e = q < 0 ? -1 : s.indexOf('"', q + 1);
@@ -255,19 +260,21 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
   String err;
   uint32_t t0 = millis();
   {
+    const String site = siteNow(); String hold;
     WiFiClientSecure tls;
-    tls.setCACert(SITE_CA);
+    tls.setCACert(siteCa(site, hold));
     tls.setHandshakeTimeout(8);
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(10000);
-    if (http.begin(tls, String(SITE) + "firmware/" + file)) {
+    if (gateOpen(site) >= 0 && http.begin(tls, site + "firmware/" + file)) {
       int code = http.GET(), len = http.getSize();
       if (code != 200 || len != size) err = "HTTP " + String(code) + ", size " + String(len);
       else if (!Update.begin(len, U_FLASH)) err = Update.errorString();
       else {
         WiFiClient *st = http.getStreamPtr();
         mbedtls_sha256_context c; mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0);
+        SignedFile sig; sig.begin();
         uint8_t buf[1024];
         int got = 0, shown = -1;
         uint32_t last = millis();
@@ -276,7 +283,7 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
           if (!av) { if (!st->connected()) break; delay(2); continue; }
           int n = st->readBytes(buf, std::min(av, sizeof(buf)));
           if (n <= 0) continue;
-          mbedtls_sha256_update(&c, buf, n);
+          mbedtls_sha256_update(&c, buf, n); sig.add(buf, n);
           if (Update.write(buf, n) != (size_t)n) { err = Update.errorString(); break; }
           got += n; last = millis(); hangBeat();
           int pct = (int)(got * 100LL / len);
@@ -286,6 +293,7 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
         char hex[65]; for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", d[i]);
         if (!err.length() && got != len) err = "download stopped at " + String(got);
         else if (!err.length() && sha != hex) err = "checksum does not match";
+        if (!err.length()) if (const char *why = sig.check(BOARD_NAME, ver.c_str())) err = why;   // before it can start (signed.h)
         if (!err.length() && Update.end(true)) ok = true;
         else { if (!err.length()) err = Update.errorString(); Update.abort(); }
       }
@@ -298,19 +306,21 @@ static bool otaFromSite(const String &ver, const String &file, int size, const S
     prefs.putString("updver", ver); prefs.putUChar("updn", std::min(n, 200));
     delay(300); ESP.restart();
   }
-  updFailed = true;
+  updFailed = true; siteMissed();
   panel->clearScreen();
   if (!playerAlloc()) { delay(200); ESP.restart(); }
   shownValid = false;
   return false;
 }
-// Reads the board's info file (UPDATE_INFO, board.h); installs a newer app if there is one. Returns the website's version ("" if unreachable).
+// Reads the board's info file (UPDATE_INFO, board.h; a card that gets new versions first: its -early twin); installs a newer app if there is one. Returns the website's version ("" if unreachable).
 String updateCheck(bool install) {
 #if !HAS_WEB_UPDATES
   return "";                                     // no builds for this board on the website
 #endif
   String body;
-  if (!siteGet(UPDATE_INFO, body, 2000)) return "";
+  String list = UPDATE_INFO; if (updEarly) list.replace(".json", "-early.json");
+  if (!siteGet(list, body, 2000)) return "";
+  movesTake(body);
   String ver = jsonStr(body, "version");
   int app = body.indexOf("\"app\"");
   if (!ver.length() || app < 0) return "";
@@ -325,8 +335,9 @@ String updateCheck(bool install) {
       updTooBig = ver;
       if (updateManual) showTooBig();            // the nightly check stays quiet (3 am); the app tells the user
     } else if (!updateManual && updTries(ver) >= 3) Serial.println("Update: this version didn't start here three times, leaving it out");
-    else otaFromSite(ver, file, size, sha);
+    else otaFromSite(ver, file, size, sha);      // (restarts when it worked)
   }
+  if (!updateManual && !updFailed) appCopyGet(body);
   return ver;
 }
 bool updateNow = false;                          // the page's "Update now" (web.ino): install from the website next turn
@@ -340,11 +351,12 @@ static bool updMissed(int day) {
   if (!updDay || updDay > day) updChecked(day);    // counts from the first day with this software
   return day - updDay >= UPD_MISSED && upSec() > 600 && millis() - lastActivity > 120000;   // (not while someone uses the app)
 }
+// With automatic updates off it still looks (the backup address, the app's copy: sites.ino) but installs nothing.
 void updateService() {
   static int doneDay = -1;
   if (updateNow) { updateNow = false; updateManual = true; updateCheck(true); updateManual = false; return; }
   if (kTimerEnd || kTimerRinging) return;        // the kitchen timer goes first (Waveshare)
-  if (!autoUpdate || holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
+  if (holdPlayback || WiFi.status() != WL_CONNECTED || !timeValid()) return;   // (a new show is coming in: after it)
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
   uint8_t mac[6]; WiFi.macAddress(mac);
   const int day = t / 86400;
@@ -352,8 +364,9 @@ void updateService() {
   // The website or the WiFi may be away right then: three tries, 3 minutes apart, instead of waiting for the next night.
   static uint32_t at = 0; static uint8_t tries = 0;
   if (tries && millis() - at < 180000) return;
+  if (!tries) siteFirst();
   at = millis(); updFailed = false;
-  const bool ok = updateCheck(true).length() && !updFailed;
+  const bool ok = updateCheck(autoUpdate).length() && !updFailed;
   if (ok) updChecked(day);
   if (ok || ++tries >= 3) { doneDay = lt.tm_yday; tries = 0; }
 }

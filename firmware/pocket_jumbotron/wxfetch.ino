@@ -81,6 +81,28 @@ void wxTakeGeo() {
   geoTake();
   if (!wj->did) { wxTaskEnd(); delete wj; wj = nullptr; }
 }
+// ---- More than one town in the show ----
+// wx, aq and wa hold one town; the others wait here, so that switching between them doesn't ask the services every time.
+struct TownKept { Weather w; decltype(aq) a; decltype(wa) al; };
+static std::vector<TownKept *> townsKept;        // three at most, the longest unused goes first
+static void townUse(const String &extra) {       // brings a town that waits onto the screen's place
+  if (wx.key == extra) return;
+  for (size_t i = 0; i < townsKept.size(); i++) if (townsKept[i]->w.key == extra) {
+    TownKept *k = townsKept[i];
+    const uint32_t fail = wx.failAt;             // (the service's trouble, not the town's)
+    std::swap(k->w, wx); std::swap(k->a, aq); std::swap(k->al, wa); wx.failAt = fail;
+    townsKept.erase(townsKept.begin() + i); townsKept.push_back(k);
+    return;
+  }
+}
+static void townKeep() {                         // before another town's forecast takes its place
+  if (!wx.ok || wx.key.indexOf(',') < 0) return;
+  TownKept *k = nullptr;
+  if (townsKept.size() >= 3) { k = townsKept[0]; townsKept.erase(townsKept.begin()); } else k = new (std::nothrow) TownKept;
+  if (!k) return;
+  k->w = wx; k->a = aq; k->al = wa; townsKept.push_back(k);
+  aq = {}; wa = {};
+}
 // The task's results become the weather on the screen. Only between show items.
 static void wxTake() {
   if (!wj || !wjDone) return;
@@ -93,6 +115,8 @@ static void wxTake() {
   if (wj->did & WJ_CHECKIN) checkinTake();
   uint32_t now = millis();
   if (((wj->did & WJ_FC) && wj->fcOk) || ((wj->did & WJ_AIR) && wj->aqi >= 0) || ((wj->did & WJ_ALERTS) && wj->alCode > 0)) netAlive();
+  if (wj->did & (WJ_FC | WJ_AIR | WJ_ALERTS)) townUse(wj->extra);
+  if ((wj->did & WJ_FC) && wj->fcOk && wx.key != wj->extra) townKeep();
   if (wj->did & WJ_FC) { if (wj->fcOk) wx = wj->fc; else wx.failAt = now | 1; }
   if (wj->did & WJ_AIR) {
     String key = wj->extra.substring(wj->extra.indexOf(',') + 1);
@@ -113,6 +137,7 @@ static bool wxWithin(uint32_t at, uint32_t ms) { return at && (int32_t)(millis()
 // US), air quality after 25; 5-10 minutes after a failure.
 static uint8_t wxDue(const String &extra, uint8_t alerts) {
   uint8_t due = 0;
+  townUse(extra);
   if (!(wx.ok && wx.key == extra && millis() - wx.at < WX_NEW) && !wxWithin(wx.failAt, 5UL * 60 * 1000)) due |= WJ_FC;
   bool same = aq.key == extra.substring(extra.indexOf(',') + 1);
   if (!(same && (wxWithin(aq.at, 25UL * 60 * 1000) || wxWithin(aq.failAt, 10UL * 60 * 1000)))) due |= WJ_AIR;
@@ -167,7 +192,7 @@ static bool wxAskRadar(const String &extra, uint8_t rzoom) {
   return wxAsk(extra, WJ_RADAR, rzoom);
 }
 // Good enough to show right away: up to 30 minutes old (front tap: 3 hours).
-static bool wxFresh(const String &extra) { return wx.ok && wx.key == extra && millis() - wx.at < (weatherQuick ? 3UL * 3600 * 1000 : WX_OK); }
+static bool wxFresh(const String &extra) { townUse(extra); return wx.ok && wx.key == extra && millis() - wx.at < (weatherQuick ? 3UL * 3600 * 1000 : WX_OK); }
 // Nothing to show yet: the item's effect with a short line over it ("GETTING" + what) until ready() says so, 40 s at most.
 // False = interrupted.
 static bool wxGettingScreen(const ShowItem &item, const char *what, const std::function<bool()> &ready) {

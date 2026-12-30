@@ -7,6 +7,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { SITE, REPO, CONTENT_REPO, siteHeader } from './site.mjs';
+import crypto from 'node:crypto';
+import { keysFor } from './release.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -40,7 +42,8 @@ const vendor = (small) => `<script>/* omggif (MIT) */${small ? squeezeLib(omggif
 
 // Build stamp shown on the page ("app 2026-11-20 abc1234"); the website copy is what cards normally run.
 let rev = ''; try { rev = (await import('node:child_process')).execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim(); } catch (e) {}
-const stamp = new Date().toISOString().slice(0, 10) + (rev ? ' ' + rev : '');
+let revDay = ''; try { revDay = (await import('node:child_process')).execSync('git show -s --format=%cs HEAD', { cwd: root }).toString().trim(); } catch (e) {}
+const stamp = (revDay || new Date().toISOString().slice(0, 10)) + (rev ? ' ' + rev : '');
 // The app's own code: web/app/*.js joined in name order into one script (one shared scope, as if one file).
 const appDir = path.join(root, 'web/app');
 // The walking buddy's preview (8-walk.js, 9-*.js, budwalk.js) is only in the website copy: the card's built-in copy shows the gliding
@@ -53,7 +56,7 @@ const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8')
   .replace('<!--APP-->', () => `<script>\n${all ? squeeze(appCode(all)) : appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp).replaceAll('/*PJ_SITE*/', SITE);
 const html = page(true);
 // The website this copy's cards use (tools/site.mjs).
-fs.writeFileSync(path.join(root, 'firmware/pocket_jumbotron/site_url.h'), siteHeader());
+fs.writeFileSync(path.join(root, 'firmware/pocket_jumbotron/site_url.h'), siteHeader(SITE, REPO, keysFor()));
 console.log(`website for this build: ${SITE}`);
 const outDir = path.join(root, 'firmware/build/web');
 fs.mkdirSync(outDir, { recursive: true });
@@ -61,6 +64,9 @@ fs.writeFileSync(path.join(outDir, 'index.html'), html);
 // The website copy the card's starter page loads (published by CI from docs/app/, not committed).
 fs.mkdirSync(path.join(root, 'docs/app'), { recursive: true });
 fs.writeFileSync(path.join(root, 'docs/app/index.html'), html);
+// Packed for the card's own copy (firmware sites.ino). key.txt: the app without its build stamp, so a day without changes is no new copy.
+fs.writeFileSync(path.join(root, 'docs/app/index.html.gz'), zlib.gzipSync(html, { level: 9 }));
+fs.writeFileSync(path.join(root, 'docs/app/key.txt'), crypto.createHash('sha256').update(html.replaceAll(stamp, '')).digest('hex').slice(0, 16) + '\n');
 // The pack builder's hosted copy (docs/builder/): the same page tools/pack-builder.mjs serves on this PC, with the
 // picture libraries inlined; on the website it edits the private content repo through the GitHub API.
 const builderVendor = `<script>${omggif}</script>

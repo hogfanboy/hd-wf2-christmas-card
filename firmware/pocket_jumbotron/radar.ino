@@ -122,8 +122,9 @@ static bool rdTile(RdJob &j, RdTile &t, const char *path, float lat, float lon, 
   HTTPClient http; http.setConnectTimeout(4000); http.setTimeout(5000); http.setReuse(false);
   int code = -1, len = 0, res = PNG_ROWS_BAD;
   for (auto &c : t.cut) if (c.to) memset(c.to, 0, RD_FRAME);
-  if (http.begin(url)) {
-    code = http.GET(); len = http.getSize();
+  const int g = gateOpen(url);
+  if (g >= 0 && http.begin(url)) {
+    code = http.GET(); gateDone(g, code); len = http.getSize();
     if (code == 200 && len > 0) { t.net = http.getStreamPtr(); t.left = len; t.stop = &j.stop; res = pngRows(rdNetRead, &t, rdTileRow, &t); }
     http.end();
   }
@@ -248,7 +249,9 @@ static void rdLoadAll(RdJob &j) {
   {
     HTTPClient http; http.setConnectTimeout(4000); http.setTimeout(5000);
     String body; int code = -1;
-    if (http.begin("http://api.rainviewer.com/public/weather-maps.json")) { code = http.GET(); if (code == 200) body = http.getString(); http.end(); }
+    const String url = "http://api.rainviewer.com/public/weather-maps.json";
+    const int g = gateOpen(url);
+    if (g >= 0 && http.begin(url)) { code = http.GET(); gateDone(g, code); if (code == 200) body = http.getString(); http.end(); }
     int past = body.indexOf("\"past\""), end = body.indexOf(']', past);
     if (code != 200 || past < 0 || end < 0) { Serial.printf("Radar list: HTTP %d\n", code); return; }
     for (int p = past;;) {

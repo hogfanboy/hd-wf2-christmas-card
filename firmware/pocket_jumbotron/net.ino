@@ -63,6 +63,8 @@ void settingsLoad() {
   if (nightLevel > 25) nightLevel = 25;            // night levels are 10 and 25 (old 50 -> 25, old 5 -> 10)
   else if (nightLevel && nightLevel < 10) nightLevel = 10;
   autoUpdate = prefs.getBool("aupd", true);
+  updEarly = prefs.getBool("early", false);
+  gateBegin(); sitesLoad();
 #if !HAS_WEB_UPDATES
   autoUpdate = false;                              // no website builds for this board yet
 #endif

@@ -50,6 +50,16 @@ for (const p of pages) {
     && (IS_ORIGINAL || !read('docs/app/index.html').includes(own)));
 }
 
+// Every request the firmware makes goes through the gate (gate.ino): allowed addresses, so many an hour.
+{
+  const bad = [];
+  for (const f of fs.readdirSync(path.join(root, 'firmware/pocket_jumbotron')).filter(f => /\.(ino|cpp)$/.test(f))) {
+    const l = read('firmware/pocket_jumbotron/' + f).split('\n');
+    l.forEach((t, i) => { if (/http\.begin\(/.test(t) && !/^\s*\/\//.test(t) && !l.slice(Math.max(0, i - 2), i + 1).some(x => /gateOpen\(/.test(x))) bad.push(`${f}:${i + 1}`); });
+  }
+  check('every request goes through the gate', !bad.length, bad.join(', '));
+}
+
 // 2. Effect names: the page offers exactly the effects the firmware knows (an unknown name plays as none).
 const ino = fs.readdirSync(path.join(root, 'firmware/pocket_jumbotron')).filter(f => f.endsWith('.ino'))
   .map(f => read('firmware/pocket_jumbotron/' + f)).join('\n');
@@ -102,9 +112,9 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
 // Each board's update file: the card, the page and the publisher use the same name, and the file carries the board's name
 // (a Waveshare refuses any other, a WF2 has no room for it).
 {
-  const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs');
+  const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs') + read('tools/release.mjs');
   check('update files per board', bh.includes('UPDATE_INFO "firmware/info.json"') && bh.includes('UPDATE_INFO "firmware/info-waveshare.json"')
-    && pub.includes("'info-waveshare.json'") && pub.includes("'pocket-jumbotron-waveshare.bin'") && appJs.includes("'firmware/info-' + card.board + '.json'"));
+    && pub.includes("'info-waveshare'") && pub.includes("'pocket-jumbotron-waveshare'") && appJs.includes("'firmware/info-' + card.board + '.json'") && read('firmware/pocket_jumbotron/online.ino').includes('"-early.json"') && appJs.includes("'-early.json'"));
   check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() == 64') && /SELF_UPDATE = (true|false);/.test(pub));
 }
 

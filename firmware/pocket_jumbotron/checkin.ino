@@ -47,9 +47,10 @@ void checkinGet() {                              // runs in the task
   HTTPClient http;
   http.setConnectTimeout(5000);
   http.setTimeout(10000);                        // the sheet can take a few seconds
-  if (!http.begin(tls, to)) return;
+  const int g = gateOpen(to);
+  if (g < 0 || !http.begin(tls, to)) return;
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-  checkinNew = http.POST((uint8_t *)body, strlen(body));   // Google answers 302 to a page with the script's reply: not needed
+  checkinNew = http.POST((uint8_t *)body, strlen(body)); gateDone(g, checkinNew);   // Google answers 302 to a page with the script's reply: not needed
   http.end();
 }
 void checkinTake() {                             // drawing loop

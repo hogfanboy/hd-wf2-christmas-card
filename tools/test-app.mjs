@@ -6,9 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import gifenc from 'gifenc';
+import { SITE } from './site.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = fs.readFileSync(process.argv[2] || path.join(root, 'docs/app/index.html'), 'utf8');
+// The rules the card sends along with its page (web.ino sendAppRules): the app has to work under them.
+const RULES = [.../Content-Security-Policy", ("[\s\S]*?)\);\n/.exec(fs.readFileSync(path.join(root, 'firmware/pocket_jumbotron/web.ino'), 'utf8'))[1].matchAll(/"([^"]*)"/g)].map(m => m[1]).join('').replace(/(connect-src|img-src)/g, '$1 ' + new URL(SITE).origin);
 const { GIFEncoder, quantize, applyPalette } = gifenc;
 function makeGif(k, w = 128, h = 64, n = 3) {
   const g = GIFEncoder();
@@ -29,7 +32,7 @@ let failed = 0;
 async function mk(b,info,o={}){const c=await b.newContext({...phone});const p=await c.newPage();const S={up:true,hits:[],files:{'a.gif':gif[0],'b.gif':gif[1],'c.gif':gif[2]},dates:'03-14\t1985\tb\tKevin\n06-20\t1980\ta\tMom\n',show:'pic\t0\ta.gif\t@dates=1201-1231\npic\t0\tb.gif\t@days=12345\npic\t0\tc.gif\t@hours=7-22\n',fault:()=>null,...o};
  S.err=[];p.on('pageerror',e=>S.err.push(e.message));p.on('dialog',d=>{S.dialogs=(S.dialogs||[]).concat(d.message());d.accept()});
  await p.route('**/*',async r=>{const u=new URL(r.request().url()),m=r.request().method(),k=u.pathname;
-  if(k==='/')return r.fulfill({contentType:'text/html',body:html});
+  if(k==='/')return r.fulfill({contentType:'text/html',body:html,headers:{'Content-Security-Policy':RULES}});
   if(!k.startsWith('/api/'))return r.abort();
   S.hits.push(m+' '+k); if(!S.up)return r.abort('connectionreset');
   const f=await S.fault(m,k,u);if(f==='drop')return r.abort('connectionreset');if(f)return r.fulfill({status:f,body:'boom'});
@@ -136,11 +139,12 @@ const T={
  async 'update offer'(b){const see=async (i,site,press)=>{const c=await b.newContext({...phone}),p=await c.newPage();let sent='';await p.route('**/*',r=>{const k=new URL(r.request().url()).pathname,f=k.split('/firmware/')[1],H={'Access-Control-Allow-Origin':'*'};
    if(f)return site[f]?r.fulfill(typeof site[f]==='string'?{body:site[f],headers:H}:{json:site[f],headers:H}):r.fulfill({status:404,contentType:'text/html',body:'<h1>404</h1>',headers:H});
    if(k==='/api/update'){sent=(/filename="([^"]*)"/.exec(r.request().postDataBuffer().toString('latin1'))||[])[1];return r.fulfill({json:{ok:true}})}
-   if(k==='/')return r.fulfill({contentType:'text/html',body:html});if(k==='/api/info')return r.fulfill({json:i});return r.fulfill({contentType:'text/plain',body:''})});
+   if(k==='/')return r.fulfill({contentType:'text/html',body:html,headers:{'Content-Security-Policy':RULES}});if(k==='/api/info')return r.fulfill({json:i});return r.fulfill({contentType:'text/plain',body:''})});
    await p.goto('http://card.test/');await p.waitForFunction(()=>card&&card.fw);await p.waitForTimeout(800);const o=await p.evaluate(()=>[!$('updBox').hidden,!$('auBox').hidden]);
    if(press){await p.click('#updBtn');await p.waitForFunction(()=>/ok|err/.test($('updStatus').className));o.push(sent)}return o.join()};
   const wf={'info.json':{version:'9.0.0',app:{file:'wf2.bin',size:9}},'wf2.bin':'123456789'},both={...wf,'info-waveshare.json':{version:'9.0.0',app:{file:'pj-waveshare.bin',size:5}},'pj-waveshare.bin':'12345'};
   const W={...WAVE,autoUpdate:false},r=[await see({...NEW,board:'wf2',autoUpdate:true},both,1),await see(OLD,both,1),await see({...W,fw:'1.6.1'},both,1),await see({...W,fw:'1.6.2',autoUpdate:true},both),await see(W,wf)];
+  const e=await see({...NEW,board:'wf2',early:true},{...both,'info-early.json':{version:'9.1.0',app:{file:'first.bin',size:5}},'first.bin':'12345'},1);ok('a screen that gets new versions first is offered those',/first\.bin$/.test(e),e);
   ok('website update: each board gets its own file, none = no offer',r.join(' ')==='true,true,wf2.bin true,false,wf2.bin true,false,pj-waveshare.bin true,true false,false',r)},
  async 'worker code'(b){const [p]=await mk(b,NEW);const r=await p.evaluate(()=>{const s=pjv4Source();return !!s&&new Function(s+';return typeof Pjv4Writer+typeof hq2x+typeof toI420')()});ok('video worker finds its code',r==='functionfunctionfunction',r)},
 };

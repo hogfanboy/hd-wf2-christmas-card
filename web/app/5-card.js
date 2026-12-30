@@ -458,7 +458,7 @@ $('packBtn').onclick = async () => {
 // Each board has its own build and info file on the website (old WF2 software doesn't name its board). No file for a
 // board = no offer.
 const isWf2 = () => !card.board || card.board === 'wf2';
-const updInfo = () => isWf2() ? 'firmware/info.json' : 'firmware/info-' + card.board + '.json';
+const updInfo = () => (isWf2() ? 'firmware/info.json' : 'firmware/info-' + card.board + '.json').replace('.json', card.early ? '-early.json' : '.json');   // early: this screen gets new versions first
 const updatesItself = () => isWf2() || newer(card.fw, '1.6.1');   // the Waveshare's software looks at the website since 1.6.2
 let latest = null;
 // An update bigger than the screen's app space can't go over WiFi (the screen says so too): point to the USB installer.
@@ -516,6 +516,13 @@ $('au').onchange = async () => {
   try { await api('/api/settings?au=' + ($('au').checked ? 1 : 0), { method: 'POST' }); st.className = 'status ok'; st.textContent = 'Saved.'; }
   catch (err) { st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
 };
+$('early').onchange = async () => {
+  const st = $('auStatus'); st.className = 'status';
+  try {
+    await api('/api/settings?early=' + ($('early').checked ? 1 : 0), { method: 'POST' });
+    card.early = $('early').checked; st.className = 'status ok'; st.textContent = 'Saved.'; $('updBox').hidden = true; checkUpdate();
+  } catch (err) { $('early').checked = !$('early').checked; st.className = 'status err'; st.textContent = 'Couldn\'t save: ' + err.message; }
+};
 $('ck').onchange = async () => {
   const st = $('ckStatus'); st.className = 'status';
   try { await api('/api/settings?ck=' + ($('ck').checked ? 1 : 0), { method: 'POST' }); card.checkin = $('ck').checked; st.className = 'status ok'; st.textContent = 'Saved.'; }
@@ -526,6 +533,7 @@ function showTime() {
   if (typeof wallLoad === 'function') wallLoad();
   if (typeof budLoad === 'function') budLoad();
   if (card.autoUpdate !== undefined && updatesItself()) { $('auBox').hidden = false; $('au').checked = card.autoUpdate; }
+  if (card.early !== undefined) { $('earlyRow').hidden = false; $('early').checked = card.early; }
   if (card.checkin !== undefined) { $('ckBox').hidden = false; $('ck').checked = card.checkin; }
   $('nf').value = card.nightFrom ?? -1; $('nt').value = card.nightTo ?? -1; $('nl').value = card.nightLevel ?? 0;
   if (card.time === undefined) { $('timeInfo').textContent = 'Needs newer screen software.'; return; }

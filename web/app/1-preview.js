@@ -1,7 +1,7 @@
 // Shared state, the LED-look preview, text/clock/countdown drawing (a close copy of the card), color themes.
 // Part of the card app: tools/build-web.mjs joins web/app/*.js in name order into one <script> in web/index.html.
 'use strict';
-const SITE = location.hostname === 'localhost' ? '/' : '/*PJ_SITE*/';
+const SITE = location.hostname === 'localhost' ? '/' : window.PJ_SITE || '/*PJ_SITE*/';   // window.PJ_SITE: the address the card's front page loaded this from (it may be the backup)
 const $ = (id) => document.getElementById(id);
 let card = { total: 0, used: 0, brightness: 100, fw: '?' };
 // Show items. Pictures: { kind:'pic', name, src, fit, frames:[{img,delay}], blob, ext }.

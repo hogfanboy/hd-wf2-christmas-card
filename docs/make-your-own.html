@@ -85,6 +85,10 @@
         <a href="https://github.com/hogfanboy/hd-wf2-christmas-card/blob/main/PROJECT-NOTES.md">PROJECT-NOTES.md</a>.</li>
       <li><b>Waveshare ESP32-S3-RGB-Matrix:</b> the installer is for the HD-WF2 only. In the Actions tab run <b>Test build (Waveshare)</b>, download the result, and write
         the <code>.merged.bin</code> file to address <code>0x0</code> with esptool. It doesn't update itself.</li>
+      <li><b>Lock your updates (recommended):</b> run <code>node tools/sign-update.mjs new-keys</code> in your clone and push <code>release/keys.json</code>. From the next version on
+        your cards only take software signed on your computer, even if somebody gets into your GitHub account. Each release then needs <code>node tools/sign-update.mjs release</code>.
+        Keep the spare key on a USB drive: with both keys lost, updates only work over USB.</li>
+      <li><b>A second website:</b> put a copy of the published site with another host, then <code>node tools/sign-update.mjs moves backup=https://...</code>. Cards use it when the first one is gone.</li>
       <li><b>Optional settings</b> (Settings, Secrets and variables, Actions, Variables): <code>PJ_SITE</code> = a web address of your own (its certificate must come from Let's Encrypt);
         <code>CHECKIN_URL</code> = your own Google Sheet for the daily health report (<code>tools/card-log</code>). Without it your cards report to nobody.</li>
     </ul>
