@@ -1,6 +1,6 @@
 // Signs updates on the owner's computer (why: tools/release.mjs). The private keys stay out of the repository and off GitHub.
 //   node tools/sign-update.mjs new-keys              once: makes two keys in <home>/.pocket-jumbotron and release/keys.json
-//                                                    (commit that). update-key.pem signs; move spare-key.pem to a USB drive.
+//                                                    (commit that). update-key.pem signs; keep a copy of spare-key.pem off this PC, not on GitHub.
 //   node tools/sign-update.mjs release [--days=3 | --now | --hold] [--board=wf2]
 //                                                    signs the builds waiting on the website and writes release/<board>.json:
 //                                                    commit + push = cards that go first get it now, everyone after 3 days
@@ -45,7 +45,7 @@ if (cmd === 'new-keys') {
   });
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'keys.json'), JSON.stringify({ repo: REPO, keys }, null, 2) + '\n');
-  console.log(`Keys: ${home}\nMove spare-key.pem to a USB drive and keep it somewhere else. Commit release/keys.json.`);
+  console.log(`Keys: ${home}\nKeep a copy of spare-key.pem somewhere else (your own cloud drive, not GitHub). Commit release/keys.json.`);
 } else if (cmd === 'release') {
   for (const board of boards) {
     const get = async (p) => { const r = await fetch(`${SITE}firmware/next/${p}?t=${Date.now()}`); if (!r.ok) die(`${p}: HTTP ${r.status}. Has the build finished?`); return Buffer.from(await r.arrayBuffer()); };
