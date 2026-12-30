@@ -249,8 +249,8 @@
     <details class="setting" id="wallBox" hidden>
       <summary><b>Panels</b> <span class="muted" id="wallNow"></span></summary>
       <div class="stack" style="margin-top:10px">
-        <div class="muted">Which LED panels are connected. <b>Save here first, then unplug the power and connect the new panels.</b></div>
-        <select class="s" id="wallLay" style="max-width:100%"></select>
+        <div class="muted multi">Which LED panels are connected. <b>Save here first, then unplug the power and connect the new panels.</b></div>
+        <select class="s multi" id="wallLay" style="max-width:100%"></select>
         <div class="stack" id="wallCable">
           <div class="muted">How the ribbon cable runs from row to row</div>
           <select class="s" id="wallRun" style="max-width:100%">
@@ -265,8 +265,8 @@
             <option value="0,6">Try it with only 4 panels: show the bottom left</option>
           </select>
         </div>
-        <div class="muted">Seen from the front. The card's cable goes to panel 1, then OUT of each panel to IN of the next number.</div>
-        <div id="wallMap"></div>
+        <div class="muted multi">Seen from the front. The card's cable goes to panel 1, then OUT of each panel to IN of the next number.</div>
+        <div class="multi"><div id="wallMap"></div></div>
         <label class="flex"><input type="checkbox" id="wallTurn" style="width:auto"> <span>Turn the whole picture upside down</span></label>
         <div class="muted" id="wallInfo"></div>
         <div class="flex">
@@ -274,7 +274,7 @@
           <button class="secondary" id="wallTest">Show panel test</button>
           <button class="secondary" id="wallStop">Stop test</button>
         </div>
-        <div class="muted">The panel test puts these same numbers on the panels, with every arrow pointing up. If yours look
+        <div class="muted multi">The panel test puts these same numbers on the panels, with every arrow pointing up. If yours look
           different, change the cable choice above until they match.</div>
         <div class="status" id="wallStatus"></div>
       </div>

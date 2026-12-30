@@ -8,7 +8,11 @@ void SmallView::set(int w, int h, bool native) {
   textEdge = false;
   shownValid = false;                              // every LED means something else now: draw them all
 }
+#if HAS_WALL
 static inline bool smOn() { return vW != W; }      // a small layout is wanted
+#else
+static constexpr bool smOn() { return false; }
+#endif
 static inline bool smTall() { return vH == 64; }   // two panels
 
 // ---- 5x7 letters, only as wide as their ink ----

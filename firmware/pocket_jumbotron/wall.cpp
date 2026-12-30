@@ -21,10 +21,15 @@ int wallPanelW() { return KIND_W[wall.kind]; }
 int wallPanelH() { return KIND_H[wall.kind]; }
 int wallChain() { return wall.cols * wall.rows; }
 bool wallStd() { return wall.kind == WALL_P25 && wall.cols == 1 && wall.rows == 1 && !wall.turn; }
+#if HAS_WALL
 bool wallSmall() { return wall.kind == WALL_P5 && wall.cols == 1 && wall.rows <= 2; }
+#endif
 bool wallFine() { return HAS_FINE && KIND_W[wall.kind] * wall.cols >= 2 * PIC_W && KIND_H[wall.kind] * wall.rows == 2 * PIC_H; }
 int wallH() { return KIND_H[wall.kind] * wall.rows; }
 bool wallValid(const WallCfg &c) {
+#if !HAS_WALL       // a P5 or wall setting saved by older software is ignored: one P2.5
+  if (c.kind != WALL_P25 || c.cols != 1 || c.rows != 1) return false;
+#endif
   if (c.kind >= WALL_KINDS || c.cols < 1 || c.rows < 1 || c.cols > 8 || c.rows > 8 || c.first > 1 || c.snake > 6 || c.turn > 1) return false;
   if (c.snake >= 2 && (c.first || c.cols < 2 || c.rows < 2)) return false;
   return (int)c.cols * c.rows * KIND_W[c.kind] * KIND_H[c.kind] <= WALL_MAX_LEDS;
