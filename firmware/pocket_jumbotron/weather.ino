@@ -14,7 +14,7 @@ static Weather wx;                                     // what the screens show;
 // One trip to the weather services, made by a task on the other core so the screen keeps moving (wxfetch.ino). The task
 // fills this in; the drawing loop copies it over between show items (wxTake).
 static const int AQ_HOURS = 15;                         // the 12 hours and a little more: they are up to 2 hours old
-enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32, WJ_CHECKIN = 64 };   // GEO, FEED: online.ino, CHECKIN: checkin.ino
+enum { WJ_FC = 1, WJ_AIR = 2, WJ_ALERTS = 4, WJ_RADAR = 8, WJ_GEO = 16, WJ_FEED = 32, WJ_CHECKIN = 64, WJ_LIVE = 128 };   // GEO, FEED: online.ino, CHECKIN: checkin.ino, LIVE: quotes.ino
 struct WxJob {
   String extra; uint8_t parts = 0;                     // the town ("F,lat,lon") and what to get (WJ_*)
   uint8_t did = 0;                                     // what was asked for (the rest was skipped: someone needs the memory)
@@ -66,6 +66,41 @@ static uint8_t wxSky(int &code, float sun, float light, float cover) {
   if (code <= 3 || ((code == 45 || code == 48) && sky < 3)) code = std::min((int)sky, 3);
   return sky;
 }
+// The hours: "cloudy" (code 3) counts every cloud, also a thin layer the sun shines right through, so a bright day was cloudy
+// from morning to evening. An hour with sun for a third of the time or more is sun and clouds (2). sun = seconds of sunshine
+// in the hour BEFORE each time, so an hour is judged by the half hour on either side of its start. Copy in 3-weather.js.
+static bool hrSunny(const float *sun, int i, int n) {
+  if (i >= n || isnan(sun[i])) return false;
+  const float next = i + 1 < n && !isnan(sun[i + 1]) ? sun[i + 1] : sun[i];
+  return (sun[i] + next) / 2 >= 1200;
+}
+// In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
+// against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
+// hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
+static void skyGet(const String &lat, const String &lon) {
+  Weather &wx = wj->fc;
+  static String none;                                  // the last town it doesn't know
+  const String town = lat + "," + lon;
+  if (town == none || !wx.hrN) return;
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+                  "&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
+  const int code = http.GET();
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  if (code == 400) none = town;
+  float sky[25];
+  const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
+  const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"cloud_cover\":[", hr, sky, 25)) : 0;
+  Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
+  for (int i = 0; i < n; i++) {
+    if (isnan(sky[i]) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    wx.hrCode[i] = (sky[i] >= 20) + (sky[i] >= 50) + (sky[i] >= 70);
+    if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
+  }
+}
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
 static bool forecastGet(const String &extra) {
@@ -76,7 +111,7 @@ static bool forecastGet(const String &extra) {
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
-               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day&forecast_hours=25"
+               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset" + String(noSky ? "" : ",sunshine_duration,daylight_duration,cloud_cover_mean") +
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
@@ -134,6 +169,9 @@ static bool forecastGet(const String &extra) {
   for (int i = 0; i < k; i++) wx.hrPop[i] = isnan(tmp[i]) ? 0 : (uint8_t)tmp[i];
   k = jsonArr(body, "\"is_day\":[", hr, tmp, 25); n = std::min(n, k);
   for (int i = 0; i < k; i++) wx.hrDay[i] = tmp[i] != 0;
+  k = noSky ? 0 : jsonArr(body, "\"sunshine_duration\":[", hr, tmp, 25);
+  if (wx.code == 3 && wx.day && hrSunny(tmp, 0, k)) wx.code = 2;   // now goes with its hour
+  for (int i = 0; i < n; i++) if (wx.hrCode[i] == 3 && wx.hrDay[i] && hrSunny(tmp, i, k)) wx.hrCode[i] = 2;
   wx.hr0 = h0 / 60; wx.hrN = h0 < 0 ? 0 : n;
   // the next 2 hours, 15 minutes at a time
   wx.mn0 = jsonHM(body, "\"time\":[\"", mn);
@@ -142,6 +180,8 @@ static bool forecastGet(const String &extra) {
   jsonArr(body, "\"snowfall\":[", mn, wx.mnSnow, 9);
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
+  body = String();                                     // its memory back before the next request
+  skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
   return true;
 }

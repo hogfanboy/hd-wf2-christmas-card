@@ -122,8 +122,9 @@ static void handleInfo() {
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"looks\":%s,\"nobuddy\":%s,\"stocksMs\":[%u,%u],\"drawMs\":[%u,%u]}", JB(hlOn()), JB(noBuddy), stkSteps ? (unsigned)(stkMs / stkSteps) : 0, stkWorst, drawn.n ? (unsigned)(drawn.ms / drawn.n) : 0, (unsigned)drawn.worst); }
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d,\"https\":[[%u,%u],[%u,%u],[%u,%u]]}", JB(checkIn), checkinCode,
-                                             (unsigned)wxLow[0][0], (unsigned)wxLow[0][1], (unsigned)wxLow[1][0], (unsigned)wxLow[1][1], (unsigned)wxLow[2][0], (unsigned)wxLow[2][1]); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d,\"https\":[[%u,%u],[%u,%u],[%u,%u],[%u,%u]],\"live\":{\"ok\":%u,\"failed\":%u,\"noRoom\":%u,\"code\":%d,\"n\":%u,\"at\":%u}}", JB(checkIn), checkinCode,
+                                             (unsigned)wxLow[0][0], (unsigned)wxLow[0][1], (unsigned)wxLow[1][0], (unsigned)wxLow[1][1], (unsigned)wxLow[2][0], (unsigned)wxLow[2][1],
+                                             (unsigned)wxLow[3][0], (unsigned)wxLow[3][1], (unsigned)live.oks, (unsigned)live.bad, (unsigned)live.noRoom, live.code, (unsigned)live.q.size(), (unsigned)live.time); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
                                              netSilent, netRejoins, selfFails, itemsSkipped()); }
