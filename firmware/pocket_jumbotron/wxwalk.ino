@@ -24,7 +24,7 @@ static const int WW_TOP = 12, WW_FLOOR = 54;       // the scene's first row, the
 static uint32_t wwSteps = 1;                       // steps in one walk (wwMs)
 static bool wwDogOn = false;                       // the show item's dog option (wwMs sets it)
 static const int WW_NIGHT = 16;                    // added to a sky (WX_*) for a clear or partly cloudy night
-static const float WW_STEP = 0.72f, WW_HSTEP = 0.6f, WW_QSTEP = 1.24f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
+static const float WW_STEP = 0.72f, WW_HSTEP = 0.5f, WW_QSTEP = 1.24f;   // LEDs per step: the next 2 hours (xrain.ino), the 12 hours, air and sun
 static const float WW_QX = 22.25f;                       // where the buddy is on the first picture of a quick look (rain, air, sun, wind)
 static struct {
   uint8_t phase, i;                                // i = the next hour to dress for
@@ -451,8 +451,8 @@ static void wwOrbDraw() {
   const int a = wwEdge(p), b = wwEdge(q);          // this day's (or night's) columns
   const bool rise = p && !wet(p), set = q < 13 && !wet(q - 1);   // nobody sees it come up or go down in the rain
   if ((p && !rise && x < a + 5) || (q < 13 && !set && x > b - 5)) return;
-  auto dry = [&](int from, int dir) {              // columns until it rains, 9 to 20: it is up by then
-    int n = 9; while (n < 20 && !wet(at(from + dir * n))) n++;
+  auto dry = [&](int from, int dir) {              // columns until it rains, 9 to 28: it is up by then
+    int n = 9; while (n < 28 && !wet(at(from + dir * n))) n++;
     return std::min((float)n, (b - a) / 2.0f);
   };
   const float up = std::min(rise ? budClamp((x - a) / dry(a, 1)) : 1, set ? budClamp((b - x) / dry(b - 1, -1)) : 1);

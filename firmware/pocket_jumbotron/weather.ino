@@ -939,10 +939,10 @@ void alertsBetweenItems() {
 }
 
 // A round = the weather item once through its screens, about half a minute on a dry day (Hog: a glance). "Now" and the
-// 5 days take WX_LOOK_S unless the item has its own seconds. Wind, humidity, air quality and sun/moon take turns, one a
+// 5 days take WX_LOOK_S and WX_DAYS_S unless the item has its own seconds. Wind, humidity, air quality and sun/moon take turns, one a
 // round; while it matters (wxStrongWind, wxBadAir) wind or air plays every round, before the one whose turn it is.
 // The app's wxRound (3-weather.js) works out the same: change them together.
-static const uint32_t WX_LOOK_S = 6;
+static const uint32_t WX_LOOK_S = 6, WX_DAYS_S = 8;   // (the 5 days: Hog, 2026-12-30, 6 were too short to read them)
 static const uint32_t WX_TOO_OLD = 3UL * 3600 * 1000;   // a "now" from longer ago isn't one
 static bool wxStrongWind() { return !isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50); }   // mph, km/h
 static bool wxBadAir() { return aqiNow() > 100; }
@@ -1092,7 +1092,7 @@ static void playWeather(const ShowItem &item) {
   if (matchFx) graph.effect = FX_NONE;
   ShowItem quick = graph; quick.sec = 1;           // rain, wind, humidity, air and sun: as long as their walk (wxMinMs)
   ShowItem look = graph;                           // the 5 days are read at a glance
-  if (!look.sec) look.sec = WX_LOOK_S;
+  if (!look.sec) look.sec = WX_DAYS_S;
   bool tapped = false;                             // a tap brought this one up
   for (int i = 0; i < (int)steps.size();) {
     if (i >= (int)always) {

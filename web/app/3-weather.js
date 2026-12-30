@@ -687,9 +687,9 @@ const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: 
 // (a screen just ticked shows even when it has nothing to say right now, so its box can be tried)
 const wxScreens = (it, w, focus = it.focusPage) => WX_PAGES.filter(p => it[p[1]] && (WX_HAS[p[1]](w) || focus === p[1] || (p[1] === 'radar' && it.radarAlways))).map(p => p[1]);
 // ---------- One round: the item once through its screens (the card's playWeather: change them together) ----------
-// Screens that report wxturns play "now" and the 5 days for 6 s (WX_LOOK) and one of wind, humidity, air and sun a round;
+// Screens that report wxturns play "now" for 6 s (WX_LOOK), the 5 days for 8 (WX_DAYS_LOOK) and one of wind, humidity, air and sun a round;
 // strong wind and bad air play every round, before the one whose turn it is. Older screens play everything, 10 s each.
-const WX_LOOK = 6, wxTurns = () => !!card.wxturns || card.fw === '?';
+const WX_LOOK = 6, WX_DAYS_LOOK = 8, wxTurns = () => !!card.wxturns || card.fw === '?';
 const wxBuddyTimes = () => typeof drawWindHumidity === 'function' && (wxTurns() ? !!card.budwalk || card.fw === '?' : buddyOn());   // one P5 has the walks too, but no preview of them
 const RD_LOOP = 6 * 850 + 2500;
 function wxLen(it, w, s) {                         // how long a screen lasts (ms)
@@ -699,7 +699,7 @@ function wxLen(it, w, s) {                         // how long a screen lasts (m
   if (s === 'now') {                               // long enough for every line; small walls have more of them
     return Math.max(short, (wxSay(w, curLabels).length + (small && !tall ? 1 : 0) + ((small || w5?.fine) && items.filter(i => i.kind === 'weather').length > 1 ? 1 : 0)) * 2500);
   }
-  if (s === 'fc' && daysGraph(it, w)) return short;
+  if (s === 'fc' && daysGraph(it, w)) return wxTurns() ? (it.secs || WX_DAYS_LOOK) * 1000 : per;
   if (s === 'radar' && radarNew()) return Math.max(1, Math.floor((per + RD_LOOP / 2) / RD_LOOP)) * RD_LOOP;
   if (bud && (s === 'wind' || s === 'humidity')) return wnMs(it);
   if (bud && s === 'details') return 2 * wnMs(it);
