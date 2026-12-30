@@ -12,5 +12,8 @@ A private Google Sheet with one row per card: last seen, software, panels, crash
    Web app URL (ends in `/exec`). Opening it says "The Pocket Jumbotron card log is working."
 5. Put that URL as the only line in `docs/checkin.txt` and publish. `off` there stops every card's check-in.
 
-After changing the script: Deploy > Manage deployments > pencil > Version: New version. A *new deployment* would get another URL.
+The sheet emails you (its owner) in the morning when a card has been quiet for two days, and when the daily check of the weather and
+stock sources (`tools/source-check/`) stopped running: at most one email a day, each thing once.
+
+After changing the script: paste it, save, run `setup` again (it may ask for a new permission), then Deploy > Manage deployments > pencil > Version: New version. A *new deployment* would get another URL.
 "Anyone" only lets cards send a check-in; the sheet itself stays private. Someone could send made-up cards: delete those rows.
