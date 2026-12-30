@@ -27,7 +27,7 @@ static const char SHELL_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta
 static const char REPAIR_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repair</title>
 <style>body{font:17px system-ui;background:#0b0d12;color:#dde;max-width:460px;margin:0 auto;padding:20px}p{color:#9aa}input,button{box-sizing:border-box;width:100%;margin:6px 0;padding:13px;font:17px system-ui;border-radius:10px;border:1px solid #334;background:#151924;color:#eee}button{background:#ffbe3c;color:#221;font-weight:600}</style>
 <h2>Repair</h2><p>Your screen gets its app and its updates from a website. Only change something here if you were asked to.</p>
-<h3>Website address</h3><input id="u" placeholder="https://..." autocapitalize="off" autocorrect="off"><button id="b">Save</button><p>Leave it empty for the usual one: <span id="d"></span></p>
+<h3>Website address</h3><input id="u" placeholder="https://..." autocapitalize="off" autocorrect="off"><button id="b">Save</button><p>Used when the usual one doesn't answer: <span id="d"></span></p>
 <h3>Update file</h3><input id="f" type="file" accept=".bin"><p id="s"></p><p><a style="color:#5ac8ff" href="/">Back to the app</a></p>
 <script>const $=i=>document.getElementById(i),say=t=>$('s').textContent=t;fetch('/api/site').then(r=>r.json()).then(j=>{$('u').value=j.own;$('d').textContent=j.usual});
 $('b').onclick=async()=>{let u=$('u').value.trim();if(u&&!/^https:/.test(u))u='https://'+u.replace(/^http:\/\//,'');if(u&&!u.endsWith('/'))u+='/';$('u').value=u;try{const r=await fetch('/api/site?own='+encodeURIComponent(u),{method:'POST'});say(r.ok?'Saved.':await r.text())}catch(e){say('No answer from the screen. Try again.')}};

@@ -15,7 +15,7 @@ const web = {}, put = (info, version, bin) => { web[`/firmware/${info}.bin`] = b
 let down = false;
 const srv = http.createServer((q, r) => { const b = web[q.url.split('?')[0]]; r.writeHead(down ? 400 : b ? 200 : 404); r.end(down ? '' : b); }).listen(0);
 await new Promise(r => srv.on('listening', r));
-const site = `http://localhost:${srv.address().port}/`, go = (o) => choose({ board: 'wf2', site, keys, ...o }), throws = async (f) => { try { await f(); return false; } catch { return true; } };
+const site = `http://localhost:${srv.address().port}/`, go = (o) => choose({ board: 'wf2', site, keys, fetchSigned: async () => null, ...o }), throws = async (f) => { try { await f(); return false; } catch { return true; } };
 const v1 = build('1.0.0'), v2 = build('1.0.1'), v3 = build('1.0.2'), DAY = 864e5, iso = (d) => new Date(Date.now() + d * DAY).toISOString();
 
 let r = await go({ bin: v2, version: '1.0.1', keys: [] });
@@ -33,6 +33,11 @@ r = await go({ bin: v3, version: '1.0.2', order: o2, now: Date.now() + 4 * DAY }
 ok('days later, with another build compiled: everyone, same file', r.all.version === '1.0.1' && unsigned(r.all.bin).equals(v2) && r.early.version === '1.0.1');
 r = await go({ bin: v3, version: '1.0.2', order: { ...o2, everyone: 'hold' }, now: Date.now() + 99 * DAY });
 ok('hold: not for everyone', r.all.version === '1.0.0' && r.early.version === '1.0.1');
+const v4 = build('1.0.2'), o4 = order(v4, '1.0.2', iso(-1)), rel = (b) => async (board, v) => board === 'wf2' && v === '1.0.2' ? b : null;
+r = await go({ bin: v3, version: '1.0.2', order: o4, fetchSigned: rel(Buffer.concat([v4, Buffer.from(o4.tail, 'hex')])) });
+ok('built and signed on the PC: comes from the GitHub release', r.all.version === '1.0.2' && unsigned(r.all.bin).equals(v4) && checkSigned(r.all.bin, 'wf2', '1.0.2', keys));
+r = await go({ bin: v3, version: '1.0.2', order: o4, fetchSigned: rel(build('swapped')) });
+ok('the file in the release was swapped: everything stays', r.all.version === '1.0.0' && r.early.version === '1.0.1');
 r = await go({ bin: v3, version: '1.0.2', order: order(build('x'), '1.0.2', iso(-1)) });
 ok('signature of a lost build: everything stays', r.all.version === '1.0.0' && r.early.version === '1.0.1');
 ok('another key is refused', await throws(() => go({ bin: v3, version: '1.0.2', order: order(v3, '1.0.2', iso(-1), thief.priv) })));

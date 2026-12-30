@@ -15,7 +15,14 @@ static bool fromOwnPage() {
   host.toLowerCase();
   bool ip = host.length() > 0;
   for (char c : host) if (!isdigit(c) && c != '.') ip = false;
-  if (!ip && host[0] != '[' && !host.startsWith(hostName)) return false;
+  if (!ip && host[0] != '[') {                       // its name, alone or with an ending only a home router gives out
+    String me = hostName; me.toLowerCase();
+    if (!host.startsWith(me)) return false;
+    const String end = host.substring(me.length());
+    bool home = false;
+    for (const char *e : {"", ".local", ".lan", ".home", ".localdomain", ".home.arpa", ".internal", ".fritz.box", ".attlocal.net"}) home |= end == e;
+    if (!home) return false;
+  }
   if (web->method() != HTTP_POST || !web->hasHeader("Origin")) return true;
   String o = web->header("Origin"); o.toLowerCase();
   return o == "http://" + host || o.startsWith("http://" + host + ":");

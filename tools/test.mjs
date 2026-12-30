@@ -115,7 +115,7 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
   const bh = read('firmware/pocket_jumbotron/board.h'), pub = read('tools/publish-waveshare.mjs') + read('tools/release.mjs');
   check('update files per board', bh.includes('UPDATE_INFO "firmware/info.json"') && bh.includes('UPDATE_INFO "firmware/info-waveshare.json"')
     && pub.includes("'info-waveshare'") && pub.includes("'pocket-jumbotron-waveshare'") && appJs.includes("'firmware/info-' + card.board + '.json'") && read('firmware/pocket_jumbotron/online.ino').includes('"-early.json"') && appJs.includes("'-early.json'"));
-  check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() == 64') && /SELF_UPDATE = (true|false);/.test(pub));
+  check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() != 64 || size <= 100000) continue;') && /SELF_UPDATE = (true|false);/.test(pub));
 }
 
 // The daily source check knows every service the firmware talks to (it takes the addresses out of the firmware's code).

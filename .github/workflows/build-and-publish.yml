@@ -76,7 +76,7 @@ jobs:
 
       # Fails the run before anything is published: pages that don't parse, page/firmware mismatches, bad version.
       - name: Checks
-        run: node tools/test.mjs && node tools/test-release.mjs
+        run: node tools/test.mjs && node tools/test-release.mjs && node tools/test-signer.mjs
 
       # The app in a real browser against a made-up card, with WiFi drops (not hourly or for prices: nothing in the app changed then).
       - name: App tests

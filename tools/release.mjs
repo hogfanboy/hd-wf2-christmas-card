@@ -1,9 +1,9 @@
 // Which software the website offers to which cards (build-install.mjs and publish-waveshare.mjs call offer() for their board).
 //
 // Without a key (release/keys.json missing or made for another copy of the project): the build goes to every card, as ever.
-// With one, a new build is only put up as docs/firmware/next/<board>.bin. It reaches cards after it was signed on the owner's
-// computer (tools/sign-update.mjs release), which commits release/<board>.json:
-//   { version, sha256 (of the unsigned build), tail (the 128 signed bytes, hex), everyone: date or "hold" }
+// With one, a build from here never reaches a card. The owner's computer builds the software itself from the commit that was looked
+// through, signs it and puts it up as a GitHub release (tools/sign-update.mjs release), which then writes release/<board>.json:
+//   { version, commit, sha256 (of the unsigned build), tail (the 128 signed bytes, hex), signed, everyone: date or "hold" }
 //   info-early.json       cards with "Get new versions first": at once
 //   info.json             everyone: from that date on ("hold" = not until somebody changes it)
 // The private key never goes to GitHub, so a stolen GitHub login can't make software that the cards take.
@@ -65,18 +65,23 @@ async function live(site, info) {
 }
 
 // { all, early }: each { version, built, bin }
-export async function choose({ board, bin, version, keys = keysFor(), order, site = SITE, now = Date.now() }) {
+export const released = (board, version, repo = REPO) => `https://github.com/${repo}/releases/download/v${version}/${board}-${version}-signed.bin`;
+async function fromRelease(board, version) {
+  try { const r = await fetch(released(board, version), { signal: AbortSignal.timeout(60000) }); return r.ok ? Buffer.from(await r.arrayBuffer()) : null; } catch { return null; }
+}
+export async function choose({ board, bin, version, keys = keysFor(), order, site = SITE, now = Date.now(), fetchSigned = fromRelease }) {
   const built = { version, built: new Date(now).toISOString(), bin };
   if (!keys.length) return { all: built, early: built };
   const b = BOARDS[board], all = await live(site, b.info), early = all && await live(site, b.info + '-early') || all;
   let signed = null;
   if (order) {
-    const src = [bin, early?.bin, all?.bin].map(x => x && unsigned(x)).find(x => x && sha256(x) === order.sha256);
+    const find = (l) => l.map(x => x && unsigned(x)).find(x => x && sha256(x) === order.sha256);
+    const src = find([early?.bin, all?.bin, bin]) || find([await fetchSigned(board, order.version)]);
     if (src) {
       signed = { version: order.version, built: order.signed, bin: Buffer.concat([src, Buffer.from(order.tail, 'hex')]) };
       if (!checkSigned(signed.bin, board, order.version, keys)) throw new Error(`release/${board}.json: the signature is wrong`);
       if (signed.bin.length > b.max) throw new Error('the signed file is too big for its slot');
-    } else console.log(`::warning::release/${board}.json signs another build than this one: sign the new one (tools/sign-update.mjs release)`);
+    } else console.log(`::warning::release/${board}.json is signed, but its file isn't in the GitHub release v${order.version}: everything stays as it is`);
   }
   const due = signed && order.everyone !== 'hold' && now >= Date.parse(order.everyone);
   // The very first publishing of a copy has nothing online yet: its own build, or there would be nothing to install.
@@ -91,14 +96,13 @@ export async function offer(board, bin, selfUpdate = true) {
   if (bin.length + (keys.length ? TAIL : 0) > b.max) throw new Error(`the ${board} build is too big for its slot`);
   const of = path.join(root, 'release', board + '.json'), order = fs.existsSync(of) ? JSON.parse(fs.readFileSync(of, 'utf8')) : null;
   const { all, early } = await choose({ board, bin, version, keys, order });
-  fs.mkdirSync(path.join(out, 'next'), { recursive: true });
+  fs.mkdirSync(out, { recursive: true });
   const list = (r, file) => ({ version: r.version, built: r.built, app: { file, size: r.bin.length, ...(selfUpdate && { sha256: sha256(r.bin) }) } });
   const put = (name, o) => fs.writeFileSync(path.join(out, name), JSON.stringify(o, null, 2));
   const lists = { all: { ...list(all, b.file + '.bin'), ...extras() }, early: { ...list(early, b.file + '-early.bin'), ...extras() } };
   fs.writeFileSync(path.join(out, b.file + '.bin'), all.bin); fs.writeFileSync(path.join(out, b.file + '-early.bin'), early.bin);
   if (JSON.stringify(lists.all, null, 2).length > 1600) throw new Error('the list is too long: older cards read 2000 bytes, and the install image comes on top');
   put(b.info + '.json', lists.all); put(b.info + '-early.json', lists.early);
-  if (keys.length) { fs.writeFileSync(path.join(out, 'next', board + '.bin'), bin); put(`next/${board}.json`, { version, size: bin.length, sha256: sha256(bin) }); }
   console.log(`${board}: everyone gets ${all.version}, cards that go first ${early.version}${keys.length ? '; built ' + version : ''}`);
   return { ...all, info: lists.all };
 }

@@ -20,8 +20,11 @@ export function siteFor(repo, own = '') {
   if (!/^https:\/\/[a-z0-9.-]+\/([\w.~-]+\/)*$/i.test(site)) throw new Error(`not a usable website address: ${site} (it must be https://...)`);
   return site;
 }
+// The fixed copy of the signing tools outside the repository (sign-update.mjs setup) has no git remote: it was told once.
+const signer = fs.existsSync(path.join(root, 'signer.json')) ? JSON.parse(fs.readFileSync(path.join(root, 'signer.json'), 'utf8')) : null;
 function findRepo() {
   if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+  if (signer) return signer.repo;
   let url = '';
   try { url = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch {}
   const m = /[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url);
@@ -29,7 +32,7 @@ function findRepo() {
   return m[1] + '/' + m[2];
 }
 export const REPO = findRepo();
-export const SITE = siteFor(REPO, process.env.PJ_SITE);
+export const SITE = siteFor(REPO, process.env.PJ_SITE || signer?.site);
 export const IS_ORIGINAL = REPO.toLowerCase() === ORIGINAL;
 export const CONTENT_REPO = REPO.split('/')[0] + '/pocket-jumbotron-content';   // the owner's private pictures (optional)
 
