@@ -399,7 +399,8 @@ static void wwCloudAt(float cx, float base, int shape, float size, float tall, i
   skBillows(cx, base, shape, size, tall, id, ww.n * 0.04f, std::max(0, lo), std::min(W - 1, hi), -0.25f, [&](int X, int Y, float v) {
     const float f = wwFade[X] / 255.0f * dim; if (f <= 0.05f) return;
     const uint8_t (*c2)[3] = wwTone[X]; uint32_t rgb = 0; v = budClamp(v * 1.3f);
-    for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)((c2[0][j] + (c2[1][j] - c2[0][j]) * v) * f);
+    const uint8_t *bg = canvas[Y][X];              // (thin clouds let the sky through)
+    for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)((c2[0][j] + (c2[1][j] - c2[0][j]) * v) * f + bg[j] * (1 - f));
     if (wwOrb.glow > 0) {
       const float g = wwOrb.glow * (1 - hypotf(X + 0.5f - wwOrb.x, Y + 0.5f - wwOrb.y) / 13);
       if (g > 0) rgb = mix(rgb, !wwOrb.day ? 0xE1E6FF : v > 0.5f ? 0xFFE696 : 0xFFA046, g * (0.35f + 0.65f * f));
@@ -434,7 +435,7 @@ static void wwDisc(int cx, int cy) {               // the moon
 static void wwStars(int a, int b) {                // in columns a to b - 1
   for (int i = 0; i < 18; i++) {
     int x = 3 + i * 7 + (i * 5) % 5, y = 13 + (i * 7) % 24; uint8_t v = 70 + sin8(ww.n * 3 + i * 51) * 7 / 10;
-    if (x >= a && x < b) wwDot(x, y, v << 16 | v << 8 | v);
+    if (x >= a && x < b && canvas[y][x][2] < 40) wwDot(x, y, v << 16 | v << 8 | v);   // (not in a lit sky)
   }
 }
 // The 12 hours have one sun and one moon. They cross the sky at a steady pace just ahead of the buddy (and don't wait when it
@@ -468,6 +469,37 @@ static void wwOrbDraw() {
   skSunCalm(cx + 0.5f, cy + 0.5f, 4.9f, t + 40, 0.69f);
   wxClipY = H;
 }
+// The sky's own color behind the scene (rows WW_TOP to WW_FLOOR - 1; the numbers and hours stay on black): blue by day,
+// gray under clouds, sunset colors around the sunrise and sunset columns, black at night. Three stops, top to horizon.
+static bool SKY_WHOLE = false;   // one color for the whole screen, the buddy's hour (preview only)
+static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
+  static const uint32_t C[4][3] = {{0x04194E, 0x0A3482, 0x1E64B4},   // clear or partly
+    {0x121824, 0x222C3E, 0x3A465C}, {0x080A14, 0x121828, 0x222A40},  // cloudy; fog, rain, snow, storm
+    {0x240C50, 0x8C2458, 0xE6640A}};                                 // sunrise and sunset
+  int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
+  const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_CLOUD ? 1 : 2;
+  float d = 99;                                    // columns to the nearest sunrise or sunset
+  for (int i = 1; i < 13; i++) if (wwF.day[i] != wwF.day[i - 1]) d = std::min(d, fabsf(x + 0.5f - wwEdge(i)));
+  const float dusk = budClamp(1.25f - d / 20) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);
+  const float lit = wwF.day[h] ? 1 : budClamp(1 - d / 14);   // night is black
+  for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
+    const float a = C[s][q] >> (16 - 8 * j) & 255, b = C[3][q] >> (16 - 8 * j) & 255;
+    o[q * 3 + j] = (a + (b - a) * dusk) * std::max(lit, dusk);
+  }
+}
+static void wwBack() {
+  for (int x = 0; x < W; x++) {                    // hours melt into each other over 17 columns
+    float sum[9] = {0}, c[9];
+    if (SKY_WHOLE) wwColors(constrain((int)lroundf(wwX(ww.h)), 0, W - 1), sum);
+    else for (int i = x - 8; i <= x + 8; i++) { wwColors(constrain(i, 0, W - 1), c); for (int j = 0; j < 9; j++) sum[j] += c[j] / 17; }
+    for (int y = WW_TOP; y < WW_FLOOR; y++) {
+      const float v = (y - WW_TOP) * 2.0f / (WW_FLOOR - 1 - WW_TOP); const int q = v < 1 ? 0 : 1;
+      uint32_t rgb = 0;
+      for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)lroundf(sum[q * 3 + j] + (sum[q * 3 + 3 + j] - sum[q * 3 + j]) * (v - q));
+      px(x, y, rgb);
+    }
+  }
+}
 static void wwSky() {                              // the sky of all 13 hours
   // shaded and lit color under each sky: (sun), partly, cloud, fog, rain, snow, storm
   static const uint32_t TONE[][2] = {{0x5A6CA5, 0xFFFFFF}, {0x5A6CA5, 0xFFFFFF}, {0x4B5A8C, 0xF5F7FF}, {0x505A6E, 0xBEC6D2}, {0x32406E, 0xBEC8E1}, {0x5A6CA5, 0xF0F5FF}, {0x20244B, 0x9096BE}};
@@ -491,6 +523,7 @@ static void wwSky() {                              // the sky of all 13 hours
   }
   const bool one = !wwF.soon;                      // the 12 hours: one sun or moon for the whole screen
   if (one) {
+    if (!wwF.air) wwBack();
     for (int h = 0; h < wwF.n; h++) if (ww.kind[h] >= WW_NIGHT) wwStars(wwEdge(h), wwEdge(h + 1));
     wwOrbDraw();
   }
