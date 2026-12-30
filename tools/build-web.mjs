@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { SITE, REPO, CONTENT_REPO, siteHeader } from './site.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -49,8 +50,11 @@ const appCode = (all) => fs.readdirSync(appDir).filter(f => f.endsWith('.js') &&
 const budwalk = fs.readFileSync(path.join(root, 'web/budwalk.js'), 'utf8');   // its sprites (tools/make-buddy.py)
 const livefont = fs.readFileSync(path.join(root, 'web/livefont.js'), 'utf8');   // the big clocks' digits (tools/make-livefont.mjs)
 const page = (all) => fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replace('<!--VENDOR-->', () => vendor(all) + (all ? `\n<script>${budwalk}</script>\n<script>${livefont}</script>` : ''))
-  .replace('<!--APP-->', () => `<script>\n${all ? squeeze(appCode(all)) : appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp);
+  .replace('<!--APP-->', () => `<script>\n${all ? squeeze(appCode(all)) : appCode(all)}</script>`).replace('/*APP_BUILD*/', stamp).replaceAll('/*PJ_SITE*/', SITE);
 const html = page(true);
+// The website this copy's cards use (tools/site.mjs).
+fs.writeFileSync(path.join(root, 'firmware/pocket_jumbotron/site_url.h'), siteHeader());
+console.log(`website for this build: ${SITE}`);
 const outDir = path.join(root, 'firmware/build/web');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'index.html'), html);
@@ -64,7 +68,7 @@ const builderVendor = `<script>${omggif}</script>
 <script>(function(){var module;${jpegjs}})();</script>
 <script>${convert}</script>`;
 fs.mkdirSync(path.join(root, 'docs/builder'), { recursive: true });
-fs.writeFileSync(path.join(root, 'docs/builder/index.html'), fs.readFileSync(path.join(here, 'pack-builder.html'), 'utf8').replace('<!--VENDOR-->', () => builderVendor));
+fs.writeFileSync(path.join(root, 'docs/builder/index.html'), fs.readFileSync(path.join(here, 'pack-builder.html'), 'utf8').replace('/*CONTENT_REPO*/', CONTENT_REPO).replace('/*PJ_REPO*/', REPO).replace('<!--VENDOR-->', () => builderVendor));
 
 const toC = (name, text) => {
   const gz = zlib.gzipSync(text, { level: 9 });

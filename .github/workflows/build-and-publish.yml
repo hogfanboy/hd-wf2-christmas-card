@@ -28,6 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_PRIVATE: ${{ secrets.CONTENT_DEPLOY_KEY != '' }}
+      # Optional repository variables for your own copy (docs/make-your-own.html): your own web address, your own check-in sheet.
+      PJ_SITE: ${{ vars.PJ_SITE }}
+      CHECKIN_URL: ${{ vars.CHECKIN_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +43,7 @@ jobs:
           path: |
             firmware/build/pocket_jumbotron/*.bin
             firmware/build/waveshare/pocket_jumbotron.ino.bin
-          key: fw-esp32-3.3.13-${{ hashFiles('firmware/pocket_jumbotron/**', 'firmware/libraries/**', 'firmware/partitions_waveshare_32mb.csv', 'tools/build-waveshare.sh', 'web/**', 'tools/*.mjs', 'tools/package-lock.json', '.github/workflows/build-and-publish.yml') }}
+          key: fw-esp32-3.3.13-${{ github.repository }}-${{ vars.PJ_SITE }}-${{ hashFiles('firmware/pocket_jumbotron/**', 'firmware/libraries/**', 'firmware/partitions_waveshare_32mb.csv', 'tools/build-waveshare.sh', 'web/**', 'tools/*.mjs', 'tools/package-lock.json', '.github/workflows/build-and-publish.yml', 'release/keys.json') }}
 
       - uses: actions/setup-node@v4
         with:
@@ -86,7 +89,7 @@ jobs:
         if: env.HAS_PRIVATE == 'true'
         uses: actions/checkout@v4
         with:
-          repository: hogfanboy/pocket-jumbotron-content
+          repository: ${{ github.repository_owner }}/pocket-jumbotron-content
           ssh-key: ${{ secrets.CONTENT_DEPLOY_KEY }}
           path: private-content
 
@@ -107,6 +110,9 @@ jobs:
 
       - name: Build picture packs
         run: node tools/build-packs.mjs private-content
+
+      - name: A copy of the project doesn't inherit the original's check-in, code and test files
+        run: node tools/site.mjs publish
 
       - uses: actions/upload-pages-artifact@v3
         with:
