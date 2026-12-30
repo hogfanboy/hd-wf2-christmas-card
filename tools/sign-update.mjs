@@ -25,7 +25,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { REPO, SITE } from './site.mjs';
-import { BOARDS, checkSigned, isSigned, keysFor, makeTail, sha256, signText } from './release.mjs';
+import { BOARDS, checkSigned, checkText, isSigned, keysFor, makeTail, sha256, signText } from './release.mjs';
 
 const self = fileURLToPath(import.meta.url), root = path.join(path.dirname(self), '..'), win = process.platform === 'win32';
 const args = process.argv.slice(2), opt = (n) => { const a = args.find(x => x === '--' + n || x.startsWith(`--${n}=`)); return a && (a.split('=').slice(1).join('=') || true); };
@@ -86,12 +86,14 @@ if (cmd === 'new-keys') {
   if (since.startsWith('-')) die('not a commit: ' + since);
   const a = git('rev-parse', '--verify', since + '^{commit}');
   try { git('merge-base', '--is-ancestor', a, now); } catch { die(`${a} isn't part of main any more: somebody rewrote its history. Find out why before you sign anything.`); }
-  const files = git('diff', '--name-only', a, now).split('\n').filter(Boolean);
-  console.log(`Commits since ${a.slice(0, 10)}:\n${git('log', '--no-merges', '--date=short', '--format=%h %ad %an: %s', a + '..' + now)}\n\nFiles:\n${git('diff', '--stat=150', a, now)}`);
-  const care = files.filter(f => /^(tools\/|\.github\/|release\/|firmware\/libraries\/)|\.(a|bin|wasm|gz|ps1|sh)$|partitions|signed\.h|gate\.ino|sites\.ino|online\.ino/.test(f));
-  if (care.length) console.log(`\nLook at these with special care (they run on this PC, or guard the cards):\n  ${care.join('\n  ')}`);
+  // What others wrote is shown without characters that could hide lines on the screen.
+  const plain = (t) => t.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '?');
+  const files = git('diff', '--name-only', '--no-renames', '-z', a, now).split('\0').filter(Boolean);
+  console.log(plain(`Commits since ${a.slice(0, 10)}:\n${git('log', '--no-merges', '--date=short', '--format=%h %ad %an: %s', a + '..' + now)}\n\nFiles:\n${git('diff', '--stat=150', '--no-renames', '--text', a, now)}`));
+  const care = files.filter(f => /^(tools\/|\.github\/|release\/|firmware\/libraries\/)|\.(a|bin|wasm|gz|ps1|sh)$|(^|\/)\.git[a-z]+$|partitions|signed\.h|gate\.ino|sites\.ino|online\.ino/.test(f));
+  if (care.length) console.log(plain(`\nLook at these with special care (they run on this PC, guard the cards, or can hide changes):\n  ${care.join('\n  ')}`));
   writeJson(doneFile, { ...done, reviewed: now });
-  console.log(`\nEverything in it: git diff ${a.slice(0, 10)} ${now.slice(0, 10)}\nOnly if all of it is yours: node ${self} release --commit=${now}`);
+  console.log(`\nEverything in it: git diff --text --no-ext-diff --no-textconv ${a.slice(0, 10)} ${now.slice(0, 10)}\nOnly if all of it is yours: node ${self} release --commit=${now}`);
 } else if (cmd === 'release') {
   const commit = opt('commit');
   if (!/^[0-9a-f]{40}$/.test(commit || '')) die('--commit=<all 40 characters, as review says them>');
@@ -106,6 +108,7 @@ if (cmd === 'new-keys') {
     const version = /FW_VERSION = "([\w.-]+)"/.exec(fs.readFileSync(path.join(tree, 'firmware/pocket_jumbotron/pocket_jumbotron.ino'), 'utf8'))[1];
     const k = readJson(path.join(tree, 'release/keys.json'));
     if (JSON.stringify(k?.keys) !== JSON.stringify(keys)) stop('this commit has other keys in release/keys.json: cards with it would take somebody else\'s software');
+    execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: path.join(tree, 'tools'), env, stdio: ['ignore', 'inherit', 'inherit'], shell: win });   // (Windows: npm is a .cmd)
     run(process.execPath, ['tools/build-web.mjs']);
     for (const board of boards) {
       if (board === 'wf2') run(cli, ['compile', '-b', 'esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,CDCOnBoot=cdc,USBMode=hwcdc,PSRAM=disabled', '--build-property', 'upload.maximum_size=1835008', '--libraries', 'firmware/libraries', '--output-dir', 'firmware/build/pocket_jumbotron', 'firmware/pocket_jumbotron']);
@@ -140,8 +143,12 @@ if (cmd === 'new-keys') {
   }
 } else if (cmd === 'moves') {
   const f = path.join(dir, 'moves.json'), old = readJson(f), m = args.filter(a => !a.startsWith('--')).slice(1);
-  // The number only goes up, whatever the repository says: a lower one would never be taken by the cards.
-  const no = Math.max(done.moves || 0, old?.repo === REPO ? +/;no=(\d+)/.exec(old.moves)[1] : 0) + 1;
+  // The number only goes up: a lower one would never be taken by the cards. The repository's counts only with our signature, or
+  // somebody could push it to the end of the numbers.
+  const real = old?.repo === REPO && (!keys.length || checkText(String(old.moves), String(old.sig), keys));
+  if (old && !real) console.log('release/moves.json isn\'t signed by you: its number is ignored.');
+  const no = Math.max(done.moves || 0, real ? +/;no=(\d+)/.exec(old.moves)[1] : 0) + 1;
+  if (no > 999999) die('the number is too high for the cards');
   for (const x of m) {
     const [, k, u] = /^(\w+)=(.*)$/.exec(x) || [];
     const ok = { backup: /^https:\/\/[a-z0-9.-]*[a-z][a-z0-9.-]*\/([\w.~-]+\/)*$/i, usual: /^off$/, weather: /^http:\/\/[\w.\/-]+[^\/]$/, air: /^http:\/\/[\w.\/-]+[^\/]$/, stocks: /^https:\/\/[^;\s"\\]+=$/ }[k];

@@ -37,7 +37,7 @@ String siteNow() { const char *s[3]; const int n = siteList(s); return s[siteAt 
 void siteMissed() { siteAt = (siteAt + 1) % siteCount(); }
 void siteFirst() { siteAt = 0; }
 String siteNr(int i) { const char *s[3]; return i < siteList(s) ? String(s[i]) : String(); }
-bool siteTyped(const String &s) { return s == siteOwn && s != siteBackup; }
+bool siteTyped(const String &s) { return s == siteOwn && s != siteBackup && s != PJ_SITE; }
 // The built-in address uses Let's Encrypt; a backup may be with another host, so all the roots the card has count there.
 // The connection keeps the pointer: `hold` must live as long as it does.
 const char *siteCa(const String &site, String &hold) {
@@ -67,7 +67,7 @@ static void movesUse(const String &m) {
 }
 bool movesTake(const String &info) {             // from info.json; true = a new one
   const String m = jsonStr(info, "moves"), hex = jsonStr(info, "movesSig");
-  if (!m.startsWith("PJMOVES1;") || m.length() > 600 || moveGet(m, "no").toInt() <= mvNo || hex.length() > 144) return false;
+  if (!m.startsWith("PJMOVES1;") || m.length() > 600 || moveGet(m, "no").toInt() <= mvNo || moveGet(m, "no").length() > 6 || hex.length() > 144) return false;
   uint8_t sig[72], d[32];
   for (size_t i = 0; i < hex.length() / 2; i++) sig[i] = strtoul(hex.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
   mbedtls_sha256((const uint8_t *)m.c_str(), m.length(), d, 0);

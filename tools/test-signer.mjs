@@ -22,6 +22,7 @@ try {
   for (const f of ['sign-update.mjs', 'release.mjs', 'site.mjs']) write(at('clone/tools', f), fs.readFileSync(path.join(here, f)));
   write(at('clone/tools/build-web.mjs'), ''); write(at('clone/tools/fake.mjs'), COMPILE + `const d='firmware/build/'+process.argv[2];fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+'/pocket_jumbotron.ino.bin',b);`);
   write(at('clone/tools/build-waveshare.sh'), `"${process.execPath}" tools/fake.mjs waveshare\n`); write(at('clone/.gitignore'), 'firmware/build/\n');
+  write(at('clone/tools/package.json'), '{"name":"t","version":"1.0.0"}'); write(at('clone/tools/package-lock.json'), '{"name":"t","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"t","version":"1.0.0"}}}');
   ino('1.0.0'); const c1 = push('first');
   const inRepo = at('clone/tools/sign-update.mjs'), S = at('home/.pocket-jumbotron/signer/tools/sign-update.mjs');
   let r = node(inRepo, 'new-keys'); ok('keys made', r.ok, r.out);
@@ -39,14 +40,16 @@ try {
   ok('the release points at that commit', fs.readFileSync(at('gh.log'), 'utf8').includes('--target ' + c2)); ok('no working copy left behind', git('worktree', 'list').split('\n').length === 1);
   r = node(S, 'everyone', '--now'); ok('everyone now', r.ok && Date.parse(order('wf2').everyone) <= Date.now(), r.out);
   git('checkout', '-q', '--', 'firmware'); push('signed');
-  write(at('clone/tools/release.mjs'), fs.readFileSync(at('clone/tools/release.mjs')) + '\n// changed'); push('tools changed');
+  write(at('clone/tools/release.mjs'), fs.readFileSync(at('clone/tools/release.mjs')) + '\n// changed'); write(at('clone/.gitattributes'), '*.ino -diff\n'); push('tools changed\x1b[2K\x1b[1A');
   r = node(S, 'review'); ok('next review starts at the signed one, whatever the repository says', r.ok && r.out.includes('tools changed') && !r.out.includes(': second'), r.out);
+  ok('nothing can hide: no escape codes, .gitattributes is pointed out', !r.out.includes('\x1b') && /special care[^]*\.gitattributes/.test(r.out), r.out);
   r = node(inRepo, 'setup'); ok('changed tools don\'t replace the fixed ones by themselves', !r.ok && r.out.includes('--replace') && !fs.readFileSync(at('home/.pocket-jumbotron/signer/tools/release.mjs'), 'utf8').includes('// changed'), r.out);
   const kf = at('clone/release/keys.json'), good = fs.readFileSync(kf, 'utf8'); fs.writeFileSync(kf, good.replace(/3059(\w{178})"\n/, (x, y) => `3059${[...y].reverse().join('')}"\n`)); const c3 = push('other keys');
   node(S, 'review'); r = node(S, 'release', '--commit=' + c3); ok('a commit with other keys is refused, and tidied up', !r.ok && r.out.includes('other keys') && git('worktree', 'list').split('\n').length === 1, r.out);
   r = node(inRepo, 'setup', '--replace'); ok('and can\'t get into the fixed copy', !r.ok, r.out); fs.writeFileSync(kf, good); push('back');
   r = node(S, 'moves', 'usual=off'); ok('usual=off needs a backup', !r.ok); r = node(S, 'moves', 'backup=https://b.example/x/', 'usual=off'); ok('moves signed', r.ok && r.out.includes('no=1;'), r.out);
   fs.rmSync(at('clone/release/moves.json')); r = node(S, 'moves', 'backup=https://b.example/x/'); ok('its number goes up even if the repository lost it', r.out.includes('no=2;'), r.out);
+  const mf = at('clone/release/moves.json'); fs.writeFileSync(mf, fs.readFileSync(mf, 'utf8').replace('no=2;', 'no=99999999999;')); r = node(S, 'moves', 'backup=https://b.example/x/'); ok('a number we didn\'t sign is ignored', r.ok && r.out.includes('no=3;'), r.out);
   git('checkout', '-q', '--orphan', 'new'); git('commit', '-qm', 'rewritten'); git('push', '-qf', 'origin', 'HEAD:main'); r = node(S, 'review'); ok('rewritten history is noticed', !r.ok && r.out.includes('rewrote'), r.out);
 } finally { fs.rmSync(T, { recursive: true, force: true }); }
 process.exit(failed ? 1 : 0);
