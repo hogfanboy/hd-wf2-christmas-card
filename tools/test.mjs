@@ -91,6 +91,13 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
   check('no checksum = no update by itself', read('firmware/pocket_jumbotron/online.ino').includes('sha.length() == 64') && /SELF_UPDATE = (true|false);/.test(pub));
 }
 
+// The daily source check knows every service the firmware talks to (it takes the addresses out of the firmware's code).
+{
+  let why = '';
+  try { (await import('./source-check/check.mjs')).sources(); } catch (e) { why = e.message; }
+  check('daily source check covers every source', !why, why);
+}
+
 // 4. The firmware build will pick up the app: web_index.h exists and isn't empty.
 const h = path.join(root, 'firmware/pocket_jumbotron/web_index.h');
 // web/app/*.js become one script: a second top-level "function x" silently replaces the first (beta20: the
