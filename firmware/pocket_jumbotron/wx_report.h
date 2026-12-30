@@ -46,12 +46,18 @@ static WxReport reportRead(const char *raw) {
   }
   return r;
 }
-// The code for now: the forecast's (code), put right by the report. Measured at ten pairs of airports, 14 days: whether it is gray was right 89-92 % of the
-// time at an airport 20 miles away, 79-86 % in the forecast. Rain in either one counts: each misses hours the other has.
-static int reportCode(const WxReport &r, int code) {
-  if (r.wet) return r.wet;
+// The code for now: the forecast's (code), put right by the report. Measured at ten pairs of airports, 14 days: whether it is
+// gray was right 89-92 % of the time at an airport 20 miles away, 79-86 % in the forecast. But fog and a stray shower are local:
+// * Rain or snow at the airport only counts with a chance of 20 % or more here this hour or the next (chance): below that
+//   it was dry here 2 times out of 3. The forecast's own rain stays.
+// * With fog there, the town was in fog less than half the time, so it needs the forecast's word too (noFog = it sees further
+//   than 1 km here; both agreeing was right 9 times out of 10). Else a report from within the fog says nothing about the sky
+//   here either: 2026-12-30 DuPage had freezing fog and snow, and in Naperville, 10 miles away, the sun was out.
+static int reportCode(const WxReport &r, int code, int chance, bool noFog) {
+  if (r.wet && (chance >= 20 || code > 48)) return r.wet;
   if (code > 48) return code;
-  if (r.fog) return 45;
+  if (r.fog && !noFog) return 45;
+  if (r.fog || (r.cover == 3 && r.base < 5)) return code;
   switch (r.cover) {
     case 0: return 0;
     case 1: return 1;

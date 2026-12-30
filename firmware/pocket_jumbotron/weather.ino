@@ -122,29 +122,36 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
 // against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
 // hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
-static void skyGet(const String &lat, const String &lon) {
+// Fog in the usual forecast counts only where the blend also sees less than 1 km (FOG_M): 2026-12-30 it was announced all morning
+// and the sun shone. Gives the blend's visibility now in meters, NAN = not known.
+static const float FOG_M = 1000;
+static bool wxFog(int c) { return c == 45 || c == 48; }
+static float skyGet(const String &lat, const String &lon) {
   Weather &wx = wj->fc;
   static String none;                                  // the last town it doesn't know
   const String town = lat + "," + lon;
-  if (town == none || !wx.hrN) return;
+  if (town == none || !wx.hrN) return NAN;
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                  "&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
+                  "&hourly=cloud_cover,visibility&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return NAN;
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) none = town;
-  float sky[25];
+  float sky[25], vis[25];
   const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
   const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"cloud_cover\":[", hr, sky, 25)) : 0;
+  const int nv = n ? jsonArr(body, "\"visibility\":[", hr, vis, 25) : 0;
   Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
   for (int i = 0; i < n; i++) {
-    if (isnan(sky[i]) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    const bool noFog = i < nv && vis[i] > FOG_M;
+    if (isnan(sky[i]) || (wx.hrCode[i] > 3 && !(wxFog(wx.hrCode[i]) && noFog))) continue;   // rain and snow stay with the usual forecast
     wx.hrCode[i] = (sky[i] >= 20) + (sky[i] >= 50) + (sky[i] >= 70);
-    if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
+    if (!i && (wx.code <= 3 || (wxFog(wx.code) && noFog))) wx.code = wx.hrCode[0];    // now goes with its hour
   }
+  return n && nv ? vis[0] : NAN;
 }
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
@@ -237,11 +244,15 @@ static bool forecastGet(const String &extra) {
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
   body = String();                                     // its memory back before the next request
-  skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  const float vis = skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
   // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
   WxReport rep;
   wx.wetNow = false;
-  if (reportGet(lat, lon, rep)) { wx.code = reportCode(rep, wx.code); wx.wetNow = rep.wet != 0; }
+  if (reportGet(lat, lon, rep)) {
+    const int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
+    wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
+    wx.wetNow = rep.wet && wx.code > 48;
+  }
   if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
   else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
