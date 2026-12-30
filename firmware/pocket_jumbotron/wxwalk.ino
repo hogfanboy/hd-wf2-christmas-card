@@ -472,10 +472,11 @@ static void wwOrbDraw() {
 // The sky's own color behind the scene (rows WW_TOP to WW_FLOOR - 1; the numbers and hours stay on black): blue by day,
 // gray under clouds, sunset colors around the sunrise and sunset columns, black at night. Three stops, top to horizon.
 static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
-  static const uint32_t C[6][3] = {{0x04194E, 0x0A3482, 0x1E64B4},   // clear or partly
+  static const uint32_t C[7][3] = {{0x50A0E9, 0x7DC6FA, 0xBEE9FF},   // clear or partly (Hog picked these blues on the panel)
     {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E},  // cloudy or fog; rain
     {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34},  // snow; thunderstorm
-    {0x240C50, 0x8C2458, 0xE6640A}};                                 // sunrise and sunset
+    {0x240C50, 0x8C2458, 0xE6640A},                                  // sunrise and sunset
+    {0x1E3C96, 0x5A4696, 0xAA5A64}};                                 // on the way there (straight from the pale blue it turns gray)
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
   const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
   float d = 99; bool sunny = wwF.day[h];           // columns to the nearest sunrise or sunset, which side of it x is on
@@ -486,12 +487,13 @@ static void wwColors(int x, float *o) {            // column x's own colors, 9 n
     const float e = fabsf(x + 0.5f - at);
     if (e < d) { d = e; if (e < 12) sunny = (x + 0.5f >= at) == wwF.day[i]; }
   }
-  const float dusk = budClamp((12 - d) / 7) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);   // about one hour of color
+  const float dusk = budClamp((14 - d) / 10) * (s == 0 ? 1 : s == 1 ? 0.45f : 0);   // about one hour of color
   const float lit = sunny ? 1 : budClamp(1 - d / 12);   // night is black
   const bool flash = s == 4 && wwFlash();          // lightning lights up the storm's own stretch
   for (int q = 0; q < 3; q++) for (int j = 0; j < 3; j++) {
-    const float a = C[s][q] >> (16 - 8 * j) & 255, b = C[5][q] >> (16 - 8 * j) & 255;
-    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : (a + (b - a) * dusk) * std::max(lit, dusk);
+    const float a = C[s][q] >> (16 - 8 * j) & 255, m = s ? a : C[6][q] >> (16 - 8 * j) & 255, b = C[5][q] >> (16 - 8 * j) & 255;
+    const float c = dusk < 0.5f ? a + (m - a) * 2 * dusk : m + (b - m) * (2 * dusk - 1);
+    o[q * 3 + j] = flash ? (j == 2 ? 150 : 95) : c * std::max(lit, dusk);
   }
 }
 static void wwBack() {
@@ -647,8 +649,8 @@ static void wwWind() {
     auto dot = [&](int x, int y, uint32_t c) { if (x >= a && x < b) wwDot(x, y, c); };
     for (int i = 0; i < 3 + (b - a) / 16; i++) {
       const int x = a - 8 + (f * 2 + i * 23) % span, y = 28 + i * 9 % 23;
-      for (int d = 0; d < 12; d++) if (x - d >= a && x - d < b && wwFree(x - d, y)) budPx(x - d, y, 0xDCEBFF, 1 - d / 14.0f);   // thins out into the sky
-      dot(x + 1, y - 1, 0xDCEBFF); dot(x, y - 2, 0xDCEBFF); dot(x - 1, y - 1, 0xB4C8DC);
+      for (int d = 0; d < 12; d++) if (x - d >= a && x - d < b && wwFree(x - d, y)) { budPx(x - d, y, 0xFFFFFF, 1 - d / 14.0f); if (wwFree(x - d, y + 1)) budPx(x - d, y + 1, 0x2864BE, 0.7f - d / 20.0f); }   // thins out into the sky, a shadow under it for the pale blue
+      dot(x + 1, y - 1, 0xFFFFFF); dot(x, y - 2, 0xFFFFFF); dot(x - 1, y - 1, 0xB4C8DC); dot(x + 2, y - 1, 0x2864BE); dot(x + 1, y - 2, 0x2864BE);
     }
     for (int i = 0; i < 2; i++) {
       const int x = a + (f * 3 / 2 + i * 29) % span, y = 36 + i * 9 + ((int)sin8(f * 9 + i * 90) - 128) / 30, up = (f / 3 + i) & 1;
