@@ -474,7 +474,7 @@ static void wwOrbDraw() {
 static void wwColors(int x, float *o) {            // column x's own colors, 9 numbers
   static const uint32_t C[6][3] = {{0x04194E, 0x0A3482, 0x1E64B4},   // clear or partly
     {0x141A26, 0x263042, 0x404C62}, {0x0E141A, 0x1E2A32, 0x34464E},  // cloudy or fog; rain
-    {0x282E3A, 0x444C5C, 0x687284}, {0x24083C, 0x46146A, 0x6C2C88},  // snow; thunderstorm
+    {0x282E3A, 0x444C5C, 0x687284}, {0x08080E, 0x16161E, 0x2A2A34},  // snow; thunderstorm
     {0x240C50, 0x8C2458, 0xE6640A}};                                 // sunrise and sunset
   int h = 0; while (h < 12 && wwEdge(h + 1) <= x) h++;
   const int k = ww.kind[h] & 15, s = k <= WX_PARTLY ? 0 : k == WX_RAIN ? 2 : k == WX_SNOW ? 3 : k == WX_STORM ? 4 : 1;
@@ -489,13 +489,16 @@ static void wwColors(int x, float *o) {            // column x's own colors, 9 n
   }
 }
 static void wwBack() {
+  uint8_t raw[W][9]; float c[9]; int sum[9] = {0};
+  for (int x = 0; x < W; x++) { wwColors(x, c); for (int j = 0; j < 9; j++) raw[x][j] = c[j]; }
+  for (int i = -8; i <= 8; i++) for (int j = 0; j < 9; j++) sum[j] += raw[std::max(0, i)][j];
   for (int x = 0; x < W; x++) {                    // hours melt into each other over 17 columns
-    float sum[9] = {0}, c[9];
-    for (int i = x - 8; i <= x + 8; i++) { wwColors(constrain(i, 0, W - 1), c); for (int j = 0; j < 9; j++) sum[j] += c[j] / 17; }
+    float mix9[9];
+    for (int j = 0; j < 9; j++) { mix9[j] = sum[j] / 17.0f; sum[j] += raw[std::min(W - 1, x + 9)][j] - raw[std::max(0, x - 8)][j]; }
     for (int y = WW_TOP; y < WW_FLOOR; y++) {
       const float v = (y - WW_TOP) * 2.0f / (WW_FLOOR - 1 - WW_TOP); const int q = v < 1 ? 0 : 1;
       uint32_t rgb = 0;
-      for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)lroundf(sum[q * 3 + j] + (sum[q * 3 + 3 + j] - sum[q * 3 + j]) * (v - q));
+      for (int j = 0; j < 3; j++) rgb = rgb << 8 | (uint8_t)lroundf(mix9[q * 3 + j] + (mix9[q * 3 + 3 + j] - mix9[q * 3 + j]) * (v - q));
       px(x, y, rgb);
     }
   }
