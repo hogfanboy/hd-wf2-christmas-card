@@ -6,9 +6,9 @@
 //  * After three refusals in a row by the service itself (too many requests, broken) longer and longer waits, up to an hour.
 //  * A card that keeps restarting asks nothing for a while (quickStarts).
 // tools/test.mjs checks that no request goes around it. It can't stop foreign software: that is what signed.h is for.
-enum { GT_WEATHER, GT_AIR, GT_ALERTS, GT_PLACE, GT_RADAR, GT_TILES, GT_STOCKS, GT_CHECKIN, GT_SITE, GT_N };
+enum { GT_WEATHER, GT_REPORT, GT_AIR, GT_ALERTS, GT_PLACE, GT_RADAR, GT_TILES, GT_STOCKS, GT_CHECKIN, GT_SITE, GT_N };
 static const struct { const char *host; uint8_t perHour; } GATES[GT_N] = {
-  {"api.open-meteo.com", 60}, {"air-quality-api.open-meteo.com", 20}, {"api.weather.gov", 40}, {"ip-api.com", 10},
+  {"api.open-meteo.com", 60}, {"mesonet.agron.iastate.edu", 60}, {"air-quality-api.open-meteo.com", 20}, {"api.weather.gov", 40}, {"ip-api.com", 10},
   {"api.rainviewer.com", 50}, {"tilecache.rainviewer.com", 120}, {"query1.finance.yahoo.com", 60}, {"script.google.com", 6}, {"", 40}};
 RTC_NOINIT_ATTR static struct { uint32_t magic, hour, failAt[GT_N]; uint8_t n[GT_N], row[GT_N]; uint32_t sum; } gateRtc;
 static portMUX_TYPE gateMux = portMUX_INITIALIZER_UNLOCKED;
