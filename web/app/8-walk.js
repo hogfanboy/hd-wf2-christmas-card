@@ -3,7 +3,7 @@
 // What it walks through is wwF: the 13 hours, the same with the air of each (wwF.air, 9-air.js), the next 2 hours by
 // quarters (wwF.soon, 9-rain.js), or a day or night from end to end (soon and sun, 9-sun.js). 9-wind.js only draws the buddy.
 // Everything is drawn into one 128x64 buffer first (wwBuf), the numbers go on top with the app's own letters.
-const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.6, WW_QSTEP = 1.24, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
+const WW_TOP = 12, WW_FLOOR = 54, WW_NIGHT = 16, WW_STEP = 0.72, WW_HSTEP = 0.5, WW_QSTEP = 1.24, WW_QX = 22.25;   // LEDs per step: the next 2 hours, the 12 hours, air and sun
 const WW_KIND = ['sun', 'partly', 'cloud', 'fog', 'rain', 'snow', 'storm'], [K_SUN, K_PARTLY, K_CLOUD, K_FOG, K_RAIN, K_SNOW, K_STORM] = WW_KIND.keys();
 const WC = ['shades', 'umb', 'hat', 'muffs', 'band', 'scarf', 'lamp', 'hol', 'mask', 'cap', 'phones'], [C_SHADES, C_UMB, C_HAT, C_MUFFS, C_BAND, C_SCARF, C_LAMP, C_HOL, C_MASK, C_CAP, C_PHONES] = WC.keys();
 const wwRound = (v) => Math.sign(v) * Math.round(Math.abs(v)), wwClamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -355,7 +355,7 @@ function wwOrbDraw(s) {
   const a = wwEdge(p), b = wwEdge(q);             // this day's (or night's) columns
   const rise = p && !wet(p), set = q < 13 && !wet(q - 1);   // nobody sees it come up or go down in the rain
   if ((p && !rise && x < a + 5) || (q < 13 && !set && x > b - 5)) return;
-  const dry = (from, dir) => { let n = 9; while (n < 20 && !wet(at(from + dir * n))) n++; return Math.min(n, (b - a) / 2); };   // columns until it rains: it is up by then
+  const dry = (from, dir) => { let n = 9; while (n < 28 && !wet(at(from + dir * n))) n++; return Math.min(n, (b - a) / 2); };   // columns until it rains: it is up by then
   const up = Math.min(rise ? wwClamp((x - a) / dry(a, 1)) : 1, set ? wwClamp((b - x) / dry(b - 1, -1)) : 1);
   wwOrb.day = day; wwOrb.x = x; wwOrb.y = 61 - 39.5 * Math.sin(up * Math.PI / 2);
   let clear = 1;

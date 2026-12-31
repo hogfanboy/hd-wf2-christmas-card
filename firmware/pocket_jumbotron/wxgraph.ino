@@ -335,9 +335,28 @@ static void wgDaySky(int kind, int sky, int cx, int k, uint32_t ms) {
   else if (sky > 3) { cloud(-side * 3, 29, two, 0.55f, 20, 1, SK_GRAY, false); cloud(0, 36, one, 0.62f, 12, 0, SK_RAIN, false); }   // gray all day
   wxClipY = H;
 }
+static void wgDayColors(int k, uint32_t *c) {     // day k's sky; a mostly cloudy one is part gray
+  const int pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k], kind = wgKind(wx.fcCode[k], wx.fcHi[k], pop), n = wgSky(k);
+  int s = skOf(kind); if (s == 1 && kind != WX_FOG && n <= 3) s = 0;
+  for (int q = 0; q < 3; q++) c[q] = !s && kind != WX_FOG && n == 3 ? mix(SK_DAY[0][q], SK_DAY[1][q], 0.45f) : SK_DAY[s][q];
+}
+static void wgBand() {                             // rows 13-35
+  int x = 0;
+  for (int k = 0; k < 5; k++) {
+    const int end = k < 4 ? (wgX(k) + wgX(k + 1)) / 2 : W;
+    uint32_t c[3], l[3], r[3], m[3];
+    wgDayColors(k, c); wgDayColors(k ? k - 1 : 0, l); wgDayColors(k < 4 ? k + 1 : 4, r);
+    for (const int first = x; x < end; x++) {
+      const int dl = x - first, dr = end - 1 - x;
+      for (int q = 0; q < 3; q++) m[q] = dl < 4 && k ? mix(c[q], l[q], 0.5f - (dl + 0.5f) / 8) : dr < 4 && k < 4 ? mix(c[q], r[q], 0.5f - (dr + 0.5f) / 8) : c[q];
+      skSky(x, x + 1, 13, 36, m, 0);
+    }
+  }
+}
 static void drawDaysGraph(const ShowItem &, uint32_t frame, uint32_t ms) {
   if (!ms) { wgFindHolidays(); wgSeed = random(256); }
   int today = wxToday();
+  if (!fineOn()) wgBand();                        // (256x128 walls stay as they were)
   for (int k = 0; k < 5; k++) {
     int cx = wgX(k), pop = isnan(wx.fcRain[k]) ? 0 : (int)wx.fcRain[k];
     wgDaySky(wgKind(wx.fcCode[k], wx.fcHi[k], pop), wgSky(k), cx, k, ms);

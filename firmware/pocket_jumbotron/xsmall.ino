@@ -8,7 +8,11 @@ void SmallView::set(int w, int h, bool native) {
   textEdge = false;
   shownValid = false;                              // every LED means something else now: draw them all
 }
+#if HAS_WALL
 static inline bool smOn() { return vW != W; }      // a small layout is wanted
+#else
+static constexpr bool smOn() { return false; }
+#endif
 static inline bool smTall() { return vH == 64; }   // two panels
 
 // ---- 5x7 letters, only as wide as their ink ----
@@ -152,7 +156,7 @@ static void smIcon(int kind, bool day, int moon, int cx, int cy, bool low, uint3
 
 // ---- Weather ----
 static String smShort(String s) {                  // the longest weather words, shorter
-  static const char *const R[][2] = {{"PARTLY CLOUDY", "SOME CLOUDS"}, {"MOSTLY CLEAR", "CLEAR"}, {"THUNDERSTORM", "STORMS"}, {"SNOW SHOWERS", "SNOW"},
+  static const char *const R[][2] = {{"PARTLY CLOUDY", "SOME CLOUDS"}, {"MOSTLY CLEAR", "CLEAR"}, {"MOSTLY SUNNY", "SUNNY"}, {"THUNDERSTORM", "STORMS"}, {"SNOW SHOWERS", "SNOW"},
     {"RAIN STOPS IN", "DRY IN"}, {"SNOW STOPS IN", "ENDS IN"}, {"RAINING NOW", "RAIN NOW"}, {"SNOWING NOW", "SNOW NOW"}, {" MPH", ""}, {" KM/H", ""}};
   for (auto &r : R) s.replace(r[0], r[1]);
   if (smW(s) > vW - 2) s.replace(" MIN", "M");

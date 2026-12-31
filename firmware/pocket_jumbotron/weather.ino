@@ -4,10 +4,11 @@ struct Weather {
   float hum = NAN, wind = NAN, gust = NAN, dew = NAN, uv = NAN; int windDir = -1;   // now (wind in mph or km/h)
   int fcN = 0, fcCode[16]; float fcHi[16], fcLo[16], fcRain[16], fcSnow[16], fcWet[16];   // daily forecast, [0] = today at the town; rain = chance %, snow = cm, wet = mm of rain + melted snow
   uint8_t fcSky[16];                                   // how much of the day the sun is hidden: 0 sunny ... 4 gray, 255 = not known (wxSky)
-  int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25]; bool hrDay[25];   // hourly from this hour (hr0 0-23)
+  int hrN = 0, hr0 = 0; float hrT[25]; uint8_t hrCode[25], hrPop[25], hrWind[25] = {0}; bool hrDay[25];   // hourly from this hour (hr0 0-23)
   int mnN = 0, mn0 = 0; float mnRain[9], mnSnow[9];   // 15-minute steps, each the mm / cm in the 15 minutes before it;
                                                        // mn0 = time of the first step, minutes after midnight
   int sunrise = -1, sunset = -1, sunrise2 = -1;        // today, minutes after midnight; sunrise2 = tomorrow
+  bool wetNow = false;                                 // the airport nearby reports rain or snow (reportGet)
   uint32_t failAt = 0;                                 // last failed fetch (back off 5 min)
 };
 static Weather wx;                                     // what the screens show; only the drawing loop changes it
@@ -59,6 +60,7 @@ static int jsonHM(const String &s, const char *key, int from) {
 // it is the worst moment of the 24 hours, so one gray hour in the night made a sunny day "cloudy" (71 % of 372 dry days in
 // ten towns; more than half of those had sun three quarters of the day), and mist at dawn made it "fog". Such a code is
 // put right here too, for every screen that shows the day.
+static time_t isoTime(const char *s);              // below, with the alerts
 static uint8_t wxSky(int &code, float sun, float light, float cover) {
   if (isnan(sun) || isnan(light) || isnan(cover) || light < 1800) return 255;   // not known, or a polar night
   const float x = (2 * std::max(0.f, 1 - sun / light / 0.93f) * 100 + cover) / 3;   // 0.93: a cloudless day (low sun doesn't count)
@@ -74,32 +76,82 @@ static bool hrSunny(const float *sun, int i, int n) {
   const float next = i + 1 < n && !isnan(sun[i + 1]) ? sun[i + 1] : sun[i];
   return (sun[i] + next) / 2 >= 1200;
 }
+// "Feels like" as the US weather service works it out: wind chill up to 50 °F, heat index from 80 °F, else the temperature.
+// (Open-Meteo's own number also counts sun and damp air, so it was 2-5 °F under every US forecast.)
+static float feelsUS(float t, float mph, float hum) {
+  if (t <= 50 && mph >= 3) { const float v = powf(mph, 0.16f); return std::min(t, 35.74f + 0.6215f * t - 35.75f * v + 0.4275f * t * v); }
+  if (t < 80 || isnan(hum)) return t;
+  const float easy = 0.5f * (t + 61 + (t - 68) * 1.2f + hum * 0.094f);
+  if ((easy + t) / 2 < 80) return easy;
+  float h = -42.379f + 2.04901523f * t + 10.14333127f * hum - 0.22475541f * t * hum - 0.00683783f * t * t - 0.05481717f * hum * hum
+          + 0.00122874f * t * t * hum + 0.00085282f * t * hum * hum - 0.00000199f * t * t * hum * hum;
+  if (hum < 13 && t <= 112) h -= (13 - hum) / 4 * sqrtf((17 - fabsf(t - 95)) / 17);
+  else if (hum > 85 && t <= 87) h += (hum - 85) / 10 * (87 - t) / 5;
+  return h;
+}
+static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
+// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, 1 KB).
+// False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as everywhere else.
+static bool reportGet(float lat, float lon, WxReport &rep) {
+  const WxStation *best = nullptr; float far = 40;     // km
+  for (const WxStation &a : WX_STATIONS) {
+    const float dy = (a.lat / 100.0f - lat) * 111.2f, dx = (a.lon / 100.0f - lon) * 111.2f * cosf(lat * 0.01745f), d = sqrtf(dx * dx + dy * dy);
+    if (d < far) { far = d; best = &a; }
+  }
+  if (!best || !timeValid()) return false;
+  char url[96]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/json/current.py?station=%.4s&network=%.2s_ASOS", best->id, best->st);
+  HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(4000);
+  if (!http.begin(url)) return false;
+  const int code = http.GET();
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  auto text = [&](const char *key) {
+    int i = body.indexOf(key);
+    if (i < 0 || (i = body.indexOf('"', i + strlen(key))) < 0) return String();
+    return body.substring(i + 1, body.indexOf('"', i + 1));
+  };
+  const String at = text("\"utc_valid\":"), raw = text("\"raw\":");
+  const long age = at.length() ? (long)(time(nullptr) - isoTime(at.c_str())) : 1L << 30;
+  Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
+  if (!raw.length() || age > 80 * 60 || age < -20 * 60) return false;
+  rep = reportRead(raw.c_str());
+  return rep.wet || rep.fog || rep.cover >= 0;
+}
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
 // against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
 // hrSunny). Cloudy from 70 % on: the service's own 80 % missed more of the gray hours. A second small request (~1 KB); elsewhere the service answers 400 and hrSunny stays. Copy in 3-weather.js (wxFetch).
-static void skyGet(const String &lat, const String &lon) {
+// Fog in the usual forecast counts only where the blend also sees less than 1 km (FOG_M): 2026-12-30 it was announced all morning
+// and the sun shone. Gives the blend's visibility now in meters, NAN = not known.
+static const float FOG_M = 1000;
+static bool wxFog(int c) { return c == 45 || c == 48; }
+static float skyGet(const String &lat, const String &lon) {
   Weather &wx = wj->fc;
   static String none;                                  // the last town it doesn't know
   const String town = lat + "," + lon;
-  if (town == none || !wx.hrN) return;
+  if (town == none || !wx.hrN) return NAN;
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                  "&hourly=cloud_cover&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return;
+                  "&hourly=cloud_cover,visibility&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return NAN;
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) none = town;
-  float sky[25];
+  float sky[25], vis[25];
   const int hr = body.indexOf("\"hourly\":{"), h0 = jsonHM(body, "\"time\":[\"", hr);
   const int n = h0 >= 0 && h0 / 60 == wx.hr0 ? std::min(wx.hrN, jsonArr(body, "\"cloud_cover\":[", hr, sky, 25)) : 0;
+  const int nv = n ? jsonArr(body, "\"visibility\":[", hr, vis, 25) : 0;
   Serial.printf("Sky by the hour: HTTP %d, %d hours\n", code, n);
   for (int i = 0; i < n; i++) {
-    if (isnan(sky[i]) || wx.hrCode[i] > 3) continue;   // rain, snow and fog stay with the usual forecast
+    const bool noFog = i < nv && vis[i] > FOG_M;
+    if (isnan(sky[i]) || (wx.hrCode[i] > 3 && !(wxFog(wx.hrCode[i]) && noFog))) continue;   // rain and snow stay with the usual forecast
     wx.hrCode[i] = (sky[i] >= 20) + (sky[i] >= 50) + (sky[i] >= 70);
-    if (!i && wx.code <= 3) wx.code = wx.hrCode[0];    // now goes with its hour
+    if (!i && (wx.code <= 3 || (wxFog(wx.code) && noFog))) wx.code = wx.hrCode[0];    // now goes with its hour
   }
+  return n && nv ? vis[0] : NAN;
 }
 // The forecast for a town, extra = "F,lat,lon" (runs in the task; when it is due: wxDue). One request gets everything
 // the extra screens need (~5 KB): now, the next 2 hours by 15 minutes, 25 hours, 14 days.
@@ -111,7 +163,7 @@ static bool forecastGet(const String &extra) {
   String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
-               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
+               "&hourly=temperature_2m,weather_code,precipitation_probability,is_day,wind_speed_10m" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,precipitation_sum,sunrise,sunset" + String(noSky ? "" : ",sunshine_duration,daylight_duration,cloud_cover_mean") +
                "&timezone=auto&forecast_days=14" + String(F ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
   HTTPClient http;
@@ -137,6 +189,10 @@ static bool forecastGet(const String &extra) {
   wx.hum = jsonNum(body, "\"relative_humidity_2m\":", cur);
   wx.wind = jsonNum(body, "\"wind_speed_10m\":", cur);
   wx.gust = jsonNum(body, "\"wind_gusts_10m\":", cur);
+  const float lat = extra.substring(c1 + 1, c2).toFloat(), lon = extra.substring(c2 + 1).toFloat();
+  // Gusts: of the hours forecast at 30 mph and more only half had them. Up to 1.8 times the wind it is right 9 times out of 10.
+  if (wxMainland(lat, lon) && !isnan(wx.wind) && !isnan(wx.gust)) wx.gust = std::max(wx.wind, std::min(wx.gust, 1.8f * wx.wind));
+  if (F && !isnan(wx.wind)) wx.feels = feelsUS(t, wx.wind, wx.hum);
   float wd = jsonNum(body, "\"wind_direction_10m\":", cur);
   wx.windDir = isnan(wd) ? -1 : (int)wd;
   wx.uv = jsonNum(body, "\"uv_index\":", cur);
@@ -169,9 +225,18 @@ static bool forecastGet(const String &extra) {
   for (int i = 0; i < k; i++) wx.hrPop[i] = isnan(tmp[i]) ? 0 : (uint8_t)tmp[i];
   k = jsonArr(body, "\"is_day\":[", hr, tmp, 25); n = std::min(n, k);
   for (int i = 0; i < k; i++) wx.hrDay[i] = tmp[i] != 0;
+  k = jsonArr(body, "\"wind_speed_10m\":[", hr, tmp, 25);
+  for (int i = 0; i < 25; i++) wx.hrWind[i] = i < k && tmp[i] > 0 ? (uint8_t)std::min(tmp[i], 255.0f) : 0;
   k = noSky ? 0 : jsonArr(body, "\"sunshine_duration\":[", hr, tmp, 25);
   if (wx.code == 3 && wx.day && hrSunny(tmp, 0, k)) wx.code = 2;   // now goes with its hour
   for (int i = 0; i < n; i++) if (wx.hrCode[i] == 3 && wx.hrDay[i] && hrSunny(tmp, i, k)) wx.hrCode[i] = 2;
+  // Today's chance of rain is the highest of the hours that are left, not of the whole day: it stood there in the evening
+  // when the rain was long over. (The last hour ends at midnight.)
+  if (h0 >= 0 && n > 0 && wx.fcN) {
+    int left = 0;
+    for (int i = 0; i < n && h0 / 60 + i < 24; i++) left = std::max(left, (int)wx.hrPop[i]);
+    if (!isnan(wx.fcRain[0])) wx.fcRain[0] = std::min(wx.fcRain[0], (float)left);
+  }
   wx.hr0 = h0 / 60; wx.hrN = h0 < 0 ? 0 : n;
   // the next 2 hours, 15 minutes at a time
   wx.mn0 = jsonHM(body, "\"time\":[\"", mn);
@@ -181,7 +246,17 @@ static bool forecastGet(const String &extra) {
   wx.mnN = wx.mn0 < 0 ? 0 : n;
   Serial.printf("Weather: %.0f now, %d days, %d hours, %d quarter hours, sun %d-%d\n", wx.temp, wx.fcN, wx.hrN, wx.mnN, wx.sunrise, wx.sunset);
   body = String();                                     // its memory back before the next request
-  skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  const float vis = skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
+  // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
+  WxReport rep;
+  wx.wetNow = false;
+  if (reportGet(lat, lon, rep)) {
+    const int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
+    wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
+    wx.wetNow = rep.wet && wx.code > 48;
+  }
+  if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
+  else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
   return true;
 }
@@ -248,6 +323,53 @@ void budTest(int k) {
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
 // weather where the screen is: asked for now, so there for the next screen (never waits).
+static int skOf(int kind) { return kind <= WX_PARTLY ? 0 : kind == WX_RAIN ? 2 : kind == WX_SNOW ? 3 : kind == WX_STORM ? 4 : 1; }   // SK_DAY
+// The sky over the town right now, c = its three stops. false = night: no sky, the screen stays black.
+static bool skNow(int kind, uint32_t *c) {
+  const int s = skOf(kind);
+  for (int q = 0; q < 3; q++) c[q] = SK_DAY[s][q];
+  if (s || wx.sunrise < 0 || wx.sunset < 0 || !timeValid()) return wx.day;
+  const int now = nowMin(), eve = now - wx.sunset, morn = wx.sunrise - now, past = abs(eve) < abs(morn) ? eve : morn;
+  if (abs(eve) >= 84 && abs(morn) >= 84) return wx.day;   // well away from both
+  for (int q = 0; q < 3; q++) c[q] = skEve(past, q);
+  return past < 78;
+}
+// The now screen's big temperature floats over its sky with a soft shadow (Hog picked it on the panel). Its shape is
+// taken on an empty canvas before the screen is painted (tempShape), and drawn after the sky and the icon (tempDraw).
+static struct { uint8_t on[64][16]; uint32_t ink[128]; int y1; } bt;
+static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 64 && bt.on[y][x >> 3] >> (x & 7) & 1; }
+static void tempShape(const ShowItem &it, const String &temp) {
+  memset(canvas, 0, CANVAS_BYTES);
+  const uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
+  const int tw = textWidth(temp), x = 48 + (80 - tw - (pjLabels ? 0 : 8)) / 2, base = textBaseline(f, 2, 40);
+  bt.y1 = digitTop(base);
+  drawText(temp, x, base, it, millis());
+  if (!pjLabels) { const uint32_t c = it.rainbow ? 0xFFFFFF : it.fg; cg.rgb(c); cg.drawCircle(x + tw + 4, bt.y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, bt.y1 + 3, 1, 0); }
+  memset(bt.on, 0, sizeof(bt.on));
+  for (int Y = 0; Y < 64; Y++) for (int X = 0; X < 128; X++) {
+    const uint8_t *q = canvas[Y][X];
+    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 3] |= 1 << (X & 7); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
+  }
+}
+// light: 0 = day, 1 = around sunrise and sunset (warmer), 2 = night (moonlight, and a dim blue shadow that shows on black)
+static void tempDraw(int light) {
+  for (int Y = 0; Y < 52; Y++) for (int X = 40; X < 128; X++) {
+    if (btAt(X, Y)) {                              // lighter at the top, deeper at the bottom
+      const float v = budClamp((Y - bt.y1) / 36.0f);
+      uint32_t c = v < 0.5f ? mix(bt.ink[X], 0xFFFFFF, 0.4f * (1 - 2 * v)) : mix(bt.ink[X], 0xC86000, 0.5f * (v - 0.5f));
+      if (light) c = mix(c, light == 1 ? 0xFF7840 : 0xD8DCF0, light == 1 ? 0.35f : 0.85f);
+      px(X, Y, c);
+    } else if (light == 2) {
+      bool edge = false;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) edge |= btAt(X + i, Y + j);
+      if (edge) px(X, Y, 0); else if (btAt(X - 2, Y - 2) || btAt(X - 3, Y - 3) || btAt(X - 4, Y - 4)) px(X, Y, 0x24346E);
+    } else {
+      int n = 0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) n += btAt(X - 4 + i, Y - 4 + j);
+      if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (12 - n) / 12;
+    }
+  }
+}
 static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
@@ -301,7 +423,8 @@ uint8_t wxMatchFx() {
   int k = wxKind(wx.code);
   return k == WX_SNOW ? FX_SNOW : (k == WX_RAIN || k == WX_STORM) ? FX_RAIN : FX_NONE;
 }
-static const char *wxWord(int c) {
+static const char *wxWord(int c, bool day) {
+  if (day && c <= 1) return c ? "MOSTLY SUNNY" : "SUNNY";
   if (c == 0) return "CLEAR"; if (c == 1) return "MOSTLY CLEAR"; if (c == 2) return "PARTLY CLOUDY"; if (c == 3) return "CLOUDY";
   if (c == 45 || c == 48) return "FOG"; if (c >= 51 && c <= 57) return "DRIZZLE"; if (c >= 61 && c <= 67) return "RAIN";
   if (c >= 71 && c <= 77) return "SNOW"; if (c >= 80 && c <= 82) return "SHOWERS"; if (c == 85 || c == 86) return "SNOW SHOWERS";
@@ -593,7 +716,7 @@ static int rainSoon(bool *snow, int *ends) {
     if (start < 0) { if (wet) { start = std::max(0, end - 15); *snow = wx.mnSnow[i] > 0; } }
     else if (!wet) { *ends = std::max(0, end - 15); break; }
   }
-  return start;
+  return start > 0 && wx.wetNow ? 0 : start;     // it already does
 }
 static String rainSoonText(int m, bool snow, int ends) {
   String w = snow ? "SNOW" : "RAIN";
@@ -939,10 +1062,10 @@ void alertsBetweenItems() {
 }
 
 // A round = the weather item once through its screens, about half a minute on a dry day (Hog: a glance). "Now" and the
-// 5 days take WX_LOOK_S unless the item has its own seconds. Wind, humidity, air quality and sun/moon take turns, one a
+// 5 days take WX_LOOK_S and WX_DAYS_S unless the item has its own seconds. Wind, humidity, air quality and sun/moon take turns, one a
 // round; while it matters (wxStrongWind, wxBadAir) wind or air plays every round, before the one whose turn it is.
 // The app's wxRound (3-weather.js) works out the same: change them together.
-static const uint32_t WX_LOOK_S = 6;
+static const uint32_t WX_LOOK_S = 6, WX_DAYS_S = 8;   // (the 5 days: Hog, 2026-12-30, 6 were too short to read them)
 static const uint32_t WX_TOO_OLD = 3UL * 3600 * 1000;   // a "now" from longer ago isn't one
 static bool wxStrongWind() { return !isnan(wx.gust) && wx.gust >= (wxF() ? 30 : 50); }   // mph, km/h
 static bool wxBadAir() { return aqiNow() > 100; }
@@ -997,10 +1120,10 @@ static void playWeather(const ShowItem &item) {
   // enough to show every line for 2.5 s.
   struct Say { String s; uint32_t c; };
   std::vector<Say> say;
-  say.push_back({wxWord(wx.code), th().acc});
+  say.push_back({wxWord(wx.code, wx.day), th().acc});
   bool snow; int ends, soon = rainSoon(&snow, &ends);
   if (soon >= 0) say.push_back({rainSoonText(soon, snow, ends), snow ? 0xFFFFFF : WX_PCT});
-  else if (wx.fcN && !isnan(wx.fcRain[0]) && wx.fcRain[0] >= 10)
+  else if (!wx.wetNow && wx.fcN && !isnan(wx.fcRain[0]) && wx.fcRain[0] >= 10)
     say.push_back({String(wxKind(wx.fcCode[0]) == WX_SNOW ? "SNOW " : "RAIN ") + String((int)lroundf(wx.fcRain[0])) + "%", th().acc});
   bool amtSnow; String amt = wgAmount(0, &amtSnow);
   if (amt.length()) say.push_back({(amtSnow ? "SNOW TODAY " : "RAIN TODAY ") + amt + (wxF() ? " IN" : amtSnow ? " CM" : " MM"), amtSnow ? 0xFFFFFF : WX_PCT});
@@ -1027,6 +1150,8 @@ static void playWeather(const ShowItem &item) {
   size_t sayWas = 99; uint32_t sayFrom = 0;
   while (millis() - start < total) {
     uint32_t t0 = millis();
+    const bool deep = !smOn() && !(fullOn() && wx.fcN > 1) && !fineOn();   // the temperature with its shadow
+    if (deep) tempShape(it, temp);
     paintBackground(it, frame);
     if (smOn()) {
       size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
@@ -1036,13 +1161,21 @@ static void playWeather(const ShowItem &item) {
       const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
       fullNow(it, kind, moon, w.s, w.c, frame, millis());
     } else {
+    uint32_t sc[3]; const bool sky = skNow(kind, sc);
+    if (sky) skSky(0, W, 0, 42, sc, 3);
     wxIcon(kind, wx.day, moon, frame, 23, 21);
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
     int y1 = digitTop(base);
-    drawText(temp, x, base, it, millis());
-    if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
+    if (deep) {
+      const int now = nowMin();
+      const bool low = kind <= WX_PARTLY && wx.sunrise >= 0 && wx.sunset >= 0 && std::min(abs(now - wx.sunset), abs(now - wx.sunrise)) < 84;
+      tempDraw(!sky ? 2 : low ? 1 : 0);
+    } else {
+      drawText(temp, x, base, it, millis());
+      if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
+    }
     {   // centered under the temperature; a long one slides left so it fits (the icon ends above it)
       const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
       int ww = labelW(w.s), wx0 = std::max(0, std::min(48 + 40 - ww / 2, W - 1 - ww));
@@ -1092,7 +1225,7 @@ static void playWeather(const ShowItem &item) {
   if (matchFx) graph.effect = FX_NONE;
   ShowItem quick = graph; quick.sec = 1;           // rain, wind, humidity, air and sun: as long as their walk (wxMinMs)
   ShowItem look = graph;                           // the 5 days are read at a glance
-  if (!look.sec) look.sec = WX_LOOK_S;
+  if (!look.sec) look.sec = WX_DAYS_S;
   bool tapped = false;                             // a tap brought this one up
   for (int i = 0; i < (int)steps.size();) {
     if (i >= (int)always) {
@@ -1101,6 +1234,7 @@ static void playWeather(const ShowItem &item) {
     }
     tapped = false;
     bool stop = false;
+    pushDither = !smOn() && (steps[i] == S_NOW || steps[i] == S_DAYS || steps[i] == S_WIND || steps[i] == S_SUN);   // skies
     switch (steps[i]) {
       case S_NOW: stop = nowScreen(); break;
       case S_RAINSOON:
@@ -1114,7 +1248,7 @@ static void playWeather(const ShowItem &item) {
       // still screens; only two stacked P5 (and one P5 with numbers missing) have columns (xsmall.ino)
       case S_HOURS:
         if (smStillHours()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, smHoursWalk); break; }   // one P5 (xsmallwalk.ino)
-        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino
+        if (wwOn()) { wxMinMs = wwMs(it.sec ? it.sec : 10, pg & WXP_DOG, false); pushDither = true; stop = wxScreen(graph, frame, drawHoursWalk); break; }   // wxwalk.ino; dithered: the sky's dark shades would show as bands
         if (!smOn()) { wxMinMs = wgSkyMs(it.sec ? it.sec : 10); stop = wxScreen(graph, frame, drawHoursGraph); break; }
         wxMinMs = SM_FLIP_HOURS ? smFlipMs(smHourN()) : stripMs(hourStripW()); wxTick = SM_FLIP_HOURS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smHours); break;
@@ -1134,6 +1268,7 @@ static void playWeather(const ShowItem &item) {
         if (wwOn() && zsOk()) { wxMinMs = wwMs(it.sec, false, 2); stop = wxScreen(quick, frame, smOn() ? swSunWalk : drawSunWalk); break; }   // xsun.ino
         stop = wxScreen(it, frame, smOn() ? smSun : drawSun); break;
     }
+    pushDither = false;
     if (!stop) { i++; continue; }
     int8_t nav = wxNav; wxNav = 0;
     if (buttonAction != BTN_NEXT || !nav) break;    // button, phone, sleep...: leave

@@ -96,7 +96,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.5";
+static const char *FW_VERSION = "1.6.6";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -274,6 +274,8 @@ enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.
 struct LiveQ { char sym[12]; float price, prev; uint32_t at; };   // a stock's price right from the quote service (quotes.ino); prev: the close before
 struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
+#include "wx_stations.h"                        // US airports and their reports (weather.ino reportGet)
+#include "wx_report.h"
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
 struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
 std::deque<ShowItem> playlist;                 // (a vector would need one big piece of memory for a long show)

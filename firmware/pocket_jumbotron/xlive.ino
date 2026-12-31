@@ -300,7 +300,7 @@ static void hlLines(std::vector<HlSay> &out, int room, bool dated) {
       const int k = wgKind(wx.hrCode[h], wx.hrT[h], wx.hrPop[h]); if (!wwIsWet(k) || wx.hrPop[h] < 50) continue;
       add({String(k == WX_SNOW ? "SNOW" : "RAIN") + " AT " + hourName(wx.hr0 + h)}, k == WX_SNOW ? 0xDCEBFF : 0x5AB4FF); break;
     }
-    if (wx.fcN > 0 && wx.fcSnow[0] >= 1.3f && lt.tm_hour < 18) { const int in = lroundf(wxF() ? wx.fcSnow[0] / 2.54f : wx.fcSnow[0]); add({"SNOW " + String(in) + (wxF() ? " IN TODAY" : " CM TODAY"), "SNOW " + String(in) + (wxF() ? " IN" : " CM")}, 0xDCEBFF); }
+    if (wx.fcN > 0 && wx.fcSnow[0] >= 1.3f && !(wx.fcRain[0] < 30) && lt.tm_hour < 18) { const int in = lroundf(wxF() ? wx.fcSnow[0] / 2.54f : wx.fcSnow[0]); add({"SNOW " + String(in) + (wxF() ? " IN TODAY" : " CM TODAY"), "SNOW " + String(in) + (wxF() ? " IN" : " CM")}, 0xDCEBFF); }
   }
   bool dates = false; for (auto &it : playlist) dates |= it.type == 'b';
   if (dates) for (const DateHit &h : datesComing(3, 2)) { String n = upcase(h.name); if (h.kind != 'o' || h.days) add({n + " " + when(h.days, false), n + " " + when(h.days, true), n + " " + WX_DOW[(lt.tm_wday + h.days) % 7], n}, 0xFF6EC8); }

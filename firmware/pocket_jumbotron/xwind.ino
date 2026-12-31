@@ -88,6 +88,8 @@ static void drawWind(const ShowItem &, uint32_t, uint32_t ms0) {
   float u = ms / (float)P;
   wnDress(ms0, WW_QX + (146 - WW_QX) * u + dir * g * (strong ? 7 : 2), WW_WALK);
   const bool snow = ww.sky == WX_SNOW;
+  uint32_t sc[3];
+  if (skNow(wnKind(), sc)) skSky(0, W, 26, WW_FLOOR, sc, 4);
   for (int x = 0; x < W; x++) {                    // grass
     wwDot(x, WW_FLOOR - 1, snow ? 0xDCE6FF : 0x286E32);
     if (x % 4 == 1) for (int i = 1; i < 4 + x % 3; i++) wwDot(x + lroundf(bend * i * i * 0.05f), WW_FLOOR - 1 - i, snow ? 0x8296BE : 0x3CA046);
@@ -97,8 +99,8 @@ static void drawWind(const ShowItem &, uint32_t, uint32_t ms0) {
     static const int8_t CX[] = {1, 2, 3, 4, 4, 4, 3, 2, 1, 1, 2}, CY[] = {0, 0, 0, -1, -2, -3, -4, -4, -3, -2, -2};
     int len = 9 + std::min<int>(22, now * 0.7f), span = W + 60, y = 31 + i * 6, up = i == 3 ? 1 : i % 2 ? -1 : 1;   // (up: which way it curls)
     int x = (int)fmodf(blown * (1.6f + i % 3 * 0.4f) + i * 53, span) - 30;
-    for (int k = 0; k < len; k++) { int X = x - k; budPx(dir > 0 ? X : W - 1 - X, y, 0xBEDCFF, 0.9f * (1 - k / (float)len)); }
-    for (int k = 0; k < 11; k++) { int X = x + CX[k]; budPx(dir > 0 ? X : W - 1 - X, y + up * CY[k], 0xBEDCFF, 0.9f); }
+    for (int k = 0; k < len; k++) { int X = x - k; budPx(dir > 0 ? X : W - 1 - X, y, 0xFFFFFF, 0.9f * (1 - k / (float)len)); }
+    for (int k = 0; k < 11; k++) { int X = x + CX[k]; budPx(dir > 0 ? X : W - 1 - X, y + up * CY[k], 0xFFFFFF, 0.9f); }
   }
   if (rain) for (int i = 0; i < 40; i++) {         // rain or snow comes in at a slant
     int y = (int)fmodf(t * (snow ? 9 : 34) + i * 7.3f, 28), X = (int)fmodf(blown * (snow ? 1.2f : 0.5f) + dir * y * 0.3f + i * 37 + 512, W);

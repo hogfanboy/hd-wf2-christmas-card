@@ -41,7 +41,7 @@ function hlLines(w, room, dated) {
     add([`${k === K_SNOW ? 'SNOW' : 'RAIN'} AT ${wxHourName(w.hr0 + h, w.F)}`], k === K_SNOW ? 0xDCEBFF : 0x5AB4FF); break;
   }
   const cm = w.fc?.[0]?.[4] || 0;
-  if (cm >= 1.3 && hr < 18) { const n = wwRound(w.F ? cm / 2.54 : cm), u = w.F ? 'IN' : 'CM'; add([`SNOW ${n} ${u} TODAY`, `SNOW ${n} ${u}`], 0xDCEBFF); }
+  if (cm >= 1.3 && !(w.fc[0][3] < 30) && hr < 18) { const n = wwRound(w.F ? cm / 2.54 : cm), u = w.F ? 'IN' : 'CM'; add([`SNOW ${n} ${u} TODAY`, `SNOW ${n} ${u}`], 0xDCEBFF); }
   for (const i of items) if (i.kind === 'dates') for (const e of datesSorted(i.dates || []).filter(e => e.n <= 3).slice(0, 2)) if (e.kind !== 'o' || e.n) { const n = e.name.toUpperCase(); add([`${n} ${when(e.n)}`, `${n} ${when(e.n, true)}`, `${n} ${day(e.n)}`, n], 0xFF6EC8); }
   for (const h of HOLIDAYS) { const { n } = countdownDays(h[0]); if (n >= 0 && n < 4) { add([n ? `${h[2]} ${when(n)}` : h[2] + '!', n ? `${h[2]} ${day(n)}` : h[2], h[2]], 0xFF5046); break; } }
   if (w.fc?.length > 1) { if (hr >= 18) add([`TOMORROW ${wwRound(w.fc[1][1])}`], 0x96AAE6); else add([`HIGH ${wwRound(w.fc[0][1])} TODAY`], 0xFFBE3C); }

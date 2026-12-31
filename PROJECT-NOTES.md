@@ -69,6 +69,7 @@ Custom firmware + website for ~15 LED "Christmas cards" already mailed out last 
 - Probe sketches for this work were removed in the 2026-12 clean-up (git history before 1.1.10 has them); `firmware/probes/` keeps the colour test cards.
 
 ## Decisions
+- **HD-WF2 = one 128x64 P2.5 panel only** (2026-12-30). P5 panels and walls are for the Waveshare (`HAS_WALL`, board.h): it saves ~67 KB of the WF2's program space.
 - **Version 1.0** (from 1.0.0-beta1): the user is keeping this firmware; no going back to Huidu, so no Huidu backup step in the installer.
 - **No PIN on the card page**: it goes to 15-20 family members; someone on the home WiFi can change the show. But other websites can't (1.0.0-beta6, `web.ino fromOwnPage()`): a POST with an Origin header must come from the card's own address, and the Host must be an IP or the card's name (stops DNS rebinding); otherwise 403. curl/node send no Origin and still work. Upload data handlers check it too, before writing anything.
 - Toolchain: **arduino-cli** (no Python on this PC), ESP32 core 3.3.13, HUB75-DMA 3.1.0, AnimatedGIF 2.2.0. Node tools in `tools/` (sharp, gifenc, omggif).

@@ -19,6 +19,7 @@
 #define UPDATE_INFO "firmware/info-waveshare.json"   // its own list (tools/publish-waveshare.mjs)
 #define UPDATE_NAMED 1         // an uploaded file must have the board's name in it: a WF2 build would fit the slot
 #define HAS_75EX2 0            // second panel header: none (those GPIOs are address, colour and I2S lines here)
+#define HAS_WALL 1             // wall.h: P5 panels and walls of several panels (their own screens: xsmall*, xwsmall)
 #define WALL_MAX_LEDS 49152    // wall.h: 6 panels of 128x64 or 24 of 64x32 in one chain (panel buffers in PSRAM)
 #define HAS_FINE 1             // fine.h: walls of 256x128 LEDs in full detail (needs PSRAM)
 #define HAS_LOCAL_APP 1        // a built-in copy of the app at /local, for phones without internet (~120 KB)
@@ -41,7 +42,8 @@
 #define UPDATE_INFO "firmware/info.json"
 #define UPDATE_NAMED 0         // (a Waveshare build is too big for the slot)
 #define HAS_75EX2 1            // colour data mirrored to 75EX2 (R1/G1/B1 4/8/12, R2/G2/B2 5/9/13; verified card 1)
-#define WALL_MAX_LEDS 8192     // wall.h: 1 panel of 128x64 or 4 of 64x32: the same LEDs, so the same memory
+#define HAS_WALL 0             // one 128x64 P2.5 panel only; P5 and walls are left out to save program space (-67 KB)
+#define WALL_MAX_LEDS 8192     // wall.h: that one panel
 #define HAS_FINE 0
 #define HAS_LOCAL_APP 0        // no room for it: the app comes from the website, and the phone keeps a copy
 #define HAS_RGB_LED 0          // no RGB LED: noled.cpp stubs the driver out (-21 KB flash)
