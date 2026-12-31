@@ -334,6 +334,42 @@ static bool skNow(int kind, uint32_t *c) {
   for (int q = 0; q < 3; q++) c[q] = skEve(past, q);
   return past < 78;
 }
+// The now screen's big temperature floats over its sky with a soft shadow (Hog picked it on the panel). Its shape is
+// taken on an empty canvas before the screen is painted (tempShape), and drawn after the sky and the icon (tempDraw).
+static struct { uint8_t on[64][16]; uint32_t ink[128]; int y1; } bt;
+static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 64 && bt.on[y][x >> 3] >> (x & 7) & 1; }
+static void tempShape(const ShowItem &it, const String &temp) {
+  memset(canvas, 0, CANVAS_BYTES);
+  const uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
+  const int tw = textWidth(temp), x = 48 + (80 - tw - (pjLabels ? 0 : 8)) / 2, base = textBaseline(f, 2, 40);
+  bt.y1 = digitTop(base);
+  drawText(temp, x, base, it, millis());
+  if (!pjLabels) { const uint32_t c = it.rainbow ? 0xFFFFFF : it.fg; cg.rgb(c); cg.drawCircle(x + tw + 4, bt.y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, bt.y1 + 3, 1, 0); }
+  memset(bt.on, 0, sizeof(bt.on));
+  for (int Y = 0; Y < 64; Y++) for (int X = 0; X < 128; X++) {
+    const uint8_t *q = canvas[Y][X];
+    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 3] |= 1 << (X & 7); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
+  }
+}
+// light: 0 = day, 1 = around sunrise and sunset (warmer), 2 = night (moonlight, and a dim blue shadow that shows on black)
+static void tempDraw(int light) {
+  for (int Y = 0; Y < 52; Y++) for (int X = 40; X < 128; X++) {
+    if (btAt(X, Y)) {                              // lighter at the top, deeper at the bottom
+      const float v = budClamp((Y - bt.y1) / 36.0f);
+      uint32_t c = v < 0.5f ? mix(bt.ink[X], 0xFFFFFF, 0.4f * (1 - 2 * v)) : mix(bt.ink[X], 0xC86000, 0.5f * (v - 0.5f));
+      if (light) c = mix(c, light == 1 ? 0xFF7840 : 0xD8DCF0, light == 1 ? 0.35f : 0.85f);
+      px(X, Y, c);
+    } else if (light == 2) {
+      bool edge = false;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) edge |= btAt(X + i, Y + j);
+      if (edge) px(X, Y, 0); else if (btAt(X - 2, Y - 2) || btAt(X - 3, Y - 3) || btAt(X - 4, Y - 4)) px(X, Y, 0x24346E);
+    } else {
+      int n = 0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) n += btAt(X - 4 + i, Y - 4 + j);
+      if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (12 - n) / 12;
+    }
+  }
+}
 static bool wxHere() {
   if (!(wx.ok && millis() - wx.at < 2UL * 3600 * 1000) && geoOk) {
     String here = String(geoUsesF() ? "F," : "C,") + String(geoLat, 3) + "," + String(geoLon, 3);
@@ -1114,6 +1150,8 @@ static void playWeather(const ShowItem &item) {
   size_t sayWas = 99; uint32_t sayFrom = 0;
   while (millis() - start < total) {
     uint32_t t0 = millis();
+    const bool deep = !smOn() && !(fullOn() && wx.fcN > 1) && !fineOn();   // the temperature with its shadow
+    if (deep) tempShape(it, temp);
     paintBackground(it, frame);
     if (smOn()) {
       size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
@@ -1130,15 +1168,14 @@ static void playWeather(const ShowItem &item) {
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
     int y1 = digitTop(base);
-    if (sky) {                                     // a black edge, so it reads on any sky
-      ShowItem k = it; k.fg = 0; k.rainbow = false;
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (i || j) {
-        drawText(temp, x + i, base + j, k, millis());
-        if (!pjLabels) { FineMask fm; cg.rgb(0); cg.drawCircle(x + tw + 4 + i, y1 + 3 + j, 2, 0); }
-      }
+    if (deep) {
+      const int now = nowMin();
+      const bool low = kind <= WX_PARTLY && wx.sunrise >= 0 && wx.sunset >= 0 && std::min(abs(now - wx.sunset), abs(now - wx.sunrise)) < 84;
+      tempDraw(!sky ? 2 : low ? 1 : 0);
+    } else {
+      drawText(temp, x, base, it, millis());
+      if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
     }
-    drawText(temp, x, base, it, millis());
-    if (!pjLabels) { FineMask fm; cg.rgb(it.rainbow ? 0xFFFFFF : it.fg); cg.drawCircle(x + tw + 4, y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, y1 + 3, 1, 0); }
     {   // centered under the temperature; a long one slides left so it fits (the icon ends above it)
       const Say &w = say[std::min<size_t>(say.size() - 1, (millis() - start) / per)];
       int ww = labelW(w.s), wx0 = std::max(0, std::min(48 + 40 - ww / 2, W - 1 - ww));
