@@ -1,4 +1,4 @@
-// Wind, then humidity, with the weather buddy: the previews of the card's xwind.ino, step for step (see the notes there).
+// Wind, with the weather buddy: the preview of the card's xwind.ino, step for step (see the notes there).
 // Everything is worked out from the time. Only in the website copy of the app.
 const WN_MS = 4000, wnMs = (it) => wwWalks(it.secs, WN_MS) * WN_MS;   // whole walks
 const wnMph = (w, v) => v == null ? 0 : w.F ? v : v * 0.621;
@@ -98,80 +98,8 @@ function drawWind(it, w, ms0) {
   if (dial) wnSmall('FROM ' + WN_DIR[tr((w.windDir + 22) / 45) % 8], W - 2, WG_LABEL, true);
   wnSmall('GUSTS ' + wnNum(w.gust), 1, hexC(mixC(0xFFB428, 0xFFFFFF, g)), false);
 }
-// ---------- Humidity ----------
-const WH_WORD = ['DRY', 'COMFY', 'DAMP', 'STICKY', 'MUGGY'], [WH_DRY, WH_COMFY, WH_DAMP, WH_STICKY, WH_MUGGY] = WH_WORD.keys();
-function whFeel(w) {                              // sticky and muggy go by the dew point, dry and damp by the humidity
-  const d = w.dew == null ? 0 : w.F ? w.dew : w.dew * 1.8 + 32;
-  return d >= 70 ? WH_MUGGY : d >= 62 ? WH_STICKY : w.hum >= 80 ? WH_DAMP : w.hum != null && w.hum < 32 ? WH_DRY : WH_COMFY;
-}
-const whColor = (v) => v < 0.5 ? mixC(0xFF9632, 0x46D25A, Math.max(0, v * 4 - 1)) : mixC(0x46D25A, 0x2D82FF, v * 2 - 1);
-// Who keeps the buddy company: a frog when it is damp (or warm and raining), a fan when it is sticky.
-const WH_FROG = '..www.....www...wwkww...wwkww..gwwwg...gwwwg..ggggggggggggg.gGGgggggggggggggggkgggggggkgggggggkkkkkkkgggg.ggyyyyyyyyygg.ggdyyyyyyyyydggggdgyyyyyyygdgggggdgyyyyygdggg.ggg.gg.gg.ggg.';
-const WH_FROGC = { w: 0xFFFFFF, k: 0x061E0A, G: 0xA0F078, d: 0x148232, y: 0xE6F0A0, g: 0x3CC846 };
-function whFrog(cx, t) {                          // in its puddle; it blinks, its throat goes, and it hops every 2 s
-  const shut = t % 2.6 < 0.16, puff = Math.sin(t * 6) > 0, q = (t + 0.4) % 2, up = q < 0.5 ? wwRound(10 * Math.sin(Math.PI * q * 2)) : 0;
-  for (let x = -15; x <= 15; x++) for (let y = 0; y < 3; y++) if (Math.abs(x) <= (y === 1 ? 15 : 12)) wwDot(cx + x, WW_FLOOR - 3 + y, !y ? 0xAADCFF : (x + tr(t * 8) + y * 3) % 7 === 0 ? 0x96D2FF : 0x2878DC);
-  for (wwPass = 0; wwPass < 2; wwPass++) [...WH_FROG].forEach((c, i) => {
-    const x = i % 15, y = tr(i / 15); if (c === '.') return;
-    if (shut && y < 3) c = y === 1 ? 'k' : 'g';
-    if (puff && y === 7) c = 'y';
-    wwPut(cx - 7 + x, WW_FLOOR - 14 + y - up, WH_FROGC[c], false, 1);
-  });
-  const z = (q - 0.5) * 25;                       // splash
-  if (q > 0.5 && z < 9) for (let k = 0; k < 8; k++) {
-    const h = tr(k / 2), d = 9 + h + z * (0.5 + h * 0.2), u = z * (2.8 - h * 0.3) - z * z * 0.33, X = wwRound(cx + (k & 1 ? d : -d)), y = WW_FLOOR - 2 - tr(u);
-    if (u >= 0) { wwDot(X, y, 0xFFFFFF); wwDot(X, y + 1, 0x82C8FF); }
-  }
-}
-function whFan(cx, r, t, to) {                    // a fan on its foot; to = the way it blows
-  const cy = WW_FLOOR - 5 - r, a = t * 9, PI = Math.PI, dot = (x, y, c) => wwPut(cx + x, cy + y, c, false, 1);
-  for (wwPass = 0; wwPass < 2; wwPass++) {
-    for (let y = r; y < r + 4; y++) for (let x = -1; x <= 1; x++) dot(x, y, x < 0 ? 0xF0F5FF : 0x9BA5B9);
-    for (let x = -r + 2; x <= r - 2; x++) dot(x, r + 4, 0xC8D2E6);
-    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-      const d = Math.sqrt(x * x + y * y); if (d > r + 0.4) continue;
-      const s = (Math.atan2(y, x) - a + d * 0.12 + 100 * PI) % (2 * PI / 3);
-      dot(x, y, d > r - 0.6 ? 0xDCE6FF : d < 1.5 ? 0xFFDC46 : s < 1.15 ? (s < 0.4 ? 0x8CDCFF : 0x1E96F0) : 0x0A1E3C);
-    }
-  }
-  for (let i = 0; i < 3; i++) {                   // the breeze
-    const q = (tr(t * 14) + i * 3) % 9, x = cx + to * (r + 2 + tr(q * r / 8)), y = cy + tr((i - 1) * r / 2);
-    for (let k = 0; k < 3; k++) wwDot(x + to * k, y, 0xAADCFF);
-  }
-}
-function drawHumidity(it, w, ms0) {
-  const P = WN_MS / 1000, hum = w.hum ?? 50, spot = wwClamp(hum * W / 100, 14, 114), t = ms0 / 1000, f = whFeel(w);
-  const from = Math.max(10, spot - 36), go = from + t * 27.5, going = go < spot, here = t % P - (spot - from) / 27.5, tired = f >= WH_STICKY && !noBud();
-  const s = wnDress(w, ms0, going ? go : spot, going ? 'walk' : 'start');
-  if (f === WH_COMFY && !going && here >= 0 && here < 1.4) s.wv = 1 + tr(here * 25);
-  if (tired) { s.val[C_BAND] = +!s.val[C_UMB]; s.val[C_SHADES] = 0; }
-  const lit = wwRound(hum * 32 / 100);
-  for (let i = 0; i < 32; i++) {                  // the scale: bars from dry to humid, up to today's lit
-    const h = 3 + tr(i * 10 / 31), b = whColor(i / 31), c = i < lit ? b : mixC(0, b, 0.2);
-    for (let y = WW_FLOOR - h; y < WW_FLOOR; y++) for (let k = 0; k < 3; k++) wwPx(i * 4 + k, y, c);
-  }
-  const by = spot > 60 ? -1 : 1, wet = s.val[C_UMB] > 0;   // by: on which side of it there is room
-  if (!noBud() && w.temp > (w.F ? 33 : 0.5) && (f === WH_DAMP || (f >= WH_STICKY && wet))) whFrog(tr(spot + by * 30), t); else if (tired) whFan(tr(spot + by * 32), 9, t, -by);
-  const weed = spot - (here - 1.2) * 34, up = f === WH_DRY && !going ? 1 - (here - 1.2) ** 2 / 0.17 : 0;   // the tumbleweed it hops over
-  if (up > 0) s.hop = 20;
-  wnBuddy(s, up > 0 ? wwRound(12 * up) : 0);
-  if (f === WH_DRY && !noBud()) for (let y = -5; y <= 5; y++) for (let X = -5; X <= 5; X++) {
-    const r = X * X + y * y; if (r > 29) continue;
-    const a = -t * 7, p = X * Math.cos(a) - y * Math.sin(a), q = X * Math.sin(a) + y * Math.cos(a);
-    if (r > 19 || Math.abs(p) < 0.6 || Math.abs(q - 2) < 0.6 || Math.abs(p + q + 2) < 0.8) wwDot(wwRound(weed) + X, WW_FLOOR - 6 + y - Math.abs(tr(3 * Math.sin(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);
-  }
-  if (tired && !going) for (let i = 0; i < 2; i++) {   // sweat
-    const q = (t * 0.8 + i * 0.5) % 1, X = wwRound(s.x) + (i ? 12 : -13), y = WW_FLOOR - 17 + tr(13 * q * q);
-    for (let k = 0; k < 4; k++) wwDot(X + (k & 1), y + tr(k / 2), k ? 0x46A0FF : 0xE6F5FF);
-    wwDot(X, y - 1, 0x46A0FF);
-  }
-  wwShow();
-  wnHead(wnNum(w.hum) + '%', 'HUMIDITY', WH_WORD[f], whColor(hum / 100));
-  wnSmall('DEW POINT ' + wnNum(w.dew), 1, WG_LABEL, false);
-  if (w.day && w.uv >= 0.5) wnSmall('UV ' + wnNum(w.uv), W - 2, uvColor(w.uv), true);
-}
-// Both under one checkbox, one after the other.
+// Wind and "Open the windows?" (9-window.js): both under one checkbox, one after the other.
 function drawWindHumidity(it, w, ms) {
   const one = wnMs(it), k = tr(ms / one) & 1;
-  wwClear(); (k ? drawHumidity : drawWind)(it, w, ms % one);
+  wwClear(); (k ? drawWindow : drawWind)(it, w, ms % one);
 }

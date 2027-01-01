@@ -157,7 +157,7 @@ const WX_PAGES = [
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way RZOOM <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>)</span>'],
   ['hourly', 'hourly', 'The next 12 hours'],
   ['forecast', 'fc', 'The next 5 days'],
-  ['details', 'details', 'Wind, humidity, UV, dew point'],
+  ['details', 'details', 'Wind, and "Open the windows?" with dew point and humidity'],
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
 ];
@@ -750,9 +750,9 @@ const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
 const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
 const rainWalkOn = () => typeof drawRainWalk === 'function' && (card.rainwalk || card.fw === '?');   // the next 2 hours too (9-rain.js)
-// The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-air.js, 9-sun.js).
+// The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-window.js, 9-air.js, 9-sun.js).
 const buddyOn = () => rainWalkOn() && typeof drawWindHumidity === 'function', airWalkOn = (w) => buddyOn() && xaOn(w), sunWalkOn = (w) => buddyOn() && zsOk(w);
-const wnShow = (it, w, ms, hum) => { if (!buddyOn()) return drawDetails(it, w); wwClear(); (hum ? drawHumidity : drawWind)(it, w, ms); };
+const wnShow = (it, w, ms, hum) => { if (!buddyOn()) return drawDetails(it, w); wwClear(); (hum ? drawWindow : drawWind)(it, w, ms); };
 // Screens with their own rain and snow: "match the weather" stays off there, like on the card.
 const WX_OWN = { rainsoon: () => rainWalkOn(), hourly: (it, w) => hoursGraph(it, w), fc: (it, w) => daysGraph(it, w), details: () => buddyOn(), wind: () => buddyOn(), humidity: () => buddyOn(), air: (it, w) => airWalkOn(w), sun: (it, w) => sunWalkOn(w) };
 const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25),

@@ -25,7 +25,8 @@
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   skyart.ino    the sun and the clouds of every weather screen, worked out LED by LED (copy: web/app/2-skyart.js)
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
-//   xwind.ino     wind, and humidity: a still screen each with the buddy
+//   xwind.ino     wind: a still screen with the buddy
+//   xwindow.ino   "Open the windows?": dew point, humidity and the buddy in a window that is open or shut
 //   xair.ino      air quality: the buddy walks the air of the next 12 hours
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
