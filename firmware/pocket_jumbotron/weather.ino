@@ -90,10 +90,10 @@ static float feelsUS(float t, float mph, float hum) {
   return h;
 }
 static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
-// The latest report of the nearest airport (US, up to 25 miles away), straight from NOAA over plain http: two lines, 100 bytes,
-// "2027/01/01 15:52" (UTC) and the report. (Until 1.6.6 Iowa State University passed them on; since 2027-01 that address moved
-// to https, which takes ~74 KB.) False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as
-// everywhere else.
+// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, under
+// 1 KB: "station,valid,metar" and a line for each report of the last 2 hours). Until 1.6.6 it was their json/current.py, which
+// moved to https on 2026-12-31 or so; NOAA's own files are https only too, and that takes ~74 KB. False = none near, no answer, or older
+// than 80 minutes: then "now" is the forecast's, as everywhere else.
 static bool reportGet(float lat, float lon, WxReport &rep) {
   const WxStation *best = nullptr; float far = 40;     // km
   for (const WxStation &a : WX_STATIONS) {
@@ -101,13 +101,13 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
     if (d < far) { far = d; best = &a; }
   }
   if (!best || !timeValid()) return false;
-  char url[96]; snprintf(url, sizeof(url), "http://tgftp.nws.noaa.gov/data/observations/metar/stations/%s%.4s.TXT", best->id[3] ? "" : "K", best->id);   // (Alaska, Hawaii...: 4 letters)
+  char url[160]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%.4s&data=metar&hours=2&format=onlycomma&report_type=3&report_type=4", best->id);
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin(url)) return false;
   const int code = http.GET();
-  const String body = code == 200 && http.getSize() < 2000 ? http.getString() : "";   // (-1 = size not said)
+  const String body = code == 200 ? http.getString() : "";
   http.end();
   time_t at; String raw;
   const bool ok = reportSplit(body.c_str(), at, raw);
@@ -117,14 +117,19 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
   rep = reportRead(raw.c_str());
   return rep.wet || rep.fog || rep.cover >= 0;
 }
-// NOAA's file: the time in the first line, the report in the next one(s).
+// The newest line of the answer: "DPA,2027-01-01 15:52,KDPA 011552Z 36003KT ..." (UTC).
 static bool reportSplit(const char *s, time_t &at, String &raw) {
-  int Y, M, D, h, m;
-  const char *nl = strchr(s, '\n');
-  if (!nl || sscanf(s, "%d/%d/%d %d:%d", &Y, &M, &D, &h, &m) != 5) return false;
-  char iso[40]; snprintf(iso, sizeof(iso), "%04d-%02d-%02dT%02d:%02d:00Z", Y, M, D, h, m);
-  at = isoTime(iso);
-  raw = nl + 1; raw.replace('\r', ' '); raw.replace('\n', ' '); raw.trim();
+  at = 0;
+  for (s = strchr(s, '\n'); s && *++s; s = strchr(s, '\n')) {   // the first line: names
+    int Y, M, D, h, m;
+    const char *c1 = strchr(s, ','), *c2 = c1 ? strchr(c1 + 1, ',') : nullptr;
+    if (!c2 || sscanf(c1 + 1, "%d-%d-%d %d:%d", &Y, &M, &D, &h, &m) != 5) continue;
+    char iso[40]; snprintf(iso, sizeof(iso), "%04d-%02d-%02dT%02d:%02d:00Z", Y, M, D, h, m);
+    const time_t t = isoTime(iso);
+    if (t <= at) continue;
+    at = t; raw = "";
+    for (const char *p = c2 + 1; *p && *p != '\r' && *p != '\n'; p++) raw += *p;
+  }
   return at && raw.length() > 10;
 }
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
