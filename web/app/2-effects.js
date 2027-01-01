@@ -41,7 +41,8 @@ const FLAME = Array.from({ length: 256 }, (_, v) => {   // how hot -> color: bla
 });
 // One step of the effect. d = RGBA pixels to draw into, or null to only move things along.
 function fxStep(s, d, behind) {
-  const frame = s.frame++;
+  if (!behind && !s.full && typeof scScene === 'function' && scScene(s, d, s.frame)) { s.frame++; return; }   // a whole scene (9-scenes.js)
+  const frame = s.full ? s.frame : s.frame++;
   const px = (x, y, c) => { x = tr(x); y = tr(y); if (!d || x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 4; d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; };
   const add = (x, y, c, v) => { x = tr(x); y = tr(y); if (!d || x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 4; d[i] += c[0] * v / 255; d[i + 1] += c[1] * v / 255; d[i + 2] += c[2] * v / 255; };
   const WHITE = [255, 255, 255];
@@ -96,7 +97,7 @@ function fxStep(s, d, behind) {
         if (t > LIFE) { Object.assign(s1, shellNew(rand(10))); continue; }
         const dim = Math.min(1, (LIFE - t) / 18);
         for (let ring = 0; ring < (willow ? 1 : 2); ring++) {
-          const n = ring ? 8 : star ? 20 : 16, R = 21 * (ring ? 0.5 : willow ? 0.8 : 1), col = willow ? [255, 180, 60] : FIREWORK[ring ? s1.c2 : s1.c];
+          const n = ring ? 8 : star ? 20 : 16, R = (s.full ? 23 : 21) * (ring ? 0.5 : willow ? 0.8 : 1), col = willow ? [255, 180, 60] : FIREWORK[ring ? s1.c2 : s1.c];
           const out = R * (1 - Math.exp(-(t + 1) * 0.12)), from = out * Math.max(0, (t - 6) * (ring ? 0.03 : 0.021)), sink = t * t * (willow ? 0.011 : 0.0045), len = Math.max(2, rnd1(out - from));
           for (let i = 0; i < n; i++) {
             const a = (i + (ring ? 0.5 : 0)) * 2 * Math.PI / n + s1.x, ca = Math.cos(a), sa = Math.sin(a), far = star && !ring && i & 1 ? 0.65 : 1;
@@ -104,6 +105,7 @@ function fxStep(s, d, behind) {
             for (let k = len; k >= 0; k--) {
               const r = Math.max(0, out - k), q = r / out;
               most(rnd1(s1.x + ca * r * far), rnd1(s1.y + sa * r * far + sink * q * q), k === 0 && t < 30 ? WHITE : col, dim * (1 - 0.7 * k / len));
+              if (s.full && !ring && k < 5) most(rnd1(s1.x + ca * r * far) + 1, rnd1(s1.y + sa * r * far + sink * q * q), col, dim * (0.9 - 0.12 * k));   // over the town: fatter sparks
             }
           }
         }
