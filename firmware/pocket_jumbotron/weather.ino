@@ -90,34 +90,88 @@ static float feelsUS(float t, float mph, float hum) {
   return h;
 }
 static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
-// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, 1 KB).
-// False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as everywhere else.
-static bool reportGet(float lat, float lon, WxReport &rep) {
+// The latest report of the nearest airport (US, up to 25 miles away). It comes from weather.gov over the connection the alerts
+// open anyway (reportAsk, called by alertsGet: https takes ~74 KB to start, a second question on it nothing more) and is used
+// by the next forecast. Without one from there in the last 25 minutes (just started, alerts off, no answer) Iowa State
+// University is asked over plain http (reportIowa), which is often too busy to answer since 2027-01. The reports are hourly,
+// so the last one counts until it is 80 minutes old, and "now" doesn't jump between the airport and the forecast.
+// Only the task touches this (wxfetch.ino).
+static struct { char id[4]; time_t at; String raw; uint32_t govAt; } seenRep = {};   // govAt: millis() of weather.gov's last answer
+static const WxStation *reportStation(float lat, float lon) {   // the nearest one; another one than before = nothing seen yet
   const WxStation *best = nullptr; float far = 40;     // km
   for (const WxStation &a : WX_STATIONS) {
     const float dy = (a.lat / 100.0f - lat) * 111.2f, dx = (a.lon / 100.0f - lon) * 111.2f * cosf(lat * 0.01745f), d = sqrtf(dx * dx + dy * dy);
     if (d < far) { far = d; best = &a; }
   }
-  if (!best || !timeValid()) return false;
-  char url[96]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/json/current.py?station=%.4s&network=%.2s_ASOS", best->id, best->st);
+  if (best && memcmp(seenRep.id, best->id, 4)) { seenRep = {}; memcpy(seenRep.id, best->id, 4); }
+  return best;
+}
+static void reportKeep(time_t at, const char *raw) { if (at >= seenRep.at) { seenRep.at = at; seenRep.raw = raw; } }
+// False = no airport near, or nothing newer than 80 minutes: then "now" is the forecast's, as everywhere else.
+static bool reportGet(float lat, float lon, WxReport &rep) {
+  const WxStation *s = timeValid() ? reportStation(lat, lon) : nullptr;
+  if (!s) return false;
+  const bool gov = seenRep.govAt && millis() - seenRep.govAt < 25UL * 60 * 1000;
+  if (!gov) reportIowa(s->id);
+  const long age = seenRep.at ? (long)(time(nullptr) - seenRep.at) : 1L << 30;
+  Serial.printf("Report %.4s (%s): %ld min old, %s\n", s->id, gov ? "weather.gov" : "Iowa State", age / 60, seenRep.raw.c_str());
+  if (age > 80 * 60 || age < -20 * 60) return false;
+  rep = reportRead(seenRep.raw.c_str());
+  return rep.wet || rep.fog || rep.cover >= 0;
+}
+// Asks weather.gov on an open connection. Stops reading at the newest report (5-20 KB).
+static void reportAsk(HTTPClient &http, WiFiClientSecure &tls, float lat, float lon) {
+  const WxStation *s = reportStation(lat, lon);
+  if (!s) return;
+  char url[96]; snprintf(url, sizeof(url), "https://api.weather.gov/stations/%s%.4s/observations?limit=13", s->id[3] ? "" : "K", s->id);   // (Alaska, Hawaii...: 4 letters)
+  const uint32_t t0 = millis(); uint32_t bytes = 0; bool found = false;
+  if (!http.begin(tls, url)) return;
+  http.addHeader("Accept", "application/geo+json");
+  const int code = http.GET();
+  if (code == 200) {
+    ReportScan scan; uint8_t buf[256]; uint32_t last = millis();
+    const int len = http.getSize();
+    WiFiClient *st = http.getStreamPtr();
+    while (!found && bytes < 90000 && (len < 0 || bytes < (uint32_t)len) && millis() - t0 < 8000 && millis() - last < 3000) {
+      const size_t av = st->available();
+      if (!av) { if (!st->connected()) break; delay(2); continue; }
+      const int n = st->readBytes(buf, std::min(av, sizeof(buf)));
+      if (n <= 0) continue;
+      bytes += n; last = millis();
+      for (int i = 0; i < n && !found; i++) found = scan.feed(buf[i]);
+    }
+    const time_t at = found ? isoTime(scan.at) : 0;
+    if (at) { reportKeep(at, scan.raw); seenRep.govAt = millis() | 1; }
+  }
+  Serial.printf("Report %.4s from weather.gov: HTTP %d, %u bytes, %u ms%s\n", s->id, code, (unsigned)bytes, (unsigned)(millis() - t0), found ? "" : ", none");
+}
+static void reportIowa(const char *id) {
+  char url[160]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%.4s&data=metar&hours=2&format=onlycomma&report_type=3&report_type=4", id);
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin(url)) return false;
+  if (!http.begin(url)) return;
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
-  auto text = [&](const char *key) {
-    int i = body.indexOf(key);
-    if (i < 0 || (i = body.indexOf('"', i + strlen(key))) < 0) return String();
-    return body.substring(i + 1, body.indexOf('"', i + 1));
-  };
-  const String at = text("\"utc_valid\":"), raw = text("\"raw\":");
-  const long age = at.length() ? (long)(time(nullptr) - isoTime(at.c_str())) : 1L << 30;
-  Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
-  if (!raw.length() || age > 80 * 60 || age < -20 * 60) return false;
-  rep = reportRead(raw.c_str());
-  return rep.wet || rep.fog || rep.cover >= 0;
+  time_t at; String raw;
+  if (reportSplit(body.c_str(), at, raw)) reportKeep(at, raw.c_str());
+  else Serial.printf("Report %.4s from Iowa State: HTTP %d, none\n", id, code);
+}
+// The newest line of the answer: "DPA,2027-01-01 15:52,KDPA 011552Z 36003KT ..." (UTC).
+static bool reportSplit(const char *s, time_t &at, String &raw) {
+  at = 0;
+  for (s = strchr(s, '\n'); s && *++s; s = strchr(s, '\n')) {   // the first line: names
+    int Y, M, D, h, m;
+    const char *c1 = strchr(s, ','), *c2 = c1 ? strchr(c1 + 1, ',') : nullptr;
+    if (!c2 || sscanf(c1 + 1, "%d-%d-%d %d:%d", &Y, &M, &D, &h, &m) != 5) continue;
+    char iso[40]; snprintf(iso, sizeof(iso), "%04d-%02d-%02dT%02d:%02d:00Z", Y, M, D, h, m);
+    const time_t t = isoTime(iso);
+    if (t <= at) continue;
+    at = t; raw = "";
+    for (const char *p = c2 + 1; *p && *p != '\r' && *p != '\n'; p++) raw += *p;
+  }
+  return at && raw.length() > 10;
 }
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
 // against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
@@ -919,7 +973,7 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
     http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
-    http.setReuse(false);                          // the server hangs up after its answer: else its ~50 KB stay taken for 4 more seconds
+    bool whole = false;                            // the answer was read to its end: the connection can take the next question
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");
       code = http.GET();
@@ -938,7 +992,9 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
         WiFiClient *st = http.getStreamPtr();
         uint32_t last = millis();
         const int len = http.getSize();            // -1 = not said
-        while (bytes < 150000 && (len < 0 || bytes < (uint32_t)len) && millis() - t0 < 12000 && millis() - last < 4000) {
+        uint64_t tail = 0;                         // the last 7 bytes: an answer in pieces (no length) ends with an empty one
+        whole = !len;
+        while (!whole && bytes < 150000 && millis() - t0 < 12000 && millis() - last < 4000) {
           size_t av = st->available();
           if (!av) { if (!st->connected()) break; delay(2); continue; }
           int got_n = st->readBytes(buf, std::min(av, sizeof(buf)));
@@ -946,6 +1002,8 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
           bytes += got_n; last = millis();
           for (int b = 0; b < got_n; b++) {
             char c = buf[b];
+            tail = (tail << 8 | (uint8_t)c) & 0xFFFFFFFFFFFFFF;
+            if (len < 0 && tail == 0x0D0A300D0A0D0A) whole = true;   // "\r\n0\r\n\r\n"
             if (kk >= 0) {
               if (vs == 0) { if (c == ' ') continue; if (c == '"') { vs = 1; vl = 0; continue; } vl = 0; }   // null or a number
               else if (vs == 2) { vs = 1; if (vl < 47) val[vl++] = c; continue; }
@@ -964,9 +1022,14 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
               else ks[k] = c == '"';
             }
           }
+          if (len >= 0 && bytes >= (uint32_t)len) whole = true;
         }
       }
       http.end();
+      if (whole && tls.connected()) {              // the nearest airport's report comes along: nothing to do with the alerts
+        const int c = key.indexOf(',');
+        reportAsk(http, tls, key.substring(0, c).toFloat(), key.substring(c + 1).toFloat());
+      }
     }
   }
   Serial.printf("Alerts %s: HTTP %d, %u bytes, %u ms, %u alerts\n", key.c_str(), code, (unsigned)bytes, (unsigned)(millis() - t0), n);

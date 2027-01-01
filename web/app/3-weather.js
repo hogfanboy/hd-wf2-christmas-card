@@ -384,7 +384,7 @@ function feelsUS(t, mph, hum) {
   else if (hum > 85 && t <= 87) h += (hum - 85) / 10 * (87 - t) / 5;
   return h;
 }
-// The nearest airport's report on the sky and what falls from it (copy of the card's wx_report.h and reportGet).
+// The nearest airport's report on the sky and what falls from it (from weather.gov; copy of the card's wx_report.h and reportGet).
 function obsRead(raw) {
   const r = { wet: 0, fog: false, cover: -1, base: 0 }, KNOWN = 'TS SN SG PL GS RA UP GR DZ FZ FG MI BC PR BL DR SH BR HZ FU'.split(' ');
   for (const t of raw.split(' RMK')[0].trim().split(/ +/).slice(2)) {
@@ -417,9 +417,10 @@ async function obsGet(lat, lon) {
   }
   if (!best) return null;
   try {
-    const o = (await (await fetch(`https://mesonet.agron.iastate.edu/json/current.py?station=${best[0]}&network=${best[1]}_ASOS`, { signal: AbortSignal.timeout(4000) })).json()).last_ob, age = Date.now() - Date.parse(o.utc_valid);
-    if (!o.raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
-    const r = obsRead(o.raw);
+    const id = best[0].length < 4 ? 'K' + best[0] : best[0], l = (await (await fetch(`https://api.weather.gov/stations/${id}/observations?limit=13`, { headers: { Accept: 'application/geo+json' }, signal: AbortSignal.timeout(6000) })).json()).features;
+    const { timestamp, rawMessage: raw } = l.map(f => f.properties).find(p => p.rawMessage) || {}, age = Date.now() - Date.parse(timestamp);
+    if (!raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
+    const r = obsRead(raw);
     return r.wet || r.fog || r.cover >= 0 ? r : null;
   } catch { return null; }
 }

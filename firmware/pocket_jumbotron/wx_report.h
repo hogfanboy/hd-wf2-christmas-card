@@ -3,6 +3,7 @@
 #pragma once
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 struct WxReport { int wet = 0; bool fog = false; int cover = -1, base = 0; };   // wet = weather code of rain, snow..., 0 = dry;
 // cover 0 = clear, 1 = few, 2 = scattered, 3 = a ceiling (base = its height in 100 ft), 9 = nothing below 12,000 ft (the
 // machine sees no higher), -1 = not said
@@ -46,6 +47,29 @@ static WxReport reportRead(const char *raw) {
   }
   return r;
 }
+// Finds the newest airport report in weather.gov's list of observations, byte by byte as it arrives (up to 60 KB, never kept).
+// Newest first; the ones every 5 minutes have no report (rawMessage ""), the hourly and special ones do.
+struct ReportScan {
+  char at[32] = "", raw[200] = "";                 // "2027-01-01T15:52:00+00:00", "KDPA 011552Z ..."
+  uint8_t hit[2] = {0, 0}, vs = 0, n = 0; int8_t key = -1;
+  bool feed(char c) {                              // true = found
+    static const char *const K[] = {"\"timestamp\":", "\"rawMessage\":"};
+    if (key >= 0) {                                // the value: vs 0 = before it, 1 = in "...", 2 = after a backslash
+      char *to = key ? raw : at; const size_t room = key ? sizeof(raw) : sizeof(at);
+      if (!vs) { if (c == ' ') return false; if (c == '"') { vs = 1; n = 0; to[0] = 0; return false; } key = -1; return false; }   // null
+      if (vs == 1 && c == '"') { const bool found = key == 1 && n > 10 && at[0]; key = -1; return found; }
+      if (vs == 1 && c == '\\') { vs = 2; return false; }
+      vs = 1;
+      if (n + 1u < room) { to[n++] = c; to[n] = 0; }
+      return false;
+    }
+    for (int k = 0; k < 2; k++) {
+      if (c == K[k][hit[k]]) { if (!K[k][++hit[k]]) { key = k; vs = 0; hit[0] = hit[1] = 0; break; } }
+      else hit[k] = c == '"';
+    }
+    return false;
+  }
+};
 // The code for now: the forecast's (code), put right by the report. Measured at ten pairs of airports, 14 days: whether it is
 // gray was right 89-92 % of the time at an airport 20 miles away, 79-86 % in the forecast. But fog and a stray shower are local:
 // * Rain or snow at the airport only counts with a chance of 20 % or more here this hour or the next (chance): below that
