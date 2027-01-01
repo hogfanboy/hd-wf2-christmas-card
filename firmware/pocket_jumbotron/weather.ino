@@ -90,8 +90,10 @@ static float feelsUS(float t, float mph, float hum) {
   return h;
 }
 static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
-// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, 1 KB).
-// False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as everywhere else.
+// The latest report of the nearest airport (US, up to 25 miles away), straight from NOAA over plain http: two lines, 100 bytes,
+// "2027/01/01 15:52" (UTC) and the report. (Until 1.6.6 Iowa State University passed them on; since 2027-01 that address moved
+// to https, which takes ~74 KB.) False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as
+// everywhere else.
 static bool reportGet(float lat, float lon, WxReport &rep) {
   const WxStation *best = nullptr; float far = 40;     // km
   for (const WxStation &a : WX_STATIONS) {
@@ -99,25 +101,31 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
     if (d < far) { far = d; best = &a; }
   }
   if (!best || !timeValid()) return false;
-  char url[96]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/json/current.py?station=%.4s&network=%.2s_ASOS", best->id, best->st);
+  char url[96]; snprintf(url, sizeof(url), "http://tgftp.nws.noaa.gov/data/observations/metar/stations/%s%.4s.TXT", best->id[3] ? "" : "K", best->id);   // (Alaska, Hawaii...: 4 letters)
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   if (!http.begin(url)) return false;
   const int code = http.GET();
-  const String body = code == 200 ? http.getString() : "";
+  const String body = code == 200 && http.getSize() < 2000 ? http.getString() : "";   // (-1 = size not said)
   http.end();
-  auto text = [&](const char *key) {
-    int i = body.indexOf(key);
-    if (i < 0 || (i = body.indexOf('"', i + strlen(key))) < 0) return String();
-    return body.substring(i + 1, body.indexOf('"', i + 1));
-  };
-  const String at = text("\"utc_valid\":"), raw = text("\"raw\":");
-  const long age = at.length() ? (long)(time(nullptr) - isoTime(at.c_str())) : 1L << 30;
+  time_t at; String raw;
+  const bool ok = reportSplit(body.c_str(), at, raw);
+  const long age = ok ? (long)(time(nullptr) - at) : 1L << 30;
   Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
-  if (!raw.length() || age > 80 * 60 || age < -20 * 60) return false;
+  if (!ok || age > 80 * 60 || age < -20 * 60) return false;
   rep = reportRead(raw.c_str());
   return rep.wet || rep.fog || rep.cover >= 0;
+}
+// NOAA's file: the time in the first line, the report in the next one(s).
+static bool reportSplit(const char *s, time_t &at, String &raw) {
+  int Y, M, D, h, m;
+  const char *nl = strchr(s, '\n');
+  if (!nl || sscanf(s, "%d/%d/%d %d:%d", &Y, &M, &D, &h, &m) != 5) return false;
+  char iso[40]; snprintf(iso, sizeof(iso), "%04d-%02d-%02dT%02d:%02d:00Z", Y, M, D, h, m);
+  at = isoTime(iso);
+  raw = nl + 1; raw.replace('\r', ' '); raw.replace('\n', ' '); raw.trim();
+  return at && raw.length() > 10;
 }
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
 // against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with

@@ -417,9 +417,11 @@ async function obsGet(lat, lon) {
   }
   if (!best) return null;
   try {
-    const o = (await (await fetch(`https://mesonet.agron.iastate.edu/json/current.py?station=${best[0]}&network=${best[1]}_ASOS`, { signal: AbortSignal.timeout(4000) })).json()).last_ob, age = Date.now() - Date.parse(o.utc_valid);
-    if (!o.raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
-    const r = obsRead(o.raw);
+    // (not NOAA's own file as on the card: a web page may not read that one)
+    const t = await (await fetch(`https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=${best[0]}&data=metar&hours=2&format=onlycomma&report_type=3&report_type=4`, { signal: AbortSignal.timeout(4000) })).text();
+    const [, at, raw] = t.trim().split('\n').slice(1).map(l => l.split(',')).sort((a, b) => a[1] < b[1] ? 1 : -1)[0] || [], age = Date.now() - Date.parse((at || '').replace(' ', 'T') + 'Z');
+    if (!raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
+    const r = obsRead(raw);
     return r.wet || r.fog || r.cover >= 0 ? r : null;
   } catch { return null; }
 }

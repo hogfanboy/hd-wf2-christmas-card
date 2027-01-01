@@ -17,7 +17,7 @@ import https from 'node:https';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..'), FW = path.join(root, 'firmware/pocket_jumbotron');
-const LAT = '39.100', LON = '-94.580', AIRPORT = ['MCI', 'MO'];   // Kansas City: any US town will do
+const LAT = '39.100', LON = '-94.580', AIRPORT = 'MCI';   // Kansas City: any US town will do
 const HOUR = 3600;
 
 // ---------- What the firmware asks for ----------
@@ -151,11 +151,11 @@ async function place(u) {
   need(/"timezone":"\w+/.test(body) && /"countryCode":"\w\w"/.test(body), 'the time zone or the country is missing');
 }
 async function airport(u) {
-  const { body } = await ask(u.replace('%.4s', AIRPORT[0]).replace('%.2s', AIRPORT[1]), { max: 5000 });
-  const raw = /"raw": ?"([^"]*)"/.exec(body), at = /"utc_valid": ?"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"/.exec(body);
-  need(raw && at, 'the report ("raw") or its time ("utc_valid") is missing');
-  need(/^(METAR |SPECI )?K?[A-Z0-9]{3} \d{6}Z /.test(raw[1]), 'the airport\'s report looks different');
-  if (Date.now() - Date.parse(at[1]) > 6 * HOUR * 1000) throw new Down('the airport\'s report is over 6 hours old');
+  const { body } = await ask(u.replace('%s%.4s', 'K' + AIRPORT), { max: 2000 });
+  const m = /^(\d{4})\/(\d\d)\/(\d\d) (\d\d:\d\d)\r?\n(.*)/.exec(body);
+  need(m, 'the time or the report is missing');
+  need(/^(METAR |SPECI )?K[A-Z0-9]{3} \d{6}Z /.test(m[5]), 'the airport\'s report looks different');
+  if (Date.now() - Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}Z`) > 6 * HOUR * 1000) throw new Down('the airport\'s report is over 6 hours old');
 }
 
 // ---------- Stocks ----------
@@ -217,8 +217,8 @@ export function sources() {
     ['updates', 'Updates on the website', null, updates],
     ['checkin', 'Daily health report (Google)', null, checkin],
   ];
-  if (all.includes('"http://mesonet.agron.iastate.edu/')) l.splice(2, 0, ['airport', 'Airport reports (Iowa State)', one('http://mesonet.agron.iastate.edu/'), airport]);
-  const known = /open-meteo\.com|api\.weather\.gov|rainviewer\.com|ip-api\.com|yahoo\.com|mesonet\.agron|github\.io|script\.google\.com|192\.168\.4\.1|w3\.org/i;
+  if (all.includes('"http://tgftp.nws.noaa.gov/')) l.splice(2, 0, ['airport', 'Airport reports (NOAA)', one('http://tgftp.nws.noaa.gov/'), airport]);
+  const known = /open-meteo\.com|api\.weather\.gov|rainviewer\.com|ip-api\.com|yahoo\.com|tgftp\.nws\.noaa\.gov|github\.io|script\.google\.com|192\.168\.4\.1|w3\.org/i;
   const strange = [...new Set([...all.matchAll(/"(https?:\/\/[a-z0-9.-]+\.[a-z0-9]+)/gi)].map((m) => m[1]))].filter((u) => !known.test(u));
   if (strange.length) throw new Error('not in tools/source-check/check.mjs yet: ' + strange.join(', '));
   for (const [id, , u] of l) if (u === undefined || (u && !URL.canParse(u))) throw new Error(`no address for "${id}" in the firmware`);
