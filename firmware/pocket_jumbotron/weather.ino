@@ -319,6 +319,7 @@ void budTest(int k) {
   if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
   if (k == 120 || k == 121) { skDemo = k; buttonAction = BTN_NEXT; return; }   // the sun and the clouds (skDemoPlay)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
+  if (k >= 130 && k <= 132) { fwDemoAsk(k); return; }   // fireworks (xfworks.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
@@ -1193,6 +1194,7 @@ static void playWeather(const ShowItem &item) {
     }
     if (warn && (millis() / 400) % 2 == 0) alertTriangle(5, 0, ALERT_COLOR[3], 0);   // a warning is on: flashing sign
     budDraw(bud, millis() - start);
+    fwBehind();                                      // xfworks.ino
     pushCanvas();
     frame++;
     if (waitFrame(t0, 40)) return true;

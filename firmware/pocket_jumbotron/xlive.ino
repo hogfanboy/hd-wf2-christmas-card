@@ -377,6 +377,7 @@ static bool playBig(const ShowItem &it, bool demo) {
     if (say.empty()) s.line = ""; else { const HlSay &l = say[ms / 5000 % say.size()]; s.line = l.s; s.lineC = s.sleep ? mix(0x3C4678, l.c, 0.35f) : l.c; }
     if (it.rainbow) s.ink = hsv(t0 / 8 % 1536);
     look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
+    if (!demo) fwBehind();                           // xfworks.ino
     pushCanvas(); drawTook(t0);
     if (waitFrame(t0, 40)) break;
   }
