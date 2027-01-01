@@ -1336,7 +1336,7 @@ static void playWeather(const ShowItem &item) {
         wxMinMs = SM_FLIP_DAYS ? smFlipMs(std::min(WX_DAYS, wx.fcN)) : stripMs(dayStripW()); wxTick = SM_FLIP_DAYS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smDays); break;
       case S_WIND: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swWind : drawWind); break;   // xwind.ino
-      case S_HUMIDITY: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawHumidity); break;
+      case S_HUMIDITY: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawWindow); break;   // xwindow.ino
       case S_DETAILS:
         stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR:

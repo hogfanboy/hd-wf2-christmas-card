@@ -421,7 +421,7 @@ function addDrawn(kind, o = {}) {
       <button class="chip wauto">📍 Where the screen is</button>
       <div class="row wres"></div>
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
-      <div class="wpages"><div><b>Screens</b> (tick what you want${wxTurns() ? '; wind, humidity, air and sun take turns, one a round' : ''})</div>
+      <div class="wpages"><div><b>Screens</b> (tick what you want${wxTurns() ? '; wind, windows, air and sun take turns, one a round' : ''})</div>
         <div class="wround"></div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
         ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t.replace('RZOOM', RD_SELECT)}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}${k === 'rainsoon' && (card.nudge || card.fw === '?' || it.nudge === false) ? NUDGE_BOX : ''}`).join('')}</div>
