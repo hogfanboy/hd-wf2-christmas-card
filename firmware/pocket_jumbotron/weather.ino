@@ -261,13 +261,23 @@ static bool forecastGet(const String &extra) {
   body = String();                                     // its memory back before the next request
   const float vis = skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
   // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
+  // Rain and snow need two of three: airport, forecast, radar. The radar is only asked when one of the others has some.
   WxReport rep;
-  wx.wetNow = false;
-  if (reportGet(lat, lon, rep)) {
-    const int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
-    wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
-    wx.wetNow = rep.wet && wx.code > 48;
+  const bool seen = reportGet(lat, lon, rep), fcWet = wx.code > 48;
+  int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
+  const int radar = (fcWet || rep.wet) && wxMainland(lat, lon) ? rdNear(lat, lon, &wj->rd.stop) : -1;   // (elsewhere no radar = no echo)
+  const bool wet = radar >= 0 && nowWet(rep.wet, fcWet, radar);
+  if (radar >= 0) {
+    Serial.printf("Rain or snow: airport %d, forecast %d, radar %d: %s\n", rep.wet, fcWet ? wx.code : 0, radar, wet ? "yes" : "no");
+    if (wet) chance = 100;
+    else {
+      rep.wet = 0;
+      if (fcWet) wx.code = 3;                          // the airport knows the sky
+      for (int i = 0; i < wx.mnN && i < 3; i++) wx.mnRain[i] = wx.mnSnow[i] = 0;   // no "RAINING NOW" either: dry for half an hour
+    }
   }
+  if (seen) wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
+  wx.wetNow = wx.code > 48 && (rep.wet || wet);
   if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
   else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;

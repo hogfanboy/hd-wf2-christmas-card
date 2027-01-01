@@ -424,9 +424,24 @@ async function obsGet(lat, lon) {
     return r.wet || r.fog || r.cover >= 0 ? r : null;
   } catch { return null; }
 }
+// Rain or snow within 3 miles on the newest radar picture: 1, 0, -1 = can't say (copy of the card's rdNear).
+async function radarNear(lat, lon) {
+  try {
+    const opt = () => ({ signal: AbortSignal.timeout(5000) });
+    const p = (await (await fetch('https://api.rainviewer.com/public/weather-maps.json', opt())).json()).radar.past.at(-1);
+    if (Math.abs(Date.now() / 1000 - p.time) > 25 * 60) return -1;
+    const r = await fetch(`https://tilecache.rainviewer.com${p.path}/256/7/${lat.toFixed(4)}/${lon.toFixed(4)}/2/0_1.png`, opt());
+    if (!r.ok) return -1;
+    const c = document.createElement('canvas'), g = c.getContext('2d'), n = Math.round(5 / (40075 * Math.cos(lat * 0.01745) / 32768));
+    c.width = c.height = 256; g.drawImage(await createImageBitmap(await r.blob()), 0, 0);
+    const d = g.getImageData(0, 0, 256, 256).data;
+    for (let y = -n; y <= n; y++) for (let x = -n; x <= n; x++) if (x * x + y * y <= n * n && d[((128 + y) * 256 + 128 + x) * 4 + 3] >= 96) return 1;
+    return 0;
+  } catch { return -1; }
+}
 // What the card makes of the numbers after a download (forecastGet): the hours' sky, today's chance of rain from the hours that
-// are left, gusts, and the airport's report for now and the first hour.
-function wxPutRight(w, j, rep, lat, lon, sky, vis) {
+// are left, gusts, and the airport's report and the radar for now and the first hour.
+async function wxPutRight(w, j, rep, lat, lon, sky, vis, near = radarNear) {
   const sun = j.hourly?.sunshine_duration;
   if (w.code === 3 && w.day && hrSunny(sun, 0)) w.code = 2;
   w.hr.forEach((x, i) => { if (x[1] === 3 && x[3] && hrSunny(sun, i)) x[1] = 2; });
@@ -440,8 +455,15 @@ function wxPutRight(w, j, rep, lat, lon, sky, vis) {
   if (lat > 24 && lat < 50 && lon > -125 && lon < -66 && w.wind != null && w.gust != null) w.gust = Math.max(w.wind, Math.min(w.gust, 1.8 * w.wind));
   if (w.F && w.wind != null) w.feels = feelsUS(w.temp, w.wind, w.hum);
   const h0 = w.hr[0];
-  if (rep) w.code = obsCode(rep, w.code, w.hr.length > 1 ? Math.max(w.hr[0][2], w.hr[1][2]) : 100, vis?.[0] > 1000);
-  w.wetNow = !!rep?.wet && w.code > 48;
+  const fcWet = w.code > 48, main = lat > 24 && lat < 50 && lon > -125 && lon < -66;
+  const radar = (fcWet || rep?.wet) && main ? await near(lat, lon) : -1, wet = radar >= 0 && !!rep?.wet + fcWet + radar >= 2;   // two of three
+  if (radar >= 0 && !wet) {
+    if (rep) rep = { ...rep, wet: 0 };
+    if (fcWet) w.code = 3;
+    w.mn?.slice(0, 3).forEach(x => { x[0] = x[1] = 0; });
+  }
+  if (rep) w.code = obsCode(rep, w.code, wet ? 100 : w.hr.length > 1 ? Math.max(w.hr[0][2], w.hr[1][2]) : 100, vis?.[0] > 1000);
+  w.wetNow = w.code > 48 && (!!rep?.wet || wet);
   if (h0 && w.wetNow) { h0[1] = w.code; h0[2] = Math.max(h0[2], 60); } else if (h0 && w.code <= 48 && h0[2] < 50) h0[1] = w.code;
   return w;
 }
@@ -866,7 +888,7 @@ async function wxFetch(it) {
       const n = q.ok ? (await q.json()).hourly : null;
       if (n?.cloud_cover && n.time?.[0] === h?.time[0]) { sky = n.cloud_cover; vis = n.visibility; }
     } catch { /* the usual forecast is fine */ }
-    it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky, vis);
+    it.wx = await wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky, vis);
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
       .then(a => { if (it.wx && a.current?.us_aqi != null) {
         const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
