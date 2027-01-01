@@ -39,9 +39,10 @@ static void hlShatter(int slot, char c, bool snow) {
   }
   for (int x = HL_X[slot] - 1; x < HL_X[slot] + 22; x++) hl.snow[x] = 0;
 }
+static float hlAwake = 0.6f;                        // how bright it is asleep (in its bed on the stocks screen: brighter)
 static void hlBuddy(const HlIn &s, int x, int y, int eyes, int mouth, bool walk, bool air) {
   const uint8_t c = s.clothes; const bool hat = (c & HC_HAT) || (s.outfit >= 0 && s.outfit != HO_FATHERS);
-  ww.light = s.sleep ? 0.6f : s.day ? 1 : 0.9f; wwLean = 0;
+  ww.light = s.sleep ? hlAwake : s.day ? 1 : 0.9f; wwLean = 0;
   wwWhole = true;
   const int step = (hl.n / 4) & 1, by = y + (s.sleep ? 3 : 0) - (walk && (hl.n / 2) & 1);
   for (wwPass = 0; wwPass < 2; wwPass++) {
