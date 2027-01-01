@@ -77,8 +77,8 @@ check(`buddy files (${buds.join(', ')})`, buds.length > 0 && !budBad.length, bud
 {
   const rows = (file, re) => [...(new RegExp('THEMES(?:\\[\\])? = [\\[{]\\n([\\s\\S]*?)\\n[\\]}];').exec(fs.readFileSync(path.join(root, file), 'utf8').replace(/\r/g, ''))?.[1] ?? '').matchAll(re)]
     .map(m => m.slice(1).join(' ').toLowerCase()).join('\n');
-  const c = rows('firmware/pocket_jumbotron/canvas.ino', /\{0x(\w{6}), 0x(\w{6}), 0x(\w{6})\}/g);
-  const p = rows('web/app/1-preview.js', /main: '#(\w{6})', acc: '#(\w{6})', dim: '#(\w{6})'/g);
+  const c = rows('firmware/pocket_jumbotron/canvas.ino', /\{0x(\w{6}), 0x(\w{6}), 0x(\w{6}), 0x(\w{6}), 0x(\w{6})\}/g);
+  const p = rows('web/app/1-preview.js', /main: '#(\w{6})', acc: '#(\w{6})', dim: '#(\w{6})', low: '#(\w{6})', side: '#(\w{6})'/g);
   check('color themes match (firmware THEMES vs page THEMES)', c.length > 0 && c === p);
 }
 

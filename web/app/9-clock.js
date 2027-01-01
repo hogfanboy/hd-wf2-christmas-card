@@ -105,7 +105,7 @@ function hlSnow(o, s) {                           // what has fallen lies on the
   }
 }
 function hlBuddy(o, s, x, y, eyes, mouth, walk, air) {
-  const b = { light: s.sleep ? 0.6 : s.day ? 1 : 0.9 }, step = (o.n >> 2) & 1, by = y + (s.sleep ? 3 : 0) - (walk && o.n >> 1 & 1 ? 1 : 0), on = s.on, bow = WW_HATS[s.outfit] === 'FATHERS', P = (id) => wwPiece(b, id, x, by);
+  const b = { light: s.sleep ? s.awake ?? 0.6 : s.day ? 1 : 0.9 }, step = (o.n >> 2) & 1, by = y + (s.sleep ? 3 : 0) - (walk && o.n >> 1 & 1 ? 1 : 0), on = s.on, bow = WW_HATS[s.outfit] === 'FATHERS', P = (id) => wwPiece(b, id, x, by);
   wwLean = 0; wwWhole = true;
   for (wwPass = 0; wwPass < 2; wwPass++) {
     if (!s.sleep) for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
