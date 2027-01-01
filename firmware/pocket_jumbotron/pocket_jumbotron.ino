@@ -9,6 +9,8 @@
 //   checkin.ino   once a day: this card is running (id, software, panels, crashes), or without the id
 //   netwatch.ino  is the WiFi still working? Joins again, restarts, and says so on the panel
 //   net.ino       WiFi, settings (NVS), hotspot setup mode, address/QR screen
+//   gate.ino      every request to the internet: which addresses, how many
+//   sites.ino     the website's addresses (own, built in, backup), the app's copy on the card
 //   online.ino    HTTPS from the website, the market quotes, automatic location + time zone
 //   quotes.ino    prices no older than 5 minutes while the stock market is open
 //   panel.ino     panel driver setup: chip registers, fast scan (QR), restart
@@ -71,6 +73,13 @@
 #include "fx_sprites.h"
 
 // ---- Hardware (board.h: pins and features per board) ----
+#if !__has_include("site_url.h")
+#error "First run: node tools/build-web.mjs (it writes site_url.h, the website your cards will use)"
+#endif
+#include "site_url.h"                          // PJ_SITE: this copy's website (tools/site.mjs)
+#include "signed.h"                            // updates must be made with this copy's key
+#include "site_ca.h"
+#include "google_ca.h"
 #include "board.h"
 #include "wall.h"                              // the panels: type, how many, how they are chained
 #include "fine.h"                              // walls of 256x128 LEDs in full detail
@@ -110,6 +119,7 @@ uint8_t themeIx = 3;                           // color theme (canvas.ino THEMES
 String wxHome;                                 // last weather town picked on the page ("lat,lon,place" or "auto"), NVS
 bool checkIn = true;                           // the daily check-in (checkin.ino) says which card it is; saved in NVS
 bool autoUpdate = true;                        // daily update check from the website (online.ino), saved in NVS
+bool updEarly = false;                         // this card gets new versions first, the others a few days later; saved in NVS
 extern bool updateNow;
 uint8_t wxMatchFx();                           // weather.ino: snow / rain / none for "match the weather"
 // The HUB75 library already applies CIE1931 brightness correction (lumConvTab), so no extra gamma here.
@@ -459,7 +469,8 @@ void healthService() {                         // loop(), between items
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  if (lt.tm_hour == 4) quietRestart(BOOT_NIGHTLY);
+  uint8_t mac[6]; WiFi.macAddress(mac);            // (each card at its own minute, or all would ask the weather service at once)
+  if (lt.tm_hour == 4 && lt.tm_min >= mac[5] % 50) quietRestart(BOOT_NIGHTLY);
 }
 
 void setup() {
@@ -623,6 +634,7 @@ void loop() {
   static bool wallKept = false;
   if (!wallKept && upSec() > 60) { wallKept = true; wallStable(); markAppValid(); }   // a new panel layout or a fresh update has run fine: keep it
   checkinNight();                                    // 3 am: shows with nothing but pictures check in here (checkin.ino)
+  gateTick();
   updateService();                                   // 3 am: newer firmware on the website? (online.ino)
   if (wxStuck()) quietRestart(BOOT_NET);
   if (!wxBusy() && !holdPlayback) healthService();   // 4 am quiet restart, or at once if memory gets tight (a weather download is a dip, not a leak). Not while a new show comes in

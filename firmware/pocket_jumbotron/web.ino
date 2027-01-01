@@ -1,5 +1,7 @@
 // Web API for the app, the starter page that loads the app from the website, and the built-in app (/local, HAS_LOCAL_APP).
 
+#include "pages.h"
+
 // ---------- Common HTTP helpers ----------
 // Only the card's own page may use the API. Any website the owner visits could otherwise make their browser POST
 // to the card (wipe the show, flash firmware): browsers send such posts without asking. The page runs on the
@@ -13,7 +15,14 @@ static bool fromOwnPage() {
   host.toLowerCase();
   bool ip = host.length() > 0;
   for (char c : host) if (!isdigit(c) && c != '.') ip = false;
-  if (!ip && host[0] != '[' && !host.startsWith(hostName)) return false;
+  if (!ip && host[0] != '[') {                       // its name, alone or with an ending only a home router gives out
+    String me = hostName; me.toLowerCase();
+    if (!host.startsWith(me)) return false;
+    const String end = host.substring(me.length());
+    bool home = false;
+    for (const char *e : {"", ".local", ".lan", ".home", ".localdomain", ".home.arpa", ".internal", ".fritz.box", ".attlocal.net"}) home |= end == e;
+    if (!home) return false;
+  }
   if (web->method() != HTTP_POST || !web->hasHeader("Origin")) return true;
   String o = web->header("Origin"); o.toLowerCase();
   return o == "http://" + host || o.startsWith("http://" + host + ":");
@@ -28,6 +37,13 @@ static bool touch() {
 }
 static String jsonEsc(String s) { s.replace("\\", "\\\\"); s.replace("\"", "\\\""); return s; }
 static void sendJson(const String &s) { web->send(200, "application/json", s); }
+// What the app's page may talk to, however it got here: the card, its websites, and the services the app asks itself.
+static void sendAppRules() {
+  const char *s[3]; const int n = siteList(s); String w;
+  for (int i = 0; i < n; i++) w += " https://" + hostOf(s[i]);
+  web->sendHeader("Content-Security-Policy", "default-src 'self' blob: data: 'unsafe-inline' 'unsafe-eval'; connect-src 'self' blob: data: https://*.open-meteo.com https://api.weather.gov https://mesonet.agron.iastate.edu https://api.rainviewer.com https://tilecache.rainviewer.com https://cdn.jsdelivr.net" + w +
+                  "; img-src 'self' blob: data:" + w + "; form-action 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'");
+}
 static void sendPage(const uint8_t *gz, size_t len) {
   web->sendHeader("Content-Encoding", "gzip");
   web->sendHeader("Cache-Control", "no-store");
@@ -43,7 +59,7 @@ static const char BUDDY_PAGE[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="en"><
 
 // ---------- Home-WiFi page + API ----------
 #if HAS_LOCAL_APP
-static void handleIndex() { if (!touch()) return; sendPage(WEB_INDEX_GZ, WEB_INDEX_GZ_LEN); }
+static void handleIndex() { if (!touch()) return; sendAppRules(); sendPage(WEB_INDEX_GZ, WEB_INDEX_GZ_LEN); }
 #endif
 
 static int countPictures() {
@@ -65,7 +81,7 @@ static int countPictures() {
 // Storage helpers: videos live on the SD card when there is one.
 // (sdOk and the video store are constant false / empty on boards without them, so this is plain LittleFS there.)
 uint64_t sdUsedByUs() { uint64_t n = 0; if (!sdOk) return 0; File d = SD_FS.open("/gifs"); if (d) for (File f = d.openNextFile(); f; f = d.openNextFile()) n += f.size(); return n; }
-uint64_t spaceTotal() { return (uint64_t)LittleFS.totalBytes() + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
+uint64_t spaceTotal() { return (uint64_t)LittleFS.totalBytes() - (appCopySize() + 4095) / 4096 * 4096 + (sdOk ? sdTotal : 0) + vsTotalBytes(); }
 // How full it is and how many pictures there are. Counting walks the whole storage (~0.1 s), so /api/info gives the last
 // count, else every look from the phone made scrolling text stumble. Counted at the start and as a new show begins to
 // play; whatever else adds or removes files calls stoChanged(), then the next /api/info counts again. The radar's few
@@ -83,7 +99,7 @@ void stoCount() {
 #endif
   stoStale = false;
 }
-uint64_t spaceUsed() { return (uint64_t)stoFs + stoSd + vsUsedBytes(); }
+uint64_t spaceUsed() { return (uint64_t)stoFs - (appCopySize() + 4095) / 4096 * 4096 + stoSd + vsUsedBytes(); }
 // The size of this software and of its slot. (ESP.getSketchSize() would check the whole program, 1.7 MB, for the same number.)
 static uint32_t appSize = 0, appMax = 0;
 void appMeasure() {
@@ -120,7 +136,7 @@ static void handleInfo() {
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\",\"buddyCrc\":%u}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : "", bpMem ? (unsigned)bpHead->crc : 0); }
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"scenes\":%s,\"looks\":%s,\"nobuddy\":%s,\"stocksMs\":[%u,%u],\"drawMs\":[%u,%u]}", JB(HAS_SCENES && !smOn()), JB(hlOn()), JB(noBuddy), stkSteps ? (unsigned)(stkMs / stkSteps) : 0, stkWorst, drawn.n ? (unsigned)(drawn.ms / drawn.n) : 0, (unsigned)drawn.worst); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"gate\":[%u,%u,%u],\"scenes\":%s,\"looks\":%s,\"early\":%s,\"signed\":%s,\"nobuddy\":%s,\"stocksMs\":[%u,%u],\"drawMs\":[%u,%u]}", gateNo, gateFull, quickStarts, JB(HAS_SCENES && !smOn()), JB(hlOn()), JB(updEarly), JB(PJ_KEY_N), JB(noBuddy), stkSteps ? (unsigned)(stkMs / stkSteps) : 0, stkWorst, drawn.n ? (unsigned)(drawn.ms / drawn.n) : 0, (unsigned)drawn.worst); }
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"checkin\":%s,\"checkinCode\":%d,\"https\":[[%u,%u],[%u,%u],[%u,%u],[%u,%u]],\"live\":{\"ok\":%u,\"failed\":%u,\"noRoom\":%u,\"code\":%d,\"n\":%u,\"at\":%u}}", JB(checkIn), checkinCode,
                                              (unsigned)wxLow[0][0], (unsigned)wxLow[0][1], (unsigned)wxLow[1][0], (unsigned)wxLow[1][1], (unsigned)wxLow[2][0], (unsigned)wxLow[2][1],
@@ -586,6 +602,7 @@ static void handleSettings() {
   if (web->hasArg("nobud")) { noBuddy = web->arg("nobud") != "0"; prefs.putBool("nobud", noBuddy); }
   if (web->hasArg("ck")) { checkIn = web->arg("ck") != "0"; prefs.putBool("ckin", checkIn); checkinAgain(); }
 #if HAS_WEB_UPDATES
+  if (web->hasArg("early")) { updEarly = web->arg("early") != "0"; prefs.putBool("early", updEarly); }
   if (web->hasArg("au")) { autoUpdate = web->arg("au") != "0"; prefs.putBool("aupd", autoUpdate); }
 #endif
   if (web->hasArg("hwmin")) { hwMin = constrain((int)web->arg("hwmin").toInt(), 1, 64); prefs.putUChar("hwmin", hwMin); }
@@ -664,6 +681,7 @@ static void handleBrightness() {
 
 // Firmware update: written to the other app slot; the bootloader switches to it on restart.
 #define UPD_TOO_BIG "too big to install over WiFi; reinstall over USB"   // the app shows its own words + installer link
+static SignedFile upSig;
 static void handleUpdateData() {
   hangBeat();
   lastActivity = millis();
@@ -676,16 +694,19 @@ static void handleUpdateData() {
     if (up.filename.indexOf(BOARD_NAME) < 0) { upError = "this is a " BOARD_NAME " screen; that update is for a different board"; return; }
 #endif
     holdPlayback = true;
+    upSig.begin();
     markAppValid();                                // before the new one is in: from then on this would confirm that one, unseen
     Serial.printf("Firmware update: %s (%u bytes sent, slot %u)\n", up.filename.c_str(), (unsigned)web->clientContentLength(), (unsigned)ESP.getFreeSketchSpace());
     // The request is the file plus a few hundred bytes of form fields: more than 1 KB over the slot can't fit.
     if (web->clientContentLength() > 0 && (uint32_t)web->clientContentLength() > ESP.getFreeSketchSpace() + 1024) upError = UPD_TOO_BIG;
     else if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) upError = Update.errorString();
   } else if (up.status == UPLOAD_FILE_WRITE && !upError.length()) {
+    upSig.add(up.buf, up.currentSize);
     if (Update.write(up.buf, up.currentSize) != up.currentSize) {
       upError = Update.getError() == UPDATE_ERROR_SPACE ? String(UPD_TOO_BIG) : Update.errorString(); Update.abort();
     }
   } else if (up.status == UPLOAD_FILE_END) {
+    if (!upError.length()) if (const char *why = upSig.check(BOARD_NAME, nullptr)) { upError = why; Update.abort(); }   // before it can start
     if (!upError.length() && !Update.end(true)) upError = Update.errorString();
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     if (Update.isRunning()) Update.abort();
@@ -732,35 +753,23 @@ static void handleForgetWifi() {
   restartRequested = true;
 }
 
-// The card's front page is a tiny starter: it loads the app (the full page) from the website, so the app
-// updates without new firmware, and keeps a copy on the phone for when the website can't be reached. The app
-// then runs on the card's own address, so its /api calls go straight to the card (an https page can't call
-// http devices; an http page may load https code). No app at all: the built-in copy at /local, or on boards without
-// room for one a line that says what to do. The first load gets longer, as there is nothing to fall back on.
-static const char SHELL_HTML[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>Pocket Jumbotron</title><link rel=icon href=/favicon.ico></head>
-<body style="background:#0b0d12;color:#9aa;font:16px system-ui,sans-serif;padding:20px"><p>Loading...</p><script>
-(async()=>{
- const APP='https://hogfanboy.github.io/hd-wf2-christmas-card/app/index.html';
- let h=null,ls=null,old=null;try{ls=localStorage;old=ls.getItem('pjApp')}catch(e){}
- try{const c=new AbortController();setTimeout(()=>c.abort(),old?5000:20000);
-  const r=await fetch(APP,{cache:'no-cache',signal:c.signal});
-  if(r.ok){h=await r.text();try{ls&&ls.setItem('pjApp',h)}catch(e){}}}catch(e){}
- if(!h)h=old;
- if(!h){)HTML"
-#if HAS_LOCAL_APP
-  "location.replace('/local');"
-#else
-  "document.body.innerHTML='<h2 style=\"color:#ffbe3c\">No internet</h2><p>Your phone found the screen, but it needs internet to load the app the first time. Check that this WiFi has internet, then try again. The screen keeps playing.</p><p><button style=\"font-size:18px;padding:12px 20px\" onclick=\"location.reload()\">Try again</button></p>';"
-#endif
-  R"HTML(return;}
- document.open();document.write(h);document.close();
-})();
-</script></body></html>)HTML";
 // Browser tab icon (same as docs/favicon.svg). Chrome asks every site for /favicon.ico; a 404 = the gray globe.
 static const char FAVICON_SVG[] PROGMEM = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='1' y='2' width='30' height='28' rx='5' fill='#0d0d14' stroke='#c8202f' stroke-width='2.5'/><path fill='#ffbe3c' d='M4 7.25h3.5v3.5h-3.5zM7.5 7.25h3.5v3.5h-3.5zM11 7.25h3.5v3.5h-3.5zM4 10.75h3.5v3.5h-3.5zM11 10.75h3.5v3.5h-3.5zM4 14.25h3.5v3.5h-3.5zM7.5 14.25h3.5v3.5h-3.5zM11 14.25h3.5v3.5h-3.5zM4 17.75h3.5v3.5h-3.5zM4 21.25h3.5v3.5h-3.5z'/><path fill='#4cc3ff' d='M17.5 7.25h3.5v3.5h-3.5zM21 7.25h3.5v3.5h-3.5zM24.5 7.25h3.5v3.5h-3.5zM24.5 10.75h3.5v3.5h-3.5zM24.5 14.25h3.5v3.5h-3.5zM17.5 17.75h3.5v3.5h-3.5zM24.5 17.75h3.5v3.5h-3.5zM21 21.25h3.5v3.5h-3.5z'/></svg>";
 static void handleFavicon() { web->sendHeader("Cache-Control", "max-age=604800"); web->send_P(200, "image/svg+xml", FAVICON_SVG); }
-static void handleShell() { if (!touch()) return; web->sendHeader("Cache-Control", "no-store"); web->send_P(200, "text/html", SHELL_HTML); }
+static void handleSite() {                       // GET: what the starter page and /repair need; POST ?own=address ("" = the usual one)
+  if (!touch()) return;
+  if (web->method() == HTTP_POST) {
+    const String u = web->arg("own");
+    if (u.length() && !siteOk(u)) { web->send(400, "text/plain", "That is not a website address the screen can use. It looks like https://name.example/"); return; }
+    strlcpy(siteOwn, u.c_str(), sizeof(siteOwn)); siteFirst();
+    if (u.length()) prefs.putString("site", u); else prefs.remove("site");
+  }
+  const char *s[3]; const int n = siteList(s);
+  String j = "{\"sites\":[";
+  for (int i = 0; i < n; i++) { if (i) j += ','; j += '"'; j += s[i]; j += '"'; }
+  sendJson(j + "],\"own\":\"" + siteOwn + "\",\"usual\":\"" PJ_SITE "\",\"copy\":" + JB(appCopyHas()) + "}");
+}
+static void handleShell() { if (!touch()) return; sendAppRules(); web->sendHeader("Cache-Control", "no-store"); web->send_P(200, "text/html", SHELL_HTML); }
 
 static void startHomeWeb() {
   web = new WebServer(80);
@@ -768,8 +777,14 @@ static void startHomeWeb() {
 #if HAS_LOCAL_APP
   web->on("/local", HTTP_GET, handleIndex);              // built-in copy of the app (no internet)
 #else
-  web->on("/local", HTTP_GET, [] { web->sendHeader("Location", "/"); web->send(302, "text/plain", ""); });   // old bookmarks
+  web->on("/local", HTTP_GET, [] {                       // the copy in the picture storage (sites.ino); none yet: the front page
+    if (!touch()) return;
+    File f = appCopyHas() ? LittleFS.open(APP_GZ) : File();
+    if (!f) { web->sendHeader("Location", "/"); web->send(302, "text/plain", ""); return; }
+    sendAppRules(); web->sendHeader("Cache-Control", "no-store"); web->streamFile(f, "text/html"); });   // (.gz: it says so itself)
 #endif
+  web->on("/repair", HTTP_GET, []() { if (!touch()) return; web->send_P(200, "text/html", REPAIR_PAGE); });
+  web->on("/api/site", handleSite);
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
   web->on("/api/ping", HTTP_GET, [] { web->send(200, "text/plain", "ok"); });   // selfWatch (netwatch.ino); no touch(): this is no visit
   web->on("/api/info", HTTP_GET, handleInfo);

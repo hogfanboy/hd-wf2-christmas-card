@@ -644,7 +644,7 @@ static void playStocks(const ShowItem &it) {
     String sym = it.extra.substring(a, e); sym.trim(); a = e + 1;
     if (sym.isEmpty()) continue;
     sym += "\t";
-    int at = body.startsWith(sym) ? 0 : body.indexOf("\n" + sym); if (at < 0) continue;
+    int at = body.startsWith(sym) ? 0 : body.indexOf("\n" + sym); if (at < 0) { StkQ s; sym.trim(); if (liveOnly(sym, s)) q.push_back(s); continue; }
     if (at) at++;
     int end = body.indexOf('\n', at); if (end < 0) end = body.length();
     StkQ s; if (stkRead(body.substring(at, end), s)) { sym.trim(); liveApply(sym, s); q.push_back(s); }

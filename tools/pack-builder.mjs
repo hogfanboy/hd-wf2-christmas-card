@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PIC, VID, safeName, byName, readPackMeta } from './pack-meta.mjs';
+import { REPO, CONTENT_REPO } from './site.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -69,7 +70,7 @@ async function publish(msg) {
   const p = await step('git', ['push']);
   if (!p.ok) return { ok: false, log };
   let site = false;
-  if (fs.existsSync(GH)) site = (await step(GH, ['workflow', 'run', 'build-and-publish.yml', '-R', 'hogfanboy/hd-wf2-christmas-card'])).ok;
+  if (fs.existsSync(GH)) site = (await step(GH, ['workflow', 'run', 'build-and-publish.yml', '-R', REPO])).ok;
   return { ok: true, site, log };
 }
 
@@ -87,7 +88,7 @@ http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x'), q = (k) => u.searchParams.get(k) ?? '';
     if (u.pathname === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(fs.readFileSync(path.join(here, 'pack-builder.html'), 'utf8').replace('<!--VENDOR-->', () => vendor()));
+      return res.end(fs.readFileSync(path.join(here, 'pack-builder.html'), 'utf8').replace('/*CONTENT_REPO*/', CONTENT_REPO).replace('/*PJ_REPO*/', REPO).replace('<!--VENDOR-->', () => vendor()));
     }
     if (u.pathname === '/pjh264.wasm') {          // the H.264 encoder, for video clip previews (convert.js loadH264)
       res.writeHead(200, { 'Content-Type': 'application/wasm' }); return res.end(fs.readFileSync(path.join(root, 'web/pjh264.wasm')));

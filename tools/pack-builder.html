@@ -324,7 +324,7 @@ const localStore = {
 };
 
 // ---- GitHub store: the private repo through the GitHub API ----
-const CONTENT = 'hogfanboy/pocket-jumbotron-content', SITE_REPO = 'hogfanboy/hd-wf2-christmas-card', BRANCH = 'main';
+const CONTENT = '/*CONTENT_REPO*/', SITE_REPO = '/*PJ_REPO*/', BRANCH = 'main';
 const WORKFLOW = 'build-and-publish.yml';
 const TOKEN_KEY = 'pj-builder-token';
 function savedToken() { try { return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } }

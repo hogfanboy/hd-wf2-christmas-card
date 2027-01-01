@@ -62,8 +62,8 @@ static bool smQrLink(int x, int y, int w, int h) {
   uint8_t q[107];
   IPAddress ip = WiFi.localIP();
   uint32_t n = (uint32_t)ip[0] << 24 | (uint32_t)ip[1] << 16 | (uint32_t)ip[2] << 8 | ip[3];
-  static const char PATH[] = "hd-wf2-christmas-card/go#";
-  if (!qrMixed("HTTPS://HOGFANBOY.GITHUB.IO/", PATH, sizeof(PATH) - 1, String(n).c_str(), q)) return false;
+  static const char PATH[] = PJ_SITE_DIR "go#";
+  if (!qrMixed(PJ_SITE_CAPS, PATH, sizeof(PATH) - 1, String(n).c_str(), q)) return false;
   smQx = x; smQy = y; smQw = w; smQh = h;
   smQrDraw(q);
   return true;
@@ -75,7 +75,7 @@ static void smAddress() {
   SmDirect d;
   String ip = WiFi.localIP().toString(), url = "HTTP://" + ip;
   if (smLogo()) {
-    addrHasQr = smQr(qrSmall ? url : "https://hogfanboy.github.io/hd-wf2-christmas-card/go#" + ip, 0, 0, 40, 41) || smQr(url, 0, 0, 40, 41);
+    addrHasQr = smQr(qrSmall ? url : PJ_SITE "go#" + ip, 0, 0, 40, 41) || smQr(url, 0, 0, 40, 41);
     pfill(40, 0, 24, 41, 0, 0, 0); pfill(0, 41, 64, 23, 0, 0, 0);
     logoIcon(43, 5);
     smC("SCAN", 52, 25, SF_GOLD);
