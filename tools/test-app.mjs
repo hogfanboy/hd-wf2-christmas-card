@@ -6,9 +6,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import gifenc from 'gifenc';
+import { SITE } from './site.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = fs.readFileSync(process.argv[2] || path.join(root, 'docs/app/index.html'), 'utf8');
+// The rules the card sends along with its page (web.ino sendAppRules): the app has to work under them.
+const RULES = [.../Content-Security-Policy", ("[\s\S]*?)\);\n/.exec(fs.readFileSync(path.join(root, 'firmware/pocket_jumbotron/web.ino'), 'utf8'))[1].matchAll(/"([^"]*)"/g)].map(m => m[1]).join('').replace(/(connect-src|img-src)/g, '$1 ' + new URL(SITE).origin);
 const { GIFEncoder, quantize, applyPalette } = gifenc;
 function makeGif(k, w = 128, h = 64, n = 3) {
   const g = GIFEncoder();
@@ -29,7 +32,7 @@ let failed = 0;
 async function mk(b,info,o={}){const c=await b.newContext({...phone});const p=await c.newPage();const S={up:true,hits:[],files:{'a.gif':gif[0],'b.gif':gif[1],'c.gif':gif[2]},dates:'03-14\t1985\tb\tKevin\n06-20\t1980\ta\tMom\n',show:'pic\t0\ta.gif\t@dates=1201-1231\npic\t0\tb.gif\t@days=12345\npic\t0\tc.gif\t@hours=7-22\n',fault:()=>null,...o};
  S.err=[];p.on('pageerror',e=>S.err.push(e.message));p.on('dialog',d=>{S.dialogs=(S.dialogs||[]).concat(d.message());d.accept()});
  await p.route('**/*',async r=>{const u=new URL(r.request().url()),m=r.request().method(),k=u.pathname;
-  if(k==='/')return r.fulfill({contentType:'text/html',body:html});
+  if(k==='/')return r.fulfill({contentType:'text/html',body:html,headers:{'Content-Security-Policy':RULES}});
   if(!k.startsWith('/api/'))return r.abort();
   S.hits.push(m+' '+k); if(!S.up)return r.abort('connectionreset');
   const f=await S.fault(m,k,u);if(f==='drop')return r.abort('connectionreset');if(f)return r.fulfill({status:f,body:'boom'});
@@ -57,8 +60,8 @@ const T={
   ok('dropped color stays until another is picked',a==='Soft gold*,Ice blue,Mint,Lavender,Soft rose,Honey'&&c==='Ice blue,Mint,Lavender,Soft rose,Honey*',[a,c]);ok('older software: no new colors',d==='Ice blue*,Mint,Lavender',d);[p,l]=await see({...NEW,theme:15,themes:16});const e=await l();ok('new software: all 12 colors',e==='Ice blue,Mint,Sea glass*,Lavender,Soft rose,Coral,Honey,Cream and gold,Bright white,Sunshine,Tangerine,Lime',e)},
  async 'comes alive'(b){const [p,S]=await mk(b,NEW,{up:false});await p.waitForFunction(()=>!$('connHelp').hidden);S.up=true;await loaded(p);ok('reconnects by itself',await p.evaluate(()=>items.length===3&&$('connHelp').hidden))},
  async 'upload drops'(b){let n=0;const [p,S]=await mk(b,NEW,{fault:(m,k)=>k==='/api/upload'&&n++<2?'drop':null});await loaded(p);await p.evaluate(()=>setShuffle(true));const r=await send(p);ok('send survives 2 drops',/Done/.test(r),r)},
- async 'other drops'(b){const s={};const [p,S]=await mk(b,NEW,{fault:(m,k)=>m==='POST'&&/clear|show|play/.test(k)&&!s[k]&&(s[k]=1)?'drop':null});await loaded(p);const r=await send(p);ok('clear/show/play dropped once',/Done/.test(r)&&Object.keys(s).length===3,[r,s])},
- async 'gone'(b){const [p,S]=await mk(b,NEW);await loaded(p);S.up=false;const r=await send(p);ok('gone for good: says so, items stay',/went wrong/.test(r)&&await p.evaluate(()=>items.length===3&&!sending),r)},
+ async 'other drops'(b){const s={};const [p,S]=await mk(b,NEW,{fault:(m,k)=>m==='POST'&&/clear|show|play/.test(k)&&!s[k]&&(s[k]=1)?'drop':null});await loaded(p);await p.evaluate(()=>setShuffle(true));const r=await send(p);ok('clear/show/play dropped once',/Done/.test(r)&&Object.keys(s).length===3,[r,s])},
+ async 'gone'(b){const [p,S]=await mk(b,NEW);await loaded(p);await p.evaluate(()=>setShuffle(true));S.up=false;const r=await send(p);ok('gone for good: says so, items stay',/went wrong/.test(r)&&await p.evaluate(()=>items.length===3&&!sending),r)},
  async 'picture 500'(b){const [p,S]=await mk(b,NEW,{fault:(m,k,u)=>k==='/api/file'&&u.search.includes('b.gif')?500:null});await loaded(p);const r=await p.evaluate(()=>[showState,items.length,$('showStatus').textContent]);ok('unreadable picture warns',r[0]==='failed'&&r[1]===2&&/1 picture/.test(r[2]),r)},
  async 'picture 404'(b){const [p,S]=await mk(b,NEW);S.show;delete S.files['b.gif'];await p.reload();await loaded(p);const r=await p.evaluate(()=>[showState,items.length]);ok('missing picture skipped',r[0]==='ok'&&r[1]===2,r)},
  async 'delete while loading'(b){const [p,S]=await mk(b,NEW,{fault:async(m,k,u)=>{if(k==='/api/file'&&!u.search.includes('a.gif'))await new Promise(r=>setTimeout(r,1500))}});await p.waitForFunction(()=>items.length===1&&items[0].blob);await p.evaluate(()=>{const it=items[0];setTimeout(()=>remove(it),1600)});await loaded(p);const r=await p.evaluate(()=>items.map(i=>[i.name,i.when.days,i.when.h1]));ok('schedules stay with their picture',r.length===2&&r[0][1]==='12345'&&r[1][2]==='7',r)},
@@ -148,11 +151,12 @@ const T={
  async 'update offer'(b){const see=async (i,site,press)=>{const c=await b.newContext({...phone}),p=await c.newPage();let sent='';await p.route('**/*',r=>{const k=new URL(r.request().url()).pathname,f=k.split('/firmware/')[1],H={'Access-Control-Allow-Origin':'*'};
    if(f)return site[f]?r.fulfill(typeof site[f]==='string'?{body:site[f],headers:H}:{json:site[f],headers:H}):r.fulfill({status:404,contentType:'text/html',body:'<h1>404</h1>',headers:H});
    if(k==='/api/update'){sent=(/filename="([^"]*)"/.exec(r.request().postDataBuffer().toString('latin1'))||[])[1];return r.fulfill({json:{ok:true}})}
-   if(k==='/')return r.fulfill({contentType:'text/html',body:html});if(k==='/api/info')return r.fulfill({json:i});return r.fulfill({contentType:'text/plain',body:''})});
+   if(k==='/')return r.fulfill({contentType:'text/html',body:html,headers:{'Content-Security-Policy':RULES}});if(k==='/api/info')return r.fulfill({json:i});return r.fulfill({contentType:'text/plain',body:''})});
    await p.goto('http://card.test/');await p.waitForFunction(()=>card&&card.fw);await p.waitForTimeout(800);const o=await p.evaluate(()=>[!$('updBox').hidden,!$('auBox').hidden]);
    if(press){await p.click('#updBtn');await p.waitForFunction(()=>/ok|err/.test($('updStatus').className));o.push(sent)}return o.join()};
   const wf={'info.json':{version:'9.0.0',app:{file:'wf2.bin',size:9}},'wf2.bin':'123456789'},both={...wf,'info-waveshare.json':{version:'9.0.0',app:{file:'pj-waveshare.bin',size:5}},'pj-waveshare.bin':'12345'};
   const W={...WAVE,autoUpdate:false},r=[await see({...NEW,board:'wf2',autoUpdate:true},both,1),await see(OLD,both,1),await see({...W,fw:'1.6.1'},both,1),await see({...W,fw:'1.6.2',autoUpdate:true},both),await see(W,wf)];
+  const e=await see({...NEW,board:'wf2',early:true},{...both,'info-early.json':{version:'9.1.0',app:{file:'first.bin',size:5}},'first.bin':'12345'},1);ok('a screen that gets new versions first is offered those',/first\.bin$/.test(e),e);
   ok('website update: each board gets its own file, none = no offer',r.join(' ')==='true,true,wf2.bin true,false,wf2.bin true,false,pj-waveshare.bin true,true false,false',r)},
  async 'video without internet'(b){const [p,S]=await mk(b,NEW),asked=[];p.on('request',r=>{if(/pjh264/.test(r.url()))asked.push(r.url())});await loaded(p);   // the encoder is in the page; an old browser (no unzip) asks for the file
   const make=()=>p.evaluate(async()=>{const c=document.createElement('canvas');c.width=128;c.height=64;const x=c.getContext('2d'),f=[];for(let i=0;i<8;i++){x.fillStyle='#204080';x.fillRect(0,0,128,64);x.fillStyle='#fc0';x.fillRect(i*9,20,20,20);f.push({img:x.getImageData(0,0,128,64),delay:42})}

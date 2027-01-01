@@ -125,9 +125,10 @@ static void reportAsk(HTTPClient &http, WiFiClientSecure &tls, float lat, float 
   if (!s) return;
   char url[96]; snprintf(url, sizeof(url), "https://api.weather.gov/stations/%s%.4s/observations?limit=13", s->id[3] ? "" : "K", s->id);   // (Alaska, Hawaii...: 4 letters)
   const uint32_t t0 = millis(); uint32_t bytes = 0; bool found = false;
-  if (!http.begin(tls, url)) return;
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(tls, url)) return;
   http.addHeader("Accept", "application/geo+json");
-  const int code = http.GET();
+  const int code = http.GET(); gateDone(g, code);
   if (code == 200) {
     ReportScan scan; uint8_t buf[256]; uint32_t last = millis();
     const int len = http.getSize();
@@ -150,8 +151,9 @@ static void reportIowa(const char *id) {
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin(url)) return;
-  const int code = http.GET();
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return;
+  const int code = http.GET(); gateDone(g, code);
   const String body = code == 200 ? http.getString() : "";
   http.end();
   time_t at; String raw;
@@ -188,9 +190,11 @@ static float skyGet(const String &lat, const String &lon) {
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin("http://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
-                  "&hourly=cloud_cover,visibility&forecast_hours=25&timezone=auto&models=ncep_nbm_conus")) return NAN;
-  const int code = http.GET();
+  const String url = weatherAt() + "/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+                     "&hourly=cloud_cover,visibility&forecast_hours=25&timezone=auto&models=ncep_nbm_conus";
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return NAN;
+  const int code = http.GET(); gateDone(g, code);
   const String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) none = town;
@@ -214,7 +218,7 @@ static bool forecastGet(const String &extra) {
   int c1 = extra.indexOf(','), c2 = extra.indexOf(',', c1 + 1);
   bool F = extra.startsWith("F");
   static bool noSky = false;                           // the service doesn't know one of these: weather without them (wxSky) beats none
-  String url = "http://api.open-meteo.com/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
+  String url = weatherAt() + "/v1/forecast?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" + extra.substring(c2 + 1) +
                "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
                "wind_direction_10m,uv_index,dew_point_2m&minutely_15=precipitation,snowfall&forecast_minutely_15=9"
                "&hourly=temperature_2m,weather_code,precipitation_probability,is_day,wind_speed_10m" + String(noSky ? "" : ",sunshine_duration") + "&forecast_hours=25"
@@ -224,8 +228,9 @@ static bool forecastGet(const String &extra) {
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
   uint32_t t0 = millis();
-  if (!http.begin(url)) return false;
-  int code = http.GET();
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return false;
+  int code = http.GET(); gateDone(g, code);
   String body = code == 200 ? http.getString() : "";
   http.end();
   if (code == 400) noSky = true;                       // left out at the next try, in 5 minutes
@@ -331,9 +336,11 @@ static int airGet(const String &extra) {                 // runs in the task; -1
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin("http://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
-                  extra.substring(c2 + 1) + "&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=" + String(AQ_HOURS))) return -1;
-  int code = http.GET();
+  const String url = airAt() + "/v1/air-quality?latitude=" + extra.substring(c1 + 1, c2) + "&longitude=" +
+                  extra.substring(c2 + 1) + "&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=" + String(AQ_HOURS);
+  const int g = gateOpen(url);
+  if (g < 0 || !http.begin(url)) return -1;
+  int code = http.GET(); gateDone(g, code);
   String body = code == 200 ? http.getString() : "";
   http.end();
   float v = jsonNum(body, "\"us_aqi\":", body.indexOf("\"current\":{"));
@@ -1045,11 +1052,13 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
-    http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
+    http.setUserAgent("PocketJumbotron/1.0 (" PJ_REPO ")");   // weather.gov asks for one
     bool whole = false;                            // the answer was read to its end: the connection can take the next question
-    if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
+    const String url = "https://api.weather.gov/alerts/active?status=actual&point=" + key;
+    const int g = gateOpen(url);
+    if (g >= 0 && http.begin(tls, url)) {
       http.addHeader("Accept", "application/geo+json");
-      code = http.GET();
+      code = http.GET(); gateDone(g, code);
       if (code < 0) {                              // why it failed (TLS error text, memory) for the log
         char err[96] = ""; tls.lastError(err, sizeof(err));
         Serial.printf("Alerts: connect failed (%s), free %u, largest block %u\n", err,

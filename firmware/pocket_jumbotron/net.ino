@@ -63,6 +63,8 @@ void settingsLoad() {
   if (nightLevel > 25) nightLevel = 25;            // night levels are 10 and 25 (old 50 -> 25, old 5 -> 10)
   else if (nightLevel && nightLevel < 10) nightLevel = 10;
   autoUpdate = prefs.getBool("aupd", true);
+  updEarly = prefs.getBool("early", false);
+  gateBegin(); sitesLoad();
 #if !HAS_WEB_UPDATES
   autoUpdate = false;                              // no website builds for this board yet
 #endif
@@ -314,7 +316,7 @@ static void drawAddress() {
     String ip = WiFi.localIP().toString();
     panel->setBrightness8(qrSmall ? 64 : 128);
     qrBox = 58;                               // the big code's column (version 1, 2 LEDs per module)
-    addrHasQr = drawQr(qrSmall ? "https://hogfanboy.github.io/hd-wf2-christmas-card/go#" + ip : "HTTP://" + ip);
+    addrHasQr = drawQr(qrSmall ? PJ_SITE "go#" + ip : "HTTP://" + ip);
     if (!addrHasQr && qrSmall) addrHasQr = drawQr("HTTP://" + ip);    // just in case: the old small code
     qrBox = 0;
     if (!addrHasQr) qrSize = 0;

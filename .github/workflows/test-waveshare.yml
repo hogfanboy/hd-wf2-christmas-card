@@ -6,6 +6,7 @@ on:
   push:
     branches: ['claude/project-thread-*']
     paths: ['firmware/**', 'web/**', 'tools/build-waveshare.sh', '.github/workflows/test-waveshare.yml']
+  workflow_dispatch:                     # by hand: your own copy's Waveshare build
 
 permissions:
   contents: read

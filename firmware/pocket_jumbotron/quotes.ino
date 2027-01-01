@@ -3,8 +3,9 @@
 // no account, nothing in between, so every copy of this project works by itself. The website's file (online.ino) still
 // brings the names and the lines of the day, week and year; liveApply puts a newer price on top of them. No answer, or a
 // price that isn't newer: the website's stays, so a broken service only means older prices, and they always say their time.
-// A line "@live<TAB>address" in the website's markets.txt sends the cards somewhere else for the same kind of answer
-// ("off" = nowhere), without an update of the cards.
+// A signed message can send the cards somewhere else for the same kind of answer (sites.ino stocks=); a line "@live<TAB>address" in
+// the website's markets.txt only to an address the gate knows (gate.ino), "off" = nowhere.
+// No website at all: the prices alone still make a screen (liveOnly), at any hour, every half hour.
 static const char *const LIVE_URL = "https://query1.finance.yahoo.com/v8/finance/spark?range=1d&interval=1d&symbols=";
 static const int LIVE_MAX = 20;                  // symbols in one request; Yahoo refuses more
 static const uint32_t LIVE_EVERY = 200UL * 1000, LIVE_REST = 30UL * 60 * 1000;   // (wxService: once a round at most) LIVE_REST: a holiday, or it keeps failing
@@ -28,13 +29,14 @@ static struct tm nyTime(time_t t) {
 static int nyMinute(const struct tm &t) { return t.tm_hour * 60 + t.tm_min; }
 static const int NY_OPEN = 9 * 60 + 30, NY_CLOSE = 16 * 60;
 
-void liveFrom(const String &url) { live.url = url.length() ? url : String(LIVE_URL); live.url.trim(); }
+void liveFrom(const String &url) { live.url = url.length() ? url : stocksAt(); live.url.trim(); }
 bool liveDue() {
   if (WiFi.status() != WL_CONNECTED || !timeValid() || !live.url.startsWith("http")) return false;
   const struct tm n = nyTime(time(nullptr)); const int m = nyMinute(n);
-  if (n.tm_wday < 1 || n.tm_wday > 5 || m <= NY_OPEN || m > NY_CLOSE + 15) return false;   // a little longer, for the closing prices
+  const bool shut = n.tm_wday < 1 || n.tm_wday > 5 || m <= NY_OPEN || m > NY_CLOSE + 15;   // a little longer, for the closing prices
+  if (shut && !marketGone()) return false;
   if (!live.asked || (live.want != marketSyms() && !live.row)) return true;
-  const bool rest = live.row >= 3 || (!live.row && time(nullptr) - (time_t)live.time > 45 * 60);
+  const bool rest = shut || live.row >= 3 || (!live.row && time(nullptr) - (time_t)live.time > 45 * 60);
   return millis() - live.asked >= (rest ? LIVE_REST : LIVE_EVERY);
 }
 // One symbol's part of the answer: {"AAPL":{"timestamp":[179..],"symbol":"AAPL","chartPreviousClose":345.67,"close":[344.54],..},..}
@@ -64,7 +66,8 @@ void liveGet() {                                 // runs in the task, after mark
   {
     WiFiClientSecure tls; WiFiClient tcp;
     const bool secure = live.url.startsWith("https:");
-    if (secure) { tls.setCACert(live.url.indexOf(".yahoo.com/") > 0 ? QUOTE_CA : SITE_CA); tls.setHandshakeTimeout(8); }
+    String hold;
+    if (secure) { tls.setCACert(live.url.indexOf(".yahoo.com/") > 0 ? QUOTE_CA : siteCa(live.url, hold)); tls.setHandshakeTimeout(8); }
     HTTPClient http;
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
@@ -73,8 +76,9 @@ void liveGet() {                                 // runs in the task, after mark
       String u = live.url;
       for (size_t k = i; k < end; k++) { String s = syms[k]; s.replace("^", "%5E"); s.replace("=", "%3D"); if (k > i) u += ','; u += s; }
       // The second request goes over the same connection: another handshake would be another dip in the free memory.
+      const int g = gateOpen(u); if (g < 0) { liveCode = -1; break; }
       if (!(i ? http.setURL(u.substring(u.indexOf('/', 8))) : http.begin(secure ? (WiFiClient &)tls : tcp, u))) { liveCode = -1; break; }
-      liveCode = http.GET();
+      liveCode = http.GET(); gateDone(g, liveCode);
       if (liveCode < 0 && secure) { char why[64]; const int e = tls.lastError(why, sizeof(why)); if (e) liveCode = e; }   // -32512: no memory for the connection
       if (liveCode != 200 || http.getSize() > 12000) break;
       const String body = http.getString();
@@ -94,6 +98,15 @@ void liveTake() {
   std::vector<LiveQ>().swap(liveNew);
 }
 static float liveNum(String s) { s.replace(",", ""); return s.toFloat(); }   // "+1,234.50"
+// A stock the website said nothing about: name and price from the live prices alone. false = no price either.
+bool liveOnly(const String &sym, StkQ &q) {
+  static const char *const N[][2] = {{"^GSPC", "S&P 500"}, {"^DJI", "DOW"}, {"^IXIC", "NASDAQ"}, {"^RUT", "RUSSELL 2000"}, {"GC=F", "GOLD"}, {"CL=F", "OIL"}, {"BTC-USD", "BITCOIN"}, {"ETH-USD", "ETHEREUM"}};
+  q = StkQ(); q.name = sym;
+  for (auto &n : N) if (sym == n[0]) q.name = n[1];
+  q.price = "1"; q.chg = "+0"; q.at = 1;         // liveApply puts everything in
+  liveApply(sym, q);
+  return q.at > 1;
+}
 // Puts the newer price into what the website sent for this symbol: the numbers, the time, and the day's line goes on to it.
 void liveApply(const String &sym, StkQ &q) {
   const LiveQ *l = nullptr;
