@@ -291,6 +291,12 @@ function scPlanet(cx, cy, R, kind, t) {   // 0 ringed, 1 blue with clouds, 2 red
     scPx(X, Y, c);
   }
 }
+const SC_INK = { w: 0xFFFFFF, r: 0xE61E32, c: 0x28A0FF, C: 0x1450C8, a: 0xAAB4C8 };   // the rest: WP_C
+function scRocket(art, w, x, y) {                 // one letter per LED, with a black edge like the buddy's
+  wwWhole = true; wwLean = 0;
+  for (wwPass = 0; wwPass < 2; wwPass++) for (let i = 0; i < art.length; i++) if (art[i] !== '.') wwPut(x + i % w, y + tr(i / w), SC_INK[art[i]] ?? WP_C[art[i]], true, 1);
+  wwWhole = false;
+}
 function scSpace(f) {
   const t = f * 0.03;
   const FOG = [0x020210, 0x0A0628, 0x280A50, 0x64146E, 0xBE3C78, 0xFF9678];
@@ -317,7 +323,7 @@ function scSpace(f) {
     if (s < 170) {
       for (let i = 0; i < 30; i++) { const u = scFract(t * 2.1 + i * 0.381); const r = u < 0.35 ? 2 : u < 0.7; for (let a = 0; a <= r; a++) for (let b = 0; b <= r; b++) scPx(x - 5 - u * 24 + a, y + 21 + (scHash(i, 5) - 0.5) * (4 + 7 * u) - 1 + b, u < 0.2 ? 0xFFFFD2 : u < 0.45 ? 0xFFC828 : u < 0.7 ? 0xFF6414 : 0x821E32); }
       scBuddy(x, y, f, { shades: true }, 'EYES_RIGHT', 'GRIN', false, true);
-      stkArt(ROCKET, 28, x - 4, y + 15, false);
+      scRocket(ROCKET, 28, x - 4, y + 15);
     }
   }
 }

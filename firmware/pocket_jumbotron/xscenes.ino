@@ -5,7 +5,6 @@
 // of the step, so there is nothing to set up or to free. Small walls and everything behind words keep the old ones.
 // The buddy visits some of them (not with "No buddy").
 #if HAS_SCENES
-static void stkArt(const char *art, int w, int x, int y, bool flip);   // xstocks.ino
 static const float SC_PI = 3.14159265f;             // (PI is a double: slow and long)
 static float scHash(int i, int k) { return skHash(i, k, 77) / 255.f; }
 static float scWave(float a) { return sin8((int)(a * 40.743665f) & 255) / 127.5f - 1; }   // a quick sine, a in radians
@@ -276,6 +275,14 @@ static void scConfetti(uint32_t f) {
 }
 
 // ---- Stars: past turning planets ----
+static void scRocket(const char *art, int w, int x, int y) {   // one letter per LED, with a black edge like the buddy's
+  wwWhole = true; wwLean = 0;
+  for (wwPass = 0; wwPass < 2; wwPass++) for (int i = 0; art[i]; i++) {
+    const char k = art[i]; if (k == '.') continue;
+    wwPut(x + i % w, y + i / w, k == 'w' ? 0xFFFFFF : k == 'r' ? 0xE61E32 : k == 'c' ? 0x28A0FF : k == 'C' ? 0x1450C8 : k == 'a' ? 0xAAB4C8 : wpColor(k), true, 1);
+  }
+  wwWhole = false;
+}
 static void scPlanet(float cx, float cy, float R, int kind, float t) {   // 0 ringed, 1 blue with clouds, 2 red with an ice cap, 3 striped giant
   static const uint32_t TONE[][6] = {{0x966432, 0xDCA050, 0xFFDC96, 0xC88246, 0xFFEBB4, 0xF0B464}, {0x0A3296, 0x145AD2, 0x1E82F0, 0x32AA50, 0x82BE3C, 0xD2C878}, {0x6E1E14, 0xA53719, 0xD75523, 0xF07832, 0xC84B1E, 0xFFAA64}, {0x64285A, 0xB43C64, 0xF0735A, 0xFFC38C, 0xD2505F, 0xFFE6C8}};
   const float M = kind ? R + 1 : R * 2.3f, tilt = 0.36f, ca = cosf(tilt), sa = sinf(tilt), ct = cosf(t * 0.35f), st = sinf(t * 0.35f);
@@ -328,7 +335,7 @@ static void scSpace(uint32_t f) {
     if (s < 170) {
       for (int i = 0; i < 30; i++) { const float u = scFract(t * 2.1f + i * 0.381f); const int r = u < 0.35f ? 2 : u < 0.7f; for (int a = 0; a <= r; a++) for (int b = 0; b <= r; b++) px(x - 5 - u * 24 + a, y + 21 + (scHash(i, 5) - 0.5f) * (4 + 7 * u) - 1 + b, u < 0.2f ? 0xFFFFD2 : u < 0.45f ? 0xFFC828 : u < 0.7f ? 0xFF6414 : 0x821E32); }
       scBuddy(x, y, f, HC_SHADES, BS_WALK_EYES_RIGHT, BS_WALK_GRIN, false, true);
-      stkArt(ROCKET, 28, x - 4, y + 15, false);
+      scRocket(ROCKET, 28, x - 4, y + 15);
     }
   }
 }
