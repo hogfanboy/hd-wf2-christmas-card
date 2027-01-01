@@ -69,6 +69,25 @@ static void skSky(int x0, int x1, int y0, int y1, const uint32_t *c, int r) {
     }
   }
 }
+// The sky's last rows (5 up to y1) melt into the black below.
+static void skyFade(int y1) {
+  static const uint8_t K[5] = {214, 166, 112, 62, 24};
+  for (int q = 0; q < 5; q++) { uint8_t *p = canvas[y1 - 5 + q][0]; for (int i = 0; i < W * 3; i++) p[i] = p[i] * K[q] >> 8; }
+}
+// The now screen's cloud throws a soft shadow on the sky, 3 LEDs to the lower right: ck.on = where the cloud was one picture
+// (40 ms) ago, so the shadow can be drawn before it. Bit x of row y, the first 48 rows and columns; rec: skCloud notes it.
+static struct { uint64_t on[48]; bool rec; } ck;
+static void cloudShadow(int y1) {
+  for (int y = 2; y < y1; y++) {
+    uint64_t r[3], any = 0;
+    for (int j = 0; j < 3; j++) { r[j] = y + j < 4 ? 0 : ck.on[y - 4 + j] << 2; any |= r[j] | r[j] << 1 | r[j] << 2; }   // bits x - 4 to x - 2
+    any &= ~ck.on[y];                              // (the cloud itself covers the rest)
+    for (int x = 2; x < 54; x++) if (any >> x & 1) {
+      int n = 0; for (int j = 0; j < 3; j++) n += __builtin_popcount((uint32_t)((r[j] << 2) >> x) & 7);
+      for (int k = 0; k < 3; k++) canvas[y][x][k] = canvas[y][x][k] * (14 - n) / 14;
+    }
+  }
+}
 // ---- Clouds ----
 // A cloud's billows: about 40 x 20 LEDs at size 1, shape 0-3 (4-7 = mirrored), its flat bottom at row base, only columns lo to
 // hi. put gets every LED with how much light falls on it (0 = deep shade, 1 = full light); lx: the side the light is on;
@@ -119,5 +138,6 @@ static void skCloud(float cx, float base, int shape, float size, int id, float t
       if (g > 0) c = mix(c, v > 0.5f ? 0xFFF0BE : 0xF0B47D, g * (size < 0.7f ? 0.45f : 0.75f));
     }
     wxPx(X, Y, c);
+    if (ck.rec && (unsigned)X < 48 && (unsigned)Y < 48) ck.on[Y] |= 1ULL << X;
   });
 }

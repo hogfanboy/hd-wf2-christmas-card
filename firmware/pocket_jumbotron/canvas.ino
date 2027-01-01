@@ -66,22 +66,35 @@ class CanvasGFX : public Adafruit_GFX {
 };
 static CanvasGFX cg;
 
-// Color themes (picked on the page): main text, accent (titles, weather word, day names), dim (dates, places).
-// Cards save the row number: add new rows at the end, never move or remove one. The page offers 3, 4, 6, 7 and 8;
+// Color themes (picked on the page): main text, accent (titles, weather word, day names), dim (dates, places); then for
+// the big digits of the now screen and the clean clock the color they deepen to at the bottom and their dark side.
+// Cards save the row number: add new rows at the end, never move or remove one. The page offers 3, 4 and 6 to 15;
 // 0-2 and 5 stay for cards that already use them.
 static const Theme THEMES[] = {
-  {0xFFFFFF, 0xFFBE3C, 0xB4B4C8},   // 0 pure white
-  {0xF0E4CC, 0xFFBE3C, 0xB4AA96},   // 1 warm white
-  {0xFFD27A, 0xF0E4CC, 0xB49C78},   // 2 soft gold (standard until 1.5.0)
-  {0xA8D8FF, 0xFFD27A, 0x8CA0B8},   // 3 ice blue (standard on new cards)
-  {0xB4F0C8, 0xFFD27A, 0x8CB49C},   // 4 mint
-  {0xFFC09A, 0xF0E4CC, 0xB49682},   // 5 peach
-  {0xC8C0FF, 0xFFD27A, 0xA09CC0},   // 6 lavender
-  {0xFFA8C0, 0xFFD27A, 0xB88498},   // 7 soft rose
-  {0xFFE0A8, 0x96DCE0, 0xB4A080},   // 8 honey
+  {0xFFFFFF, 0xFFBE3C, 0xB4B4C8, 0xBECDEB, 0x46587E},   // 0 pure white
+  {0xF0E4CC, 0xFFBE3C, 0xB4AA96, 0xD2AA6E, 0x6E4618},   // 1 warm white
+  {0xFFD27A, 0xF0E4CC, 0xB49C78, 0xEB9628, 0x783C08},   // 2 soft gold (standard until 1.5.0)
+  {0xA8D8FF, 0xFFD27A, 0x8CA0B8, 0x5A9BF0, 0x1E468C},   // 3 ice blue (standard on new cards)
+  {0xB4F0C8, 0xFFD27A, 0x8CB49C, 0x50C882, 0x146440},   // 4 mint
+  {0xFFC09A, 0xF0E4CC, 0xB49682, 0xF08246, 0x7D3214},   // 5 peach
+  {0xC8C0FF, 0xFFD27A, 0xA09CC0, 0x8C78F5, 0x3C2D91},   // 6 lavender
+  {0xFFA8C0, 0xFFD27A, 0xB88498, 0xF05F8C, 0x871E46},   // 7 soft rose
+  {0xFFE0A8, 0x96DCE0, 0xB4A080, 0xF0AA46, 0x783E0C},   // 8 honey
+  {0xFFEBB8, 0xFFD27A, 0xB4A080, 0xE1A03C, 0x7D4610},   // 9 cream and gold
+  {0xFFFFFF, 0xFFD27A, 0xA8B0C0, 0xBECDEB, 0x46587E},   // 10 bright white
+  {0xFFD628, 0xFFF4D0, 0xB8A060, 0xFF960A, 0x874600},   // 11 sunshine
+  {0xFFB060, 0xFFE6C0, 0xB89880, 0xEB5A14, 0x7D2305},   // 12 tangerine
+  {0xE6FF70, 0xFFFFFF, 0x9CB078, 0x6EC81E, 0x28640F},   // 13 lime
+  {0xFFA896, 0xFFE6C0, 0xB89088, 0xF04B3C, 0x82192D},   // 14 coral
+  {0x8CFAD7, 0xFFE6C0, 0x80B4A8, 0x14BE9B, 0x0A5A55},   // 15 sea glass (a fresher mint)
 };
 static const uint8_t THEME_N = sizeof(THEMES) / sizeof(THEMES[0]);
 static inline const Theme &th() { return THEMES[themeIx < THEME_N ? themeIx : 3]; }
+// What a big digit in color ink deepens to at the bottom, and its dark side: the theme's, or made from a color of its own.
+static uint32_t digitLow(uint32_t ink) { return ink == th().main ? th().low : mix(ink, 0, 0.25f); }
+static uint32_t digitSide(uint32_t ink) { return ink == th().main ? th().side : mix(ink, 0, 0.65f); }
+// Its front at v (0 = top, 1 = bottom): lit from above.
+static uint32_t digitFront(uint32_t ink, uint32_t low, float v) { return v < 0.45f ? mix(mix(ink, 0xFFFFFF, 0.45f), ink, v / 0.45f) : mix(ink, low, (v - 0.45f) / 0.55f); }
 // Fixed colors that mean something whatever the theme: today's high / low (and the forecast lows).
 static const uint32_t WX_HI = 0xFF8250, WX_LO = 0x78B4FF;
 static uint32_t hsv(uint16_t h) {                // h 0..1535, full saturation and value
