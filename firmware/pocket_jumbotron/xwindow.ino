@@ -19,12 +19,11 @@ static void woPx(int x, int y, uint32_t c, float a = 1) { if (x >= WO_X0 && x < 
 static void woRect(int x0, int y0, int x1, int y1, uint32_t c) { for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) px(x, y, c); }
 // The number with a lit front and a solid side in the theme's own darker shades.
 static void woNumber(const String &s, int x, int top) {
-  const uint32_t m = th().main; uint32_t low = 0, side = 0; uint64_t on[26] = {0};
-  for (int q = 16; q >= 0; q -= 8) { const float v = (m >> q & 255) / 255.0f, c = v * v * v; low = low << 8 | (int)(255 * c); side = side << 8 | (int)(148 * c * v * v); }
+  const uint32_t m = th().main, low = digitLow(m), side = digitSide(m); uint64_t on[26] = {0};
   setFont(11); printAt(s, x, top + pjf->cap, 0xFFFFFF);
   for (int y = 0; y < 24; y++) for (int X = 0; X < 62; X++) if (canvas[top + y][X][1]) on[y] |= 1ULL << X;
   for (int y = 0; y < 26; y++) {
-    const float v = y / 23.0f; const uint32_t c = v < 0.45f ? mix(mix(m, 0xFFFFFF, 0.45f), m, v / 0.45f) : mix(m, low, std::min(1.f, (v - 0.45f) / 0.55f));
+    const uint32_t c = digitFront(m, low, std::min(1.f, y / 23.0f));
     const uint64_t behind = (y ? on[y - 1] << 1 : 0) | (y > 1 ? on[y - 2] << 2 : 0);
     for (int X = 0; X < 64; X++) if (on[y] >> X & 1) px(X, top + y, c); else if (behind >> X & 1) px(X, top + y, side);
   }

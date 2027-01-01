@@ -14,11 +14,10 @@ const WO_X0 = 70, WO_X1 = 123, WO_Y0 = 5, WO_Y1 = 51;   // the window's opening
 const woPx = (x, y, c, a) => { if (x >= WO_X0 && x < WO_X1 && y >= WO_Y0 && y < WO_Y1) wwPx(x, y, c, a); };
 const woRect = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) wwPx(x, y, c); };
 function woNumber(s, x0, top) {                   // a lit front and a solid side in the theme's own darker shades
-  const m = parseInt(TH().main.slice(1), 16), on = Array.from({ length: 27 }, () => []);
-  const shade = (k, n) => [16, 8, 0].reduce((c, q) => c << 8 | tr(k * ((m >> q & 255) / 255) ** n), 0), low = shade(255, 3), side = shade(148, 5);
+  const m = parseInt(TH().main.slice(1), 16), low = digitLow(m), side = digitSide(m), on = Array.from({ length: 27 }, () => []);
   PJFont.draw(11, s, x0, top + PJFont.SIZES[11][0], (x, y) => { if (on[y - top] && x < 62) on[y - top][x] = 1; });
   for (let y = 0; y < 26; y++) {
-    const v = y / 23, c = v < 0.45 ? mixC(mixC(m, 0xFFFFFF, 0.45), m, v / 0.45) : mixC(m, low, Math.min(1, (v - 0.45) / 0.55));
+    const c = digitFront(m, low, Math.min(1, y / 23));
     for (let x = 0; x < 64; x++) if (on[y][x]) wwPx(x, top + y, c); else if (on[y - 1]?.[x - 1] || on[y - 2]?.[x - 2]) wwPx(x, top + y, side);
   }
 }
