@@ -760,7 +760,7 @@ static void playFx(const ShowItem &it) {
   SmallView sv;
   effectInit(it); FxGuard fxg;
   uint32_t total = (it.sec ? it.sec : 10) * 1000UL, start = millis(), frame = 0;
-  shownValid = false;
+  shownValid = false; drawn = {};
   while (millis() - start < total || wxHold(millis() - start - total)) {
     uint32_t t0 = millis();
     paintBackground(it, frame);
