@@ -114,23 +114,65 @@ static void rdClean(uint8_t *f) {
     memcpy(up, me, W); memcpy(me, dn, W);
   }
 }
-// One tile into the cuts of t. lat, lon = the tile's middle.
-static bool rdTile(RdJob &j, RdTile &t, const char *path, float lat, float lon, uint8_t zoom) {
+// Downloads one tile around lat, lon and hands its rows to row().
+static int rdFetch(RdTile &t, const char *path, float lat, float lon, uint8_t zoom, volatile bool *stop, PngRow row) {
   char url[160];
   snprintf(url, sizeof(url), "http://tilecache.rainviewer.com%s/256/%u/%.4f/%.4f/2/0_1.png", path, (unsigned)zoom, lat, lon);
   const uint32_t t0 = millis();
   HTTPClient http; http.setConnectTimeout(4000); http.setTimeout(5000); http.setReuse(false);
   int code = -1, len = 0, res = PNG_ROWS_BAD;
-  for (auto &c : t.cut) if (c.to) memset(c.to, 0, RD_FRAME);
   if (http.begin(url)) {
     code = http.GET(); len = http.getSize();
-    if (code == 200 && len > 0) { t.net = http.getStreamPtr(); t.left = len; t.stop = &j.stop; res = pngRows(rdNetRead, &t, rdTileRow, &t); }
+    if (code == 200 && len > 0) { t.net = http.getStreamPtr(); t.left = len; t.stop = stop; res = pngRows(rdNetRead, &t, row, &t); }
     http.end();
   }
-  if (res == PNG_ROWS_OK) for (auto &c : t.cut) if (c.to) rdClean(c.to);
   Serial.printf("  radar tile, zoom %u: HTTP %d, %d B, %u ms%s\n", (unsigned)zoom, code, len, (unsigned)(millis() - t0),
                 res == PNG_ROWS_OK ? "" : res == PNG_ROWS_MEMORY ? " NO MEMORY" : " FAILED");
-  return res == PNG_ROWS_OK;
+  return res;
+}
+// One tile into the cuts of t. lat, lon = the tile's middle.
+static bool rdTile(RdJob &j, RdTile &t, const char *path, float lat, float lon, uint8_t zoom) {
+  for (auto &c : t.cut) if (c.to) memset(c.to, 0, RD_FRAME);
+  const bool ok = rdFetch(t, path, lat, lon, zoom, &j.stop, rdTileRow) == PNG_ROWS_OK;
+  if (ok) for (auto &c : t.cut) if (c.to) rdClean(c.to);
+  return ok;
+}
+static String rdList() {                          // the list of pictures (~1.5 KB), "" = no answer
+  HTTPClient http; http.setConnectTimeout(4000); http.setTimeout(5000);
+  String body; int code = -1;
+  if (http.begin("http://api.rainviewer.com/public/weather-maps.json")) { code = http.GET(); if (code == 200) body = http.getString(); http.end(); }
+  if (code != 200) Serial.printf("Radar list: HTTP %d\n", code);
+  return body;
+}
+// Is there rain or snow within 3 miles (5 km) of home on the newest picture? 1 = yes, 0 = no, -1 = can't say. For the now screen
+// (forecastGet), which only asks when the forecast or the airport has rain or snow: two small downloads, 35 KB for a moment.
+// Echoes from about 5 dBZ on count (RD_MIN_ALPHA; compared with NOAA's own radar on 2027-01-01). Copy in 3-weather.js (radarNear).
+static const int RD_NEAR_KM = 5;
+static const uint32_t RD_NEAR_ROOM = 65000;       // free memory it takes on a board without PSRAM
+struct RdNear : RdTile { int r = 0; bool wet = false; };
+static bool rdNearRow(void *ctx, const PngInfo &p, int y, const uint8_t *row) {
+  RdNear &n = *(RdNear *)(RdTile *)ctx;
+  const int dy = y - 128; uint8_t c[4];
+  for (int x = 128 - n.r; abs(dy) <= n.r && x <= 128 + n.r && x < p.w && !n.wet; x++) {
+    if ((x - 128) * (x - 128) + dy * dy > n.r * n.r) continue;
+    pngPixel(p, row, x, c);
+    n.wet = c[3] >= RD_MIN_ALPHA;
+  }
+  return !n.wet && dy < n.r;                       // the rest of the picture isn't needed
+}
+int rdNear(float lat, float lon, volatile bool *stop) {
+  if (!timeValid() || (!HAS_PSRAM && ESP.getFreeHeap() < RD_NEAR_ROOM)) return -1;
+  String path; uint32_t at = 0;
+  {
+    const String body = rdList();
+    const int past = body.indexOf("\"past\""), end = body.indexOf(']', past);
+    const int t = past < 0 || end < 0 ? -1 : body.lastIndexOf("\"time\":", end), q = t < past ? -1 : body.indexOf("\"path\":\"", t);
+    if (t < past || q < 0 || q > end) return -1;
+    at = body.substring(t + 7).toInt(); path = body.substring(q + 8, body.indexOf('"', q + 8));
+  }
+  if (labs((long)(time(nullptr) - at)) > (long)RD_OLD) return -1;
+  RdNear n; n.r = lroundf(RD_NEAR_KM / (40075.0f * cosf(lat * 0.01745f) / (256 << 7)));   // pixels at zoom 7
+  return rdFetch(n, path.c_str(), lat, lon, 7, stop, rdNearRow) == PNG_ROWS_OK ? n.wet : -1;
 }
 // How far off picture b is from a moved by dx, dy (step 2 = every second LED both ways; 99 = too little left to compare).
 static float rdOff(const uint8_t *a, const uint8_t *b, int dx, int dy, int step) {
@@ -246,11 +288,9 @@ static void rdLoadAll(RdJob &j) {
   // the list (~1.5 KB)
   uint32_t times[RD_NF]; String paths[RD_NF]; int n = 0;
   {
-    HTTPClient http; http.setConnectTimeout(4000); http.setTimeout(5000);
-    String body; int code = -1;
-    if (http.begin("http://api.rainviewer.com/public/weather-maps.json")) { code = http.GET(); if (code == 200) body = http.getString(); http.end(); }
+    const String body = rdList();
     int past = body.indexOf("\"past\""), end = body.indexOf(']', past);
-    if (code != 200 || past < 0 || end < 0) { Serial.printf("Radar list: HTTP %d\n", code); return; }
+    if (past < 0 || end < 0) return;
     for (int p = past;;) {
       int t = body.indexOf("\"time\":", p); if (t < 0 || t > end) break;
       int q = body.indexOf("\"path\":\"", t); if (q < 0 || q > end) break;

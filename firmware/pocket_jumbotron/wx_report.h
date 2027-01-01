@@ -67,3 +67,8 @@ static int reportCode(const WxReport &r, int code, int chance, bool noFog) {
   }
   return code;
 }
+// Does rain or snow fall here now? Two of three decide: the airport nearby, the forecast, the radar over the town. Measured on
+// 14 December days at 130 airports with a neighbor 7-25 miles away: the neighbor reports rain or snow and the radar shows
+// nothing within 3 miles = wet here 1 time in 5; something = 8 times in 10. Alone it never decides, as it misses one light
+// snow in five and half the drizzle. Copy in 3-weather.js (wxPutRight).
+static bool nowWet(bool airport, bool forecast, bool radar) { return airport + forecast + radar >= 2; }
