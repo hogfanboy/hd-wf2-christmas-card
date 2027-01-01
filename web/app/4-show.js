@@ -719,6 +719,7 @@ function datesShown(it, t) {
   const lead = it.lead === '' ? 7 : +it.lead, all = datesSorted(it.dates || []), soon = all.filter(e => e.n <= lead).slice(0, 6), show = soon.length ? soon : all.slice(0, 1);
   return show.length ? show[Math.floor(t / ((it.secs || 6) * 1000)) % show.length] : null;
 }
+let sendBlocked = true;   // Send can't go now: something is being prepared, the list is empty or too big (sendButton sets the button)
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
   const isVid = (i) => card.vtotal && card.sd !== 'ok' && i.ext === 'pjv';   // Waveshare without an SD card: videos have their own store; with one they go to the SD card
@@ -732,7 +733,8 @@ function updateSpace() {
   $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
   const streamable = items.filter(i => i.busy && canStream(i));   // a long video being read can be sent while it's read
   const prep = working > streamable.length || items.some(i => (i.busy && !streamable.includes(i)) || (i.kind === 'pic' && !i.blob && !i.failed));
-  $('send').disabled = sending || prep || !ready().length || need > cap || vBad;
+  sendBlocked = prep || !ready().length || need > cap || vBad;
   if (!sending) $('send').textContent = prep ? 'Wait: getting the pictures ready…' : streamable.length ? 'Send to screen (sends while it reads)' : 'Send to screen';
+  sendButton();
 }
 
