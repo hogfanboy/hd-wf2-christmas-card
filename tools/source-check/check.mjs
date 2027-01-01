@@ -17,7 +17,7 @@ import https from 'node:https';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..'), FW = path.join(root, 'firmware/pocket_jumbotron');
-const LAT = '39.100', LON = '-94.580', AIRPORT = ['MCI', 'MO'];   // Kansas City: any US town will do
+const LAT = '39.100', LON = '-94.580', AIRPORT = 'MCI';   // Kansas City: any US town will do
 const HOUR = 3600;
 
 // ---------- What the firmware asks for ----------
@@ -151,11 +151,11 @@ async function place(u) {
   need(/"timezone":"\w+/.test(body) && /"countryCode":"\w\w"/.test(body), 'the time zone or the country is missing');
 }
 async function airport(u) {
-  const { body } = await ask(u.replace('%.4s', AIRPORT[0]).replace('%.2s', AIRPORT[1]), { max: 5000 });
-  const raw = /"raw": ?"([^"]*)"/.exec(body), at = /"utc_valid": ?"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"/.exec(body);
-  need(raw && at, 'the report ("raw") or its time ("utc_valid") is missing');
-  need(/^(METAR |SPECI )?K?[A-Z0-9]{3} \d{6}Z /.test(raw[1]), 'the airport\'s report looks different');
-  if (Date.now() - Date.parse(at[1]) > 6 * HOUR * 1000) throw new Down('the airport\'s report is over 6 hours old');
+  const { body } = await ask(u.replace('%.4s', AIRPORT), { max: 3000 });
+  need(body.startsWith('station,valid,metar'), 'the list of reports starts differently');
+  const l = body.trim().split(/\r?\n/).slice(1).map((x) => x.split(',')).sort((a, b) => (a[1] < b[1] ? 1 : -1))[0];
+  if (!l) throw new Down('no report from the airport in the last 2 hours');
+  need(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(l[1]) && /^(METAR |SPECI )?K[A-Z0-9]{3} \d{6}Z /.test(l[2]), 'the airport\'s report looks different');
 }
 
 // ---------- Stocks ----------
