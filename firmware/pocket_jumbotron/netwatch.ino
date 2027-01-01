@@ -8,8 +8,11 @@
 //  * The WiFi works, but the card's own page doesn't: every 10 minutes without a visit the card opens its own page. No
 //    answer 3 times in a row = a quiet restart.
 //  * Offline for an hour after it worked = a quiet restart, once.
+//  * Never online since the start (card 1, 2027-01-01: 20 minutes without WiFi after an update, the show played on): joining
+//    starts over from the beginning after 6 minutes, and after 10 minutes the card restarts quietly. If that doesn't help, again
+//    after an hour, then every 6 hours (rtcNoNet), because a router can be off for long or have a new password.
 // Only what worked since the start can break: a router that never answers these questions restarts nothing, so there is no
-// loop of restarts. And never in the first hour, so once an hour at most.
+// loop of restarts. And never in the first hour, so once an hour at most (but for the 10 minutes above, once).
 // healthService does the restart, between two items of the show. /api/info "net": what happened since the start.
 #include <lwip/etharp.h>
 #include <lwip/tcpip.h>
@@ -18,12 +21,12 @@ static const uint32_t NET_RETRY = 180000, NET_ASK = 60000, NET_QUIET = 240000, N
 static uint32_t offlineSince = 0;                // millis() when the WiFi went (or the start), 0 = connected
 static uint32_t netProof = 0;                    // millis() of the last sign that something came through
 static uint16_t netRejoins = 0, netSilent = 0, selfFails = 0;   // for /api/info
-enum { NR_OFFLINE = 1, NR_ROUTER = 2, NR_SELF = 4 };
+enum { NR_OFFLINE = 1, NR_ROUTER = 2, NR_SELF = 4, NR_START = 8 };
 static uint8_t netRestart = 0;                   // why healthService should restart the card (NR_*), 0 = all is well
 
 void netAlive() { netProof = millis() | 1; }
 uint32_t offlineMs() { return offlineSince ? std::max<uint32_t>(1, millis() - offlineSince) : 0; }
-bool netWantsRestart() { return netRestart && upSec() > 3600; }
+bool netWantsRestart() { return netRestart && (upSec() > 3600 || netRestart & NR_START); }
 
 // All channels are looked at, and the strongest point of a mesh is taken. The default is the first one found, which after a
 // power cut can be the one at the other end of the house.
@@ -35,15 +38,18 @@ static void wifiJoin(const String &ssid, const String &pass) {
 
 static void offlineWatch() {
   static uint32_t asked = 0;
-  static bool was = false;
-  if (WiFi.status() == WL_CONNECTED) { offlineSince = 0; was = true; netRestart &= ~NR_OFFLINE; return; }
+  static bool was = false; static uint8_t tries = 0;
+  if (WiFi.status() == WL_CONNECTED) { offlineSince = 0; was = true; rtcNoNet = 0; tries = 0; netRestart &= ~(NR_OFFLINE | NR_START); return; }
   const uint32_t now = millis() | 1;
   if (!offlineSince) offlineSince = asked = now;
   if (was && now - offlineSince > NET_OFF_MAX) netRestart |= NR_OFFLINE;
+  if (!was && now - offlineSince > (rtcNoNet == 0 ? 600000u : rtcNoNet == 1 ? 3600000u : 21600000u)) netRestart |= NR_START;
   if (now - asked < NET_RETRY) return;
   asked = now;
-  Serial.println("WiFi: offline for 3 minutes, joining again");
-  WiFi.reconnect();
+  Serial.printf("WiFi: offline for 3 minutes, joining again (last reason %u)\n", netWhy);
+  if (!tries++) { WiFi.reconnect(); return; }
+  WiFi.disconnect();                               // from the beginning: a new search on all channels
+  wifiJoin(staSsid, staPass);
 }
 
 // Asks the router for its hardware address; later: has it answered? The network task's lock is held for a moment only.

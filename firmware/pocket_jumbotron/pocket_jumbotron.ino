@@ -109,7 +109,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.6";
+static const char *FW_VERSION = "1.6.7-beta1";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -335,12 +335,13 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 // 20 h up), or at once if the biggest free piece gets small (normal while playing: ~32 KB). RTC_NOINIT memory
 // survives a software restart, so the card then skips the intro and the address screen and keeps the clock (night
 // mode stays right). It also counts quiet restarts and crashes since power-on, for the soak test.
-RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang;
-static const uint32_t RTC_MAGIC = 0x50A11E58,   // (another number whenever the list above or the one below changes)
+RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang, rtcNoNet, rtcNetWhy;
+static const uint32_t RTC_MAGIC = 0x50A11E59,   // (another number whenever the list above or the one below changes)
                       QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
 enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL, BOOT_HANG, BOOT_NET };
 static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel", "hang", "network"};
+static volatile uint8_t netWhy = 0;              // why the WiFi went or joining failed last (wifi_err_reason_t; 201 = network not found, 15 and 204 = password), 0 = never
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -434,7 +435,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
   bootDetail = r == ESP_RST_POWERON ? "power on" : r == ESP_RST_SW ? "software" : r == ESP_RST_PANIC ? "panic" :
                r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ? "watchdog" : r == ESP_RST_BROWNOUT ? "brownout" :
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
-  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; rtcItem = 0; itemsForgive(); }
+  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; rtcItem = 0; rtcNoNet = 0; rtcNetWhy = 0; itemsForgive(); }
   const bool hang = r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && rtcWhy == BOOT_HANG;   // the freeze guard
   if (hang) { rtcCrashN++; bootDetail = hangText(); }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
@@ -464,7 +465,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
 }
 void healthService() {                         // loop(), between items
   uint32_t up = upSec();
-  if (netWantsRestart() && !timerOn()) quietRestart(BOOT_NET);   // netwatch.ino
+  if (netWantsRestart() && !timerOn()) { rtcNoNet++; rtcNetWhy = netWhy; quietRestart(BOOT_NET); }   // netwatch.ino
   if (up > 600 && ESP.getMaxAllocHeap() < LOWMEM_BLOCK) quietRestart(BOOT_LOWMEM);
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
