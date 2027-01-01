@@ -87,6 +87,12 @@ static BudSprite bpSprite(int id, const uint8_t *&end, const uint8_t *&pal) {
   end = nullptr; pal = &BUD_PAL[0][0];
   return BUD_SPR[id];
 }
+// Strip i of the large drawing of a walking piece (xlook.ino), nullptr = it has none (left). Key: the piece's + 4096 * (i + 1).
+static const BpSprite *bpBig(int id, int i) {
+  const uint16_t k = BUD_KEY[id] + 4096 * (i + 1);
+  if (bpMem) for (int n = 0; n < bpHead->sprites; n++) if (bpSpr[n].key == k) return bpSpr[n].at >= bpHead->core ? &bpSpr[n] : nullptr;
+  return nullptr;
+}
 static uint32_t bpColor(int i, uint32_t own) { return bpMem ? bpInks[i].rgb[0] << 16 | bpInks[i].rgb[1] << 8 | bpInks[i].rgb[2] : own; }   // i: BP_*, own = the golden buddy's
 // How many LEDs further out it holds its toys (one with a beak that sticks out); on one P5: small.
 static int bpReach(bool small = false) { return !bpMem ? 0 : small ? bpHead->reachSmall : bpHead->reach; }

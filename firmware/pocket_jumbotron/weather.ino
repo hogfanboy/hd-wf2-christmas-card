@@ -433,7 +433,7 @@ static int budOutfit() {
 // Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
 // On a holiday, birthday or countdown day the buddy wears the day's outfit instead of acting out the weather.
 uint8_t budPick(bool weatherItem) {
-  budSlot = weatherItem;
+  budSlot = weatherItem; cuFree();
   if (noBuddy) return BUD_NONE;
   if (budForce == BUD_DEMO || budForce == BUD_HOL_DEMO) return budForce;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;

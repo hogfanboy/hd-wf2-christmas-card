@@ -83,7 +83,7 @@ function budLoad() {                              // the card's answer is in (5-
     const cv = b.querySelector('canvas'), id = b.dataset.id;
     if (id && id !== NO_BUDDY && !cv.drawn) bpFile(id).then(f => { if (!cv.drawn) { cv.drawn = true; bpPortrait(cv, f.art); } }).catch(() => {});
   }
-  budMark();
+  budMark(); budFresh();
 }
 async function budSend(id) {                      // the card gets this one's file; it turns the buddy back on by itself
   const fd = new FormData();                      // a form even for golden: the card reads nothing else at this address
@@ -93,6 +93,20 @@ async function budSend(id) {                      // the card gets this one's fi
   } else fd.append('own', '1');
   await api('/api/buddy-art', { method: 'POST', body: fd, ms: 60000, tries: 3 });
   card.buddy = id;
+}
+// The card's buddy was drawn anew since it was picked: it gets today's file by itself, once each time the app opens.
+// Not while a show is being sent, and not when the buddy is off (a new file would turn it on again).
+let budAsked = false;
+async function budFresh() {
+  const id = card.buddy;
+  if (budAsked || budBusy || sending || !id || !card.buddyCrc || card.nobuddy || !BUDDIES.some(b => b[0] === id)) return;
+  budAsked = true;
+  try {
+    const { bytes } = await bpFile(id);
+    if (new DataView(bytes.buffer).getUint32(20, true) === card.buddyCrc || budBusy || sending || card.buddy !== id || card.nobuddy) return;
+    budBusy = true; budMark();
+    await budSend(id);
+  } catch {} finally { if (budBusy) { budBusy = false; budMark(); } }   // (no internet, no room: the one it has stays)
 }
 async function budPick(id, name) {
   if (budBusy || id === budNow()) return;

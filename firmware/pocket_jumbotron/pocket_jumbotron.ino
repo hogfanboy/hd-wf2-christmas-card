@@ -25,6 +25,7 @@
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   skyart.ino    the sun and the clouds of every weather screen, worked out LED by LED (copy: web/app/2-skyart.js)
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
+//   xlook.ino     the buddy looks in big, for those with a large drawing
 //   xwind.ino     wind: a still screen with the buddy
 //   xwindow.ino   "Open the windows?": dew point, humidity and the buddy in a window that is open or shut
 //   xair.ino      air quality: the buddy walks the air of the next 12 hours
@@ -237,6 +238,7 @@ struct ShowItem {
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
 extern volatile bool rdLoading, rdShowing;      // radar.ino
+extern volatile bool cuOn;                      // xlook.ino: the large buddy has its picture in memory
 extern uint32_t wxLow[4][2];                    // wxfetch.ino: free memory before and the lowest during the last alerts, stocks, check-in, live prices download
 extern uint32_t stoFs;                          // web.ino: storage in use
 // Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
@@ -580,6 +582,7 @@ bool waitMs(uint32_t ms) {
 
 void loop() {
   hangItem = 0;
+  cuFree();                                        // the large buddy's picture, when its screen was cut short
   pollButton();
   clockChipService();
   netService();

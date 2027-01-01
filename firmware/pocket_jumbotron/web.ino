@@ -118,7 +118,7 @@ static void handleInfo() {
                                              JB(HAS_FAST_UPLOAD), (unsigned)lastUpBytes, (unsigned)lastUpMs, (unsigned)lastUpWriteMs, (unsigned)vsEraseMs, updTooBig.c_str(),
                                              JB(!HAS_WALL), wall.kind, wall.cols, wall.rows, wall.first, wall.snake, wall.turn, (unsigned)WALL_MAX_LEDS, JB(fineOn()), (unsigned)finePushUs, rdStat.z, rdStat.got, (unsigned)rdStat.loadMs, (unsigned)rdStat.waitMs, (unsigned)rdStat.gapMs); }
   { size_t n = strlen(buf);                       // buddies: the version of buddy files it takes (bud_pack.h); buddy: the one it has, "" = the golden one
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\"}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : ""); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"buddies\":%u,\"buddy\":\"%s\",\"buddyCrc\":%u}", BP_VERSION, bpMem ? jsonEsc(bpHead->id).c_str() : "", bpMem ? (unsigned)bpHead->crc : 0); }
   { size_t n = strlen(buf);                       // looks: it has the big clocks (xlive.ino) on these panels; nobuddy: the buddy is turned off (settings nobud)
     if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"scenes\":%s,\"looks\":%s,\"nobuddy\":%s,\"stocksMs\":[%u,%u],\"drawMs\":[%u,%u]}", JB(HAS_SCENES && !smOn()), JB(hlOn()), JB(noBuddy), stkSteps ? (unsigned)(stkMs / stkSteps) : 0, stkWorst, drawn.n ? (unsigned)(drawn.ms / drawn.n) : 0, (unsigned)drawn.worst); }
   { size_t n = strlen(buf);                       // the daily check-in (checkin.ino): with the id or without, and the last answer (0 = none yet)
@@ -529,7 +529,7 @@ static void handleShowPost() {
   saveText("/show.txt", 16000);
 }
 
-// Another buddy (bud_pack.h): the app sends its file, about 20 KB, as a form post; a form field own=1 without a file =
+// Another buddy (bud_pack.h): the app sends its file, 20 to 30 KB, as a form post; a form field own=1 without a file =
 // back to the golden one (as ?own=1 it never arrives: a post with no form is taken as raw data here). Kept apart from the show, so Send and Clear leave it alone. The show goes on while it comes in: it goes to
 // a second file first, and only a whole, unharmed one takes the old one's place.
 static File budFile;
@@ -556,6 +556,7 @@ static void handleBuddyDone() {
   String err = budError; budError = "no file";
   stoChanged();
   auto back = []() { noBuddy = false; prefs.putBool("nobud", false); };   // picking one also turns the buddy on again
+  cuFree();                                      // (xlook.ino)
   if (web->hasArg("own")) { back(); bpFree(); LittleFS.remove(BP_FILE); sendJson("{\"ok\":true,\"buddy\":\"\"}"); return; }
   if (!err.length()) for (uint32_t t = millis(); wxSecure() && millis() - t < 15000; delay(20)) hangBeat();   // the alerts' HTTPS needs the memory: a second or two
   if (!err.length() && !bpLoad(BP_NEW, false)) err = bpNoMem ? "the screen is short of memory, try again in a minute" : "this buddy doesn't fit this screen's software";
