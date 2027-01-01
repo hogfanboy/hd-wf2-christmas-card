@@ -94,7 +94,7 @@ static bool lookDraw(uint8_t k, float t) {
   if (!cuHas()) return false;
   int eyes, mouth, outfit; uint8_t c; lookFace(k, t, eyes, mouth, c, outfit);
   const bool glint = k == BUD_SUN && t >= 1.1f && t < 1.6f, big = budSlot && cuMake(eyes, mouth, c, outfit, glint);
-  const float out = t > 2.75f ? budSmooth((t - 2.75f) / 0.5f) : 0, away = 1 - budSpring((t - 0.15f) * 0.8f) + out * out;
+  const float out = t > 2.75f ? budSmooth((t - 2.75f) / 0.5f) : 0, away = std::max(big ? -0.03f : -1.0f, 1 - budSpring((t - 0.15f) * 0.8f)) + out * out;   // (a large one bounces 2 LEDs at most: the temperature is next to it)
   if (away > 0.98f) return true;
   int x = big ? std::min(-cuL, 53 - cuR) : budSlot ? 14 : W - 28, y = big ? 12 : budSlot ? 21 : H - 21;
   const int left = x + (big ? cuL : -5), right = x + (big ? cuR : 25), low = y + (big ? 42 : 21), high = low - (big ? 54 : 36);   // where its weather is
