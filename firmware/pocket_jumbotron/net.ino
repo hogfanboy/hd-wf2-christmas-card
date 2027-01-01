@@ -427,6 +427,7 @@ void netBegin() {
   }
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(hostName.c_str());
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t e) { const uint8_t r = e.wifi_sta_disconnected.reason; if (r != WIFI_REASON_ASSOC_LEAVE) netWhy = r; }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);                          // mains powered: modem sleep only slows uploads (WF2 card 2: 64 -> 88 KB/s)
   wifiJoin(staSsid, staPass);                    // netwatch.ino, which also keeps it going

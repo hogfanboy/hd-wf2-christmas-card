@@ -126,8 +126,8 @@ static void handleInfo() {
                                              (unsigned)wxLow[0][0], (unsigned)wxLow[0][1], (unsigned)wxLow[1][0], (unsigned)wxLow[1][1], (unsigned)wxLow[2][0], (unsigned)wxLow[2][1],
                                              (unsigned)wxLow[3][0], (unsigned)wxLow[3][1], (unsigned)live.oks, (unsigned)live.bad, (unsigned)live.noRoom, live.code, (unsigned)live.q.size(), (unsigned)live.time); }
   { size_t n = strlen(buf);                       // the panel's refresh stopped and was started again (panelWatch); webMs: how long answering the phone held up the show, last and longest
-    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
-                                             netSilent, netRejoins, selfFails, itemsSkipped()); }
+    if (n > 1 && buf[n - 1] == '}') snprintf(buf + n - 1, N - n + 1, ",\"panelStops\":%u,\"panelStop\":\"%s\",\"webMs\":[%u,%u],\"net\":{\"silent\":%u,\"rejoins\":%u,\"selfFails\":%u,\"why\":[%u,%u]},\"skipped\":%u}", (unsigned)panelStops, panelStopInfo, (unsigned)webMsLast, (unsigned)webMsMax,
+                                             netSilent, netRejoins, selfFails, netWhy, (unsigned)rtcNetWhy, itemsSkipped()); }
 #if HAS_CLOCK_CHIP
   { size_t n = strlen(buf); char c[64];           // the clock chip (clockchip.ino)
     clockChipJson(c, sizeof(c));
