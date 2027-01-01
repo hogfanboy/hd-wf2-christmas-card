@@ -277,7 +277,7 @@ struct DateHit { int days; int years; char kind; String name; };   // a birthday
 #include "wx_stations.h"                        // US airports and their reports (weather.ino reportGet)
 #include "wx_report.h"
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
-struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
+struct Theme { uint32_t main, acc, dim, low, side; };   // color theme: main text, accent, dim, big digits' bottom and side (canvas.ino THEMES)
 std::deque<ShowItem> playlist;                 // (a vector would need one big piece of memory for a long show)
 std::vector<uint16_t> playOrder;               // play order: playlist indexes, shuffled each round in shuffle mode
 bool shuffleShow = false;                      // show.txt "order shuffle" line (show.ino)
