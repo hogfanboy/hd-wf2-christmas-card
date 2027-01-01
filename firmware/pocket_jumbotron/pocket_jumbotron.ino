@@ -56,6 +56,7 @@
 #include <esp_timer.h>
 #include <esp_private/system_internal.h>          // esp_restart_noos (hangCheck)
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <Fonts/FreeSansBold12pt7b.h>
