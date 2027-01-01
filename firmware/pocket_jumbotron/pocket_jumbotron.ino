@@ -20,6 +20,7 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xfworks.ino   fireworks on July 4th and New Year's Eve: behind the clock and "now", and a short show on the hour
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
@@ -307,6 +308,9 @@ bool tzAuto = true;                           // no time zone from the page yet:
 int8_t nightFrom = -1, nightTo = -1;          // hours 0-23; -1 = night mode off
 uint8_t nightLevel = 0;                        // % of normal brightness at night (0 = dark)
 bool nightNow = false;
+static bool fwArmed = false;                  // a show item is on: waitMs may end it for the fireworks (xfworks.ino)
+struct FwFlash { float f; int x, y; uint32_t c; };              // fireworks: a burst's light
+struct FwSky { uint32_t every; const uint32_t *cols; int yLo, ySpan, rLo, rSpan; };   // and how they come
 
 // Declared here for setup(): the auto-made declarations skip functions with default arguments.
 bool startPanel(bool dbl, bool fast = false);   // panel.ino
@@ -570,7 +574,7 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil || fwCut()) return true;
 #if HAS_SENSORS
     timerTick();                                     // timer.ino
 #endif
@@ -636,6 +640,7 @@ void loop() {
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
+  if (fwPlay()) return;                              // July 4th and New Year's Eve: the fireworks show (xfworks.ino)
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
@@ -664,7 +669,9 @@ void loop() {
   hangItem = type;
   const uint32_t before = pushes;
   itemBegins(it);
+  fwArmed = true;
   playItem(it);
+  fwArmed = false;
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
   else if (!holdPlayback && !showNew && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read
