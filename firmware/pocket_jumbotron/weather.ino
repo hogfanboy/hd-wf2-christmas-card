@@ -347,39 +347,60 @@ static bool skNow(int kind, uint32_t *c) {
   for (int q = 0; q < 3; q++) c[q] = skEve(past, q);
   return past < 78;
 }
-// The now screen's big temperature floats over its sky with a soft shadow (Hog picked it on the panel). Its shape is
-// taken on an empty canvas before the screen is painted (tempShape), and drawn after the sky and the icon (tempDraw).
-static struct { uint8_t on[64][16]; uint32_t ink[128]; int y1; } bt;
-static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 64 && bt.on[y][x >> 3] >> (x & 7) & 1; }
+// The now screen's big temperature stands out of its sky (Hog picked it from pictures, 2027-01-01): a front lit from above, a
+// solid side to the lower right in the theme's dark shade, a black line around it all and a soft shadow. Its shape is taken
+// on an empty canvas (tempShape), and drawn after the sky and the icon (tempDraw). on, side: bit x of row y (only the rows it can use).
+static struct { uint32_t on[52][4], side[52][4], ink[128]; int y1, deg; } bt;   // deg: the degree sign's first column
+static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 52 && bt.on[y][x >> 5] >> (x & 31) & 1; }
 static void tempShape(const ShowItem &it, const String &temp) {
   memset(canvas, 0, CANVAS_BYTES);
   const uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
   const int tw = textWidth(temp), x = 48 + (80 - tw - (pjLabels ? 0 : 8)) / 2, base = textBaseline(f, 2, 40);
-  bt.y1 = digitTop(base);
+  bt.y1 = digitTop(base); bt.deg = x + (pjLabels ? textWidth(temp.substring(0, temp.length() - 1)) : tw);
   drawText(temp, x, base, it, millis());
   if (!pjLabels) { const uint32_t c = it.rainbow ? 0xFFFFFF : it.fg; cg.rgb(c); cg.drawCircle(x + tw + 4, bt.y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, bt.y1 + 3, 1, 0); }
-  memset(bt.on, 0, sizeof(bt.on));
-  for (int Y = 0; Y < 64; Y++) for (int X = 0; X < 128; X++) {
+  memset(bt.on, 0, sizeof(bt.on)); memset(bt.side, 0, sizeof(bt.side));
+  for (int Y = 0; Y < 52; Y++) for (int X = 0; X < 128; X++) {
     const uint8_t *q = canvas[Y][X];
-    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 3] |= 1 << (X & 7); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
+    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 5] |= 1u << (X & 31); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
   }
+  for (int Y = 1; Y < 52; Y++) for (int X = 1; X < 128; X++)   // 2 LEDs deep, the small degree sign 1
+    if (!btAt(X, Y) && (btAt(X - 1, Y - 1) || (X < bt.deg && btAt(X - 2, Y - 2)))) bt.side[Y][X >> 5] |= 1u << (X & 31);
 }
-// light: 0 = day, 1 = around sunrise and sunset (warmer), 2 = night (moonlight, and a dim blue shadow that shows on black)
+static bool btHole(int X, int Y) {                 // inside the degree sign's ring: the sky shows there
+  bool l = false, r = false, u = false, d = false;
+  for (int k = 1; k < 7; k++) { l |= X - k >= bt.deg && btAt(X - k, Y); r |= btAt(X + k, Y); u |= btAt(X, Y - k); d |= btAt(X, Y + k); }
+  return l && r && u && d;
+}
+// light: 0 = day, 1 = around sunrise and sunset (a little warmer), 2 = night (moonlight, only the side keeps the theme's color)
 static void tempDraw(int light) {
-  for (int Y = 0; Y < 52; Y++) for (int X = 40; X < 128; X++) {
-    if (btAt(X, Y)) {                              // lighter at the top, deeper at the bottom
-      const float v = budClamp((Y - bt.y1) / 36.0f);
-      uint32_t c = v < 0.5f ? mix(bt.ink[X], 0xFFFFFF, 0.4f * (1 - 2 * v)) : mix(bt.ink[X], 0xC86000, 0.5f * (v - 0.5f));
-      if (light) c = mix(c, light == 1 ? 0xFF7840 : 0xD8DCF0, light == 1 ? 0.35f : 0.85f);
-      px(X, Y, c);
-    } else if (light == 2) {
-      bool edge = false;
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) edge |= btAt(X + i, Y + j);
-      if (edge) px(X, Y, 0); else if (btAt(X - 2, Y - 2) || btAt(X - 3, Y - 3) || btAt(X - 4, Y - 4)) px(X, Y, 0x24346E);
-    } else {
-      int n = 0;
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) n += btAt(X - 4 + i, Y - 4 + j);
-      if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (12 - n) / 12;
+  uint32_t near[3][4] = {};                        // the rows above, here and below: digits and side, one LED wider on both sides
+  auto wide = [](int Y, uint32_t *o) {
+    uint32_t a[4]; for (int i = 0; i < 4; i++) a[i] = Y < 52 ? bt.on[Y][i] | bt.side[Y][i] : 0;
+    for (int i = 0; i < 4; i++) o[i] = a[i] | a[i] << 1 | (i ? a[i - 1] >> 31 : 0) | a[i] >> 1 | (i < 3 ? a[i + 1] << 31 : 0);
+  };
+  wide(0, near[2]);
+  for (int Y = 0; Y < 52; Y++) {
+    memmove(near[0], near[1], sizeof(near[0]) * 2); wide(Y + 1, near[2]);
+    const float v = budClamp((Y - bt.y1) / 35.0f);
+    uint32_t was = 0x1000000, front = 0, side = 0;   // worked out once a row (a rainbow has more)
+    for (int X = 40; X < 128; X++) {
+      const int i = X >> 5; const uint32_t b = 1u << (X & 31);
+      const bool on = bt.on[Y][i] & b, sd = bt.side[Y][i] & b;
+      if (on || sd) {
+        const uint32_t ink = bt.ink[X] ? bt.ink[X] : th().main;
+        if (ink != was) {
+          was = ink; front = digitFront(ink, digitLow(ink), v); side = digitSide(ink);
+          if (light == 1) front = mix(front, 0xFF8C50, 0.15f);
+          if (light == 2) { front = mix(mix(0xF4F6FF, 0xB4BEDC, v), front, 0.12f); side = mix(side, 0, 0.2f); }
+        }
+        px(X, Y, on ? front : side);
+      } else if ((near[0][i] | near[1][i] | near[2][i]) & b) { if (X < bt.deg || !btHole(X, Y)) px(X, Y, 0); }
+      else if (light != 2) {
+        int n = 0;
+        for (int q = -1; q <= 1; q++) for (int p = -1; p <= 1; p++) n += btAt(X - 4 + p, Y - 4 + q);
+        if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (14 - n) / 14;
+      }
     }
   }
 }
@@ -536,33 +557,74 @@ static void wxStars(int cx, int cy, uint32_t frame) {
 }
 // The big fog, rain, storm and snow of the "now" screen, 41 x 45 around cx, cy, each LED by LED.
 static int wxWave(int a) { return (int)sin8(a) - 128; }
-// Fog: a tall fir with smaller ones further back, all standing in a rolling gray bank (the 5 days' fog, wgFog, up close).
+// Fog: a tall fir with smaller ones further back (the 5 days' fog, wgFog, up close).
 static uint32_t wxFir(int dx, int d, uint32_t lit, uint32_t dark) {   // d rows under the tip, dx from the trunk; 0 = no tree here
   if (d < 0) return 0;
   const int in = d % 7, w = d < 2 ? 0 : d / 7 * 2 + (in * 5 + 3) / 7;   // tiers of branches, 7 rows each
   if (abs(dx) > w || (in == 6 && (dx + w) & 1 && w > 2)) return 0;
   return dx > 0 || in > 4 ? dark : lit;
 }
-static void wxFog(int cx, int cy, uint32_t f) {
-  const int B = cy + 22;
-  for (int x = -20; x <= 20; x++) {
-    const int far = cy + wxWave(x * 6 - f * 2) / 45 + wxWave(x * 13 + f) / 80;
-    const int near = cy + 9 + wxWave(x * 10 - f * 2 + 120) / 45 + wxWave(x * 11 + f + 180) / 80;
-    const int side = std::min(8, 21 - abs(x));       // thins out at the sides
-    for (int y = std::max(0, cy - 20); y < B; y++) {
-      uint32_t c = 0;
-      auto veil = [&](int a, int g) {
-        a = a * side / 8;
-        const int v[3] = {g, g + 7, std::min(255, g + 20)};
-        uint32_t o = 0; for (int i = 0; i < 3; i++) o = o << 8 | (((c >> (16 - 8 * i) & 255) * (255 - a) + v[i] * a) / 255);
-        c = o;
+// Smooth noise over the picture, worked out at every 4th LED of every 2nd row and blended in between: row(y) readies
+// row y (go down from 0), at(x) reads it, 0..1.
+struct FogNoise {
+  float kx, ky, x0, y0, z; float a[33], b[33]; int have;
+  FogNoise(float kx_, float ky_, float x0_, float y0_, float z_) : kx(kx_), ky(ky_), x0(x0_), y0(y0_), z(z_), have(-1) { fill(b, 0); }
+  void fill(float *o, int y) { for (int i = 0; i < 33; i++) o[i] = skNoise(i * 4 * kx + x0, y * ky + y0, z); }
+  void row(int y) {
+    while (have < y / 2) { have++; memcpy(a, b, sizeof(a)); fill(b, have * 2 + 2); }
+    if (y & 1) for (int i = 0; i < 33; i++) mid[i] = (a[i] + b[i]) / 2; else memcpy(mid, a, sizeof(a));
+  }
+  float mid[33];
+  float at(int x) const { const int i = x >> 2; return mid[i] + (mid[i + 1] - mid[i]) * (x & 3) * 0.25f; }
+};
+// A foggy sky: low gray cloud across the whole panel that hangs in soft lumps, drifts slowly and breaks up into dots.
+static void fogDeck(uint32_t f, bool day) {
+  static const uint8_t DOTS[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  const float d = f * 0.012f, lum = day ? 1 : 0.5f;
+  FogNoise big(0.055f, 0.10f, d, 3, d * 0.5f), small(0.13f, 0.26f, d * 1.6f, 20, d + 7);
+  for (int y = 0; y < 30; y++) {
+    big.row(y); small.row(y);
+    for (int x = 0; x < W; x++) {
+      const float n = big.at(x) * 0.65f + small.at(x) * 0.35f, cover = (15 + n * 20 - y) / 13;   // under 1: fewer and fewer dots
+      if (cover * 16 <= DOTS[y & 3][x & 3]) continue;
+      const float v = std::max(34.f, (150 - y * 4.2f) * (0.62f + 0.76f * n)) * lum;
+      px(x, y, (int)(v * 0.92f) << 16 | (int)v << 8 | std::min(255, (int)(v * 1.14f)));
+    }
+  }
+}
+// The firs in a bank of mist that rolls over their feet and runs out to the right, under the number (drawn later). It is
+// gone by the line with the high and the low.
+static void wxFog(int cx, int cy, uint32_t f, bool day) {
+  static const int N = 92, END = 54;
+  const float d = f * 0.02f;
+  float far[N], near[N]; uint8_t farA[N], nearA[N], wispA[N]; float wisp[N];   // per column: where each veil starts and how thick it is
+  for (int x = 0; x < N; x++) {
+    const float out = budSmooth((x - 32) / 60.f);  // past the trees it sinks and thins
+    far[x] = cy + wxWave(x * 6 - f) / 45.f + wxWave(x * 13 + f / 2) / 80.f + out * 26;
+    near[x] = cy + 8 + wxWave(x * 8 - f + 120) / 50.f + wxWave(x * 11 + f / 2 + 180) / 90.f + out * 16;
+    farA[x] = 255 * (1 - budSmooth((x - 34) / 34.f)); nearA[x] = 255 * (1 - budSmooth((x - 40) / 54.f));
+    wispA[x] = 128 * (1 - budSmooth((x - 34) / 22.f)) * budSmooth(x / 6.f);
+    wisp[x] = x < 60 ? cy - 4.5f + 7 * skNoise(x * 0.06f + d * 2, 40, d * 0.3f) + x * 0.06f : 0;
+  }
+  const uint32_t back[2] = {0x1E5A40, 0x143E2C}, front[2] = {day ? 0x37B468u : 0x288250u, day ? 0x1E7D46u : 0x165A34u};
+  const float lum = day ? 1 : 0.62f;
+  FogNoise roll(0.07f, 0.22f, d, 0, d * 0.4f);
+  for (int y = std::max(0, cy - 20); y < END; y++) {
+    roll.row(y);
+    const float melt = budSmooth((END - y) / 9.f) / 255;
+    for (int x = 0; x < N; x++) {
+      const int dx = x - cx; const bool tree = abs(dx) < 23 && y < cy + 24;
+      const float n = roll.at(x); uint8_t *q = canvas[y][x];
+      auto veil = [&](float a, float g) {
+        if (a <= 0.01f) return;
+        const int k = std::min(a, 0.94f) * 256; g *= lum; const int v[3] = {(int)g, (int)g + 7, std::min(255, (int)g + 18)};
+        for (int i = 0; i < 3; i++) q[i] = (q[i] * (256 - k) + v[i] * k) >> 8;
       };
-      if (uint32_t t = wxFir(x + 12, y - cy + 11, 0x1E5A40, 0x143E2C)) c = t;
-      if (uint32_t t = wxFir(x - 13, y - cy + 8, 0x1E5A40, 0x143E2C)) c = t;
-      if (y >= far) veil(std::min(150, 60 + (y - far) * 30), 120 + wxWave(x * 7 - f * 2 + y * 32) / 7);
-      if (uint32_t t = wxFir(x + 1, y - cy + 20, 0x37B468, 0x1E7D46)) c = t;
-      if (y >= near) veil(std::min(255, 60 + (y - near) * 30), 175 + wxWave(x * 7 + f * 2 + y * 32) / 7);
-      if (c) wxPx(cx + x, y, c);
+      if (tree) for (int s = 0; s < 2; s++) if (const uint32_t t = s ? wxFir(dx - 13, y - cy + 8, back[0], back[1]) : wxFir(dx + 12, y - cy + 11, back[0], back[1])) px(x, y, t);
+      if (y >= far[x] && farA[x]) veil(std::min(0.62f, 0.15f + (y - far[x]) * 0.10f) * (0.6f + 0.7f * n) * farA[x] * melt, 91 + 50 * n);
+      if (tree) if (const uint32_t t = wxFir(dx + 1, y - cy + 20, front[0], front[1])) px(x, y, t);
+      if (wispA[x]) { const float c = fabsf(y - wisp[x]); if (c < 3.5f) veil(wispA[x] * (1 - c / 3.5f) / 256, 150); }   // a wisp across the trees
+      if (y >= near[x] && nearA[x]) veil(std::min(0.95f, 0.14f + (y - near[x]) * 0.12f) * (0.55f + 0.75f * n) * nearA[x] * melt, 137 + 70 * n);
     }
   }
 }
@@ -649,7 +711,7 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
       skCloud(cx - 4 - sway, cy + (two ? 3 : 6), 2, 0.85f, 5, t + 9, SK_GRAY, lo, hi, nullptr);
       skCloud(cx + 2 + sway, cy + (two ? 16 : 21), 3, two ? 0.95f : 1.05f, 1, t, SK_WHITE, lo, hi, nullptr);
       break;
-    case WX_FOG: if (two) wgFog(cx, 9, frame); else wxFog(cx, cy + 2, frame); break;
+    case WX_FOG: if (two) wgFog(cx, 9, frame); else wxFog(cx, cy + 2, frame, day); break;
     case WX_RAIN: case WX_STORM:
       if (!two) { wxRainBig(cx, cy, frame, kind == WX_STORM); break; }
       wxFall(false, cx - 12, 26, cy + 4, 13, 8, frame);
@@ -1160,11 +1222,12 @@ static void playWeather(const ShowItem &item) {
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
   shownValid = false; drawn = {};
-  size_t sayWas = 99; uint32_t sayFrom = 0;
+  size_t sayWas = 99; uint32_t sayFrom = 0; bool shaped = false;
+  memset(ck.on, 0, sizeof(ck.on));
   while (millis() - start < total) {
     uint32_t t0 = millis();
     const bool deep = !smOn() && !(fullOn() && wx.fcN > 1) && !fineOn();   // the temperature with its shadow
-    if (deep) tempShape(it, temp);
+    if (deep && (!shaped || it.rainbow)) { tempShape(it, temp); shaped = true; }
     paintBackground(it, frame);
     if (smOn()) {
       size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
@@ -1175,8 +1238,10 @@ static void playWeather(const ShowItem &item) {
       fullNow(it, kind, moon, w.s, w.c, frame, millis());
     } else {
     uint32_t sc[3]; const bool sky = skNow(kind, sc);
-    if (sky) skSky(0, W, 0, 42, sc, 3);
-    wxIcon(kind, wx.day, moon, frame, 23, 21);
+    if (deep && kind == WX_FOG) fogDeck(frame, wx.day);
+    else if (sky) { skSky(0, W, 0, 42, sc, 3); skyFade(42); if (deep) cloudShadow(42); }
+    if (deep) { memset(ck.on, 0, sizeof(ck.on)); ck.rec = true; }
+    wxIcon(kind, wx.day, moon, frame, 23, 21); ck.rec = false;
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
