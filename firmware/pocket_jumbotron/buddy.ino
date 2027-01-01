@@ -256,8 +256,9 @@ void budDraw(uint8_t k, uint32_t ms) {
     last = t; next = base + t / per + 1;
     uint32_t i = (base + t / per) % n;
     k = k == BUD_DEMO ? ORDER[i] : BUD_HOL + i; t %= per;
-    if (t >= BUD_LEN) return;
-  } else if (t >= BUD_LEN) return;
+    if (t >= BUD_LEN) { cuFree(); return; }
+  } else if (t >= BUD_LEN) { cuFree(); return; }
+  if (lookDraw(k, t / 1000.0f)) return;            // one with a large drawing (xlook.ino)
   if (k >= BUD_HOL) holCameo(k - BUD_HOL, t / 1000.0f);
   else budCameo(k, t / 1000.0f);
 }
@@ -297,11 +298,13 @@ static void partyConfetti(float t) {
 // One frame of the celebration at t seconds: the buddy in pose0 (arriving) / pose1 (cheering), then the confetti on top
 // (noBuddy: only the confetti).
 void partyDraw(int pose0, int pose1, float t) {
+  if (t >= PARTY_LEN / 1000.0f && cuOn) cuFree();
   if (t >= PARTY_FALL / 1000.0f) return;
   if (t < PARTY_LEN / 1000.0f && !noBuddy) {
     float in = budSpring((t - 0.05f) * 0.8f), out = t > 2.35f ? budSmooth((t - 2.35f) / 0.4f) : 0;
     int dy = 0;
     for (float b0 : {0.95f, 1.35f, 1.75f}) if (t >= b0 && t < b0 + 0.3f) dy = -(int)lroundf(3 * sinf(PI * (t - b0) / 0.3f));
+    if (lookParty(pose0, t >= 1.35f, (1 - in) + out * out, dy)) { partyConfetti(t); return; }
     int by = (vH == 32 ? 31 : 52) + (int)lroundf(((1 - in) + out * out) * 40) + dy;
     budSprite(t >= 0.85f ? pose1 : pose0, vW / 2, by, 999);
   }
