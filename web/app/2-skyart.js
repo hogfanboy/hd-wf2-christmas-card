@@ -64,6 +64,7 @@ const SK_TONE = {                                 // from the shade to the light
   white: [0x4B5E94, 0x8094C0, 0xB7C5E2, 0xF2F6FF, 0xFFFFFF], gray: [0x3C4664, 0x5F6C8E, 0x8996B2, 0xB4BED2, 0xD2DAE6], rain: [0x3A486C, 0x5E6F96, 0x8C9BBE, 0xBEC8DC, 0xE1E8F2],
   storm: [0x282C56, 0x424878, 0x6A70A0, 0xA0A6C8, 0xCDD2E6], flash: [0x7878C8, 0xAAAFEB, 0xDCE1FF, 0xFFFFFF, 0xFFFFF0], night: [0x3C4B9B, 0x5566AF, 0x6E82C3, 0x96AAE1, 0xBECDF5],
   sky: [0x7D9BD7, 0xA5BEE8, 0xCDDCF5, 0xF5F8FF, 0xFFFFFF], skyrain: [0x5F78A5, 0x7D94BC, 0xA0B4D2, 0xC8D4E6, 0xE6ECF5] };
+let skSeen = null;                               // the LEDs clouds were drawn on, while someone wants to know (9-now.js)
 function skCloud(cx, base, shape, size, id, t, tone, lo, hi, sun, put = skP, clipY = H) {   // sun: [x, y, radius] beside it, or nothing: golden there
   skBillows(cx, base, shape, size, 1, id, t, lo, hi, !sun ? -0.25 : sun[0] < cx ? -0.4 : 0.4, (X, Y, v) => {
     let c = skRamp(SK_TONE[tone], v);
@@ -72,5 +73,6 @@ function skCloud(cx, base, shape, size, id, t, tone, lo, hi, sun, put = skP, cli
       if (g > 0) c = mixC(c, v > 0.5 ? 0xFFF0BE : 0xF0B47D, g * (size < 0.7 ? 0.45 : 0.75));
     }
     put(X, Y, c);
+    if (skSeen) skSeen[Y * W + X] = 1;
   }, clipY);
 }
