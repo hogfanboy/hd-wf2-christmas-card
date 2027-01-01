@@ -31,6 +31,7 @@
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xscenes.ino   effects as whole scenes when they play on their own: reef, winter night, space, flag...
 //   xstocks.ino   stocks: all of them on one screen, each one with the buddy walking its day
 //   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
@@ -254,6 +255,7 @@ typedef std::function<bool(int, uint8_t *, uint8_t *)> RdPair;   // reads the tw
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 // The big clocks (xlive.ino): their looks (show.txt look=), what one shows, a line of what matters next.
 enum { LK_PLAIN, LK_MIX, LK_BUDDY, LK_SKY, LK_CLEAN };
+struct ScFish { uint32_t a, b; uint8_t kind; };       // xscenes.ino: a fish: its color, its bands, 0 round with bands, 1 slim, 2 tall
 struct HlIn {
   String line; uint32_t lineC = 0, ink = 0, acc = 0, dim = 0;   // what matters next; the digits' color, accent, dim
   bool wx = false, day = true, sleep = false, party = false;    // is there a forecast; the buddy sleeps, celebrates

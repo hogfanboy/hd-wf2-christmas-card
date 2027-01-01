@@ -24,6 +24,7 @@
 #define HAS_FINE 1             // fine.h: walls of 256x128 LEDs in full detail (needs PSRAM)
 #define HAS_LOCAL_APP 1        // a built-in copy of the app at /local, for phones without internet (~120 KB)
 #define HAS_RGB_LED 1          // keep the core's RGB LED driver (noled.cpp)
+#define HAS_SCENES 1           // xscenes.ino: 12 effects as whole scenes (35 KB of program)
 #else
 // Huidu HD-WF2 (confirmed on V7.2, see PROJECT-NOTES.md): 8 MB flash, no PSRAM.
 #define BOARD_NAME "wf2"
@@ -47,4 +48,5 @@
 #define HAS_FINE 0
 #define HAS_LOCAL_APP 0        // no room for it: the app comes from the website, and the phone keeps a copy
 #define HAS_RGB_LED 0          // no RGB LED: noled.cpp stubs the driver out (-21 KB flash)
+#define HAS_SCENES 1           // xscenes.ino: 12 effects as whole scenes (35 KB of program)
 #endif
