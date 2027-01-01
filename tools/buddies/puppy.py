@@ -1,14 +1,25 @@
 from buddykit import *
+from buddyart import *
 def setup(m):
     m.MAT.update({'Y': ((255, 240, 215), (150, 110, 100), (255, 255, 255), .4), 'H': ((255, 240, 215), (150, 110, 100), (255, 255, 255), .4), 'E': ((170, 84, 28), (70, 24, 5), (255, 200, 140), .5)})
-    ear = ["..EEE", ".EEEEE", "EEEEEE", "EEEEE.", "EEEEE.", "EEEEE.", "EEEEE.", "EEEE..", "EEEE..", ".EE..."]
-    ear = [r.ljust(6, '.') for r in ear]
-    body = [(["E...", "EE..", ".EE.", ".EEY", "..YY"], -4, 8, 'inflate'), (m.rows([10, 14, 16] + [18, 18] + [20] * 7 + [18, 18, 16, 16, 14, 10], 'Y'), 0, 0, 'sphere'),
-            ([".EEEEE.", "EEEEEEE", "EEEEEEE", "EEEEEEE", "EEEEEEE", ".EEEEE."], 11, 4, 'sphere'), (ear, -4, 1, 'inflate'), (flip(ear), 18, 1, 'inflate'),
-            ([".CCCCCC.", "CCCCCCCC", "CCCCCCCC", ".CCCCCC."], 6, 9, 'sphere'), (["kwkk", "kkkk", ".kk."], 8, 8)]
-    kit(m, body, DOT, {'SMILE': ["m..mm..m", ".mm..mm."], 'GRIN': ["mmmmmmmm", ".mttttm.", "..tttt..", "...tt..."], 'OH': [".mm.", "mmmm", ".mm."], 'WAVY': ["mm..mm..", "..mm..mm"], 'PANT': ["mmmmmmmm", "..tttt..", "..tttt..", "...tt..."], 'WHISTLE': [".mm.", ".mm."]},
-        11, cheek=[(x, y) for y in (11,) for x in (2, 3, 16, 17)], ey=5)
-    m.COLORS = [(255, 246, 226), (150, 130, 120), (255, 240, 215), (170, 140, 120)]
+    parts = (ball('cream', 10, 14.6, -5, 7, 4.4) + ball('brown', 15.3, 14.6, -5.5, 3.5, 3.6, 3) + chain('brown', [(15, 17), (19.5, 17.4), (22.4, 15.8), (23, 13.4)], -6, 1.8, 1.2, 14) +
+             ball('brown', 10, 7, 0, 9.4, 7.6, 6, tag='head') + ball('ear', -.6, 7.2, 2.5, 3.2, 6.3, 2.5, rot=12) + ball('ear', 20.6, 7.2, 2.5, 3.2, 6.3, 2.5, rot=-12) +
+             ball('blue', 10, 13.4, -1, 7, 3, 4) + ball('cream', 7.4, 10.8, 3, 3.7, 2.9, 3.5, tag='muzzle') + ball('cream', 12.6, 10.8, 3, 3.7, 2.9, 3.5, tag='muzzle'))
+    def white(x, y, p):                          # the blaze down its face, the tip of its tail
+        if (p['tag'] == 'head' and abs(x - 10) < 1.1 + max(0, y - 4) * .28) or (p['tag'] == 'tail' and y < 14.6): return 'cream'
+    paw = lambda x: ball('cream', x, 17.6, -2.5, 2.3, 3.2, 2.2, tag=x) + ball('cream', x + .2, 19.8, -1.3, 2.5, 1.3, 2, tag=x)
+    same = lambda a, y: pair(a, 4, 12, y, a)     # (the light comes from one side: not mirrored)
+    eye, grin = ["..qqqq..", ".qwwqqq.", "qwwwwqqq", "qwwwwqqq", "qqwwqqqq", "qqqqqqqq", "qqBBBwqq", ".qBBBBq.", "..qqqq.."], ["m..nn..m", ".mmmmmm.", ".mttttm.", "..tttt..", "...tt..."]
+    art(m, parts, [(["nNnn", "nnnn", ".nn."], 8, 8), (["yY", "YY"], 9, 16)],
+        {'EYES': same([".kk.", "wwkk", "wwkk", "kkkk", ".kk."], 3), 'EYES_RIGHT': same([".kk.", "kkww", "kkww", "kkkk", ".kk."], 3), 'EYES_UP': same([".ww.", "kwwk", "kkkk", "kkkk", ".kk."], 2),
+         'EYES_BLINK': same(["kkkk"], 5), 'EYES_HAPPY': same([".kk.", "k..k", "k..k"], 4), 'EYES_SHUT': pair(["qq..", "..qq", "qq.."], 4, 12, 4)},
+        {'SMILE': [(["m..nn..m", ".mm..mm."], 6, 11)], 'GRIN': [(grin, 6, 11)], 'OH': [(["..nn..", ".mmmm.", ".mTTm.", "..mm.."], 7, 11)], 'WAVY': [(["...nn...", "mm..mm..", "..mm..mm"], 6, 11)],
+         'PANT': [(grin[:2] + ["..tttt.."] * 3 + grin[4:], 6, 11)], 'WHISTLE': [(["nn", "mm", "mm"], 9, 11)]},
+        [(2, 10), (3, 10), (16, 10), (17, 10)], paw(5.4) + paw(14.6),
+        {'BODY': [(["nnNNNnnn", "nNNnnnnn", "nnnnnnnn", ".nnnnnn.", "...nn..."], 16, 16), ([".yy.", "ywYY", "yYYY", ".YY."], 18, 32)], 'EYES': pair(eye, 7, 25, 8, eye),
+         'GRIN': [(["m........nn........m", "mm......mnnm......mm", ".mmmmmmmmmmmmmmmmmm.", "..mmTttttttttttTmm..", "...mmttttTTttttmm...", "....mttttTTttttm....", "......tttTTttt......", ".......tttttt......."], 10, 21)]},
+        up=1, paint=white)
+    m.COLORS = [(248, 228, 200), (184, 152, 144), (255, 246, 228), (184, 152, 144)]
 
     # ---------- the one that pops in (16 x 15) ----------
     e6 = [".EEE", "EEEE", "EEE.", "EEE.", "EEE.", "EEE.", "EEE.", ".E.."]

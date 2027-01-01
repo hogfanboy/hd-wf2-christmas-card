@@ -58,7 +58,10 @@ def normals(mask, mode, box=None):
     else:   # inflate: distance to the outline at 4x, height = round cap, normal from its slope
         S = 4
         big = np.repeat(np.repeat(mask, S, 0), S, 1)
-        out = np.argwhere(~np.pad(big, 1))  # outside samples (padded)
+        pad = np.pad(big, 2); near = np.zeros(pad.shape, bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1): near |= np.roll(pad, (dy, dx), (0, 1))
+        out = np.argwhere((near & ~pad)[1:-1, 1:-1])  # outside samples along the outline (padded): the nearest is always one of them
         ins = np.argwhere(big)
         d = np.full(big.shape, 0.0)
         for i in range(0, len(ins), 2048):
@@ -459,6 +462,7 @@ POSES += EXTRA_POSES
 # ---------- the walking buddy (wxwalk.ino): a bigger body and loose pieces ----------
 # Every piece is drawn on its own, placed from the body's top-left LED, so any mix of clothes works.
 WX0, WY0 = 10, 8              # the body's top-left on the pose canvas
+BODY_AT = None                # set by buddyart.py: where its body really is on that canvas
 def rows(widths, ch, w=20):   # a shape centered in w columns, one width per row
     return [(ch * n).center(w, '.') for n in widths]
 WALK_BODY = rows([8, 12, 14, 16, 18, 18, 20, 20, 20, 20, 20, 20, 18, 18, 16, 14, 12, 8], 'Y')
@@ -604,6 +608,8 @@ def merge_colours(count, limit, keep):
 COLORS = [(255, 150, 20), (190, 90, 0), (255, 200, 30), (220, 140, 10)]   # foot, its sole, hand, its shade (for the toys, xplay.ino)
 REACH = (0, 0)                # LEDs further out that it holds its toys (a beak in the way): walking, walking on one P5
 INKS = {}                     # one P5: letters of the small pictures with another color than swInk's (xsmallwalk.ino)
+BIG_AT = (0, 0)               # where the close-up's body starts on its canvas
+BIG = {}                      # the close-up (close.ino): its pieces by name, twice as large; packed in strips (buddyart.py)
 SMALL = {}                    # one P5: small pictures by name (swKey), each (dx, dy, rows) from where the golden one goes
 SMALL_NAMES = ('BODY TOP EYES EYES_UP BLINK HAPPY SHUT SMILE GRIN OH WAVY WHISTLE SHADES BAND HAT MUFFS SCARF TAIL TAIL_UP UMB UMB_HALF UMB_SHUT '
                'MASK LAMP HAND CAP PHONES XMAS BDAY NEWYEAR FLAG HALLOWEEN HEART STPAT EASTER THANKS FATHERS').split()
@@ -629,11 +635,20 @@ def runs(flat):               # run-length coded: byte n < 128 = n+1 palette ind
         i = j
     return bs
 
+def strips(p):                 # a large piece in strips that keep the limits of a pose read from flash: (x0, y0, x1, y1)
+    x0, y0, x1, y1 = bounds(p); out = []; y = y0
+    size = lambda a, b: len(runs([1 if p.c[r][x] else 0 for r in range(a, b) for x in range(x0, x1)]))
+    while y < y1:
+        e = y + 1
+        while e < y1 and (x1 - x0) * (e + 1 - y) <= 1600 and size(y, e + 1) <= 900: e += 1
+        out.append((x0, y, x1, e)); y = e
+    return out
 def pack(buddy, name, own, path):
     """Writes another buddy's file (the layout is in bud_pack.h): the pieces that differ from the golden buddy's (own)."""
     poses = [(n, p) for n, p in ((n, fn()) for n, fn in buddy.POSES) if p.c != own[n].c or p.shift != own[n].shift]
+    big = [(n, p) for n, p in ((n, f()) for n, f in buddy.BIG.items()) if p]; cut = [(n, i, p, s) for n, p in big for i, s in enumerate(strips(p))]
     count = {}
-    for _, p in poses:
+    for _, p in poses + big:
         for row in p.c:
             for c in row:
                 if c: count[c] = count.get(c, 0) + 1
@@ -641,14 +656,20 @@ def pack(buddy, name, own, path):
     assert len({key(n) for n, _ in buddy.POSES}) == len(buddy.POSES) and len({key(n) for n in SMALL_NAMES}) == len(SMALL_NAMES)
     assert all(n in SMALL_NAMES for n in buddy.SMALL), 'unknown small picture'
     inks = [('*', c) for c in buddy.COLORS] + list(buddy.INKS.items())
-    at = 40 + 4 * len(inks) + 3 * len(cols) + 10 * len(poses) + 8 * len(buddy.SMALL); core = b''; rest = b''; recs = []; small = []
+    at = 40 + 4 * len(inks) + 3 * len(cols) + 10 * (len(poses) + len(cut)) + 8 * len(buddy.SMALL); core = b''; rest = b''; recs = []; small = []
     for n, p in poses:
-        x0, y0, x1, y1 = bounds(p); a = anchor(n, p); assert (x1 - x0) * (y1 - y0) <= 1600, n
+        x0, y0, x1, y1 = bounds(p); a = buddy.BODY_AT or anchor(n, p) if n.startswith('WALK_') else anchor(n, p); assert (x1 - x0) * (y1 - y0) <= 1600, n
         d = bytes(runs([index[cmap[p.c[y][x]]] if p.c[y][x] else 0 for y in range(y0, y1) for x in range(x0, x1)]))
         walk = n.startswith('WALK_'); assert walk or len(d) <= 900, n
         recs.append((key(n), x1 - x0, y1 - y0, a[0] - x0, a[1] - y0, len(d), walk, len(core if walk else rest)))
         if walk: core += d
         else: rest += d
+    keys = {key(n) for n, _ in buddy.POSES}
+    for n, i, p, (x0, y0, x1, y1) in cut:          # strip i of a large piece: the walking piece's key + 4096 * (i + 1) (bpBig in bud_pack.h)
+        d = bytes(runs([index[cmap[p.c[y][x]]] if p.c[y][x] else 0 for y in range(y0, y1) for x in range(x0, x1)])); k = key('WALK_' + n) + 4096 * (i + 1) & 0xffff
+        assert len(d) <= 900 and k not in keys, n; keys.add(k)
+        recs.append((k, x1 - x0, y1 - y0, buddy.BIG_AT[0] - x0, buddy.BIG_AT[1] - y0, len(d), False, len(rest))); rest += d
+    assert len(recs) < 256
     for n, (dx, dy, art) in buddy.SMALL.items():
         assert len({len(row) for row in art}) == 1, 'small ' + n + ' has rows of different widths'
         small.append((key(n), len(art[0]), dx, dy, 0, at + len(core))); core += ''.join(art).encode() + b'\0'
@@ -660,7 +681,7 @@ def pack(buddy, name, own, path):
     data = struct.pack('<4s7BxIII', b'PJBD', 1, len(recs), len(small), len(inks), len(cols), *buddy.REACH, 24 + len(tail), end, zlib.crc32(tail)) + tail
     assert len(data) == end + len(rest)
     open(path, 'wb').write(data)
-    print('wrote', path, len(data), 'bytes,', end, 'kept in memory;', len(recs), 'poses,', len(small), 'small pictures,', len(cols), 'colours')
+    print('wrote', path, len(data), 'bytes,', end, 'kept in memory;', len(poses), 'poses,', len(big), 'large ones,', len(small), 'small pictures,', len(cols), 'colours')
 
 def buddies(own):             # every tools/buddies/*.py, each on a fresh copy of this file
     here = os.path.dirname(os.path.abspath(__file__))
