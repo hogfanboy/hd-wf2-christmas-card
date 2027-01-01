@@ -1,11 +1,9 @@
-// ---------- Wind, and humidity: two still screens with the walking buddy ----------
+// ---------- Wind: a still screen with the walking buddy ----------
 // Wind: the speed in big numbers, a word for it, an arrow flying the way the wind blows, gusts and direction below.
 // Between them pines, grass and leaves (rain or snow when it falls) move as hard as it really blows, east or west like
 // outside, and the buddy walks through it: whistling when it is calm, flying a kite in a breeze, leaning into a strong wind that blows
 // its hat off. A gust bends everything and lights up the gust number.
-// Humidity: the number and how it feels, over a scale from dry to humid. The buddy walks along the scale and stops at
-// today's spot, there until the screen ends. Dry: a tumbleweed rolls by and it hops over; comfortable: it waves; sticky: it sweats
-// in front of a fan; damp: a frog hops in its puddle beside it.
+// Below it: what the humidity screen of one P5 (xwsmall.ino) needs. All other sizes have "Open the windows?" instead (xwindow.ino).
 // The art and clothes are those of the 12 hours (wxwalk.ino). Everything is worked out from the time, nothing is kept.
 static bool wnOn() { return wwOn(); }             // one P5: the same two screens in xwsmall.ino
 static const uint32_t WN_MS = 4000;                // one walk (WW_QX out at the right, 1.24 LEDs a step), for a quick look
@@ -161,23 +159,6 @@ static bool whWarm() { return wx.temp > (wxF() ? 33 : 0.5f); }
 static bool whFrogDay(int f) { return !noBuddy && whWarm() && (f == WH_DAMP || (f >= WH_STICKY && ww.val[WC_UMB] > 0)); }
 static float whHop(float t) { float q = fmodf(t + 0.4f, 2); return q < 0.5f ? sinf(PI * q * 2) : 0; }   // up and back, every 2 s
 static float whLand(float t) { float q = fmodf(t + 0.4f, 2) - 0.5f; return q > 0 && q < 0.36f ? q * 25 : -1; }   // steps since it landed
-static void whFrog(int cx, float t) {              // in its puddle; it blinks and its throat goes
-  static const char A[] = "..www.....www.." ".wwkww...wwkww." ".gwwwg...gwwwg." ".ggggggggggggg." "gGGgggggggggggg" "gggkgggggggkggg" "ggggkkkkkkkgggg"
-                          ".ggyyyyyyyyygg." "ggdyyyyyyyyydgg" "ggdgyyyyyyygdgg" "gggdgyyyyygdggg" ".ggg.gg.gg.ggg.";
-  const bool shut = fmodf(t, 2.6f) < 0.16f, puff = sinf(t * 6) > 0; const int up = lroundf(10 * whHop(t));
-  for (int x = -15; x <= 15; x++) for (int y = 0; y < 3; y++) if (abs(x) <= (y == 1 ? 15 : 12)) wwDot(cx + x, WW_FLOOR - 3 + y, !y ? 0xAADCFF : (x + (int)(t * 8) + y * 3) % 7 == 0 ? 0x96D2FF : 0x2878DC);
-  for (wwPass = 0; wwPass < 2; wwPass++) for (int i = 0; i < 15 * 12; i++) {
-    int x = i % 15, y = i / 15; char c = A[i]; if (c == '.') continue;
-    if (shut && y < 3) c = y == 1 ? 'k' : 'g';
-    if (puff && y == 7) c = 'y';
-    wwPut(cx - 7 + x, WW_FLOOR - 14 + y - up, c == 'w' ? 0xFFFFFF : c == 'k' ? 0x061E0A : c == 'G' ? 0xA0F078 : c == 'd' ? 0x148232 : c == 'y' ? 0xE6F0A0 : 0x3CC846, false, 1);
-  }
-  const float z = whLand(t);                       // splash
-  if (z >= 0) for (int k = 0; k < 8; k++) {
-    float d = 9 + k / 2 + z * (0.5f + k / 2 * 0.2f), u = z * (2.8f - k / 2 * 0.3f) - z * z * 0.33f; int X = lroundf(cx + (k & 1 ? d : -d)), y = WW_FLOOR - 2 - (int)u;
-    if (u >= 0) { wwDot(X, y, 0xFFFFFF); wwDot(X, y + 1, 0x82C8FF); }
-  }
-}
 static void whFan(int cx, int r, float t, int to) {   // a fan on its foot, r = its size; to = the way it blows
   const int cy = (r > 5 ? WW_FLOOR : 26) - 5 - r; const float a = t * 9;
   auto dot = [&](int x, int y, uint32_t c) { wwPut(cx + x, cy + y, c, false, 1); };
@@ -195,46 +176,9 @@ static void whFan(int cx, int r, float t, int to) {   // a fan on its foot, r = 
     for (int k = 0; k < (r > 5 ? 3 : 2); k++) wwDot(x + to * k, y, 0xAADCFF);
   }
 }
-static void drawHumidity(const ShowItem &, uint32_t, uint32_t ms0) {
-  static const char *const WORD[] = {"DRY", "COMFY", "DAMP", "STICKY", "MUGGY"};
-  const float hum = isnan(wx.hum) ? 50 : wx.hum, spot = constrain(hum * W / 100, 14.f, 114.f), t = ms0 / 1000.0f;
-  const int f = whFeel(); const uint32_t c = whColor(hum / 100);
-  // a few steps to its spot, and there it stays: no time for more
-  const float from = std::max(10.f, spot - 36);
-  const float go = from + t * 27.5f, here = whHere(t, (spot - from) / 27.5f);
-  const bool in = go < spot;
-  bool tired = f >= WH_STICKY && !noBuddy;
-  wnDress(ms0, in ? go : spot, in ? WW_WALK : WW_START);
-  if (f == WH_COMFY && !in && here >= 0 && here < 1.4f) ww.wv = 1 + (int)(here * 25);
-  if (tired) { ww.val[WC_BAND] = !ww.val[WC_UMB]; ww.val[WC_SHADES] = 0; }
-  int lit = lroundf(hum * 32 / 100);
-  for (int i = 0; i < 32; i++) {                   // the scale: bars from dry to humid, up to today's lit
-    int h = 3 + i * 10 / 31; uint32_t b = whColor(i / 31.0f);
-    for (int y = WW_FLOOR - h; y < WW_FLOOR; y++) for (int k = 0; k < 3; k++) px(i * 4 + k, y, i < lit ? b : mix(0, b, 0.2f));
-  }
-  const int by = spot > 60 ? -1 : 1;               // on which side of it there is room
-  if (whFrogDay(f)) whFrog(spot + by * 30, t); else if (tired) whFan(spot + by * 32, 9, t, -by);
-  // the tumbleweed comes from the right, passing its spot after 1.2 s there
-  float weed = spot - (here - 1.2f) * 34, up = f == WH_DRY && !in ? 1 - (here - 1.2f) * (here - 1.2f) / 0.17f : 0;
-  if (up > 0) ww.hop = 20;
-  wnBuddy(up > 0 ? lroundf(12 * up) : 0);
-  if (f == WH_DRY && !noBuddy) for (int y = -5; y <= 5; y++) for (int X = -5; X <= 5; X++) {
-    int r = X * X + y * y; if (r > 29) continue;
-    float a = -t * 7, p = X * cosf(a) - y * sinf(a), q = X * sinf(a) + y * cosf(a);
-    if (r > 19 || fabsf(p) < 0.6f || fabsf(q - 2) < 0.6f || fabsf(p + q + 2) < 0.8f) wwDot(lroundf(weed) + X, WW_FLOOR - 6 + y - abs((int)(3 * sinf(t * 6))), r > 19 ? 0xC88C46 : 0x8C5A28);
-  }
-  if (tired && !in) for (int i = 0; i < 2; i++) {  // sweat
-    float q = fmodf(t * 0.8f + i * 0.5f, 1); int X = lroundf(ww.x) + (i ? 12 : -13), y = WW_FLOOR - 17 + (int)(13 * q * q);
-    for (int k = 0; k < 4; k++) wwDot(X + (k & 1), y + k / 2, k ? 0x46A0FF : 0xE6F5FF);
-    wwDot(X, y - 1, 0x46A0FF);
-  }
-  wnHead(wnNum(wx.hum) + "%", "HUMIDITY", WORD[f], c);
-  wnSmall("DEW POINT " + wnNum(wx.dew), 1, WG_LABEL, false);
-  if (wx.day && !isnan(wx.uv) && wx.uv >= 0.5f) wnSmall("UV " + wnNum(wx.uv), W - 2, uvColor(wx.uv), true);
-}
 // ---------- Trying them out: made-up weather ----------
 // POST /api/buddy?k=41 a breezy day, 42 strong cold wind from the east, 43 strong wind with rain, 44 dry, 45 comfortable,
-// 46 muggy, 47 damp, 40 = all seven in a row (buttons on the card's page /buddy). Only in memory, like wwDemo (wxwalk.ino).
+// 46 muggy, 47 damp and cold, 40 = all seven in a row (buttons on the card's page /buddy). Only in memory, like wwDemo (wxwalk.ino).
 static uint8_t wnDemo = 0;                         // waiting to play, one bit each
 static void wnDemoAsk(int k) {
   if (!wnOn()) return;
@@ -260,7 +204,7 @@ bool wnDemoPlay() {                                // loop(): true = it played o
   SmallView sv;                                    // one P5: LED by LED
   effectInit(it); pjLabels = true;
   wxMinMs = wnMs(it);
-  if (wxScreen(it, frame, d < 3 ? (smOn() ? swWind : drawWind) : smOn() ? swHumidity : drawHumidity) && buttonAction != BTN_NEXT) wnDemo = 0;   // the button or the phone: enough
+  if (wxScreen(it, frame, d < 3 ? (smOn() ? swWind : drawWind) : smOn() ? swHumidity : drawWindow) && buttonAction != BTN_NEXT) wnDemo = 0;   // the button or the phone: enough
   wx = *real; delete real;
   return true;
 }
