@@ -770,9 +770,6 @@ static void startHomeWeb() {
 #else
   web->on("/local", HTTP_GET, [] { web->sendHeader("Location", "/"); web->send(302, "text/plain", ""); });   // old bookmarks
 #endif
-  web->on("/pjh264.wasm", HTTP_GET, [] {                  // the app's H.264 encoder ("Smaller video"): /local and no internet
-    web->sendHeader("Content-Encoding", "gzip"); web->sendHeader("Cache-Control", "max-age=86400");
-    web->send_P(200, "application/wasm", (const char *)PJH264_WASM_GZ, PJH264_WASM_GZ_LEN); });
   web->on("/favicon.ico", HTTP_GET, handleFavicon);
   web->on("/api/ping", HTTP_GET, [] { web->send(200, "text/plain", "ok"); });   // selfWatch (netwatch.ino); no touch(): this is no visit
   web->on("/api/info", HTTP_GET, handleInfo);

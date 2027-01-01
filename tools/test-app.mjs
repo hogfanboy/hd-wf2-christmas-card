@@ -147,6 +147,11 @@ const T={
   const wf={'info.json':{version:'9.0.0',app:{file:'wf2.bin',size:9}},'wf2.bin':'123456789'},both={...wf,'info-waveshare.json':{version:'9.0.0',app:{file:'pj-waveshare.bin',size:5}},'pj-waveshare.bin':'12345'};
   const W={...WAVE,autoUpdate:false},r=[await see({...NEW,board:'wf2',autoUpdate:true},both,1),await see(OLD,both,1),await see({...W,fw:'1.6.1'},both,1),await see({...W,fw:'1.6.2',autoUpdate:true},both),await see(W,wf)];
   ok('website update: each board gets its own file, none = no offer',r.join(' ')==='true,true,wf2.bin true,false,wf2.bin true,false,pj-waveshare.bin true,true false,false',r)},
+ async 'video without internet'(b){const [p,S]=await mk(b,NEW),asked=[];p.on('request',r=>{if(/pjh264/.test(r.url()))asked.push(r.url())});await loaded(p);   // the encoder is in the page; an old browser (no unzip) asks for the file
+  const make=()=>p.evaluate(async()=>{const c=document.createElement('canvas');c.width=128;c.height=64;const x=c.getContext('2d'),f=[];for(let i=0;i<8;i++){x.fillStyle='#204080';x.fillRect(0,0,128,64);x.fillStyle='#fc0';x.fillRect(i*9,20,20,20);f.push({img:x.getImageData(0,0,128,64),delay:42})}
+   const r=await encodeH264(f,null,{h264x2:false});return r?r.blob.size:0});
+  const n=await make();ok('makes a video with no internet',n>100&&!asked.length,[n,asked]);
+  await p.evaluate(()=>{pjh264Bytes=null;delete window.DecompressionStream});const m=await make();ok('old browser: no video and no crash, asks for the file',m===0&&asked.length===2,[m,asked])},
  async 'worker code'(b){const [p]=await mk(b,NEW);const r=await p.evaluate(()=>{const s=pjv4Source();return !!s&&new Function(s+';return typeof Pjv4Writer+typeof hq2x+typeof toI420')()});ok('video worker finds its code',r==='functionfunctionfunction',r)},
 };
 const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });

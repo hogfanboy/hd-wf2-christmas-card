@@ -69,7 +69,6 @@
 #include "pj_font.h"
 #include "wx_icons.h"
 #include "fx_sprites.h"
-#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware (board.h: pins and features per board) ----
 #include "board.h"
