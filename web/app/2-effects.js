@@ -420,6 +420,7 @@ function paintBg(it, t) {
   if (!effect || effect === 'none') return;
   const per = it.kind === 'text' ? 25 : it.kind === 'fx' ? 30 : 40, behind = it.kind !== 'fx';
   if (!it.fx || it.fx.t0 !== it.t0 || it.fx.effect !== effect) { it.fx = fxNew(effect, behind); it.fx.t0 = it.t0; }
+  it.fx.alone = !!it.alone;                       // an effect without the buddy (9-scenes.js)
   it.fx.dark = /^#0{6}$/i.test(it.bg);
   const n = Math.max(1, Math.min(4, Math.floor(t / per) + 1 - it.fx.frame));
   for (let i = 1; i < n; i++) fxStep(it.fx, null, behind);

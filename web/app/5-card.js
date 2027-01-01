@@ -274,7 +274,7 @@ async function loadShow(auto) {
         if (f[0] === 'text') added = addDrawn('text', { ...o, text: f[6] });
         if (f[0] === 'clock') added = addDrawn('clock', { ...o, h24: f[6] === '24', big: !!op.big, look: op.look || '' });
         if (f[0] === 'countdown') added = addDrawn('countdown', { ...o, date: f[6], text: f[7] || '' });
-        if (f[0] === 'fx' && o.effect !== 'none') added = addDrawn('fx', { ...o, quiet: f[6] === 'quiet' });
+        if (f[0] === 'fx' && o.effect !== 'none') added = addDrawn('fx', { ...o, quiet: f[6] === 'quiet', alone: !!op.alone });
         if (f[0] === 'weather') { const w = added = addDrawn('weather', { ...o, unit: f[6] || 'F', lat: f[7] || '', lon: f[8] || '', place: f[9] || '' }); if (!card.wxHome && w.lat) wxRemember(w); }
         if (f[0] === 'stocks') added = addDrawn('stocks', { ...o, syms: f[6] || '', view: op.view || '' });
         if (f[0] === 'dates' && !items.some(i => i.kind === 'dates')) {

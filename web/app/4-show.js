@@ -175,6 +175,7 @@ function optsField(it) {
   if (it.kind === 'weather' && it.rainsoon && it.nudge === false) o.push('nonudge');
   if (it.kind === 'weather' && it.alerts) o.push('alerts');
   if (it.kind === 'stocks' && it.view) o.push('view=' + it.view);   // none = all on one screen, then each one (the card's xstocks.ino)
+  if (it.kind === 'fx' && it.alone) o.push('nobuddy');   // none = the buddy comes by, in some effects (the card's xscenes.ino)
   if (it.kind === 'clock' && it.look) o.push('look=' + it.look);   // the big clocks (the card's xlive.ino); none = the plain clock
   if (it.kind === 'clock' && it.big) o.push('big');   // 256x128 walls (the card's xfull.ino)
   return '@' + o.join(' ');
@@ -197,6 +198,7 @@ function parseOpts(field) {
     if (k === 'rzoom') o.rzoom = v;
     if (k === 'look') o.look = v;
     if (k === 'view') o.view = v;
+    if (k === 'nobuddy') o.alone = true;
     if (k === 'radar' && v === 'always') o.radarAlways = true;
   }
   return o;
@@ -376,6 +378,8 @@ const SIZE_NAME = { 8: 'Jumbo thin', 9: 'Jumbo small', 10: 'Jumbo medium', 11: '
   1: 'Pixel', 2: 'Classic small', 3: 'Classic medium', 4: 'Classic big' };
 // How a clock looks (show.txt option look=), on screens that have the big clocks. Plain = as it always was.
 const CLOCK_LOOKS = [['mix', 'A different one each time'], ['buddy', 'The buddy runs the clock'], ['sky', 'The sky in the numbers'], ['clean', 'Clean and simple'], ['', 'Plain (the time and the date)']];
+// Effects the buddy comes by in (9-scenes.js, website copy only), on a screen that can leave it out of one of them.
+const fxVisits = (it) => typeof SC_VISITS === 'object' && (card.scenes >= 2 || it.alone) && SC_VISITS.includes(it.effect);
 function addDrawn(kind, o = {}) {
   const it = Object.assign({ kind, secs: 0, useTheme: !('fg' in o), fg: TH().main, bg: COLORS.bg, rainbow: false,
     font: kind === 'text' || kind === 'stocks' ? 11 : 12, syms: '^GSPC,^DJI,^IXIC', view: '', effect: kind === 'countdown' ? 'auto' : kind === 'fx' ? 'fireworks' : kind === 'clock' || kind === 'weather' ? 'auto' : 'none',
@@ -396,6 +400,8 @@ function addDrawn(kind, o = {}) {
   const dateKinds = Object.entries(DATE_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
   ed.innerHTML = kind === 'fx'
     ? `<label>Effect <select data-k="effect">${fxOptions().replace('<option value="none">None</option>', '')}</select></label>
+       <label class="visit">Buddy <select data-k="alone"><option value="">Comes by to visit</option><option value="1">No buddy</option></select></label>
+       <div class="muted visitnote" style="font-size:13px">No buddy comes by: it is turned off for the whole screen (Settings, Weather buddy).</div>
        <label>Background <input type="color" data-k="bg"></label>
        ${card.shake ? `<label><input type="checkbox" data-k="quiet"> Snow globe: no chime when shaken</label>` : ''}`
     : `
@@ -439,12 +445,14 @@ function addDrawn(kind, o = {}) {
     const k = inp.dataset.k;
     if (inp.type === 'checkbox') inp.checked = !!it[k];
     else if (k === 'date') inp.value = /^\d\d-\d\d$/.test(it.date) ? new Date().getFullYear() + '-' + it.date : isBaby(it.date) ? it.date.slice(5) : '';
+    else if (k === 'alone') inp.value = it.alone ? '1' : '';
     else inp.value = it[k];
     inp.oninput = () => {
-      it[k] = inp.type === 'checkbox' ? inp.checked : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : inp.value;
+      it[k] = inp.type === 'checkbox' ? inp.checked : k === 'font' ? +inp.value : k === 'date' ? (isBaby(it.date) ? (inp.value ? 'baby:' + inp.value : it.date) : inp.value.slice(5)) : k === 'alone' ? !!inp.value : inp.value;
       if (k === 'fg') { it.useTheme = false; const c = ed.querySelector('[data-k=useTheme]'); if (c) c.checked = false; }
       if (k === 'useTheme' && it.useTheme) { it.fg = TH().main; const c = ed.querySelector('[data-k=fg]'); if (c) c.value = it.fg; }
       if (k === 'look') lookRows();
+      if (k === 'effect') it.visitRow?.();
       if (k === 'lead') { it.whenRefresh(); it.drawDates?.(); }
       el.querySelector('.name').textContent = label(it);
       if (k === 'unit') wxFetch(it);
@@ -472,6 +480,10 @@ function addDrawn(kind, o = {}) {
     note.textContent = !it.look ? '' : (it.look === 'mix' ? (card.nobuddy ? 'Takes turns: clean, and the sky in the numbers. ' : 'Takes turns: the buddy, and the sky in the numbers. ') : it.look === 'buddy' && card.nobuddy ? 'The buddy is turned off, so this shows the clean one. ' : '') + 'With the weather and what comes next: rain, birthdays, holidays, tomorrow.';
   }
   lookRows();
+  if (kind === 'fx') (it.visitRow = () => {        // buddy or no buddy, only where one comes by
+    const on = fxVisits(it);
+    ed.querySelector('.visit').style.display = on && !card.nobuddy ? '' : 'none'; ed.querySelector('.visitnote').style.display = on && card.nobuddy ? '' : 'none';
+  })();
   wxRoundNote(it);
   const hs = ed.querySelector('.hol');
   if (hs) {                                        // holiday picker: moving dates (Thanksgiving, Easter...) are worked out by the screen

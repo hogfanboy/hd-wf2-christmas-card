@@ -1,5 +1,7 @@
 // Effects as whole scenes: the preview of the card's xscenes.ino, step for step (change both together; see the notes
 // there). Only for an effect on its own; behind words the old ones of 2-effects.js stay. Only in the website copy of the app.
+const SC_VISITS = ['fish', 'snow', 'confetti', 'stars', 'rain', 'balloons'];   // the buddy comes by in these
+let scAlone = false;                              // nobody visits the scene being drawn
 const scOn = () => !!card.scenes || card.fw === '?';   // the card's software has them, on the panel it drives
 const SC_PARTY = PARTY.map(c => c[0] << 16 | c[1] << 8 | c[2]);
 const scPx = (x, y, c) => { x = tr(x); y = tr(y); if (x < 0 || y < 0 || x >= W || y >= H) return; const o = (y * W + x) * 4; wwBuf[o] = c >> 16; wwBuf[o + 1] = c >> 8 & 255; wwBuf[o + 2] = c & 255; };
@@ -23,7 +25,7 @@ function scBall(cx, cy, rx, ry, tone, n, shine) {  // a round thing with the lig
 }
 const scTones = (c, t) => { t[0] = mixC(0, c, 0.28); t[1] = mixC(0, c, 0.62); t[2] = c; t[3] = mixC(c, 0xFFFFFF, 0.4); };
 function scBuddy(x, y, f, on, eyes, mouth, walk = false, air = false) {
-  if (!noBud()) hlBuddy({ n: f }, { day: true, on, outfit: -1 }, x, y, f % 80 < 4 ? 'EYES_BLINK' : eyes, mouth, walk, air);
+  if (!scAlone) hlBuddy({ n: f }, { day: true, on, outfit: -1 }, x, y, f % 80 < 4 ? 'EYES_BLINK' : eyes, mouth, walk, air);
 }
 
 // ---- Fish: a reef with sunlight falling through the water ----
@@ -105,7 +107,7 @@ function scSea(f) {
     if (r === 1) { scPx(x, y, 0xBEF5FF); continue; }
     for (let Y = -r; Y <= r; Y++) for (let X = -r; X <= r; X++) { const d = X * X + Y * Y; if (d <= r * r + 1 && d > (r - 1) * (r - 1)) scPx(x + X, y + Y, X + Y < tr(-r / 2) ? 0xFFFFFF : 0x64C8E6); }
   }
-  if (!noBud()) {                                  // the buddy goes by in its own bubble of air
+  if (!scAlone) {                                  // the buddy goes by in its own bubble of air
     const q = scMod(t * 9 + 60, 330) - 40; const x = wwRound(q), y = 25 + wwRound(4 * scWave(t * 0.9));
     if (q < 160) {
       scBuddy(x - 10, y - 10, f, {}, tr(t / 2) & 1 ? 'EYES_RIGHT' : 'EYES', tr(t / 2) & 1 ? 'GRIN' : 'OH', false, true);
@@ -171,7 +173,7 @@ function scSnow(f) {
   // the buddy on its sled, down the hill in front
   hill(60, 1.6, 0.05, 5, 0xF0F8FF, 0x6E91D7);
   const q = scMod(t * 24 + 60, 420) - 30;
-  if (q < 160 && !noBud()) {
+  if (q < 160 && !scAlone) {
     const x = tr(q), y = 35 + wwRound(1.6 * scWave(q * 0.05 + 5)) - wwRound(3 * Math.max(0, Math.sin(q * 0.05)));
     wwWhole = true; wwLean = 0; for (wwPass = 0; wwPass < 2; wwPass++) wpArt({ light: 1 }, WP_SLED, 24, x - 1, y + 18); wwWhole = false;
     scBuddy(x, y, f, { hat: true, scarf: true }, 'EYES_HAPPY', 'GRIN', false, true);
@@ -248,7 +250,7 @@ function scConfetti(f) {
   }
   for (let i = 0; i < 70; i++) {
     if (i === 67) {
-  if (!noBud()) {                                  // the buddy, dressed up, jumps for joy
+  if (!scAlone) {                                  // the buddy, dressed up, jumps for joy
         const j = Math.abs(Math.sin(t * 3.4)); 
         hlBuddy({ n: f }, { day: true, on: {}, outfit: WW_HATS.indexOf('BDAY') }, 54, 42 - wwRound(5 * j), 'EYES_HAPPY', 'GRIN', false, j > 0.5);
       }
@@ -317,7 +319,7 @@ function scSpace(f) {
   const SIZE = [15, 20, 15, 23];
   scPlanet(150 - 172 * scFract(q + 0.55), 13 + 5 * (lap & 1), 5, (lap + (q > 0.45) + 1) % 4 ? (lap + (q > 0.45) + 1) % 4 : 2, t);
   const e = q - 0.5, X = 63 - 210 * (e * 0.42 + e * e * e * 2.32); scPlanet(X, 33, SIZE[lap & 3], lap & 3, t);
-  if (!noBud()) {                                  // the buddy's rocket
+  if (!scAlone) {                                  // the buddy's rocket
     const ROCKET = 'rr..........................rrr..wwwwwwwwwwwwwwwww......rrrrwwwwwwwwwwwwwwwwwwrrr....rrgwwccwwwccwwwccwwwwrrrrr..rrgwwcCwwwcCwwwcCwwwwrrrrrr..ggaaaaaaaaaaaaaaaaaarrrrr.rrrraaaaaaaaaaaaaaaaaarrr...rrr..aaaaaaaaaaaaaaaaa......rr..........................';
     const s = scMod(t * 17 + 20, 300) - 40; const x = tr(s), y = 26 + wwRound(7 * scWave(t * 0.7));
     if (s < 170) {
@@ -349,7 +351,7 @@ function scRain(f) {
     if (q < 0.22) { const h = tr(4 * Math.sin(q / 0.22 * Math.PI)); scPx(x, y - h, 0xFFFFFF); scPx(x - 1 - tr(h / 2), y - tr(h / 2), 0xBEE6FF); scPx(x + 1 + tr(h / 2), y - tr(h / 2), 0xBEE6FF); }
   }
   const bx = 86, by = 29;                      // the buddy on a stone, dry under its umbrella
-  if (!noBud()) {
+  if (!scAlone) {
     const STONE = [0x1E2832, 0x46505F, 0x788291, 0xAAB4BE];
     scBall(bx + 10, by + 25, 15, 5.5, STONE, 4, 0);
     scBuddy(bx, by, f, { umb: true }, z < 0.9 ? 'EYES_UP' : 'EYES', z < 0.9 ? 'OH' : 'SMILE');
@@ -357,10 +359,10 @@ function scRain(f) {
   for (let i = 0; i < 110; i++) {                  // the rain, near drops longer, brighter and faster
     const k = i % 3; const sp = 62 + 34 * k + 12 * scHash(i, 2), road = 74, go = t * sp + scHash(i, 3) * road; const lap = tr(go / road); const y = go - lap * road - 8, x = scHash(i, lap % 61) * 146; const len = 3 + 2 * k;
     if (y > SHORE + 4 + 18 * scHash(i, 5) || y < 10) continue;
-    if (!noBud() && x > bx - 5 && x < bx + 25 && y > by - 7) continue;
+    if (!scAlone && x > bx - 5 && x < bx + 25 && y > by - 7) continue;
     for (let j = 0; j < len; j++) scMix(x, Math.floor(y) - j, k === 2 ? 0xD2EBFF : 0x7DAFE6, (0.45 + 0.25 * k) * (1 - j / (len + 1)));
   }
-  if (!noBud()) for (let i = 0; i < 7; i++) {      // drops jump off the umbrella
+  if (!scAlone) for (let i = 0; i < 7; i++) {      // drops jump off the umbrella
     const q = scFract(t * 2.6 + i * 0.37); const s = i & 1 ? 1 : -1; scPx(bx + 10 + s * (4 + i + q * 5), by - 6 + tr(i / 2) - 3 * Math.sin(q * Math.PI) + q * 3, 0xD2F0FF);
   }
 }
@@ -520,7 +522,7 @@ function scBalloons(f) {
   scSky(DAY, 4, 0, H);
   skCloud(scMod(t * 2.2 + 30, 200) - 36, 62, 0, 1, 2, t, 'white', 0, W - 1, null, scPx); skCloud(scMod(t * 2.2 + 135, 200) - 36, 40, 5, 0.75, 4, t, 'white', 0, W - 1, null, scPx);
   for (let i = 0; i < 13; i++) {                   // far ones first
-    if (i === 10 && !noBud()) {
+    if (i === 10 && !scAlone) {
       const q = scFract(t / 17 + 0.3) - 0.5; const x = 64 + wwRound(7 * scWave(t * 0.45)), y = 38 - wwRound(q * 60 + q * q * q * 460);   // it lingers in the middle
       if (y > -24 && y < 100) {
         const B = [[-10, -25, 2], [10, -26, 3], [0, -33, 0], [-5, -19, 1], [6, -20, 5]];
@@ -553,6 +555,7 @@ const SC_SCENE = { fish: scSea, snow: scSnow, hearts: scHearts, confetti: scConf
 // Draws step f of effect s as a scene into d (null: only move on); false = there is none.
 function scScene(s, d, f) {
   const draw = SC_SCENE[s.effect]; if (!draw || !scOn()) return false;
+  scAlone = !!s.alone || noBud();
   if (d) { wwClear(); draw(f, s); d.set(wwBuf); } else if (s.effect === 'fireworks') { s.full = true; fxStep(s, null); s.full = false; }
   return true;
 }

@@ -232,7 +232,7 @@ struct ShowItem {
   int16_t lead = -1;
   uint16_t wxPages = 0;
   uint8_t rzoom = 6;              // weather radar range: LED zoom 7 close, 6 normal, 5 wide, 4 regional, 0 Auto (show.txt rzoom=)
-  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one. stocks: SV_*
+  uint8_t look = 0;               // clock: LK_*, one of the big clocks (xlive.ino); 0 = the plain one. stocks: SV_*, effects: FV_*
   uint8_t alerts = 0;             // weather: 1 = show weather alerts (US, weather.gov), 2 = demo alerts (testing)
   bool themed = false;            // color "theme": fg follows the card's theme
 };
@@ -276,6 +276,7 @@ struct StkQ {
 // How long the weather's and the big clocks' pictures take (/api/info drawMs), since the screen came up.
 static struct { uint32_t ms, n, worst; } drawn = {};
 extern uint32_t stkMs, stkSteps; extern uint16_t stkWorst;   // how long its pictures took: all, how many, the slowest (/api/info stocksMs)
+enum { FV_BUDDY, FV_ALONE };                     // effects: ShowItem.look (show.txt nobuddy)
 enum { SV_BOTH, SV_BOARD, SV_EACH };             // stocks: ShowItem.look (show.txt view=)
 struct LiveQ { char sym[12]; float price, prev; uint32_t at; };   // a stock's price right from the quote service (quotes.ino); prev: the close before
 struct HlSay { String s; uint32_t c; };

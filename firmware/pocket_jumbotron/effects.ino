@@ -476,7 +476,7 @@ static void paintBackground(const ShowItem &it, uint32_t frame) {
   for (int y = 1; y < vH; y++) memcpy(canvas[y], canvas[0], vW * 3);
   textEdge = smOn() && behind && (it.effect || it.bg);
   if (smOn() && smEffect(it.effect, frame, behind)) return;
-  if (!smOn() && !behind && scScene(it.effect, frame)) return;   // a whole scene (xscenes.ino)
+  if (!smOn() && !behind && scScene(it.effect, frame, it.look == FV_ALONE)) return;   // a whole scene (xscenes.ino)
   switch (it.effect) {
     case FX_SNOW:
     case FX_SNOWGLOBE:                           // WF2 and behind text: plain snow (the globe itself is Waveshare + full screen)
