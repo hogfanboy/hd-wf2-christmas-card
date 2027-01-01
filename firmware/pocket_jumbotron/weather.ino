@@ -109,11 +109,16 @@ static bool reportGet(float lat, float lon, WxReport &rep) {
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
-  time_t at; String raw;
-  const bool ok = reportSplit(body.c_str(), at, raw);
-  const long age = ok ? (long)(time(nullptr) - at) : 1L << 30;
-  Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
-  if (!ok || age > 80 * 60 || age < -20 * 60) return false;
+  // That server is often too busy to answer (2027-01). The reports are hourly, so the last one is kept and counts until it is
+  // 80 minutes old: one answer an hour is enough, and "now" doesn't jump between the airport and the forecast.
+  static char had[4]; static time_t at = 0; static String raw;
+  if (memcmp(had, best->id, 4)) { memcpy(had, best->id, 4); at = 0; raw = ""; }
+  time_t newAt; String newRaw;
+  const bool got = reportSplit(body.c_str(), newAt, newRaw);
+  if (got && newAt >= at) { at = newAt; raw = newRaw; }
+  const long age = at ? (long)(time(nullptr) - at) : 1L << 30;
+  Serial.printf("Report %.4s, %.0f km: HTTP %d, %s, %ld min old, %s\n", best->id, far, code, got ? "new" : "kept", age / 60, raw.c_str());
+  if (!at || age > 80 * 60 || age < -20 * 60) return false;
   rep = reportRead(raw.c_str());
   return rep.wet || rep.fog || rep.cover >= 0;
 }
