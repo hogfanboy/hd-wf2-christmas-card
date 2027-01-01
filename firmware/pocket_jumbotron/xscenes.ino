@@ -3,7 +3,8 @@
 // place: every LED is worked out for each picture from round shapes with a light on them (like skyart.ino), nothing is
 // stored. scScene() draws effect fx at step f (30 ms) or returns false: then the old one plays. All of it is a function
 // of the step, so there is nothing to set up or to free. Small walls and everything behind words keep the old ones.
-// The buddy visits some of them (not with "No buddy").
+// The buddy visits some of them: not with "No buddy", and not where the item says nobuddy (show.txt). The app offers that
+// choice for the effects in its SC_VISITS (web/app/9-scenes.js): add a new visit there too.
 #if HAS_SCENES
 static const float SC_PI = 3.14159265f;             // (PI is a double: slow and long)
 static float scHash(int i, int k) { return skHash(i, k, 77) / 255.f; }
@@ -28,9 +29,10 @@ static void scBall(float cx, float cy, float rx, float ry, const uint32_t *tone,
   }
 }
 static void scTones(uint32_t c, uint32_t *t) { t[0] = mix(0, c, 0.28f); t[1] = mix(0, c, 0.62f); t[2] = c; t[3] = mix(c, 0xFFFFFF, 0.4f); }
-// The buddy, anywhere. Not there with "No buddy".
+static bool scAlone = false;                        // nobody visits the scene being drawn
+// The buddy, anywhere.
 static void scBuddy(int x, int y, uint32_t f, uint8_t clothes, int eyes, int mouth, bool walk = false, bool air = false) {
-  if (noBuddy) return;
+  if (scAlone) return;
   HlIn s; s.day = true; s.clothes = clothes; s.outfit = -1; hl.n = f; hl.walk = walk;
   hlBuddy(s, x, y, f % 80 < 4 ? BS_WALK_EYES_BLINK : eyes, mouth, walk, air);
 }
@@ -114,7 +116,7 @@ static void scSea(uint32_t f) {
     if (r == 1) { px(x, y, 0xBEF5FF); continue; }
     for (int Y = -r; Y <= r; Y++) for (int X = -r; X <= r; X++) { const int d = X * X + Y * Y; if (d <= r * r + 1 && d > (r - 1) * (r - 1)) px(x + X, y + Y, X + Y < -r / 2 ? 0xFFFFFF : 0x64C8E6); }
   }
-  if (!noBuddy) {                                  // the buddy goes by in its own bubble of air
+  if (!scAlone) {                                  // the buddy goes by in its own bubble of air
     const float q = fmodf(t * 9 + 60, 330) - 40; const int x = lroundf(q), y = 25 + lroundf(4 * scWave(t * 0.9f));
     if (q < 160) {
       scBuddy(x - 10, y - 10, f, 0, (int)(t / 2) & 1 ? BS_WALK_EYES_RIGHT : BS_WALK_EYES, (int)(t / 2) & 1 ? BS_WALK_GRIN : BS_WALK_OH, false, true);
@@ -180,7 +182,7 @@ static void scSnow(uint32_t f) {
   // the buddy on its sled, down the hill in front
   hill(60, 1.6f, 0.05f, 5, 0xF0F8FF, 0x6E91D7);
   const float q = fmodf(t * 24 + 60, 420) - 30;
-  if (q < 160 && !noBuddy) {
+  if (q < 160 && !scAlone) {
     const int x = q, y = 35 + lroundf(1.6f * scWave(q * 0.05f + 5)) - lroundf(3 * std::max(0.f, sinf(q * 0.05f)));
     wwWhole = true; ww.light = 1; wwLean = 0; for (wwPass = 0; wwPass < 2; wwPass++) wpArt(WP_SLED, 24, x - 1, y + 18); wwWhole = false;
     scBuddy(x, y, f, HC_HAT | HC_SCARF, BS_WALK_EYES_HAPPY, BS_WALK_GRIN, false, true);
@@ -258,7 +260,7 @@ static void scConfetti(uint32_t f) {
   }
   for (int i = 0; i < 70; i++) {
     if (i == 67) {
-  if (!noBuddy) {                                  // the buddy, dressed up, jumps for joy
+  if (!scAlone) {                                  // the buddy, dressed up, jumps for joy
         const float j = fabsf(sinf(t * 3.4f)); HlIn s; s.day = true; s.outfit = HO_BDAY; hl.n = f; hl.walk = false;
         hlBuddy(s, 54, 42 - lroundf(5 * j), BS_WALK_EYES_HAPPY, BS_WALK_GRIN, false, j > 0.5f);
       }
@@ -329,7 +331,7 @@ static void scSpace(uint32_t f) {
   static const uint8_t SIZE[] = {15, 20, 15, 23};
   scPlanet(150 - 172 * scFract(q + 0.55f), 13 + 5 * (lap & 1), 5, (lap + (q > 0.45f) + 1) % 4 ? (lap + (q > 0.45f) + 1) % 4 : 2, t);
   const float e = q - 0.5f, X = 63 - 210 * (e * 0.42f + e * e * e * 2.32f); scPlanet(X, 33, SIZE[lap & 3], lap & 3, t);
-  if (!noBuddy) {                                  // the buddy's rocket
+  if (!scAlone) {                                  // the buddy's rocket
     static const char *const ROCKET = "rr.........................." "rrr..wwwwwwwwwwwwwwwww......" "rrrrwwwwwwwwwwwwwwwwwwrrr..." ".rrgwwccwwwccwwwccwwwwrrrrr." ".rrgwwcCwwwcCwwwcCwwwwrrrrrr" "..ggaaaaaaaaaaaaaaaaaarrrrr." "rrrraaaaaaaaaaaaaaaaaarrr..." "rrr..aaaaaaaaaaaaaaaaa......" "rr..........................";
     const float s = fmodf(t * 17 + 20, 300) - 40; const int x = s, y = 26 + lroundf(7 * scWave(t * 0.7f));
     if (s < 170) {
@@ -361,7 +363,7 @@ static void scRain(uint32_t f) {
     if (q < 0.22f) { const int h = 4 * sinf(q / 0.22f * SC_PI); px(x, y - h, 0xFFFFFF); px(x - 1 - h / 2, y - h / 2, 0xBEE6FF); px(x + 1 + h / 2, y - h / 2, 0xBEE6FF); }
   }
   const int bx = 86, by = 29;                      // the buddy on a stone, dry under its umbrella
-  if (!noBuddy) {
+  if (!scAlone) {
     static const uint32_t STONE[] = {0x1E2832, 0x46505F, 0x788291, 0xAAB4BE};
     scBall(bx + 10, by + 25, 15, 5.5f, STONE, 4, 0);
     scBuddy(bx, by, f, HC_UMB, z < 0.9f ? BS_WALK_EYES_UP : BS_WALK_EYES, z < 0.9f ? BS_WALK_OH : BS_WALK_SMILE);
@@ -369,10 +371,10 @@ static void scRain(uint32_t f) {
   for (int i = 0; i < 110; i++) {                  // the rain, near drops longer, brighter and faster
     const int k = i % 3; const float sp = 62 + 34 * k + 12 * scHash(i, 2), road = 74, go = t * sp + scHash(i, 3) * road; const int lap = go / road; const float y = go - lap * road - 8, x = scHash(i, lap % 61) * 146; const int len = 3 + 2 * k;
     if (y > SHORE + 4 + 18 * scHash(i, 5) || y < 10) continue;
-    if (!noBuddy && x > bx - 5 && x < bx + 25 && y > by - 7) continue;
+    if (!scAlone && x > bx - 5 && x < bx + 25 && y > by - 7) continue;
     for (int j = 0; j < len; j++) scMix(x, floorf(y) - j, k == 2 ? 0xD2EBFF : 0x7DAFE6, (0.45f + 0.25f * k) * (1 - j / (len + 1.f)));
   }
-  if (!noBuddy) for (int i = 0; i < 7; i++) {      // drops jump off the umbrella
+  if (!scAlone) for (int i = 0; i < 7; i++) {      // drops jump off the umbrella
     const float q = scFract(t * 2.6f + i * 0.37f); const int s = i & 1 ? 1 : -1; px(bx + 10 + s * (4 + i + q * 5), by - 6 + i / 2 - 3 * sinf(q * SC_PI) + q * 3, 0xD2F0FF);
   }
 }
@@ -532,7 +534,7 @@ static void scBalloons(uint32_t f) {
   scSky(DAY, 4, 0, H);
   skCloud(fmodf(t * 2.2f + 30, 200) - 36, 62, 0, 1, 2, t, SK_WHITE, 0, W - 1, nullptr); skCloud(fmodf(t * 2.2f + 135, 200) - 36, 40, 5, 0.75f, 4, t, SK_WHITE, 0, W - 1, nullptr);
   for (int i = 0; i < 13; i++) {                   // far ones first
-    if (i == 10 && !noBuddy) {
+    if (i == 10 && !scAlone) {
       const float q = scFract(t / 17 + 0.3f) - 0.5f; const int x = 64 + lroundf(7 * scWave(t * 0.45f)), y = 38 - lroundf(q * 60 + q * q * q * 460);   // it lingers in the middle
       if (y > -24 && y < 100) {
         static const int8_t B[][3] = {{-10, -25, 2}, {10, -26, 3}, {0, -33, 0}, {-5, -19, 1}, {6, -20, 5}};
@@ -560,8 +562,9 @@ static void scSparkle(uint32_t f) {
   }
 }
 
-// Draws effect fx as a scene; false = there is none.
-static bool scScene(uint8_t fx, uint32_t f) {
+// Draws effect fx as a scene; false = there is none. alone: this item wants no buddy.
+static bool scScene(uint8_t fx, uint32_t f, bool alone) {
+  scAlone = alone || noBuddy;
   switch (fx) {
     case FX_FISH: scSea(f); return true;
     case FX_SNOWGLOBE:                             // (its own on a Waveshare)
@@ -580,5 +583,5 @@ static bool scScene(uint8_t fx, uint32_t f) {
   return false;
 }
 #else
-static bool scScene(uint8_t, uint32_t) { return false; }
+static bool scScene(uint8_t, uint32_t, bool) { return false; }
 #endif

@@ -116,6 +116,7 @@ async function budPick(id, name) {
     if (none || (card.nobuddy && id === (card.buddy || ''))) await api('/api/settings?nobud=' + +none, { method: 'POST', tries: 3 });   // off, or the one it has comes back
     else await budSend(id);
     if (card.nobuddy !== undefined) card.nobuddy = none;
+    items.forEach(i => i.visitRow?.());
     st.className = 'status ok'; st.textContent = none ? 'The buddy is off: clean weather screens and clocks from now on.' : `${name} is on your screen now.`;
   } catch (err) { st.className = 'status err'; st.textContent = 'Didn\'t work: ' + err.message; }
   budBusy = false; budMark(); bpUse(card.buddy || ''); updateSpace();
