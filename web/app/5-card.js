@@ -381,13 +381,13 @@ $('send').onclick = async () => {
     }
     cacheOnly(new Set(sizes.keys()));
     // radar maps (one per town and range), for screens with radar software
-    const maps = radarNeeds(list);
+    const maps = radarNeeds(list); let noMap = false;
     if (maps.length && !newer('1.1.0-beta1', card.fw)) {
       let k = 0;
       for (const [lat, lon, z] of maps) {
         st.textContent = maps.length > 1 ? `Making the radar maps, ${k + 1} of ${maps.length}…` : 'Making the radar map…';
         const m = await radarMap(lat, lon, z);
-        if (!m) continue;                           // no map (website unreachable): the radar shows on black
+        if (!m) { noMap = true; continue; }                           // no map (website unreachable): the radar shows on black
         const fd = new FormData();
         fd.append('file', new Blob([m]), `radar${++k > 1 ? k : ''}.map`);
         await api('/api/upload', { method: 'POST', body: fd, tries: 3 });
@@ -399,7 +399,7 @@ $('send').onclick = async () => {
     }
     await api('/api/show', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: lines.join('\n') + '\n', tries: 3 });
     await api('/api/play', { method: 'POST', tries: 3 });
-    onScreenNow(list, sig);
+    onScreenNow(list, sig); sendAgain = noMap;
     if (showState === 'failed') { showState = 'ok'; $('showStatus').className = 'status ok'; $('showStatus').textContent = '✓ Your screen plays the list below.'; }
     st.className = 'status ok'; st.textContent = `Done! ${list.length} item${list.length > 1 ? 's are' : ' is'} now playing.`
       + (already ? ` ${already} picture${already > 1 ? 's were' : ' was'} already on the screen, so ${already > 1 ? 'they weren’t' : 'it wasn’t'} sent again.` : '');
