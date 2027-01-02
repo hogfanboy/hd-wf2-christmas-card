@@ -90,34 +90,88 @@ static float feelsUS(float t, float mph, float hum) {
   return h;
 }
 static bool wxMainland(float lat, float lon) { return lat > 24 && lat < 50 && lon > -125 && lon < -66; }   // where the gusts below were measured
-// The latest report of the nearest airport (US, up to 25 miles away; Iowa State University passes them on over plain http, 1 KB).
-// False = none near, no answer, or older than 80 minutes: then "now" is the forecast's, as everywhere else.
-static bool reportGet(float lat, float lon, WxReport &rep) {
+// The latest report of the nearest airport (US, up to 25 miles away). It comes from weather.gov over the connection the alerts
+// open anyway (reportAsk, called by alertsGet: https takes ~74 KB to start, a second question on it nothing more) and is used
+// by the next forecast. Without one from there in the last 25 minutes (just started, alerts off, no answer) Iowa State
+// University is asked over plain http (reportIowa), which is often too busy to answer since 2027-01. The reports are hourly,
+// so the last one counts until it is 80 minutes old, and "now" doesn't jump between the airport and the forecast.
+// Only the task touches this (wxfetch.ino).
+static struct { char id[4]; time_t at; String raw; uint32_t govAt; } seenRep = {};   // govAt: millis() of weather.gov's last answer
+static const WxStation *reportStation(float lat, float lon) {   // the nearest one; another one than before = nothing seen yet
   const WxStation *best = nullptr; float far = 40;     // km
   for (const WxStation &a : WX_STATIONS) {
     const float dy = (a.lat / 100.0f - lat) * 111.2f, dx = (a.lon / 100.0f - lon) * 111.2f * cosf(lat * 0.01745f), d = sqrtf(dx * dx + dy * dy);
     if (d < far) { far = d; best = &a; }
   }
-  if (!best || !timeValid()) return false;
-  char url[96]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/json/current.py?station=%.4s&network=%.2s_ASOS", best->id, best->st);
+  if (best && memcmp(seenRep.id, best->id, 4)) { seenRep = {}; memcpy(seenRep.id, best->id, 4); }
+  return best;
+}
+static void reportKeep(time_t at, const char *raw) { if (at >= seenRep.at) { seenRep.at = at; seenRep.raw = raw; } }
+// False = no airport near, or nothing newer than 80 minutes: then "now" is the forecast's, as everywhere else.
+static bool reportGet(float lat, float lon, WxReport &rep) {
+  const WxStation *s = timeValid() ? reportStation(lat, lon) : nullptr;
+  if (!s) return false;
+  const bool gov = seenRep.govAt && millis() - seenRep.govAt < 25UL * 60 * 1000;
+  if (!gov) reportIowa(s->id);
+  const long age = seenRep.at ? (long)(time(nullptr) - seenRep.at) : 1L << 30;
+  Serial.printf("Report %.4s (%s): %ld min old, %s\n", s->id, gov ? "weather.gov" : "Iowa State", age / 60, seenRep.raw.c_str());
+  if (age > 80 * 60 || age < -20 * 60) return false;
+  rep = reportRead(seenRep.raw.c_str());
+  return rep.wet || rep.fog || rep.cover >= 0;
+}
+// Asks weather.gov on an open connection. Stops reading at the newest report (5-20 KB).
+static void reportAsk(HTTPClient &http, WiFiClientSecure &tls, float lat, float lon) {
+  const WxStation *s = reportStation(lat, lon);
+  if (!s) return;
+  char url[96]; snprintf(url, sizeof(url), "https://api.weather.gov/stations/%s%.4s/observations?limit=13", s->id[3] ? "" : "K", s->id);   // (Alaska, Hawaii...: 4 letters)
+  const uint32_t t0 = millis(); uint32_t bytes = 0; bool found = false;
+  if (!http.begin(tls, url)) return;
+  http.addHeader("Accept", "application/geo+json");
+  const int code = http.GET();
+  if (code == 200) {
+    ReportScan scan; uint8_t buf[256]; uint32_t last = millis();
+    const int len = http.getSize();
+    WiFiClient *st = http.getStreamPtr();
+    while (!found && bytes < 90000 && (len < 0 || bytes < (uint32_t)len) && millis() - t0 < 8000 && millis() - last < 3000) {
+      const size_t av = st->available();
+      if (!av) { if (!st->connected()) break; delay(2); continue; }
+      const int n = st->readBytes(buf, std::min(av, sizeof(buf)));
+      if (n <= 0) continue;
+      bytes += n; last = millis();
+      for (int i = 0; i < n && !found; i++) found = scan.feed(buf[i]);
+    }
+    const time_t at = found ? isoTime(scan.at) : 0;
+    if (at) { reportKeep(at, scan.raw); seenRep.govAt = millis() | 1; }
+  }
+  Serial.printf("Report %.4s from weather.gov: HTTP %d, %u bytes, %u ms%s\n", s->id, code, (unsigned)bytes, (unsigned)(millis() - t0), found ? "" : ", none");
+}
+static void reportIowa(const char *id) {
+  char url[160]; snprintf(url, sizeof(url), "http://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=%.4s&data=metar&hours=2&format=onlycomma&report_type=3&report_type=4", id);
   HTTPClient http;
   http.setConnectTimeout(3000);
   http.setTimeout(4000);
-  if (!http.begin(url)) return false;
+  if (!http.begin(url)) return;
   const int code = http.GET();
   const String body = code == 200 ? http.getString() : "";
   http.end();
-  auto text = [&](const char *key) {
-    int i = body.indexOf(key);
-    if (i < 0 || (i = body.indexOf('"', i + strlen(key))) < 0) return String();
-    return body.substring(i + 1, body.indexOf('"', i + 1));
-  };
-  const String at = text("\"utc_valid\":"), raw = text("\"raw\":");
-  const long age = at.length() ? (long)(time(nullptr) - isoTime(at.c_str())) : 1L << 30;
-  Serial.printf("Report %.4s, %.0f km: HTTP %d, %ld min old, %s\n", best->id, far, code, age / 60, raw.c_str());
-  if (!raw.length() || age > 80 * 60 || age < -20 * 60) return false;
-  rep = reportRead(raw.c_str());
-  return rep.wet || rep.fog || rep.cover >= 0;
+  time_t at; String raw;
+  if (reportSplit(body.c_str(), at, raw)) reportKeep(at, raw.c_str());
+  else Serial.printf("Report %.4s from Iowa State: HTTP %d, none\n", id, code);
+}
+// The newest line of the answer: "DPA,2027-01-01 15:52,KDPA 011552Z 36003KT ..." (UTC).
+static bool reportSplit(const char *s, time_t &at, String &raw) {
+  at = 0;
+  for (s = strchr(s, '\n'); s && *++s; s = strchr(s, '\n')) {   // the first line: names
+    int Y, M, D, h, m;
+    const char *c1 = strchr(s, ','), *c2 = c1 ? strchr(c1 + 1, ',') : nullptr;
+    if (!c2 || sscanf(c1 + 1, "%d-%d-%d %d:%d", &Y, &M, &D, &h, &m) != 5) continue;
+    char iso[40]; snprintf(iso, sizeof(iso), "%04d-%02d-%02dT%02d:%02d:00Z", Y, M, D, h, m);
+    const time_t t = isoTime(iso);
+    if (t <= at) continue;
+    at = t; raw = "";
+    for (const char *p = c2 + 1; *p && *p != '\r' && *p != '\n'; p++) raw += *p;
+  }
+  return at && raw.length() > 10;
 }
 // In the US the sky of the dry hours comes from the National Weather Service's blend of forecasts (NBM, also from Open-Meteo):
 // against 14 airports over three weeks in December it called 6 of 863 clear hours cloudy, the usual forecast 44 (17 with
@@ -248,13 +302,23 @@ static bool forecastGet(const String &extra) {
   body = String();                                     // its memory back before the next request
   const float vis = skyGet(extra.substring(c1 + 1, c2), extra.substring(c2 + 1));
   // Now: what the airport nearby sees goes before the forecast. The first hour shows the same.
+  // Rain and snow need two of three: airport, forecast, radar. The radar is only asked when one of the others has some.
   WxReport rep;
-  wx.wetNow = false;
-  if (reportGet(lat, lon, rep)) {
-    const int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
-    wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
-    wx.wetNow = rep.wet && wx.code > 48;
+  const bool seen = reportGet(lat, lon, rep), fcWet = wx.code > 48;
+  int chance = wx.hrN > 1 ? std::max(wx.hrPop[0], wx.hrPop[1]) : 100;
+  const int radar = (fcWet || rep.wet) && wxMainland(lat, lon) ? rdNear(lat, lon, &wj->rd.stop) : -1;   // (elsewhere no radar = no echo)
+  const bool wet = radar >= 0 && nowWet(rep.wet, fcWet, radar);
+  if (radar >= 0) {
+    Serial.printf("Rain or snow: airport %d, forecast %d, radar %d: %s\n", rep.wet, fcWet ? wx.code : 0, radar, wet ? "yes" : "no");
+    if (wet) chance = 100;
+    else {
+      rep.wet = 0;
+      if (fcWet) wx.code = 3;                          // the airport knows the sky
+      for (int i = 0; i < wx.mnN && i < 3; i++) wx.mnRain[i] = wx.mnSnow[i] = 0;   // no "RAINING NOW" either: dry for half an hour
+    }
   }
+  if (seen) wx.code = reportCode(rep, wx.code, chance, vis > FOG_M);
+  wx.wetNow = wx.code > 48 && (rep.wet || wet);
   if (wx.hrN && wx.wetNow) { wx.hrCode[0] = wx.code; wx.hrPop[0] = std::max<int>(wx.hrPop[0], 60); }
   else if (wx.hrN && wx.code <= 48 && wx.hrPop[0] < 50) wx.hrCode[0] = wx.code;
   wx.key = extra; wx.at = millis(); wx.ok = true; wx.failAt = 0;
@@ -319,6 +383,7 @@ void budTest(int k) {
   if (k >= 110 && k <= 119) { stkDemoAsk(k); return; }   // stocks (xstocks.ino)
   if (k == 120 || k == 121) { skDemo = k; buttonAction = BTN_NEXT; return; }   // the sun and the clouds (skDemoPlay)
   if (k >= 70 && k <= 73) { rdDemoAsk(k); return; }   // radar (radar.ino)
+  if (k >= 130 && k <= 132) { fwDemoAsk(k); return; }   // fireworks (xfworks.ino)
   if (k >= 30) { wwDemoAsk(k); return; }           // the walking buddy's effects (wxwalk.ino)
   budForce = k >= BUD_HOL && k < BUD_HOL + HO_COUNT ? k : constrain(k, 0, (int)BUD_HOL_DEMO); budLast = 0; }
 // The weather for a screen that isn't a weather item: the show's last forecast (up to 2 hours old), else the
@@ -334,39 +399,60 @@ static bool skNow(int kind, uint32_t *c) {
   for (int q = 0; q < 3; q++) c[q] = skEve(past, q);
   return past < 78;
 }
-// The now screen's big temperature floats over its sky with a soft shadow (Hog picked it on the panel). Its shape is
-// taken on an empty canvas before the screen is painted (tempShape), and drawn after the sky and the icon (tempDraw).
-static struct { uint8_t on[64][16]; uint32_t ink[128]; int y1; } bt;
-static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 64 && bt.on[y][x >> 3] >> (x & 7) & 1; }
+// The now screen's big temperature stands out of its sky (Hog picked it from pictures, 2027-01-01): a front lit from above, a
+// solid side to the lower right in the theme's dark shade, a black line around it all and a soft shadow. Its shape is taken
+// on an empty canvas (tempShape), and drawn after the sky and the icon (tempDraw). on, side: bit x of row y (only the rows it can use).
+static struct { uint32_t on[52][4], side[52][4], ink[128]; int y1, deg; } bt;   // deg: the degree sign's first column
+static bool btAt(int x, int y) { return (unsigned)x < 128 && (unsigned)y < 52 && bt.on[y][x >> 5] >> (x & 31) & 1; }
 static void tempShape(const ShowItem &it, const String &temp) {
   memset(canvas, 0, CANVAS_BYTES);
   const uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
   const int tw = textWidth(temp), x = 48 + (80 - tw - (pjLabels ? 0 : 8)) / 2, base = textBaseline(f, 2, 40);
-  bt.y1 = digitTop(base);
+  bt.y1 = digitTop(base); bt.deg = x + (pjLabels ? textWidth(temp.substring(0, temp.length() - 1)) : tw);
   drawText(temp, x, base, it, millis());
   if (!pjLabels) { const uint32_t c = it.rainbow ? 0xFFFFFF : it.fg; cg.rgb(c); cg.drawCircle(x + tw + 4, bt.y1 + 3, 2, 0); cg.drawCircle(x + tw + 4, bt.y1 + 3, 1, 0); }
-  memset(bt.on, 0, sizeof(bt.on));
-  for (int Y = 0; Y < 64; Y++) for (int X = 0; X < 128; X++) {
+  memset(bt.on, 0, sizeof(bt.on)); memset(bt.side, 0, sizeof(bt.side));
+  for (int Y = 0; Y < 52; Y++) for (int X = 0; X < 128; X++) {
     const uint8_t *q = canvas[Y][X];
-    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 3] |= 1 << (X & 7); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
+    if (q[0] | q[1] | q[2]) { bt.on[Y][X >> 5] |= 1u << (X & 31); bt.ink[X] = q[0] << 16 | q[1] << 8 | q[2]; }
   }
+  for (int Y = 1; Y < 52; Y++) for (int X = 1; X < 128; X++)   // 2 LEDs deep, the small degree sign 1
+    if (!btAt(X, Y) && (btAt(X - 1, Y - 1) || (X < bt.deg && btAt(X - 2, Y - 2)))) bt.side[Y][X >> 5] |= 1u << (X & 31);
 }
-// light: 0 = day, 1 = around sunrise and sunset (warmer), 2 = night (moonlight, and a dim blue shadow that shows on black)
+static bool btHole(int X, int Y) {                 // inside the degree sign's ring: the sky shows there
+  bool l = false, r = false, u = false, d = false;
+  for (int k = 1; k < 7; k++) { l |= X - k >= bt.deg && btAt(X - k, Y); r |= btAt(X + k, Y); u |= btAt(X, Y - k); d |= btAt(X, Y + k); }
+  return l && r && u && d;
+}
+// light: 0 = day, 1 = around sunrise and sunset (a little warmer), 2 = night (moonlight, only the side keeps the theme's color)
 static void tempDraw(int light) {
-  for (int Y = 0; Y < 52; Y++) for (int X = 40; X < 128; X++) {
-    if (btAt(X, Y)) {                              // lighter at the top, deeper at the bottom
-      const float v = budClamp((Y - bt.y1) / 36.0f);
-      uint32_t c = v < 0.5f ? mix(bt.ink[X], 0xFFFFFF, 0.4f * (1 - 2 * v)) : mix(bt.ink[X], 0xC86000, 0.5f * (v - 0.5f));
-      if (light) c = mix(c, light == 1 ? 0xFF7840 : 0xD8DCF0, light == 1 ? 0.35f : 0.85f);
-      px(X, Y, c);
-    } else if (light == 2) {
-      bool edge = false;
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) edge |= btAt(X + i, Y + j);
-      if (edge) px(X, Y, 0); else if (btAt(X - 2, Y - 2) || btAt(X - 3, Y - 3) || btAt(X - 4, Y - 4)) px(X, Y, 0x24346E);
-    } else {
-      int n = 0;
-      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) n += btAt(X - 4 + i, Y - 4 + j);
-      if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (12 - n) / 12;
+  uint32_t near[3][4] = {};                        // the rows above, here and below: digits and side, one LED wider on both sides
+  auto wide = [](int Y, uint32_t *o) {
+    uint32_t a[4]; for (int i = 0; i < 4; i++) a[i] = Y < 52 ? bt.on[Y][i] | bt.side[Y][i] : 0;
+    for (int i = 0; i < 4; i++) o[i] = a[i] | a[i] << 1 | (i ? a[i - 1] >> 31 : 0) | a[i] >> 1 | (i < 3 ? a[i + 1] << 31 : 0);
+  };
+  wide(0, near[2]);
+  for (int Y = 0; Y < 52; Y++) {
+    memmove(near[0], near[1], sizeof(near[0]) * 2); wide(Y + 1, near[2]);
+    const float v = budClamp((Y - bt.y1) / 35.0f);
+    uint32_t was = 0x1000000, front = 0, side = 0;   // worked out once a row (a rainbow has more)
+    for (int X = 40; X < 128; X++) {
+      const int i = X >> 5; const uint32_t b = 1u << (X & 31);
+      const bool on = bt.on[Y][i] & b, sd = bt.side[Y][i] & b;
+      if (on || sd) {
+        const uint32_t ink = bt.ink[X] ? bt.ink[X] : th().main;
+        if (ink != was) {
+          was = ink; front = digitFront(ink, digitLow(ink), v); side = digitSide(ink);
+          if (light == 1) front = mix(front, 0xFF8C50, 0.15f);
+          if (light == 2) { front = mix(mix(0xF4F6FF, 0xB4BEDC, v), front, 0.12f); side = mix(side, 0, 0.2f); }
+        }
+        px(X, Y, on ? front : side);
+      } else if ((near[0][i] | near[1][i] | near[2][i]) & b) { if (X < bt.deg || !btHole(X, Y)) px(X, Y, 0); }
+      else if (light != 2) {
+        int n = 0;
+        for (int q = -1; q <= 1; q++) for (int p = -1; p <= 1; p++) n += btAt(X - 4 + p, Y - 4 + q);
+        if (n) for (int k = 0; k < 3; k++) canvas[Y][X][k] = canvas[Y][X][k] * (14 - n) / 14;
+      }
     }
   }
 }
@@ -399,7 +485,7 @@ static int budOutfit() {
 // Which cameo this screen gets (call once as it starts). weatherItem = the weather screen itself (always).
 // On a holiday, birthday or countdown day the buddy wears the day's outfit instead of acting out the weather.
 uint8_t budPick(bool weatherItem) {
-  budSlot = weatherItem;
+  budSlot = weatherItem; cuFree();
   if (noBuddy) return BUD_NONE;
   if (budForce == BUD_DEMO || budForce == BUD_HOL_DEMO) return budForce;
   if (!weatherItem && budLast && millis() - budLast < 120000UL) return BUD_NONE;
@@ -523,33 +609,74 @@ static void wxStars(int cx, int cy, uint32_t frame) {
 }
 // The big fog, rain, storm and snow of the "now" screen, 41 x 45 around cx, cy, each LED by LED.
 static int wxWave(int a) { return (int)sin8(a) - 128; }
-// Fog: a tall fir with smaller ones further back, all standing in a rolling gray bank (the 5 days' fog, wgFog, up close).
+// Fog: a tall fir with smaller ones further back (the 5 days' fog, wgFog, up close).
 static uint32_t wxFir(int dx, int d, uint32_t lit, uint32_t dark) {   // d rows under the tip, dx from the trunk; 0 = no tree here
   if (d < 0) return 0;
   const int in = d % 7, w = d < 2 ? 0 : d / 7 * 2 + (in * 5 + 3) / 7;   // tiers of branches, 7 rows each
   if (abs(dx) > w || (in == 6 && (dx + w) & 1 && w > 2)) return 0;
   return dx > 0 || in > 4 ? dark : lit;
 }
-static void wxFog(int cx, int cy, uint32_t f) {
-  const int B = cy + 22;
-  for (int x = -20; x <= 20; x++) {
-    const int far = cy + wxWave(x * 6 - f * 2) / 45 + wxWave(x * 13 + f) / 80;
-    const int near = cy + 9 + wxWave(x * 10 - f * 2 + 120) / 45 + wxWave(x * 11 + f + 180) / 80;
-    const int side = std::min(8, 21 - abs(x));       // thins out at the sides
-    for (int y = std::max(0, cy - 20); y < B; y++) {
-      uint32_t c = 0;
-      auto veil = [&](int a, int g) {
-        a = a * side / 8;
-        const int v[3] = {g, g + 7, std::min(255, g + 20)};
-        uint32_t o = 0; for (int i = 0; i < 3; i++) o = o << 8 | (((c >> (16 - 8 * i) & 255) * (255 - a) + v[i] * a) / 255);
-        c = o;
+// Smooth noise over the picture, worked out at every 4th LED of every 2nd row and blended in between: row(y) readies
+// row y (go down from 0), at(x) reads it, 0..1.
+struct FogNoise {
+  float kx, ky, x0, y0, z; float a[33], b[33]; int have;
+  FogNoise(float kx_, float ky_, float x0_, float y0_, float z_) : kx(kx_), ky(ky_), x0(x0_), y0(y0_), z(z_), have(-1) { fill(b, 0); }
+  void fill(float *o, int y) { for (int i = 0; i < 33; i++) o[i] = skNoise(i * 4 * kx + x0, y * ky + y0, z); }
+  void row(int y) {
+    while (have < y / 2) { have++; memcpy(a, b, sizeof(a)); fill(b, have * 2 + 2); }
+    if (y & 1) for (int i = 0; i < 33; i++) mid[i] = (a[i] + b[i]) / 2; else memcpy(mid, a, sizeof(a));
+  }
+  float mid[33];
+  float at(int x) const { const int i = x >> 2; return mid[i] + (mid[i + 1] - mid[i]) * (x & 3) * 0.25f; }
+};
+// A foggy sky: low gray cloud across the whole panel that hangs in soft lumps, drifts slowly and breaks up into dots.
+static void fogDeck(uint32_t f, bool day) {
+  static const uint8_t DOTS[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  const float d = f * 0.012f, lum = day ? 1 : 0.5f;
+  FogNoise big(0.055f, 0.10f, d, 3, d * 0.5f), small(0.13f, 0.26f, d * 1.6f, 20, d + 7);
+  for (int y = 0; y < 30; y++) {
+    big.row(y); small.row(y);
+    for (int x = 0; x < W; x++) {
+      const float n = big.at(x) * 0.65f + small.at(x) * 0.35f, cover = (15 + n * 20 - y) / 13;   // under 1: fewer and fewer dots
+      if (cover * 16 <= DOTS[y & 3][x & 3]) continue;
+      const float v = std::max(34.f, (150 - y * 4.2f) * (0.62f + 0.76f * n)) * lum;
+      px(x, y, (int)(v * 0.92f) << 16 | (int)v << 8 | std::min(255, (int)(v * 1.14f)));
+    }
+  }
+}
+// The firs in a bank of mist that rolls over their feet and runs out to the right, under the number (drawn later). It is
+// gone by the line with the high and the low.
+static void wxFog(int cx, int cy, uint32_t f, bool day) {
+  static const int N = 92, END = 54;
+  const float d = f * 0.02f;
+  float far[N], near[N]; uint8_t farA[N], nearA[N], wispA[N]; float wisp[N];   // per column: where each veil starts and how thick it is
+  for (int x = 0; x < N; x++) {
+    const float out = budSmooth((x - 32) / 60.f);  // past the trees it sinks and thins
+    far[x] = cy + wxWave(x * 6 - f) / 45.f + wxWave(x * 13 + f / 2) / 80.f + out * 26;
+    near[x] = cy + 8 + wxWave(x * 8 - f + 120) / 50.f + wxWave(x * 11 + f / 2 + 180) / 90.f + out * 16;
+    farA[x] = 255 * (1 - budSmooth((x - 34) / 34.f)); nearA[x] = 255 * (1 - budSmooth((x - 40) / 54.f));
+    wispA[x] = 128 * (1 - budSmooth((x - 34) / 22.f)) * budSmooth(x / 6.f);
+    wisp[x] = x < 60 ? cy - 4.5f + 7 * skNoise(x * 0.06f + d * 2, 40, d * 0.3f) + x * 0.06f : 0;
+  }
+  const uint32_t back[2] = {0x1E5A40, 0x143E2C}, front[2] = {day ? 0x37B468u : 0x288250u, day ? 0x1E7D46u : 0x165A34u};
+  const float lum = day ? 1 : 0.62f;
+  FogNoise roll(0.07f, 0.22f, d, 0, d * 0.4f);
+  for (int y = std::max(0, cy - 20); y < END; y++) {
+    roll.row(y);
+    const float melt = budSmooth((END - y) / 9.f) / 255;
+    for (int x = 0; x < N; x++) {
+      const int dx = x - cx; const bool tree = abs(dx) < 23 && y < cy + 24;
+      const float n = roll.at(x); uint8_t *q = canvas[y][x];
+      auto veil = [&](float a, float g) {
+        if (a <= 0.01f) return;
+        const int k = std::min(a, 0.94f) * 256; g *= lum; const int v[3] = {(int)g, (int)g + 7, std::min(255, (int)g + 18)};
+        for (int i = 0; i < 3; i++) q[i] = (q[i] * (256 - k) + v[i] * k) >> 8;
       };
-      if (uint32_t t = wxFir(x + 12, y - cy + 11, 0x1E5A40, 0x143E2C)) c = t;
-      if (uint32_t t = wxFir(x - 13, y - cy + 8, 0x1E5A40, 0x143E2C)) c = t;
-      if (y >= far) veil(std::min(150, 60 + (y - far) * 30), 120 + wxWave(x * 7 - f * 2 + y * 32) / 7);
-      if (uint32_t t = wxFir(x + 1, y - cy + 20, 0x37B468, 0x1E7D46)) c = t;
-      if (y >= near) veil(std::min(255, 60 + (y - near) * 30), 175 + wxWave(x * 7 + f * 2 + y * 32) / 7);
-      if (c) wxPx(cx + x, y, c);
+      if (tree) for (int s = 0; s < 2; s++) if (const uint32_t t = s ? wxFir(dx - 13, y - cy + 8, back[0], back[1]) : wxFir(dx + 12, y - cy + 11, back[0], back[1])) px(x, y, t);
+      if (y >= far[x] && farA[x]) veil(std::min(0.62f, 0.15f + (y - far[x]) * 0.10f) * (0.6f + 0.7f * n) * farA[x] * melt, 91 + 50 * n);
+      if (tree) if (const uint32_t t = wxFir(dx + 1, y - cy + 20, front[0], front[1])) px(x, y, t);
+      if (wispA[x]) { const float c = fabsf(y - wisp[x]); if (c < 3.5f) veil(wispA[x] * (1 - c / 3.5f) / 256, 150); }   // a wisp across the trees
+      if (y >= near[x] && nearA[x]) veil(std::min(0.95f, 0.14f + (y - near[x]) * 0.12f) * (0.55f + 0.75f * n) * nearA[x] * melt, 137 + 70 * n);
     }
   }
 }
@@ -636,7 +763,7 @@ static void wxIcon(int kind, bool day, int moon, uint32_t frame, int cx, int cy)
       skCloud(cx - 4 - sway, cy + (two ? 3 : 6), 2, 0.85f, 5, t + 9, SK_GRAY, lo, hi, nullptr);
       skCloud(cx + 2 + sway, cy + (two ? 16 : 21), 3, two ? 0.95f : 1.05f, 1, t, SK_WHITE, lo, hi, nullptr);
       break;
-    case WX_FOG: if (two) wgFog(cx, 9, frame); else wxFog(cx, cy + 2, frame); break;
+    case WX_FOG: if (two) wgFog(cx, 9, frame); else wxFog(cx, cy + 2, frame, day); break;
     case WX_RAIN: case WX_STORM:
       if (!two) { wxRainBig(cx, cy, frame, kind == WX_STORM); break; }
       wxFall(false, cx - 12, 26, cy + 4, 13, 8, frame);
@@ -919,7 +1046,7 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
     http.setConnectTimeout(5000);
     http.setTimeout(6000);
     http.setUserAgent("PocketJumbotron/1.0 (github.com/hogfanboy/hd-wf2-christmas-card)");   // weather.gov asks for one
-    http.setReuse(false);                          // the server hangs up after its answer: else its ~50 KB stay taken for 4 more seconds
+    bool whole = false;                            // the answer was read to its end: the connection can take the next question
     if (http.begin(tls, "https://api.weather.gov/alerts/active?status=actual&point=" + key)) {
       http.addHeader("Accept", "application/geo+json");
       code = http.GET();
@@ -938,7 +1065,9 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
         WiFiClient *st = http.getStreamPtr();
         uint32_t last = millis();
         const int len = http.getSize();            // -1 = not said
-        while (bytes < 150000 && (len < 0 || bytes < (uint32_t)len) && millis() - t0 < 12000 && millis() - last < 4000) {
+        uint64_t tail = 0;                         // the last 7 bytes: an answer in pieces (no length) ends with an empty one
+        whole = !len;
+        while (!whole && bytes < 150000 && millis() - t0 < 12000 && millis() - last < 4000) {
           size_t av = st->available();
           if (!av) { if (!st->connected()) break; delay(2); continue; }
           int got_n = st->readBytes(buf, std::min(av, sizeof(buf)));
@@ -946,6 +1075,8 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
           bytes += got_n; last = millis();
           for (int b = 0; b < got_n; b++) {
             char c = buf[b];
+            tail = (tail << 8 | (uint8_t)c) & 0xFFFFFFFFFFFFFF;
+            if (len < 0 && tail == 0x0D0A300D0A0D0A) whole = true;   // "\r\n0\r\n\r\n"
             if (kk >= 0) {
               if (vs == 0) { if (c == ' ') continue; if (c == '"') { vs = 1; vl = 0; continue; } vl = 0; }   // null or a number
               else if (vs == 2) { vs = 1; if (vl < 47) val[vl++] = c; continue; }
@@ -964,9 +1095,14 @@ static void alertsGet(const String &extra) {       // runs in the task: fills wj
               else ks[k] = c == '"';
             }
           }
+          if (len >= 0 && bytes >= (uint32_t)len) whole = true;
         }
       }
       http.end();
+      if (whole && tls.connected()) {              // the nearest airport's report comes along: nothing to do with the alerts
+        const int c = key.indexOf(',');
+        reportAsk(http, tls, key.substring(0, c).toFloat(), key.substring(c + 1).toFloat());
+      }
     }
   }
   Serial.printf("Alerts %s: HTTP %d, %u bytes, %u ms, %u alerts\n", key.c_str(), code, (unsigned)bytes, (unsigned)(millis() - t0), n);
@@ -1147,11 +1283,12 @@ static void playWeather(const ShowItem &item) {
   auto nowScreen = [&]() -> bool {                 // true = interrupted
   start = millis();
   shownValid = false; drawn = {};
-  size_t sayWas = 99; uint32_t sayFrom = 0;
+  size_t sayWas = 99; uint32_t sayFrom = 0; bool shaped = false;
+  memset(ck.on, 0, sizeof(ck.on));
   while (millis() - start < total) {
     uint32_t t0 = millis();
     const bool deep = !smOn() && !(fullOn() && wx.fcN > 1) && !fineOn();   // the temperature with its shadow
-    if (deep) tempShape(it, temp);
+    if (deep && (!shaped || it.rainbow)) { tempShape(it, temp); shaped = true; }
     paintBackground(it, frame);
     if (smOn()) {
       size_t si = std::min<size_t>(say.size() - 1, (millis() - start) / per);
@@ -1162,8 +1299,10 @@ static void playWeather(const ShowItem &item) {
       fullNow(it, kind, moon, w.s, w.c, frame, millis());
     } else {
     uint32_t sc[3]; const bool sky = skNow(kind, sc);
-    if (sky) skSky(0, W, 0, 42, sc, 3);
-    wxIcon(kind, wx.day, moon, frame, 23, 21);
+    if (deep && kind == WX_FOG) fogDeck(frame, wx.day);
+    else if (sky) { skSky(0, W, 0, 42, sc, 3); skyFade(42); if (deep) cloudShadow(42); }
+    if (deep) { memset(ck.on, 0, sizeof(ck.on)); ck.rec = true; }
+    wxIcon(kind, wx.day, moon, frame, 23, 21); ck.rec = false;
     uint8_t f = fitBig(it.font, temp, pjLabels ? 78 : 70, 0);
     int deg = pjLabels ? 0 : 8;
     int tw = textWidth(temp), x = 48 + (80 - tw - deg) / 2, base = textBaseline(f, 2, 40);
@@ -1193,6 +1332,7 @@ static void playWeather(const ShowItem &item) {
     }
     if (warn && (millis() / 400) % 2 == 0) alertTriangle(5, 0, ALERT_COLOR[3], 0);   // a warning is on: flashing sign
     budDraw(bud, millis() - start);
+    fwBehind();                                      // xfworks.ino
     pushCanvas();
     frame++;
     if (waitFrame(t0, 40)) return true;
@@ -1258,7 +1398,7 @@ static void playWeather(const ShowItem &item) {
         wxMinMs = SM_FLIP_DAYS ? smFlipMs(std::min(WX_DAYS, wx.fcN)) : stripMs(dayStripW()); wxTick = SM_FLIP_DAYS ? 40 : STRIP_PXMS;
         stop = wxScreen(it, frame, smDays); break;
       case S_WIND: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swWind : drawWind); break;   // xwind.ino
-      case S_HUMIDITY: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawHumidity); break;
+      case S_HUMIDITY: wxMinMs = wnMs(it); stop = wxScreen(quick, frame, smOn() ? swHumidity : drawWindow); break;   // xwindow.ino
       case S_DETAILS:
         stop = wxScreen(it, frame, smOn() ? smDetails : drawDetails); break;
       case S_AIR:

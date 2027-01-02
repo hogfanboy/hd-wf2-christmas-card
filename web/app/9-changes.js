@@ -12,6 +12,10 @@ const showSig = (list = ready()) => (shuffle ? 'shuffle\n' : '') + list.map(it =
 function onScreenNow(list, sig) { sentItems = list.slice(); sentSig = sig ?? showSig(ready().filter(i => list.includes(i))); }
 const takenOut = () => sentItems.filter(i => !items.includes(i));
 const unsent = () => (showState === 'ok' || showState === 'failed') && (showSig() !== sentSig || items.some(i => i.busy));
+// Nothing to send: Send is dimmed. Only when the page knows what the screen plays, and a second Send wouldn't help either
+// (a radar map that couldn't be made, a birthday list that couldn't be read, a weather item whose missing town Send explains).
+let sendAgain = false;
+const nothingNew = () => showState === 'ok' && !unsent() && !sendAgain && !items.some(i => (i.kind === 'weather' && !i.lat) || i.unread);
 addEventListener('beforeunload', (e) => { if (!leaving && (sending || unsent())) e.preventDefault(); });
 
 // ✕ leaves a line with Undo where the item was, until the next ✕ or for 10 seconds.

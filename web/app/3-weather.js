@@ -157,7 +157,7 @@ const WX_PAGES = [
   ['radar', 'radar', 'Rain radar map, the last hour: only when rain or snow is on the way RZOOM <span class="muted">(radar <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a>, map <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>)</span>'],
   ['hourly', 'hourly', 'The next 12 hours'],
   ['forecast', 'fc', 'The next 5 days'],
-  ['details', 'details', 'Wind, humidity, UV, dew point'],
+  ['details', 'details', 'Wind, and "Open the windows?" with dew point and humidity'],
   ['air', 'air', 'Air quality'],
   ['sun', 'sun', 'Sunrise, sunset and the moon'],
 ];
@@ -384,7 +384,7 @@ function feelsUS(t, mph, hum) {
   else if (hum > 85 && t <= 87) h += (hum - 85) / 10 * (87 - t) / 5;
   return h;
 }
-// The nearest airport's report on the sky and what falls from it (copy of the card's wx_report.h and reportGet).
+// The nearest airport's report on the sky and what falls from it (from weather.gov; copy of the card's wx_report.h and reportGet).
 function obsRead(raw) {
   const r = { wet: 0, fog: false, cover: -1, base: 0 }, KNOWN = 'TS SN SG PL GS RA UP GR DZ FZ FG MI BC PR BL DR SH BR HZ FU'.split(' ');
   for (const t of raw.split(' RMK')[0].trim().split(/ +/).slice(2)) {
@@ -417,15 +417,31 @@ async function obsGet(lat, lon) {
   }
   if (!best) return null;
   try {
-    const o = (await (await fetch(`https://mesonet.agron.iastate.edu/json/current.py?station=${best[0]}&network=${best[1]}_ASOS`, { signal: AbortSignal.timeout(4000) })).json()).last_ob, age = Date.now() - Date.parse(o.utc_valid);
-    if (!o.raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
-    const r = obsRead(o.raw);
+    const id = best[0].length < 4 ? 'K' + best[0] : best[0], l = (await (await fetch(`https://api.weather.gov/stations/${id}/observations?limit=13`, { headers: { Accept: 'application/geo+json' }, signal: AbortSignal.timeout(6000) })).json()).features;
+    const { timestamp, rawMessage: raw } = l.map(f => f.properties).find(p => p.rawMessage) || {}, age = Date.now() - Date.parse(timestamp);
+    if (!raw || !(age < 80 * 60e3 && age > -20 * 60e3)) return null;
+    const r = obsRead(raw);
     return r.wet || r.fog || r.cover >= 0 ? r : null;
   } catch { return null; }
 }
+// Rain or snow within 3 miles on the newest radar picture: 1, 0, -1 = can't say (copy of the card's rdNear).
+async function radarNear(lat, lon) {
+  try {
+    const opt = () => ({ signal: AbortSignal.timeout(5000) });
+    const p = (await (await fetch('https://api.rainviewer.com/public/weather-maps.json', opt())).json()).radar.past.at(-1);
+    if (Math.abs(Date.now() / 1000 - p.time) > 25 * 60) return -1;
+    const r = await fetch(`https://tilecache.rainviewer.com${p.path}/256/7/${lat.toFixed(4)}/${lon.toFixed(4)}/2/0_1.png`, opt());
+    if (!r.ok) return -1;
+    const c = document.createElement('canvas'), g = c.getContext('2d'), n = Math.round(5 / (40075 * Math.cos(lat * 0.01745) / 32768));
+    c.width = c.height = 256; g.drawImage(await createImageBitmap(await r.blob()), 0, 0);
+    const d = g.getImageData(0, 0, 256, 256).data;
+    for (let y = -n; y <= n; y++) for (let x = -n; x <= n; x++) if (x * x + y * y <= n * n && d[((128 + y) * 256 + 128 + x) * 4 + 3] >= 96) return 1;
+    return 0;
+  } catch { return -1; }
+}
 // What the card makes of the numbers after a download (forecastGet): the hours' sky, today's chance of rain from the hours that
-// are left, gusts, and the airport's report for now and the first hour.
-function wxPutRight(w, j, rep, lat, lon, sky, vis) {
+// are left, gusts, and the airport's report and the radar for now and the first hour.
+async function wxPutRight(w, j, rep, lat, lon, sky, vis, near = radarNear) {
   const sun = j.hourly?.sunshine_duration;
   if (w.code === 3 && w.day && hrSunny(sun, 0)) w.code = 2;
   w.hr.forEach((x, i) => { if (x[1] === 3 && x[3] && hrSunny(sun, i)) x[1] = 2; });
@@ -439,8 +455,15 @@ function wxPutRight(w, j, rep, lat, lon, sky, vis) {
   if (lat > 24 && lat < 50 && lon > -125 && lon < -66 && w.wind != null && w.gust != null) w.gust = Math.max(w.wind, Math.min(w.gust, 1.8 * w.wind));
   if (w.F && w.wind != null) w.feels = feelsUS(w.temp, w.wind, w.hum);
   const h0 = w.hr[0];
-  if (rep) w.code = obsCode(rep, w.code, w.hr.length > 1 ? Math.max(w.hr[0][2], w.hr[1][2]) : 100, vis?.[0] > 1000);
-  w.wetNow = !!rep?.wet && w.code > 48;
+  const fcWet = w.code > 48, main = lat > 24 && lat < 50 && lon > -125 && lon < -66;
+  const radar = (fcWet || rep?.wet) && main ? await near(lat, lon) : -1, wet = radar >= 0 && !!rep?.wet + fcWet + radar >= 2;   // two of three
+  if (radar >= 0 && !wet) {
+    if (rep) rep = { ...rep, wet: 0 };
+    if (fcWet) w.code = 3;
+    w.mn?.slice(0, 3).forEach(x => { x[0] = x[1] = 0; });
+  }
+  if (rep) w.code = obsCode(rep, w.code, wet ? 100 : w.hr.length > 1 ? Math.max(w.hr[0][2], w.hr[1][2]) : 100, vis?.[0] > 1000);
+  w.wetNow = w.code > 48 && (!!rep?.wet || wet);
   if (h0 && w.wetNow) { h0[1] = w.code; h0[2] = Math.max(h0[2], 60); } else if (h0 && w.code <= 48 && h0[2] < 50) h0[1] = w.code;
   return w;
 }
@@ -750,9 +773,9 @@ const WX_DRAW = { rainsoon: (it, w, ms) => rainWalkOn() ? drawRainWalk(it, w, ms
 // Screens where the weather buddy walks the 12 hours (8-walk.js: not in the card's built-in copy of the app).
 const walkOn = () => typeof drawHoursWalk === 'function' && (card.budwalk || card.fw === '?');
 const rainWalkOn = () => typeof drawRainWalk === 'function' && (card.rainwalk || card.fw === '?');   // the next 2 hours too (9-rain.js)
-// The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-air.js, 9-sun.js).
+// The same screens play wind and humidity, air quality and the sun with the buddy (9-wind.js, 9-window.js, 9-air.js, 9-sun.js).
 const buddyOn = () => rainWalkOn() && typeof drawWindHumidity === 'function', airWalkOn = (w) => buddyOn() && xaOn(w), sunWalkOn = (w) => buddyOn() && zsOk(w);
-const wnShow = (it, w, ms, hum) => { if (!buddyOn()) return drawDetails(it, w); wwClear(); (hum ? drawHumidity : drawWind)(it, w, ms); };
+const wnShow = (it, w, ms, hum) => { if (!buddyOn()) return drawDetails(it, w); wwClear(); (hum ? drawWindow : drawWind)(it, w, ms); };
 // Screens with their own rain and snow: "match the weather" stays off there, like on the card.
 const WX_OWN = { rainsoon: () => rainWalkOn(), hourly: (it, w) => hoursGraph(it, w), fc: (it, w) => daysGraph(it, w), details: () => buddyOn(), wind: () => buddyOn(), humidity: () => buddyOn(), air: (it, w) => airWalkOn(w), sun: (it, w) => sunWalkOn(w) };
 const WX_MINMS = { rainsoon: (it, w) => rainWalkOn() ? wsMs(it, w) : 0, hourly: (it, w) => hoursGraph(it, w) ? (walkOn() ? wwMs(it, w) : wgSkyMs(it)) : stripMs(hourN(it, w) * 32), fc: (it, w) => daysGraph(it, w) ? 0 : stripMs(3 + dayN(it, w) * 25),
@@ -865,7 +888,7 @@ async function wxFetch(it) {
       const n = q.ok ? (await q.json()).hourly : null;
       if (n?.cloud_cover && n.time?.[0] === h?.time[0]) { sky = n.cloud_cover; vis = n.visibility; }
     } catch { /* the usual forecast is fine */ }
-    it.wx = wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky, vis);
+    it.wx = await wxPutRight(wx, j, await rep, +it.lat, +it.lon, sky, vis);
     fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${it.lat}&longitude=${it.lon}&current=us_aqi&hourly=us_aqi&timezone=auto&forecast_hours=15`).then(r => r.json())
       .then(a => { if (it.wx && a.current?.us_aqi != null) {
         const h = a.hourly?.us_aqi || [], end = h.findIndex(v => v == null);
@@ -1025,13 +1048,17 @@ function renderItem(it, t) {      // t = ms since the item started
     if (scr !== 'now' && it.effect === 'auto' && WX_OWN[scr]?.(it, w)) { tctx.fillStyle = it.bg; tctx.fillRect(0, 0, W, H); }   // the graphs have their own rain and snow
     if (scr !== 'now') { WX_DRAW[scr](it, w, tw0, f, t); return tctx.getImageData(0, 0, W, H); }
     const kind = wxKind(w.code);
-    wxIcon(kind, w.day, f);
-    if (al.some(a => a.level === 3) && Math.floor(t / 400) % 2 === 0) alertTriangle(5, 0, ALERT_COLOR[3], '#000');
-    const temp = String(Math.round(w.temp)) + (curLabels ? '\x7f' : ''), deg = curLabels ? 0 : 8;   // Jumbo has a degree sign
-    fitBig(it.font, temp, curLabels ? 78 : 70);
-    const tw = M(temp), x = 48 + Math.floor((80 - tw - deg) / 2), base = Math.round(2 + (38 + capOf()) / 2);
-    drawStr(it, temp, x, base, t);
-    if (!curLabels) { tctx.strokeStyle = it.rainbow ? hue(t / 4) : it.fg; tctx.lineWidth = 1.5; tctx.beginPath(); tctx.arc(x + tw + 4.5, base - capOf() + 3.5, 2, 0, 6.2832); tctx.stroke(); }
+    const sign = () => { if (al.some(a => a.level === 3) && Math.floor(t / 400) % 2 === 0) alertTriangle(5, 0, ALERT_COLOR[3], '#000'); };
+    if (typeof drawNow === 'function' && nowLook()) drawNow(it, w, kind, f, t, sign);   // 9-now.js, website copy only
+    else {
+      wxIcon(kind, w.day, f);
+      sign();
+      const temp = String(Math.round(w.temp)) + (curLabels ? '\x7f' : ''), deg = curLabels ? 0 : 8;   // Jumbo has a degree sign
+      fitBig(it.font, temp, curLabels ? 78 : 70);
+      const tw = M(temp), x = 48 + Math.floor((80 - tw - deg) / 2), base = Math.round(2 + (38 + capOf()) / 2);
+      drawStr(it, temp, x, base, t);
+      if (!curLabels) { tctx.strokeStyle = it.rainbow ? hue(t / 4) : it.fg; tctx.lineWidth = 1.5; tctx.beginPath(); tctx.arc(x + tw + 4.5, base - capOf() + 3.5, 2, 0, 6.2832); tctx.stroke(); }
+    }
     smallF(); tctx.textBaseline = 'top';
     const [word, wordC] = say[Math.min(say.length - 1, Math.floor(tw0 / (nowLen / say.length)))], l2 =`H${Math.round(w.hi)} L${Math.round(w.lo)} ${wxPlace(it).toUpperCase()}`.slice(0, 21);
     tctx.fillStyle = wordC; T(word, Math.max(0, Math.min(Math.trunc(88 - M(word) / 2), W - 1 - M(word))), 44);

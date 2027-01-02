@@ -17,7 +17,7 @@ import https from 'node:https';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..'), FW = path.join(root, 'firmware/pocket_jumbotron');
-const LAT = '39.100', LON = '-94.580', AIRPORT = ['MCI', 'MO'];   // Kansas City: any US town will do
+const LAT = '39.100', LON = '-94.580', AIRPORT = 'MCI';   // Kansas City: any US town will do
 const HOUR = 3600;
 
 // ---------- What the firmware asks for ----------
@@ -130,6 +130,15 @@ async function alerts(u) {
     need(/"expires": *"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d"/.test(a), 'an alert\'s end is written differently');
   }
 }
+// The report the card takes along on the alerts' connection (reportAsk): the newest observation with a rawMessage.
+async function report(u) {
+  const { body } = await ask(u.replace('%s%.4s', 'K' + AIRPORT), { ca: certs('SITE_CA'), headers: { 'User-Agent': `PocketJumbotron/1.0 (github.com/${process.env.GITHUB_REPOSITORY || 'copy'})`, Accept: 'application/geo+json' } });
+  need(/"timestamp": *"/.test(body) && /"rawMessage": *"/.test(body), 'the list of reports looks different');
+  const m = /"timestamp": *"([^"]+)",\s*"rawMessage": *"([^"]{10,})"/.exec(body);
+  if (!m) throw new Down('none of the last 13 observations has a report');
+  need(/^(METAR |SPECI )?K[A-Z0-9]{3} \d{6}Z /.test(m[2]), 'the airport\'s report looks different');
+  if (Date.now() - Date.parse(m[1]) > 6 * HOUR * 1000) throw new Down('the airport\'s report is over 6 hours old');
+}
 async function radar(u) {
   const { body } = await ask(u, { max: 8000 });
   const past = body.slice(body.indexOf('"past"'), body.indexOf(']', body.indexOf('"past"')) + 1);
@@ -151,11 +160,11 @@ async function place(u) {
   need(/"timezone":"\w+/.test(body) && /"countryCode":"\w\w"/.test(body), 'the time zone or the country is missing');
 }
 async function airport(u) {
-  const { body } = await ask(u.replace('%.4s', AIRPORT[0]).replace('%.2s', AIRPORT[1]), { max: 5000 });
-  const raw = /"raw": ?"([^"]*)"/.exec(body), at = /"utc_valid": ?"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"/.exec(body);
-  need(raw && at, 'the report ("raw") or its time ("utc_valid") is missing');
-  need(/^(METAR |SPECI )?K?[A-Z0-9]{3} \d{6}Z /.test(raw[1]), 'the airport\'s report looks different');
-  if (Date.now() - Date.parse(at[1]) > 6 * HOUR * 1000) throw new Down('the airport\'s report is over 6 hours old');
+  const { body } = await ask(u.replace('%.4s', AIRPORT), { max: 3000 });
+  need(body.startsWith('station,valid,metar'), 'the list of reports starts differently');
+  const l = body.trim().split(/\r?\n/).slice(1).map((x) => x.split(',')).sort((a, b) => (a[1] < b[1] ? 1 : -1))[0];
+  if (!l) throw new Down('no report from the airport in the last 2 hours');
+  need(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(l[1]) && /^(METAR |SPECI )?K[A-Z0-9]{3} \d{6}Z /.test(l[2]), 'the airport\'s report looks different');
 }
 
 // ---------- Stocks ----------
@@ -209,7 +218,8 @@ export function sources() {
     ['forecast', 'Weather forecast (Open-Meteo)', town(one(F, 'minutely_15')), forecast],
     ['sky', 'Clouds by the hour (Open-Meteo, US)', town(one(F, 'ncep_nbm')), sky],
     ['air', 'Air quality (Open-Meteo)', town(one('http://air-quality-api.open-meteo.com/', '')) + num('AQ_HOURS'), air],
-    ['alerts', 'Weather alerts (weather.gov)', one('https://api.weather.gov/')?.replace(/point=.*/, 'point='), alerts],
+    ['alerts', 'Weather alerts (weather.gov)', one('https://api.weather.gov/alerts')?.replace(/point=.*/, 'point='), alerts],
+    ['report', 'Airport reports (weather.gov)', one('https://api.weather.gov/stations'), report],
     ['radar', 'Rain radar (RainViewer)', one('http://api.rainviewer.com/'), radar],
     ['place', 'Town and time zone (ip-api)', one('http://ip-api.com/'), place],
     ['live', 'Live stock prices (Yahoo)', one('https://query1.finance.yahoo.com/'), live],
@@ -217,7 +227,7 @@ export function sources() {
     ['updates', 'Updates on the website', null, updates],
     ['checkin', 'Daily health report (Google)', null, checkin],
   ];
-  if (all.includes('"http://mesonet.agron.iastate.edu/')) l.splice(2, 0, ['airport', 'Airport reports (Iowa State)', one('http://mesonet.agron.iastate.edu/'), airport]);
+  if (all.includes('"http://mesonet.agron.iastate.edu/')) l.splice(2, 0, ['airport', 'Airport reports, backup (Iowa State)', one('http://mesonet.agron.iastate.edu/'), airport]);
   const known = /open-meteo\.com|api\.weather\.gov|rainviewer\.com|ip-api\.com|yahoo\.com|mesonet\.agron|github\.io|script\.google\.com|192\.168\.4\.1|w3\.org/i;
   const strange = [...new Set([...all.matchAll(/"(https?:\/\/[a-z0-9.-]+\.[a-z0-9]+)/gi)].map((m) => m[1]))].filter((u) => !known.test(u));
   if (strange.length) throw new Error('not in tools/source-check/check.mjs yet: ' + strange.join(', '));

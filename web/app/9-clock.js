@@ -105,7 +105,7 @@ function hlSnow(o, s) {                           // what has fallen lies on the
   }
 }
 function hlBuddy(o, s, x, y, eyes, mouth, walk, air) {
-  const b = { light: s.sleep ? 0.6 : s.day ? 1 : 0.9 }, step = (o.n >> 2) & 1, by = y + (s.sleep ? 3 : 0) - (walk && o.n >> 1 & 1 ? 1 : 0), on = s.on, bow = WW_HATS[s.outfit] === 'FATHERS', P = (id) => wwPiece(b, id, x, by);
+  const b = { light: s.sleep ? s.awake ?? 0.6 : s.day ? 1 : 0.9 }, step = (o.n >> 2) & 1, by = y + (s.sleep ? 3 : 0) - (walk && o.n >> 1 & 1 ? 1 : 0), on = s.on, bow = WW_HATS[s.outfit] === 'FATHERS', P = (id) => wwPiece(b, id, x, by);
   wwLean = 0; wwWhole = true;
   for (wwPass = 0; wwPass < 2; wwPass++) {
     if (!s.sleep) for (let f = 0; f < 2; f++) for (let i = 0; i < 4; i++) {
@@ -253,10 +253,13 @@ function hlFrameB(o, s) {
   hlLine(o.line[0], Math.max(1 + M(t) + 3, W - 1 - hlLineW(o.line[0])), 55, hexC(o.line[1]));
 }
 // ---------- Clean ----------
+const wwLit = (x, y) => { const o = (y * W + x) * 4; return wwBuf[o] | wwBuf[o + 1] | wwBuf[o + 2]; };
 function hlFrameC(o, s) {
-  const off = o.cur[0] === ' ' ? -11 : 0, top = 2, ink = () => s.ink;
+  const off = o.cur[0] === ' ' ? -11 : 0, top = 2, lit = nowLook(), low = digitLow(s.ink), side = digitSide(s.ink);
+  const ink = (x, y) => lit ? digitFront(s.ink, low, y / (SLIM.cap - 1)) : s.ink;   // lit from above
   [0, 22, 52, 74].forEach((x, k) => hlRoll(o, s, k, SLIM, 19, x + off, top, ink));
-  for (let k = 0; k < 2; k++) for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) wwPx(44 + off + x, top + 9 + k * 13 + y, s.ink);
+  for (let k = 0; k < 2; k++) for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) wwPx(44 + off + x, top + 9 + k * 13 + y, ink(0, 9 + k * 13 + y));
+  if (lit) for (let y = 42; y > 0; y--) for (let x = W - 1; x > 0; x--) if (!wwLit(x, y) && wwLit(x - 1, y - 1)) wwPx(x, y, side);   // and a side one LED deep
   if (o.mv && o.j > 27) hlDone(o);
   const full = tr((s.sec + 1) * W / 60), acc = hlInt(TH().acc);   // fills up with the seconds
   for (let x = 0; x < W; x++) wwPx(x, 44, x < full ? acc : 0x282C38);

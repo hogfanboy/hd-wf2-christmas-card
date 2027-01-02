@@ -877,11 +877,18 @@ const H264_QP = 20, H264_GOP = 48;   // QP 20 here looks like x264's 22 (Hog OK'
 // +3.5 dB, 25-52 -> 35-74 KB/s, biggest frame under 5 KB.
 const H264_QP1 = 16, h264Qp = (x2) => x2 ? H264_QP : H264_QP1;
 // The encoder is minih264 compiled to WebAssembly (tools/pjh264/, ~70 KB): it works on the card's plain-http page,
-// where browsers hide their own VideoEncoder (https only). The card serves a copy (/pjh264.wasm, no internet needed);
-// otherwise it comes from the website.
+// where browsers hide their own VideoEncoder (https only). The app carries it (PJH264_GZ, build-web.mjs), so no internet is
+// needed; a browser that can't unzip it (Safari before 16.4) and the pack builder fetch the file.
 let pjh264Bytes = null;
 async function loadH264() {                            // a fresh encoder every time: two videos made at once must not share one (it keeps the last picture)
   if (pjh264Bytes) return (await WebAssembly.instantiate(pjh264Bytes)).instance.exports;
+  if (typeof PJH264_GZ === 'string') try {
+    const gz = Uint8Array.from(atob(PJH264_GZ), c => c.charCodeAt(0));
+    const bytes = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    const e = (await WebAssembly.instantiate(bytes)).instance.exports;
+    pjh264Bytes = bytes;
+    return e;
+  } catch (e) { console.warn('H.264 encoder in the page', e); }
   for (const u of [location.protocol === 'file:' ? null : '/pjh264.wasm', typeof SITE === 'string' ? SITE + 'app/pjh264.wasm' : null]) {
     if (!u) continue;
     try {

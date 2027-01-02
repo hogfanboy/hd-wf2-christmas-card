@@ -65,6 +65,7 @@ static void playClock(const ShowItem &item) {
     labelC(upcase(date), W / 2, 50, th().acc);     // accent, not dim: the brown-ish dims read muddy on LEDs
     }
     budDraw(bud, millis() - start);
+    fwBehind();                                      // xfworks.ino
     pushCanvas();
     frame++;
     if (waitFrame(t0, 40)) return;

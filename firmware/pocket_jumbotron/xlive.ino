@@ -39,9 +39,10 @@ static void hlShatter(int slot, char c, bool snow) {
   }
   for (int x = HL_X[slot] - 1; x < HL_X[slot] + 22; x++) hl.snow[x] = 0;
 }
+static float hlAwake = 0.6f;                        // how bright it is asleep (in its bed on the stocks screen: brighter)
 static void hlBuddy(const HlIn &s, int x, int y, int eyes, int mouth, bool walk, bool air) {
   const uint8_t c = s.clothes; const bool hat = (c & HC_HAT) || (s.outfit >= 0 && s.outfit != HO_FATHERS);
-  ww.light = s.sleep ? 0.6f : s.day ? 1 : 0.9f; wwLean = 0;
+  ww.light = s.sleep ? hlAwake : s.day ? 1 : 0.9f; wwLean = 0;
   wwWhole = true;
   const int step = (hl.n / 4) & 1, by = y + (s.sleep ? 3 : 0) - (walk && (hl.n / 2) & 1);
   for (wwPass = 0; wwPass < 2; wwPass++) {
@@ -231,13 +232,18 @@ static bool hlBitAt(const uint8_t *bits, const PJGlyph &g, int x, int y) {   // 
   x -= g.dx; if (x < 0 || x >= g.w || y < 0 || y >= g.h) return false;
   const int i = y * g.w + x; return bits[g.off + (i >> 3)] << (i & 7) & 128;
 }
+// One LED of a clean digit, v down it (0..1): lit from above, with a side one LED deep in the theme's dark shade.
+static void hcPx(const HlIn &s, int x, int y, float v) {
+  px(x, y, digitFront(s.ink, digitLow(s.ink), v));
+  if (x < W - 1) { const uint8_t *q = canvas[y + 1][x + 1]; if (!(q[0] | q[1] | q[2])) px(x + 1, y + 1, digitSide(s.ink)); }
+}
 // Digit k of a clock whose digits roll, its cell at x0, y0: the old one goes up, the next one follows. sky: seen through it.
 static void hlRoll(const HlIn &s, int k, const uint8_t *bits, const PJGlyph *G, int cell, int cap, int x0, int y0, bool sky) {
   const bool ch = hl.mv && hl.ch >> k & 1; const char a = hl.cur[k], b = hl.nxt[k];
   const int e = ch ? lroundf((cap + 4) * budSmooth(hl.j / 26.f)) : 0;
   for (int y = 0; y < cap; y++) for (int x = 0; x < cell; x++)
     if ((a >= '0' && hlBitAt(bits, G[a - '0'], x, y + e)) || (ch && b >= '0' && hlBitAt(bits, G[b - '0'], x, y - cap - 4 + e)))
-      { if (sky) hbShow(s, x0 + x, y); else px(x0 + x, y0 + y, s.ink); }
+      { if (sky) hbShow(s, x0 + x, y); else hcPx(s, x0 + x, y0 + y, y / (cap - 1.f)); }
 }
 static void hlRolled() { if (hl.mv && hl.j > 27) { strcpy(hl.cur, hl.nxt); hl.mv = 0; } }
 static void hlFrameB(const HlIn &s) {
@@ -261,7 +267,7 @@ static void hlFrameC(const HlIn &s) {
   static const uint8_t X[4] = {0, 22, 52, 74};
   const int off = hl.cur[0] == ' ' ? -11 : 0, top = 2;   // the time in the left 93 columns, the weather in the rest
   for (int k = 0; k < 4; k++) hlRoll(s, k, SLIM_BITS, SLIM_G, 19, SLIM_CAP, X[k] + off, top, false);
-  for (int k = 0; k < 2; k++) for (int y = 0; y < 5; y++) for (int x = 0; x < 5; x++) px(44 + off + x, top + 9 + k * 13 + y, s.ink);
+  for (int k = 0; k < 2; k++) for (int y = 0; y < 5; y++) for (int x = 0; x < 5; x++) hcPx(s, 44 + off + x, top + 9 + k * 13 + y, (9 + k * 13 + y) / (SLIM_CAP - 1.f));
   hlRolled();
   if (s.wx) {
     wxMiniDN(s.kind, s.day, 111, 11, hl.n);
@@ -377,6 +383,7 @@ static bool playBig(const ShowItem &it, bool demo) {
     if (say.empty()) s.line = ""; else { const HlSay &l = say[ms / 5000 % say.size()]; s.line = l.s; s.lineC = s.sleep ? mix(0x3C4678, l.c, 0.35f) : l.c; }
     if (it.rainbow) s.ink = hsv(t0 / 8 % 1536);
     look == LK_BUDDY ? hlFrameA(s) : look == LK_SKY ? hlFrameB(s) : hlFrameC(s);
+    if (!demo) fwBehind();                           // xfworks.ino
     pushCanvas(); drawTook(t0);
     if (waitFrame(t0, 40)) break;
   }

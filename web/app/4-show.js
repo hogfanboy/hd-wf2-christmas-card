@@ -421,7 +421,7 @@ function addDrawn(kind, o = {}) {
       <button class="chip wauto">📍 Where the screen is</button>
       <div class="row wres"></div>
       <label>Units <select data-k="unit"><option value="F">°F</option><option value="C">°C</option><option value="A">Auto</option></select></label>
-      <div class="wpages"><div><b>Screens</b> (tick what you want${wxTurns() ? '; wind, humidity, air and sun take turns, one a round' : ''})</div>
+      <div class="wpages"><div><b>Screens</b> (tick what you want${wxTurns() ? '; wind, windows, air and sun take turns, one a round' : ''})</div>
         <div class="wround"></div>
         <label><input type="checkbox" data-k="alerts"> Weather alerts (US only): watches and warnings before the weather; a warning also comes back every few items</label>
         ${WX_PAGES.map(([, k, t]) => `<label><input type="checkbox" data-k="${k}"> ${t.replace('RZOOM', RD_SELECT)}</label>${k === 'hourly' && (card.budwalk || it.dog || walkOn()) ? DOG_BOX : ''}${k === 'rainsoon' && (card.nudge || card.fw === '?' || it.nudge === false) ? NUDGE_BOX : ''}`).join('')}</div>
@@ -719,20 +719,22 @@ function datesShown(it, t) {
   const lead = it.lead === '' ? 7 : +it.lead, all = datesSorted(it.dates || []), soon = all.filter(e => e.n <= lead).slice(0, 6), show = soon.length ? soon : all.slice(0, 1);
   return show.length ? show[Math.floor(t / ((it.secs || 6) * 1000)) % show.length] : null;
 }
+let sendBlocked = true;   // Send can't go now: something is being prepared, the list is empty or too big (sendButton sets the button)
 function updateSpace() {
   const pics = ready().filter(i => i.kind === 'pic');
   const isVid = (i) => card.vtotal && card.sd !== 'ok' && i.ext === 'pjv';   // Waveshare without an SD card: videos have their own store; with one they go to the SD card
   const vneed = pics.filter(isVid).reduce((s, i) => s + Math.ceil((i.fullSize || i.blob.size) / 65536) * 65536, 0);
   const vcap = card.vtotal || 0, vBad = vneed > vcap;
   const need = pics.filter(i => !isVid(i)).reduce((s, i) => s + (i.fullSize || i.blob.size) + 4096, 0) + vneed;
-  const cap = Math.max(1, card.total - (card.buddy ? 88 : 64) * 1024);   // (a picked weather buddy's file stays on the screen: 20 KB)
+  const cap = Math.max(1, card.total - (card.buddy ? 100 : 64) * 1024);   // (a picked weather buddy's file stays on the screen: 30 KB)
   const pct = Math.min(100, need / cap * 100);
   $('bar').querySelector('i').style.width = pct + '%';
   $('bar').classList.toggle('over', need > cap || vBad);
   $('space').textContent = card.total ? `${kb(need)} of ${kb(cap)} space${need > cap || vBad ? ': too much, remove some' + (vBad ? ' (videos have ' + kb(vcap) + ')' : '') : ''}` : '';
   const streamable = items.filter(i => i.busy && canStream(i));   // a long video being read can be sent while it's read
   const prep = working > streamable.length || items.some(i => (i.busy && !streamable.includes(i)) || (i.kind === 'pic' && !i.blob && !i.failed));
-  $('send').disabled = sending || prep || !ready().length || need > cap || vBad;
+  sendBlocked = prep || !ready().length || need > cap || vBad;
   if (!sending) $('send').textContent = prep ? 'Wait: getting the pictures ready…' : streamable.length ? 'Send to screen (sends while it reads)' : 'Send to screen';
+  sendButton();
 }
 

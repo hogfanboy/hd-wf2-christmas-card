@@ -20,17 +20,21 @@
 //   vstore.ino    HAS_VSTORE boards: raw flash partition for videos
 //   fine.h/.cpp   walls of 256x128 LEDs: letters, icons, pictures and video in full detail
 //   xfull.ino     fuller clock and weather screens for those walls
+//   xfworks.ino   fireworks on July 4th and New Year's Eve: behind the clock and "now", and a short show on the hour
 //   wall.h/.cpp   panel types and walls of several panels: where each pixel of the picture goes
 //   tune.ino      Color tune test screens (color balance per brightness)
 //   show.ino      the show list (/show.txt format), schedule, time and night mode
 //   skyart.ino    the sun and the clouds of every weather screen, worked out LED by LED (copy: web/app/2-skyart.js)
 //   weather.ino   weather (Open-Meteo) and its extra pages (hours, days, details, air, sun/moon), US weather alerts
-//   xwind.ino     wind, and humidity: a still screen each with the buddy
+//   xlook.ino     the buddy looks in big, for those with a large drawing
+//   xwind.ino     wind: a still screen with the buddy
+//   xwindow.ino   "Open the windows?": dew point, humidity and the buddy in a window that is open or shut
 //   xair.ino      air quality: the buddy walks the air of the next 12 hours
 //   web.ino       web API, the starter page that loads the app, built-in app at /local
 //   xsmall.ino    clock, weather, countdown... laid out for walls of 64x32 (one P5) and 64x64 (two P5) LEDs
 //   xsmallfx.ino  the effects' own small pictures for one P5, the flag for both
 //   xrain.ino     rain or snow on the way: the buddy's screen for the next 2 hours, and the nudge
+//   xscenes.ino   effects as whole scenes when they play on their own: reef, winter night, space, flag...
 //   xstocks.ino   stocks: all of them on one screen, each one with the buddy walking its day
 //   xsun.ino      sunrise, sunset and the moon: the buddy walks through the day or the night
 //   xsmallwalk.ino the walking buddy's 12 hours on one P5
@@ -56,6 +60,7 @@
 #include <esp_timer.h>
 #include <esp_private/system_internal.h>          // esp_restart_noos (hangCheck)
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <Fonts/FreeSansBold12pt7b.h>
@@ -64,7 +69,6 @@
 #include "pj_font.h"
 #include "wx_icons.h"
 #include "fx_sprites.h"
-#include "pjh264_wasm.h"                       // web.ino: the app's H.264 encoder, served at /pjh264.wasm (26 KB)
 
 // ---- Hardware (board.h: pins and features per board) ----
 #include "board.h"
@@ -96,7 +100,7 @@ struct SmDirect {                                 // drawing straight on a small
 struct SmArt { uint8_t w; const char *d; };   // a small picture: width, one letter per LED (xsmallfx.ino)
 
 // ---- Tuning ----
-static const char *FW_VERSION = "1.6.6";
+static const char *FW_VERSION = "1.6.7-beta1";
 // Double buffering costs ~100 KB of RAM (no PSRAM); single buffering leaves room for WiFi.
 static const bool USE_DOUBLE_BUFFER = false;   // both boards: the Waveshare's ~66 KB goes to the H.264 decoder's IRAM code
 static const uint8_t MAX_BRIGHTNESS = 140;    // ~55% of full: protects barrel jack / supply. 100% in the app = this.
@@ -235,6 +239,7 @@ struct ShowItem {
 // Weather screens after "now" (show.txt options, checkboxes on the page), in the order they play.
 enum { WXP_RAINSOON = 1, WXP_HOURLY = 2, WXP_DAYS5 = 8, WXP_DETAILS = 32, WXP_AIR = 64, WXP_SUN = 128, WXP_RADAR = 256, WXP_RADAR_ALWAYS = 512, WXP_DOG = 1024, WXP_NONUDGE = 2048 };   // radar=always: testing
 extern volatile bool rdLoading, rdShowing;      // radar.ino
+extern volatile bool cuOn;                      // xlook.ino: the large buddy has its picture in memory
 extern uint32_t wxLow[4][2];                    // wxfetch.ino: free memory before and the lowest during the last alerts, stocks, check-in, live prices download
 extern uint32_t stoFs;                          // web.ino: storage in use
 // Radar (radar.ino): pictures of one town at one range on the flash; what a weather item asks for; one background load.
@@ -254,6 +259,7 @@ typedef std::function<bool(int, uint8_t *, uint8_t *)> RdPair;   // reads the tw
 typedef void (*WxDraw)(const ShowItem &, uint32_t frame, uint32_t ms);   // draws one weather screen (weather.ino)
 // The big clocks (xlive.ino): their looks (show.txt look=), what one shows, a line of what matters next.
 enum { LK_PLAIN, LK_MIX, LK_BUDDY, LK_SKY, LK_CLEAN };
+struct ScFish { uint32_t a, b; uint8_t kind; };       // xscenes.ino: a fish: its color, its bands, 0 round with bands, 1 slim, 2 tall
 struct HlIn {
   String line; uint32_t lineC = 0, ink = 0, acc = 0, dim = 0;   // what matters next; the digits' color, accent, dim
   bool wx = false, day = true, sleep = false, party = false;    // is there a forecast; the buddy sleeps, celebrates
@@ -276,8 +282,13 @@ struct HlSay { String s; uint32_t c; };
 struct DateHit { int days; int years; char kind; String name; };   // a birthday/date coming up (screens.ino)
 #include "wx_stations.h"                        // US airports and their reports (weather.ino reportGet)
 #include "wx_report.h"
+#include "stk_art.h"                            // pictures of the stocks screens (xstocks.ino)
+struct StkInk { uint32_t main, low, side; };   // a big number's color, what it deepens to at the bottom, its dark side
+// One picture of a stock's scene: the line's row in every column, up: above the close before there, the color behind every row,
+// endX: the column of now, n: the picture's number, tall: the buddy wears a hat or has ears, s: how the buddy looks.
+struct StkScene { uint8_t g[W]; bool up[W]; uint32_t row[H]; int endX; uint32_t n; bool tall; HlIn s; };
 struct WxAlert { char title[32]; uint8_t level; time_t until; };   // a weather alert (weather.ino): level 1-3
-struct Theme { uint32_t main, acc, dim; };   // color theme: main text, accent, dim (canvas.ino THEMES)
+struct Theme { uint32_t main, acc, dim, low, side; };   // color theme: main text, accent, dim, big digits' bottom and side (canvas.ino THEMES)
 std::deque<ShowItem> playlist;                 // (a vector would need one big piece of memory for a long show)
 std::vector<uint16_t> playOrder;               // play order: playlist indexes, shuffled each round in shuffle mode
 bool shuffleShow = false;                      // show.txt "order shuffle" line (show.ino)
@@ -297,6 +308,9 @@ bool tzAuto = true;                           // no time zone from the page yet:
 int8_t nightFrom = -1, nightTo = -1;          // hours 0-23; -1 = night mode off
 uint8_t nightLevel = 0;                        // % of normal brightness at night (0 = dark)
 bool nightNow = false;
+static bool fwArmed = false;                  // a show item is on: waitMs may end it for the fireworks (xfworks.ino)
+struct FwFlash { float f; int x, y; uint32_t c; };              // fireworks: a burst's light
+struct FwSky { uint32_t every; const uint32_t *cols; int yLo, ySpan, rLo, rSpan; };   // and how they come
 
 // Declared here for setup(): the auto-made declarations skip functions with default arguments.
 bool startPanel(bool dbl, bool fast = false);   // panel.ino
@@ -311,12 +325,13 @@ static uint8_t *saved = nullptr;               // canvas snapshot for disposal 3
 // 20 h up), or at once if the biggest free piece gets small (normal while playing: ~32 KB). RTC_NOINIT memory
 // survives a software restart, so the card then skips the intro and the address screen and keeps the clock (night
 // mode stays right). It also counts quiet restarts and crashes since power-on, for the soak test.
-RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang;
-static const uint32_t RTC_MAGIC = 0x50A11E58,   // (another number whenever the list above or the one below changes)
+RTC_NOINIT_ATTR static uint32_t rtcMagic, rtcQuiet, rtcWhy, rtcTime, rtcQuietN, rtcCrashN, rtcHang, rtcNoNet, rtcNetWhy;
+static const uint32_t RTC_MAGIC = 0x50A11E59,   // (another number whenever the list above or the one below changes)
                       QUIET_MAGIC = 0x51E7B007;
 static const uint32_t LOWMEM_BLOCK = 12000;    // restart below this biggest free block (between items)
 enum { BOOT_POWER, BOOT_SOFT, BOOT_CRASH, BOOT_NIGHTLY, BOOT_LOWMEM, BOOT_PANEL, BOOT_HANG, BOOT_NET };
 static const char *const BOOT_NAME[] = {"power", "restart", "crash", "nightly", "lowmem", "panel", "hang", "network"};
+static volatile uint8_t netWhy = 0;              // why the WiFi went or joining failed last (wifi_err_reason_t; 201 = network not found, 15 and 204 = password), 0 = never
 static uint8_t bootKind = BOOT_POWER;
 static const char *bootDetail = "";            // esp_reset_reason in words
 bool quietBoot = false;                        // this start was a quiet restart: no intro, no address screen
@@ -410,7 +425,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
   bootDetail = r == ESP_RST_POWERON ? "power on" : r == ESP_RST_SW ? "software" : r == ESP_RST_PANIC ? "panic" :
                r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ? "watchdog" : r == ESP_RST_BROWNOUT ? "brownout" :
                r == ESP_RST_EXT ? "reset pin" : r == ESP_RST_USB ? "usb" : "other";
-  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; rtcItem = 0; itemsForgive(); }
+  if (r == ESP_RST_POWERON || rtcMagic != RTC_MAGIC) { rtcMagic = RTC_MAGIC; rtcQuietN = 0; rtcCrashN = 0; rtcQuiet = 0; rtcItem = 0; rtcNoNet = 0; rtcNetWhy = 0; itemsForgive(); }
   const bool hang = r == ESP_RST_SW && rtcQuiet == QUIET_MAGIC && rtcWhy == BOOT_HANG;   // the freeze guard
   if (hang) { rtcCrashN++; bootDetail = hangText(); }
   if (crash) { rtcCrashN++; bootKind = BOOT_CRASH; }
@@ -440,7 +455,7 @@ static void healthBoot() {                     // setup(), after settingsLoad (n
 }
 void healthService() {                         // loop(), between items
   uint32_t up = upSec();
-  if (netWantsRestart() && !timerOn()) quietRestart(BOOT_NET);   // netwatch.ino
+  if (netWantsRestart() && !timerOn()) { rtcNoNet++; rtcNetWhy = netWhy; quietRestart(BOOT_NET); }   // netwatch.ino
   if (up > 600 && ESP.getMaxAllocHeap() < LOWMEM_BLOCK) quietRestart(BOOT_LOWMEM);
   if (up < 20UL * 3600) return;
   if (!timeValid()) { if (up > 72UL * 3600) quietRestart(BOOT_NIGHTLY); return; }   // no clock: every 3 days
@@ -560,7 +575,7 @@ bool waitMs(uint32_t ms) {
     filePump(end);                                   // a picture for the phone goes out in the time that is left
     checkNight();
     wxTakeGeo();                                     // the location is in: the right time zone at once
-    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil) return true;
+    if (buttonAction != BTN_NONE || holdPlayback || showNew || addrUntil || tuneUntil || fwCut()) return true;
 #if HAS_SENSORS
     timerTick();                                     // timer.ino
 #endif
@@ -572,6 +587,7 @@ bool waitMs(uint32_t ms) {
 
 void loop() {
   hangItem = 0;
+  cuFree();                                        // the large buddy's picture, when its screen was cut short
   pollButton();
   clockChipService();
   netService();
@@ -625,6 +641,7 @@ void loop() {
     for (const ShowItem &w : playlist) if (w.type == 'w') { ShowItem c = w; weatherQuick = true; playItem(c); weatherQuick = false; return; }
   }
 #endif
+  if (fwPlay()) return;                              // July 4th and New Year's Eve: the fireworks show (xfworks.ino)
   if (wsDemoPlay()) return;                          // trying out the rain screen and the nudge (xrain.ino)
   if (wsNudge()) return;                             // rain or snow is close: its screen breaks in, once
   if (wwDemoPlay()) return;                          // trying out the walking buddy (wxwalk.ino)
@@ -653,7 +670,9 @@ void loop() {
   hangItem = type;
   const uint32_t before = pushes;
   itemBegins(it);
+  fwArmed = true;
   playItem(it);
+  fwArmed = false;
   itemEnds();
   if (pushes != before) { skipped = 0; broken = false; }
   else if (!holdPlayback && !showNew && !addrUntil && !tuneUntil && buttonAction == BTN_NONE) {   // no time for the clock, no forecast, a picture that can't be read

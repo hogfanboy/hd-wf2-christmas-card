@@ -28,7 +28,7 @@ static void wxTaskRun(void *) {
     else if (p == WJ_FC) wj->fcOk = forecastGet(wj->extra);
     else if (p == WJ_AIR) wj->aqi = airGet(wj->extra);
     else if (p & WJ_HTTPS) {
-      for (uint32_t t = millis(); !HAS_PSRAM && rdShowing && !wjSkip && millis() - t < 30000;) delay(50);   // the radar screen's 12 KB first
+      for (uint32_t t = millis(); !HAS_PSRAM && (rdShowing || cuOn) && !wjSkip && millis() - t < 30000;) delay(50);   // the radar screen's 12 KB first, the large buddy's 4
       if (wjSkip) continue;
       wjSecure = true;
       uint32_t *low = wxLow[p == WJ_ALERTS ? 0 : p == WJ_FEED ? 1 : p == WJ_CHECKIN ? 2 : 3];
